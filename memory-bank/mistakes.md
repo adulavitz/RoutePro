@@ -1,0 +1,164 @@
+# Master Mistakes & Lessons Learned Log
+
+*This is a consolidated master file carrying forward critical lessons, pitfalls, and guardrails across projects to prevent repeated engineering mistakes.*
+
+## 1. IPC & Environment Resilience
+- **Pitfall:** Calling raw Tauri `invoke()` outside of a native webview (e.g. standard browser fallback testing) crashes the React render tree with a fatal TypeError.
+- **Solution:** Always wrap invocation logic in `safeInvoke` with fallback return values and graceful UI degradation alerts.
+
+## 2. File System Boundary Violations
+- **Pitfall:** Attempting to handle file drops, local storage reads, or direct disk writes via frontend JavaScript libraries.
+- **Solution:** Enforce Rust-only file handling via `src-tauri/` commands. Frontend interacts purely through typed IPC contracts.
+
+## 3. Timestamp Inconsistencies
+- **Pitfall:** Mixing ISO strings and raw `SystemTime` objects across the Tauri JSON serialization boundary.
+- **Solution:** Strictly enforce `i64` Unix epoch seconds for all record keeping and data models.
+
+## 4. Asset Casing Collisions
+- **Pitfall:** Mixed-case asset folders (`/Assets/Images/`) causing broken production builds or missing image lookups on Windows file systems.
+- **Solution:** Maintain strictly lowercase naming conventions for all directories and static files under `public/`.
+
+## 5. Multi-Window Layout (native windows, not overlays)
+- **Pitfall:** Declaring a secondary window in `tauri.conf.json` (`app.windows`) makes it a **boot
+  window**. Tauri builds every config entry in `app::setup` *before* the user's setup closure runs,
+  so it is created on every launch, races the main window, and cannot be closed and reopened as a
+  transient surface.
+  **Solution:** Declare only `main` in the config and spawn the secondary window on demand from
+  Rust (`WebviewWindowBuilder`) behind an IPC command.
+- **Pitfall (blank white window, frozen frame):** creating or destroying a second webview from a
+  **synchronous** `#[tauri::command]`. A sync command body runs on the Win32 UI thread inside the
+  triggering webview's WebView2 IPC callback, so the nested UI-thread work never paints and the
+  frame chrome stops responding.
+  **Solution:** make every window-lifecycle command `async fn` so it runs on Tauri's Tokio runtime
+  and the builder marshals window creation into the event loop.
+- **Pitfall (deep-link lost):** emitting a navigation event to a webview that was just created —
+  the page is still loading, so the listener does not exist yet.
+  **Solution:** park the requested target in a `static Mutex` (`PENDING_TAB`), let the new window
+  pull it once on mount, and only use an emitted event (`settings:nav`) for windows that are
+  already open.
+- **Pitfall (blank default-coloured window):** the native window paints before the bundle loads.
+  **Solution:** keep a theme-aware first-paint palette inline in `index.html` (dark default plus an
+  `html[data-theme="light"]` flip) and pass the persisted theme to
+  `WebviewWindowBuilder::theme(...)` so the native frame matches too.
+
+## 6. Multiple Vite Entries + Packaged Asset Paths
+- **Pitfall:** adding a second HTML entry (`src/settings.html`) to `rollupOptions.input` for a
+  second window. Vite emits it under the nested build path (`dist/src/settings.html`) while Tauri
+  resolves the configured `url` at the dist root — the request 404s and the window is blank white.
+  **Solution:** ship **one** HTML entry and route inside it (window label + URL marker). Reaching
+  for a second entry is the wrong tool for the job.
+- **Pitfall:** omitting `base: "./"`. Vite then emits absolute `/assets/...` URLs, which resolve
+  against the asset-protocol root and 404 in the packaged app (blank screen in `tauri build` only —
+  dev looks fine).
+  **Solution:** always set `base: "./"` so assets are relative to the loaded document.
+
+## 7. Prerendered Root Mismatches
+- **Pitfall:** `createRoot(document.getElementById("settings-root"))` in an entry whose HTML only
+  contains `<div id="root">`. React throws `Target container is not a DOM element`, the window
+  paints nothing, and the app component is never mounted at all (so it silently reads as dead code).
+  **Solution:** one entry, one mount id. Guard the lookup explicitly and report the missing
+  container through the diagnostic overlay instead of letting React throw into an empty document.
+
+## 8. Windows PowerShell Build-Check Pitfalls
+- **Pitfall:** piping native build output with `2>&1` makes PowerShell wrap stderr lines as
+  `RemoteException`s and return a bogus non-zero exit code even when the build succeeded.
+  **Solution:** verify from the captured output text (cargo's `Finished target(s)` line, vite's
+  `✓ built` line) rather than trusting the shell's exit code.
+
+## 9. Vite 8 (rolldown/oxc) Minifier
+- **Pitfall:** the scaffolded `vite.config.ts` carried `minify: !process.env.TAURI_ENV_DEBUG ?
+  "esbuild" : false` from older Tauri templates. Under **Vite 8**, which transpiles/minifies with
+  **oxc**, that option is deprecated and now requires a separately installed `esbuild` package, so
+  `npm run build` dies with
+  `Failed to load 'transformWithEsbuild'` / `Cannot find package 'esbuild'` — while `tsc` still
+  passes, making it look like a config-unrelated failure.
+  **Solution:** use the boolean form (`minify: !process.env.TAURI_ENV_DEBUG`) so the
+  debug-vs-release intent is preserved on the new pipeline, or drop the option entirely (the
+  reference project omits the whole `build` block). Never name a minifier that the bundler no
+  longer ships.
+
+## 10. External-Browser Verification Is the Wrong Tool
+- **Pitfall:** trying to prove a Tauri window renders by launching headless Chrome/Edge against
+  `dist/`. WebView2 is the rendering engine for this app, headless cold-start is slow enough to
+  race tool timeouts, and `file://` cannot load the ES-module bundle at all (CORS/origin-null), so
+  the check needs a hand-rolled static server just to be meaningful.
+  **Solution:** verify window creation and rendering through Tauri itself — `npm run tauri dev`
+  and the `[settings]` debug trace in the terminal. Automated gates stay at
+  `tsc` / `vite build` / `cargo check` / `cargo build`; the visual confirmation is a `tauri dev`
+  smoke test.
+- **Formalised (2026-09-25):** this lesson is now a binding rule — **`MASTER_GUARDRAILS.md` Rule 6:
+  Native Tauri Execution Only** (see also `.cline/rules/native-tauri-execution.md` and
+  `.cline/rules/tauri-standards.md` Rule 6). It forbids searching for, referencing, or launching
+  **any** external browser executable at any point in a session — not merely as a verification
+  method — and binds all window creation, window management, IPC, and asset rendering exclusively
+  to Tauri's built-in `WebviewWindow` API and the Rust backend, with multi-window surfaces spawned
+  on demand at runtime rather than declared in `app.windows`.
+
+## 11. Hand-authored CSS That Silently Nests (line-numbered appends inside an open block)
+- **Pitfall:** growing a stylesheet with "insert at line N" edits while a declaration block is
+  still open. A rule that reads `.ui-defrow__value {` with its declarations (and its `}`) displaced
+  to the end of the section turns **every following rule into a nested rule**. The CSS still
+  parses, the build still succeeds, `tsc` is unaffected, and the minifier faithfully emits
+  `.ui-defrow__value .ui-btn{…}` — so buttons, inputs, badges, modals and toasts were only styled
+  *inside* an About-pane definition row.
+- **Why it hides:** every pattern-based check passes. A class-name sweep of the bundle still
+  "finds" each `ui-*` class (that is how the previous session recorded "98 distinct `ui-*`
+  selectors" — the count was inflated by mis-scoped selectors), `cargo check`/`tsc`/`vite build`
+  are all green, and the page renders *something* rather than failing loudly.
+- **Solution:**
+  1. Never append CSS by computed line number. Append at the end of the file
+     (`line_count + 1`) or, better, anchor an `old_text`/`new_text` replacement on a unique rule
+     boundary so the edit cannot land inside a block.
+  2. Validate structure after every stylesheet edit: braces balance, **no rule nested inside
+     another rule**, no declaration outside a block, `@media` bodies contain only rules.
+  3. Audit the **built** bundle for accidental descendant scoping. Every selector containing
+     `" .ui-"` should be explainable (a genuine container → child relationship such as
+     `.ui-toast-region .ui-toast`); a prefixed selector like `.ui-defrow__value .ui-btn{…}` or
+     `.ui-toast-region .ui-badge{…}` is the signature of this bug.
+  4. Treat a sudden stylesheet size *drop* after a cleanup as a clue that mis-scoped rules were
+     being emitted before (here: 19.21 kB → 17.73 kB once the bogus prefixes were gone).
+- **Detected:** 2026-09-25 while adding the switch variants — the bundle carried
+  `.ui-defrow__value .ui-btn` and friends, and `ui.css` was found to hold three unclosed blocks
+  (`.ui-defrow__value`, `.ui-toast-region`, `.ui-badge--success`), each swallowing the sections
+  that followed it.
+
+## 12. Packaged Static Sites (Docusaurus in a Tauri binary)
+- **Pitfall `baseUrl` × `routeBasePath` doubling.** A docs site embedded under `/docs/` needs
+  `baseUrl: '/docs/'` so its assets land in that namespace — but the docs plugin's `routeBasePath`
+  *also* defaults to `'docs'`, so every route came out as `/docs/docs/user-help/…`. Nothing crashed:
+  the build succeeded, the pages rendered, and only the broken-link gate (which was set to `'throw'`)
+  caught it. **Fix:** `routeBasePath: '/'` so routes are `/docs/user-help/…` under the `/docs/`
+  baseUrl.
+- **Pitfall: opening `index.html` directly.** Loading `docs/index.html` in a Tauri window makes the
+  pathname `/docs/index.html`, which matches no Docusaurus route — the window renders the site's own
+  404 page. **Fix:** open `docs/` (trailing slash); Tauri's `get_asset` resolves the directory index
+  while leaving the pathname at `/docs/`, and `trailingSlash: true` guarantees the
+  `<route>/index.html` file exists for the fallback to find.
+- **Pitfall: extension-less relative Markdown links.** `[x](./support/diagnostics)` is resolved
+  against the *page URL*, not the file, so it produced
+  `/docs/docs/user-help/getting-started/support/diagnostics/`. **Fix:** link with the extension
+  (`./support/diagnostics.md`); Docusaurus then maps the file to its route. One more reason
+  `onBrokenLinks: 'throw'` is the right setting — it converts a shipped 404 into a build failure.
+- **Pitfall: a copied palette that quietly drifts.** The docs site keeps its own token sheet (a
+  different bundler and base URL), so nothing enforces agreement. **Fix:**
+  `scripts/check-token-parity.mjs`, wired into the docs build, compares declaration by declaration and
+  fails on any difference — including extra or missing tokens.
+- **Pitfall: assuming a docs toolchain install is quick.** `npm --prefix docs-site install` failed
+  with `ECONNRESET` on the first attempt (1271 packages, ~47 minutes on retry with retry/timeout
+  tuning). **Fix:** the build script installs on first use (so a fresh clone needs one command) and
+  the failure mode is loud, but plan for a real wait rather than assuming a quick one.
+
+## 13. "Free Port" Is Not a One-Address Question
+- **Pitfall:** probing a free port on `127.0.0.1` only. While a dev server was serving
+  `http://localhost:1420` (200 on `/docs/`), `Test-NetConnection 127.0.0.1 -Port 1420` reported **not
+  listening** — because Vite's default host is `localhost`, which resolved to `::1`. A single-family
+  probe therefore declares a port free that a new server cannot bind.
+- **Fix:** check every loopback family (`127.0.0.1` **and** `::1`), and treat a family that cannot be
+  bound at all (IPv6 disabled → `EADDRNOTAVAIL`/`EAFNOSUPPORT`) as *unsupported* rather than
+  *occupied*, or a machine without IPv6 would report every port busy.
+- **Related pitfall:** a bound-but-silent port and a free port are indistinguishable to a *connect*
+  probe, which is why the allocator binds-and-releases (`EADDRINUSE` is the exact failure the dev
+  server would hit) instead of connecting.
+- **Why it hides:** the symptom is a port that "was free" yet fails to bind, or — worse — an
+  application pointed at a port another process owns. Both look like a flaky machine rather than a
+  logic error, which is why the rule now names the families explicitly.

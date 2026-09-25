@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tauri Master Template</title>
+    <!--
+      First-paint palette.  This stays in the document (not in the bundled stylesheet) so the
+      very first frame is already themed while the sheets are still downloading — a native
+      window that paints untinted white/black before the bundle lands looks like a crash.
+
+      It MUST be theme-aware.  An inline `style` attribute on <body> outranks every stylesheet
+      rule, so a hardcoded colour here would silently defeat `body { color: var(--text) }` in
+      light mode and leave every inherited-colour heading near-white on white.  Dark is the
+      default; `html[data-theme="light"]` — the attribute `src/theme.ts` applyTheme() sets on
+      <html> — flips both surfaces.  Values mirror --surface-canvas / --text in
+      src/styles/theme.css, which remains the source of truth once the bundle loads.
+    -->
+    <style>
+      body {
+        margin: 0;
+        background-color: #0f172a;
+        color: #e2e8f0;
+      }
+
+      html[data-theme="light"] body {
+        background-color: #f1f5f9;
+        color: #0f172a;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

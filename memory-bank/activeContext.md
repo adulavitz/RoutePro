@@ -1,0 +1,209 @@
+# Active Context
+
+## Current Focus
+- The **Settings surface is a genuine, independent native window**, aligned with the proven
+  Vessel Network Sentinel multi-window architecture (no in-DOM overlay, no boot-time second
+  window).
+- The **Watermelon UI standard (Rule 7)** now governs every pixel: one curated component set in
+  `src/components/ui/`, one token sheet in `src/styles/theme.css`, and layout-only classes in
+  `src/App.css`. There is no other way to add UI to this template.
+- The **switch has two shapes from one control**: the standalone "Switch 10" (`Switch`, the
+  Appearance theme picker) and the compact "Switch 12" stacked list (`Toggle` rows inside
+  `ToggleList`), both rendered by the shared `SwitchControl` so they cannot drift.
+- **Application identity is configuration, not code**: `src/appInfo.ts` is the single front-end
+  source of the product name, version, bundle identifier and declared stack, read from
+  `tauri.conf.json` + `package.json`. The About pane renders `About <name>` from it, and assets are
+  imported through Vite (`src/assets/offshore-vessels.jpeg`) so a missing file breaks the build
+  rather than the shipped window.
+- The `tauri-master-template` repository is the single source of truth for these guardrails and
+  patterns, so every downstream project starts from a working two-window layout with a themed,
+  token-driven component base.
+- **Error tracking is persistent, not console-only (Rule 8).** `tauri-plugin-log` writes Rust and
+  React records to the OS application log directory (`LogDir` + `UseLocal`), the front end reaches
+  the same file only through the guarded bridge in `src/logging.ts`, and the product ships the way
+  to send it: Settings → Help and the crash card both offer *Copy diagnostics*, *Email diagnostics*
+  and *Open log folder* (`src-tauri/src/diagnostics.rs` composes the report and runs the OS actions).
+- **Documentation ships inside the binary.** `docs-site/` is a Docusaurus build target with two
+  paths (User Help, Technical), a React landing page on the maritime tokens, and no network
+  dependency at all. `npm run build` bundles it into `public/docs` → `dist/docs` → embedded assets,
+  and Rust opens it at `WebviewUrl::App("docs/")` in its own window (the trailing slash is
+  load-bearing — it keeps the pathname at the route Docusaurus's router expects).
+- **The disk has exactly one front door (Rule 2).** `src-tauri/src/file_ops.rs` + `src/fileOps.ts`:
+  paths composed in Rust, native dialogs through the plugin's *Rust* API (so no capability scope was
+  added), `create` refusing an existing target, and a cancelled picker reported as a cancellation
+  rather than an error. Settings → Help exercises it with *Export report to file…*.
+- **Ports are allocated, never hardcoded (Rule 9).** `scripts/dev-port.mjs` picks the dev port
+  (`1420…1429`, then an OS-assigned ephemeral one via `listen(0)`, checking both `127.0.0.1` and
+  `::1`), and `npm run tauri:dev` injects it into both Vite (`TMT_DEV_PORT`) and Tauri's
+  `build.devUrl` (a generated `--config` overlay). Every window is opened with a relative URL, so no
+  builder knows a port; `get_runtime_origin` proves in Settings → Help which origin the window is
+  really on.
+
+## Recent Changes
+- Initialized the base React + TypeScript Tauri v2 project structure.
+- Created `MASTER_GUARDRAILS.md` and consolidated `.cline/rules/` for file handling, IPC safety, timestamp standards, and error resilience.
+- **Phase A — build/config alignment.** `tauri.conf.json` now declares one explicit
+  `label: "main"` window (the boot-time `settings` window that caused the multi-window boot race
+  is gone); `vite.config.ts` gained `base: "./"` and dropped the `rollupOptions.input`
+  multi-entry; `src/settings.html` and `src/settings-main.tsx` were deleted; the capability now
+  covers `windows: ["main", "settings"]` so the runtime-spawned window is authorised.
+- **Phase B — Rust backend.** New `src-tauri/src/settings.rs` (i64-stamped `AppSettings`,
+  app-data-dir persistence, `THEMES` validation) and `src-tauri/src/settings_window.rs` (async
+  `open_settings_window` / `get_settings_nav_target` / `close_settings_window`, `PENDING_TAB`
+  deep-link race handling, themed floating `WebviewWindowBuilder`). `lib.rs` now owns `AppState`,
+  `get_settings`, async `apply_settings` (which broadcasts `settings:changed`) and the handler
+  registration.
+- **Guardrails extended — Native Tauri Execution Only.** `MASTER_GUARDRAILS.md` gained **Rule 6**,
+  `.cline/rules/tauri-standards.md` gained the matching **Rule 6**, and `.cline/rules/native-tauri-execution.md`
+  (new) carries the full four-point mandate plus a pre-flight enforcement checklist: never
+  search/locate/launch an external browser executable; render only on the OS webview runtime
+  (WebView2 / WebKit); do all window creation, IPC, and asset work exclusively through Tauri's
+  `WebviewWindow` API and the Rust backend; spawn extra windows at runtime, never from
+  `app.windows`.
+- **Phase C — front end.** One bundle serves both windows: `src/main.tsx` routes on the window
+  label plus the `?view=settings` marker, installs an append-only `#runtime-fault-overlay`, and
+  guards the `#root` mount point. `src/ipc.ts` is the never-rejecting guarded bridge,
+  `src/components/ErrorBoundary.tsx` renders a labelled crash card, `src/SettingsWindow.tsx` owns
+  the settings slice for the floating window, `src/components/SettingsModal.tsx` is now a
+  content-only 5-tab surface (`appearance`, `alerts`, `tray`, `help`, `about`), and `src/App.tsx`
+  is purely the trigger (gear → `open_settings_window`).
+- **Phase D — Watermelon UI system (Rule 7).** Stylesheets split by responsibility:
+  `src/styles/theme.css` (new — the maritime token sheet plus base layer, and the only file with
+  raw colour/radius/space/shadow/motion/type literals), `src/components/ui/ui.css` (new — the
+  curated component styles) and `src/App.css` (rewritten — layout/composition only, every value a
+  token). `src/components/ui/` (new) holds `Button`, `Input`, `Toggle`, `Radio`, `Card`
+  (+ `CardHeader`/`CardBody`/`CardFooter`), `Badge`, `Modal`, `Toast` (+ `ToastRegion`,
+  `useToasts`) and `cx`, exported through `index.ts`. `App.tsx`, `MainHeader.tsx`,
+  `SettingsModal.tsx`, `SettingsWindow.tsx` and `ErrorBoundary.tsx` were refactored onto that set
+  (hero `Card`, `Badge` stack chips, `Button` icon variants, ghost-`Button` tab rail, `Toggle`
+  switches, `RadioGroup` theme picker, `Card` window body/footer, inline `Toast` notices, crash
+  `Card`), and `index.html`'s first-paint palette was re-synced to the new canvas/text tokens.
+  Guardrails extended: `MASTER_GUARDRAILS.md` **Rule 7**, `.cline/rules/tauri-standards.md`
+  **Rule 7**, and the new **`.cline/rules/ui-standards.md`** (mandate, four restrictions,
+  inventory table, add-a-component procedure, accessibility contract, pre-flight checklist).
+- **Phase E — switch variants + CSS structure repair.** `src/components/ui/Switch.tsx` (new)
+  splits the switch into `SwitchControl` (hidden `role="switch"` checkbox + track + thumb, no
+  labelling element) and `Switch` (its own `<label>` — the standalone **"Switch 10"** shape:
+  accent-gradient track, glide-animated thumb, crossfading `onIcon`/`offIcon` glyphs, accent halo).
+  `Toggle.tsx` was reworked into the **"Switch 12"** shape — compact rows (copy left, switch right,
+  hairline separators, row hover) — and gained **`ToggleList`**, the framed group container.
+  The Appearance pane's radio row was replaced by the standalone `Switch` (on = light, ☀/☾ glyph,
+  `Badge` readout) and the Alerts / Tray groups now sit inside `ToggleList`, so the theme picker
+  still writes straight through `onChange` → `apply_settings`. **A latent defect was found while
+  verifying this work:** three unterminated blocks in `ui.css` (`.ui-defrow__value`,
+  `.ui-toast-region`, `.ui-badge--success`) had nested every following rule, so the built bundle was
+  emitting `.ui-defrow__value .ui-btn{…}` and friends. All rules are authored flat again, and the
+  structure + bundle-scoping checks that caught it are now recorded in `mistakes.md` §11 and in
+  the Rule 7 pre-flight checklist.
+- **Phase F — About pane rebuilt (config-derived identity + split layout).** New
+  `src/appInfo.ts` reads the product name (`tauri.conf.json → app.windows[0].title`), version,
+  bundle identifier and the declared dependency lines (`package.json`) at build time — no IPC, no
+  hardcoded product strings. The About pane is now a two-column band at ≈25 % of the window height
+  (`CardHeader` "About <name>" + Version / Package / Bundle ID on the left, the imported
+  `src/assets/offshore-vessels.jpeg` visual on the right, `--radius-lg` frame + `--border`
+  hairline), with the build & storage detail (Shell / Persistence / Settings file / Runtime /
+  Last saved) in a sunken `Card` below. `src/assets/offshore-vessels.jpg` was renamed to
+  `.jpeg` and is imported through Vite, so the build fails on a missing file and the emitted
+  chunk-relative URL resolves on both the dev server and the packaged asset protocol. Rule 5 was
+  extended to cover `src/assets/` and bundler-imported assets; Rule 7's layout-class list gained
+  `about__*`.
+- **Phase G — persistent error logging (Rule 8).** `src-tauri/Cargo.toml` gained `tauri-plugin-log`
+  + `log`; `lib.rs` registers the plugin (`TargetKind::LogDir { file_name: "tauri-master-template" }`
+  + `Stdout`, `TimezoneStrategy::UseLocal`, 2 MB `max_file_size`, `RotationStrategy::KeepOne`,
+  `LevelFilter::Debug` in dev / `Info` in release), resolves `log_dir` into `AppState` through
+  `app.path().app_log_dir()`, records the session's opening lines and installs a panic hook that
+  writes `log::error!("panic: …")` before deferring to the default hook. New
+  `src-tauri/src/diagnostics.rs` owns the support bundle: a bounded tail read of the newest record,
+  the report and percent-encoded `mailto:` builders, and the three commands `get_log_info` /
+  `open_log_directory` / `open_diagnostics_mail` (the last two via the opener plugin's **Rust** API,
+  so the capability only gained `"log:default"`). `settings.rs` stopped discarding its `Result`s —
+  a corrupt or unreadable file and a failed write now leave a record. New `src/logging.ts` is the
+  guarded front door (`logError` / `logWarn` / `logInfo` / `logDebug`: never throws, no-op without a
+  bridge), and new `src/diagnostics.ts` is the support-action client over `safeInvoke`.
+  `ErrorBoundary.componentDidCatch` now flushes the JS stack **and** the React component stack to the
+  file, and the crash card carries *Copy diagnostics* / *Email diagnostics* beside *Reload*;
+  `reportRuntimeFault` in `main.tsx` mirrors every uncaught error and rejection into the log; the
+  Settings **Help** pane gained a *Diagnostics & support* card (log folder, file count, size,
+  newest-record time + the three actions) with transient `ToastRegion` acknowledgements.
+  `formatBytes()` joined `format.ts`, and `.ui-defrow__value` gained
+  `min-width: 0; overflow-wrap: anywhere` so a long path wraps instead of pushing its label out of
+  the row.
+- **Phase D — embedded documentation subsystem.** New `docs-site/` (Docusaurus 3.10: two
+  `autogenerated` sidebars over one docs instance, a React landing page, a maritime token mirror with
+  an enforced parity gate, local-only assets) plus `scripts/docs-build.mjs`, `scripts/check-token-parity.mjs`,
+  the `docs:build` / `docs:install` / `check:tokens` scripts and a `predev` freshness check.
+  `src-tauri/src/docs_window.rs` spawns the `docs` window at `WebviewUrl::App("docs/")`; the
+  capability's window list gained `docs`. `dist/docs/**` is in the shipped bundle (38 files, 0.85 MB),
+  and its HTML references absolute `/docs/assets/...` URLs, the namespace the packaged asset protocol
+  needs.
+- **Phase E — centralized file handling.** New `src-tauri/src/file_ops.rs` (seven commands, paths
+  composed in Rust, native picker through the dialog plugin's *Rust* API) and `src/fileOps.ts` as the
+  only front-end import; `tauri-plugin-dialog` added to `Cargo.toml`, and **no** capability
+  permission. `safeInvokeDetailed` joined the guarded bridge (`src/ipc.ts`) and `Attempt` joined
+  `src/types.ts`; `diagnostics.ts` now delegates instead of keeping a private copy. Settings → Help
+  gained *Export report to file…* so the surface is exercised by real UI.
+- **Phase F — dynamic port binding.** `scripts/dev-port.mjs` (preferred-first allocation across both
+  loopback families, ephemeral fallback via `listen(0)`), `scripts/tauri-dev.mjs` (the sanctioned
+  `npm run tauri:dev`, injecting `TMT_DEV_PORT` and a generated `build.devUrl` overlay),
+  `vite.config.ts` became an async config that binds the injected port with `strictPort` when the
+  launcher supplied it, and the pinned HMR port was deleted. New `src-tauri/src/local_host.rs`
+  (`get_runtime_origin` + a start-up dev-port probe recorded per Rule 8) and the Rule 9 documents.
+
+## Immediate Next Steps
+- **Documentation window check (Phase D)** — `npm run tauri:dev`, click 📚 in the header: a second
+  independent window must open on the landing page, offline, and the *User Help* / *Technical*
+  sidebar switching must work. A second click while it is open must re-focus it; `docs/` must resolve
+  through the asset handler (not a 404 fallback to the app's own `index.html`).
+- **File-ops check (Phase E)** — Settings → Help → *Export report to file…*: the native folder picker
+  must appear, a dismissed dialog must say nothing at all, and a chosen folder must receive
+  `diagnostics-<epoch>.log` whose content matches *Copy diagnostics*. This is the only exercise of
+  `pickDirectory` + `saveTextFile` and no static gate can prove it.
+- **Port check (Phase F)** — start `npm run tauri:dev` twice (or leave one dev session running) and
+  confirm the second session takes the next free port, that both windows work, and that Settings →
+  Help prints a *Runtime origin* of `Development server — http://localhost:<port>` with `listening`.
+  Then look for the matching `dev server reachable at 127.0.0.1:<port>` line in the log file.
+- **Docs freshness in dev** — edit a Markdown file in `docs-site/docs/`, run `npm run tauri:dev`, and
+  confirm `predev` rebuilds the bundle ("bundled N file(s)") before Vite starts, so the docs window
+  shows the edit.
+- **Packaged regression (`npm run tauri build`)** — the strongest available evidence that the
+  embedded assets resolve: the docs window, the Settings window and the dashboard must all render
+  from the binary with no dev server running.
+- **Logging smoke test in the same pass (Rule 8)** — open `Settings → Help` and check the
+  *Diagnostics & support* card: it must print the real log folder
+  (`%LOCALAPPDATA%\com.adula.tauri-master-template\logs` on Windows), one log file and a non-zero
+  size. `Open log folder` must land on a `tauri-master-template.log` whose first line is the startup
+  record (`… starting - settings: … | logs: …`); `Email diagnostics` must open the default mail
+  client with the subject pre-filled (the *To:* stays blank until `TMT_SUPPORT_EMAIL` is set at
+  build time); `Copy diagnostics` must place the same report on the clipboard. This is also the
+  first check that the log records the *React* boot line, which is the only evidence the front-end
+  half of the subsystem reached the file.
+- **Fault-path check (Rule 8)** — the crash card's *Copy diagnostics* / *Email diagnostics* and the
+  `[render] … Component stack:` records in the log are two halves of the same path, and neither is
+  reachable through a static gate: only a real render error produces them.
+- Interactive smoke test with `npm run tauri dev`: no Settings window at boot; the gear spawns a
+  themed floating window with no white flash; a second click re-focuses it; Help deep-links to
+  the `help` tab; both close paths work.
+- **UI smoke test in the same pass** — confirm the component base renders in the native webview:
+  hero `Card` + `Badge` chips, `Button` variants (primary / icon / ghost rail), the **"Switch 10"
+  theme switch** in Appearance (thumb glides, ☀/☾ crossfades, the badge swaps Dark/Light, both
+  windows re-theme), the **"Switch 12" stacked lists** in Alerts and Tray (row hover, hairline
+  separators, disabled rows dimmed but not interactive), the `Card` window body/footer, and the
+  inline `Toast` notice that appears when the bridge is absent. Verify the dashboard
+  theme-change toast appears in the corner region.
+- **About pane check in the same pass** — the image is the only piece whose *rendered* resolution
+  cannot be proven statically: open Settings → About and confirm
+  `offshore-vessels-<hash>.jpeg` paints inside its rounded frame (the dev server serves it from
+  `src/assets/`, the packaged app from `dist/assets/` through the asset protocol), that the heading
+  reads `About Tauri Master Template` with Version `0.1.0` / Bundle ID
+  `com.adula.tauri-master-template` beneath it, and that the band sits at ≈25 % of the window with
+  the detail card below.
+- **Regression check worth repeating after the CSS repair:** the previously mis-scoped rules are
+  the ones that would have looked broken in the UI (buttons, inputs, badges, modal, toasts), so the
+  visual pass is the first real confirmation that the flat CSS lands correctly.
+- Packaged regression check (`npm run tauri build`) for the relative-asset (`base: "./"`) fix — and
+  a look at the built stylesheet (17.73 kB) to confirm the maritime tokens survived minification.
+- Remaining template work: the tray module (`tray`, `close_to_tray`, `start_minimized` and
+  `launch_on_startup` persist today but are not wired to an icon or the OS login entry yet),
+  Windows notifications, and a downstream project's first real view. (The Rust file-handling helper
+  structure is **done** — Phase E above; the embedded documentation subsystem is **done** — Phase D;
+  dynamic port binding is **done** — Phase F.)

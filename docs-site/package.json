@@ -1,0 +1,37 @@
+{
+  "name": "tauri-master-template-docs-site",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Embedded offline documentation site for the Tauri Master Template. Built static output is copied into public/docs and ships inside the desktop binary.",
+  "scripts": {
+    "build": "docusaurus build",
+    "clear": "docusaurus clear",
+    "serve": "docusaurus serve",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@docusaurus/core": "^3.0.0",
+    "@docusaurus/preset-classic": "^3.0.0",
+    "prism-react-renderer": "^2.3.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@docusaurus/module-type-aliases": "^3.0.0",
+    "@docusaurus/tsconfig": "^3.0.0",
+    "@docusaurus/types": "^3.0.0",
+    "typescript": "~5.6.0"
+  },
+  "browserslist": {
+    "production": [
+      ">0.5%",
+      "last 2 chrome versions"
+    ],
+    "development": [
+      "last 1 chrome version"
+    ]
+  },
+  "engines": {
+    "node": ">=18.0"
+  }
+}

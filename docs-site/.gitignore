@@ -1,0 +1,8 @@
+# Docusaurus build output (copied into ../public/docs by scripts/docs-build.mjs)
+build/
+.docusaurus/
+
+# Docusaurus' SWC/webpack disk cache
+.swc/
+node_modules/
+.install.log

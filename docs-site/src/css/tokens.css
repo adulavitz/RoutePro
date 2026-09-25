@@ -1,0 +1,144 @@
+/* ============================================================================
+   Embedded documentation site — maritime design tokens (MIRROR FILE).
+
+   This file is a *value* mirror of the `:root` and `[data-theme="light"]` blocks
+   in `src/styles/theme.css` (MASTER_GUARDRAILS.md Rule 7: exactly one file owns
+   the raw design values).
+
+   Why a mirror instead of `@import "../../src/styles/theme.css"`: the Docusaurus
+   site is a *separate build target* with its own bundler (webpack) and its own
+   base URL. Reaching outside the site directory couples the two builds — a
+   front-end refactor would silently break the docs build, and the imported sheet
+   would drag the application's element defaults (`body`, `#root`, focus rings)
+   into a site whose chrome belongs to Infima.
+
+   The mirror cannot drift: `scripts/check-token-parity.mjs` parses both files and
+   fails the build if a token name, value or block differs. Run it any time with
+   `npm run check:tokens`. (Adding a token to theme.css is therefore a two-file
+   change — the gate says so instead of the docs site silently rendering wrong.)
+
+   The docs site keeps Docusaurus's own `data-theme` attribute on <html>, which is
+   the same attribute `src/theme.ts` flips, so the light remap below is reachable
+   through the built-in colour-mode switch without a component branching on it.
+   ============================================================================ */
+
+:root {
+  color-scheme: dark;
+
+  /* --- Surface canvases ------------------------------------------------- */
+  --surface-canvas: #0f172a; /* page background canvas (slate-900)        */
+  --surface-canvas-glow: #16233d; /* radial top glow over the canvas      */
+  --surface-sunken: #0b1220; /* wells: inputs, switches, code blocks      */
+  --surface-card: #1e293b; /* card / panel / modal surfaces (slate-800)  */
+  --surface-raised: #273549; /* hover + secondary-control surfaces       */
+  --surface-overlay: rgba(4, 10, 22, 0.72); /* modal backdrop            */
+
+  /* --- Borders ---------------------------------------------------------- */
+  --border: #334155; /* clean 1px container border (slate-700)           */
+  --border-strong: #475569; /* hover / emphasis border (slate-600)        */
+  --border-subtle: rgba(51, 65, 85, 0.65); /* inner dividers             */
+
+  /* --- Text ------------------------------------------------------------- */
+  --text: #e2e8f0; /* primary copy (slate-200)                          */
+  --text-dim: #94a3b8; /* secondary copy (slate-400)                      */
+  --text-faint: #64748b; /* hints / meta (slate-500)                      */
+
+  /* --- Operational blues ------------------------------------------------ */
+  --accent: #0284c7; /* primary fill, selected state, focus border      */
+  --accent-hover: #0ea5e9; /* brightening hover for the fill             */
+  --accent-bright: #38bdf8; /* accent TEXT/icons on a dark surface       */
+  --accent-soft: rgba(2, 132, 199, 0.18); /* tinted accent background    */
+  --accent-ink: #04121f; /* ink rendered on top of an accent fill         */
+  --accent-ring: rgba(56, 189, 248, 0.35); /* keyboard focus halo         */
+
+  /* --- Status ----------------------------------------------------------- */
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  /* The maritime "ok" hue — seafoam teal, never a default neon green. */
+  --success: #2dd4bf;
+  --success-soft: rgba(45, 212, 191, 0.14);
+
+  /* --- Typography ------------------------------------------------------- */
+  --font-sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "JetBrains Mono", "SFMono-Regular", monospace;
+  --text-xs: 11px;
+  --text-sm: 12.5px;
+  --text-md: 13.5px;
+  --text-lg: 15px;
+  --text-xl: 17px;
+  --text-2xl: 20px;
+  --text-hero: 22px;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --tracking-label: 0.06em;
+  --leading-body: 1.6;
+
+  /* --- Radii (rounded-rectangle containers) ----------------------------- */
+  --radius-sm: 6px;
+  --radius-md: 8px; /* "rounded-md" — inputs, buttons, badges, toasts      */
+  --radius-lg: 12px; /* "rounded-lg" — cards, modals, window panels        */
+  --radius-xl: 16px;
+  --radius-full: 999px;
+
+  /* --- Spacing scale ---------------------------------------------------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* --- Elevation -------------------------------------------------------- */
+  --shadow-card: 0 10px 25px -8px rgba(2, 8, 23, 0.55);
+  --shadow-raised: 0 2px 10px rgba(2, 8, 23, 0.4);
+  --shadow-overlay: 0 24px 60px -16px rgba(2, 8, 23, 0.8);
+
+  /* --- Motion ----------------------------------------------------------- */
+  --transition-fast: 120ms ease;
+  --transition-base: 180ms ease;
+}
+
+/* ============================================================================
+   Light theme — the same token names, remapped.  Nothing downstream changes.
+   Surfaces become off-white while the operational blues keep their identity.
+   ============================================================================ */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --surface-canvas: #f1f5f9;
+  --surface-canvas-glow: #e2e8f0;
+  --surface-sunken: #f8fafc;
+  --surface-card: #ffffff;
+  --surface-raised: #eef2f7;
+  --surface-overlay: rgba(15, 23, 42, 0.42);
+
+  --border: #cbd5e1;
+  --border-strong: #94a3b8;
+  --border-subtle: rgba(148, 163, 184, 0.6);
+
+  --text: #0f172a;
+  --text-dim: #475569;
+  --text-faint: #64748b;
+
+  --accent: #0369a1;
+  --accent-hover: #0284c7;
+  --accent-bright: #0369a1;
+  --accent-soft: rgba(2, 132, 199, 0.12);
+  --accent-ink: #f8fafc;
+  --accent-ring: rgba(2, 132, 199, 0.3);
+
+  --danger: #b91c1c;
+  --danger-soft: rgba(185, 28, 28, 0.1);
+  --warning: #92400e;
+  --warning-soft: rgba(146, 64, 14, 0.12);
+  --success: #0f766e;
+  --success-soft: rgba(15, 118, 110, 0.12);
+
+  --shadow-card: 0 10px 25px -12px rgba(15, 23, 42, 0.25);
+  --shadow-raised: 0 2px 8px rgba(15, 23, 42, 0.12);
+  --shadow-overlay: 0 24px 60px -20px rgba(15, 23, 42, 0.45);
+}

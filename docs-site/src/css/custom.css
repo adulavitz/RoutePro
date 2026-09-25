@@ -1,0 +1,144 @@
+/* ============================================================================
+   Embedded documentation site — chrome (Infima remap).
+
+   Infima (Docusaurus's CSS framework) is not a second visual language here: every
+   variable below resolves to a token from `tokens.css`, which mirrors
+   `src/styles/theme.css`. Because the mapping is made of `var()` references, the
+   site re-themes from the token sheets alone — no rule in this file branches on
+   the active theme.
+
+   Selector note: `html[data-theme]` is listed beside `:root` so the mapping
+   outranks Infima's own `[data-theme='dark']` block regardless of stylesheet
+   order. Docusaurus always writes `data-theme` onto <html> (SSR + hydration), and
+   it is the same attribute `src/theme.ts` flips in the application.
+   ============================================================================ */
+
+:root,
+html[data-theme] {
+  /* --- Typography → the shared scale --- */
+  --ifm-font-family-base: var(--font-sans);
+  --ifm-font-family-monospace: var(--font-mono);
+  --ifm-font-size-base: var(--text-md);
+  --ifm-line-height-base: var(--leading-body);
+  --ifm-heading-font-weight: var(--weight-semibold);
+  --ifm-heading-color: var(--text);
+  --ifm-code-font-size: 92%;
+
+  /* --- Surfaces --- */
+  --ifm-background-color: var(--surface-canvas);
+  --ifm-background-surface-color: var(--surface-card);
+  --ifm-card-background-color: var(--surface-card);
+  --ifm-navbar-background-color: var(--surface-card);
+  --ifm-footer-background-color: var(--surface-sunken);
+  --ifm-code-background: var(--surface-sunken);
+  --ifm-pre-background: var(--surface-sunken);
+  --ifm-color-content: var(--text);
+  --ifm-color-content-secondary: var(--text-dim);
+  --ifm-blockquote-color: var(--text-dim);
+
+  /* --- Borders (Infima's emphasis ramp) --- */
+  --ifm-color-emphasis-100: var(--surface-raised);
+  --ifm-color-emphasis-200: var(--border);
+  --ifm-color-emphasis-300: var(--border);
+  --ifm-color-emphasis-400: var(--border-strong);
+  --ifm-color-emphasis-600: var(--text-faint);
+  --ifm-color-emphasis-700: var(--text-dim);
+  --ifm-color-emphasis-800: var(--text-dim);
+  --ifm-color-emphasis-900: var(--text);
+  --ifm-border-color: var(--border);
+  --ifm-table-border-color: var(--border);
+  --ifm-table-stripe-background: var(--surface-sunken);
+  --ifm-hr-border-color: var(--border);
+  --ifm-toc-border-color: var(--border);
+
+  /* --- Operational blues --- */
+  --ifm-color-primary: var(--accent);
+  --ifm-color-primary-dark: var(--accent);
+  --ifm-color-primary-darker: var(--accent);
+  --ifm-color-primary-darkest: var(--accent);
+  --ifm-color-primary-light: var(--accent-hover);
+  --ifm-color-primary-lighter: var(--accent-hover);
+  --ifm-color-primary-lightest: var(--accent-bright);
+  --ifm-link-color: var(--accent-bright);
+  --ifm-link-hover-color: var(--accent-hover);
+  --ifm-menu-color-active: var(--accent-bright);
+  --ifm-menu-color-background-active: var(--accent-soft);
+  --ifm-menu-color-background-hover: var(--surface-raised);
+  --ifm-toc-link-color: var(--text-dim);
+  --ifm-pagination-color: var(--accent-bright);
+
+  /* --- Status --- */
+  --ifm-color-info: var(--accent);
+  --ifm-color-success: var(--success);
+  --ifm-color-warning: var(--warning);
+  --ifm-color-danger: var(--danger);
+  --ifm-alert-background-color: var(--surface-card);
+
+  /* --- Rounded-rectangle containers + elevation --- */
+  --ifm-global-radius: var(--radius-md);
+  --ifm-card-border-radius: var(--radius-lg);
+  --ifm-button-border-radius: var(--radius-md);
+  --ifm-code-border-radius: var(--radius-sm);
+  --ifm-global-shadow-lw: var(--shadow-raised);
+  --ifm-global-shadow-md: var(--shadow-card);
+  --ifm-global-shadow-tl: var(--shadow-card);
+  --ifm-navbar-shadow: none;
+
+  --docusaurus-highlighted-code-line-bg: var(--accent-soft);
+}
+
+/* ============================================================================
+   Chrome that has no Infima variable of its own.  Still token-only.
+   ============================================================================ */
+
+/* The same radial wash the application's windows paint, so the docs and the app
+   read as one product. */
+html[data-theme] body {
+  background: radial-gradient(
+    120% 90% at 50% 0%,
+    var(--surface-canvas-glow) 0%,
+    var(--surface-canvas) 62%
+  );
+  background-attachment: fixed;
+}
+
+html[data-theme] .navbar {
+  border-bottom: 1px solid var(--border);
+}
+
+html[data-theme] .footer {
+  border-top: 1px solid var(--border);
+}
+
+html[data-theme] .menu {
+  background: transparent;
+}
+
+/* Quote = an accent-ruled block, matching the app's card language. */
+html[data-theme] blockquote {
+  border-left: 3px solid var(--accent);
+  background: var(--surface-card);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+
+html[data-theme] pre,
+html[data-theme] code {
+  border: 1px solid var(--border);
+}
+
+html[data-theme] code {
+  color: var(--accent-bright);
+}
+
+html[data-theme] pre code {
+  color: var(--text);
+  border: none;
+}
+
+/* Tables read as inset wells rather than a second surface style. */
+html[data-theme] table {
+  display: table;
+  width: 100%;
+  background: var(--surface-card);
+  border-radius: var(--radius-md);
+}

@@ -1,0 +1,258 @@
+// src-tauri/src/lib.rs
+// Tauri Master Template backend.
+//
+// Rule 1: all persistence and system work lives here; the front end reaches it only through the
+// guarded IPC bridge (`src/ipc.ts`).  Rule 3: every stored timestamp is i64 epoch seconds.
+
+mod diagnostics;
+mod docs_window;
+mod file_ops;
+mod local_host;
+mod settings;
+mod settings_window;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
+
+use docs_window::{close_docs_window, open_docs_window};
+use settings::AppSettings;
+use settings_window::{close_settings_window, get_settings_nav_target, open_settings_window};
+
+/// Label of the dashboard window declared in `tauri.conf.json`.
+const MAIN_WINDOW: &str = "main";
+/// Broadcast app-wide after a successful save, so the dashboard folds the *authoritative*
+/// record into its own state instead of keeping a second source of truth.
+const SETTINGS_EVENT: &str = "settings:changed";
+
+/// Application-wide state injected once from `Builder::setup`.
+pub struct AppState {
+    /// Persisted user preferences (Rule 1: Rust owns the file).
+    pub settings: Arc<Mutex<AppSettings>>,
+    /// Directory owning `settings.json` (the platform app-data dir).
+    pub settings_dir: PathBuf,
+    /// Directory the log plugin persists records to (Rule 8) — the very path
+    /// `TargetKind::LogDir` resolves to, so the support surface can describe it instead of
+    /// guessing at it.
+    pub log_dir: PathBuf,
+}
+
+/// Rotation threshold for the persistent log (Rule 8).  Big enough that a whole session fits in
+/// one file, small enough that the two kept files can never grow without bound.  `u128` because
+/// that is the width the log plugin's `max_file_size` takes — it mirrors `u64` file lengths and
+/// never overflows the multiplication below.
+const LOG_MAX_FILE_BYTES: u128 = 2 * 1024 * 1024;
+
+/// Logger verbosity: `Debug` in a dev build so the smoke test's traces reach the file, `Info` in
+/// a release build so a shipped log stays readable and small.
+///
+/// `log::LevelFilter` (not the plugin's `LogLevel`) is what `Builder::level` converts from.
+fn configured_log_level() -> log::LevelFilter {
+    if cfg!(debug_assertions) {
+        log::LevelFilter::Debug
+    } else {
+        log::LevelFilter::Info
+    }
+}
+
+/// Records a Rust panic in the persistent log (Rule 8), then defers to the previous hook.
+///
+/// Installed from `setup` — i.e. after the log plugin has started the logger — because a panic is
+/// the one fault the front end can never observe, and the release binary is built with
+/// `windows_subsystem = "windows"` (no console), so the file is the only place it can surface.
+/// The default hook still runs, so a developer's panic output is unchanged.
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("panic: {info}");
+        previous(info);
+    }));
+}
+
+/// Native theme matching a persisted settings record.
+fn window_theme(settings: &AppSettings) -> tauri::Theme {
+    if settings.theme == "light" {
+        tauri::Theme::Light
+    } else {
+        tauri::Theme::Dark
+    }
+}
+
+#[tauri::command]
+fn greet(name: &str) -> String {
+    format!("Hello, {}! You've been greeted from Rust!", name)
+}
+
+/// Returns the persisted settings record (i64 `updated_epoch_secs`, Rule 3).
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    let settings = state.settings.lock().map_err(|e| e.to_string())?;
+    Ok(settings.clone())
+}
+
+/// Persists a Settings-window update, stamps `updated_epoch_secs`, applies the theme to both
+/// windows' native chrome and broadcasts `settings:changed`.
+///
+/// Async so the file write and the window/theme side effects never run inside a webview IPC
+/// callback on the UI thread (see `settings_window.rs` for the same rule).
+#[tauri::command]
+async fn apply_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    // Normalize + stamp in Rust so the front end always adopts an authoritative reply.
+    let stored = settings.normalized().stamped();
+    stored.save(&state.settings_dir);
+    {
+        let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
+        *guard = stored.clone();
+    }
+
+    // Native chrome follows the in-app theme immediately, in whichever windows are open.
+    let theme = window_theme(&stored);
+    for label in [MAIN_WINDOW, settings_window::SETTINGS_WINDOW] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.set_theme(Some(theme));
+        }
+    }
+
+    let _ = app.emit(SETTINGS_EVENT, &stored);
+    // Rule 8: a save is a state change worth reconstructing later — which value was persisted and
+    // when it actually reached the disk.
+    log::info!(
+        "settings saved: theme={} updated={}",
+        stored.theme,
+        stored.updated_epoch_secs
+    );
+    Ok(stored)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        // Rule 8: one persistent record per run, written to the OS application log directory.
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .targets({
+                    // The persistent file is the whole point of Rule 8, so it is always present.
+                    let mut targets = vec![Target::new(TargetKind::LogDir {
+                        file_name: Some(diagnostics::LOG_FILE_STEM.to_string()),
+                    })];
+                    // Dev builds only: the terminal keeps the live trace it always had.  A released
+                    // Windows binary is `windows_subsystem = "windows"` and owns no console at all,
+                    // so there is nothing for a stdout writer to reach and nothing to gain from
+                    // having it registered.
+                    if cfg!(debug_assertions) {
+                        targets.push(Target::new(TargetKind::Stdout));
+                    }
+                    targets
+                })
+                .level(configured_log_level())
+                // Local time in every record: the operator reading the file is in the machine's
+                // timezone, and correlating a fault with "what I just did" is the whole point.
+                .timezone_strategy(TimezoneStrategy::UseLocal)
+                .max_file_size(LOG_MAX_FILE_BYTES)
+                // Keep the previous file rather than discarding it: a crash usually lands early in
+                // a session, i.e. in exactly the record the discard strategy throws away.  One
+                // rotation bounds the disk cost at 2 x LOG_MAX_FILE_BYTES.
+                .rotation_strategy(RotationStrategy::KeepOne)
+                .build(),
+        )
+        .plugin(tauri_plugin_opener::init())
+        // Native folder picker for `file_ops::pick_directory`.  Initialised so the
+        // plugin's RUST API is available (`app.dialog()`); its IPC commands are not
+        // used and are therefore not granted in the capability — the capability stays
+        // exactly as small as the front end's needs require.
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // Config-declared windows are created *before* this hook runs (tauri-2.x
+            // `app::setup` builds `config.app.windows` first), so `main` is resolvable here.
+            let settings_dir = app.path().app_data_dir()?;
+            // The same directory the `LogDir` target above resolves to, asked of Tauri's own path
+            // resolver rather than assembled by hand (Rule 1) — `Settings -> Help` and the crash
+            // card then describe the *real* path.
+            let log_dir = app.path().app_log_dir()?;
+            let settings = AppSettings::load(&settings_dir);
+
+            // Opening records: identity plus both storage locations.  These are what make an
+            // otherwise empty log file explainable, and they anchor every later line in time.
+            let package = app.package_info();
+            log::info!(
+                "{} {} starting - settings: {} | logs: {}",
+                package.name,
+                package.version,
+                settings_dir.display(),
+                log_dir.display()
+            );
+            log::debug!("persisted theme: {}", settings.theme);
+            install_panic_hook();
+
+            // Rule 9 + Rule 8: record whether the origin this build was pointed at is
+            // actually being served.  In a development build the dev server's port is
+            // allocated at launch (`scripts/tauri-dev.mjs`) and pinned into
+            // `build.devUrl`, so the only way to be sure the two agree is to look:
+            // "nothing is listening on 127.0.0.1:1420" is the blank-window signature,
+            // and it belongs in the log file rather than in someone's memory.
+            let dev_url = app.config().build.dev_url.clone();
+            if let Some(dev_url) = dev_url {
+                if let (Some(host), Some(port)) =
+                    (dev_url.host_str(), dev_url.port_or_known_default())
+                {
+                    local_host::spawn_dev_server_check(
+                        dev_url.to_string(),
+                        host.to_string(),
+                        port,
+                        cfg!(debug_assertions),
+                    );
+                }
+            }
+
+            // Paint the dashboard's native chrome in the persisted theme from the first frame.
+            let theme = window_theme(&settings);
+            if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
+                let _ = main.set_theme(Some(theme));
+            }
+
+            app.manage(AppState {
+                settings: Arc::new(Mutex::new(settings)),
+                settings_dir,
+                log_dir,
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            get_settings,
+            apply_settings,
+            // Independent native Settings window lifecycle (src/settings_window.rs).
+            open_settings_window,
+            get_settings_nav_target,
+            close_settings_window,
+            // Embedded documentation window (src/docs_window.rs): a static site
+            // compiled into the binary, opened offline in its own window.
+            open_docs_window,
+            close_docs_window,
+            // Which origin and port this build is actually running on
+            // (src/local_host.rs, Rule 9).
+            local_host::get_runtime_origin,
+            // The single disk surface (src/file_ops.rs, Rule 2).  Every path is
+            // composed and validated in Rust; the dialogs are the plugins' Rust APIs.
+            file_ops::read_text_file,
+            file_ops::save_text_file,
+            file_ops::create_file,
+            file_ops::create_folder,
+            file_ops::path_exists,
+            file_ops::open_path_with_default_app,
+            file_ops::pick_directory,
+            // Support bundle: log directory, its records and the remote-report actions
+            // (src/diagnostics.rs, Rule 8).
+            diagnostics::get_log_info,
+            diagnostics::open_log_directory,
+            diagnostics::open_diagnostics_mail,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

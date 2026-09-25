@@ -1,0 +1,7 @@
+{
+  "label": "Support",
+  "position": 4,
+  "description": "What to send when something goes wrong.",
+  "collapsible": true,
+  "collapsed": false
+}

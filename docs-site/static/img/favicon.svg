@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- Favicon for the embedded documentation site — same maritime tokens, no CDN. -->
+  <rect width="32" height="32" rx="6" fill="#0b1220" />
+  <g fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="16" cy="9" r="2.4" />
+    <path d="M16 11.5v13" />
+    <path d="M11 15h10" />
+    <path d="M7.5 17.5c0 4.7 3.8 8.4 8.5 8.4s8.5-3.7 8.5-8.4" />
+  </g>
+</svg>

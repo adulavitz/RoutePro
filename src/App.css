@@ -1,0 +1,246 @@
+/* Tauri Master Template — application layout layer (Rule 7).
+   ----------------------------------------------------------------------------
+   This file carries LAYOUT and composition only.  Every colour, radius, spacing,
+   shadow and typography value is a token from `src/styles/theme.css`, and every
+   control is a Watermelon UI component from `src/components/ui/`.
+
+   There is deliberately no raw hex value, no ad-hoc radius and no one-off
+   button/field/toggle style in here — if a control needs a new look, it gets a
+   variant in `ui.css`, not a rule in this file.  Both native windows (dashboard
+   and the standalone Settings window) share these classes.
+*/
+
+/* ------------------------------------------------------------ dashboard -- */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background: radial-gradient(
+    120% 90% at 50% 0%,
+    var(--surface-canvas-glow) 0%,
+    var(--surface-canvas) 62%
+  );
+}
+
+.app__topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background: var(--surface-card);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Class sits on the <h1> itself so it outranks the user-agent heading size. */
+.app__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app__title-mark {
+  font-size: var(--text-xl);
+}
+
+.workspace {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+}
+
+.hero {
+  width: 100%;
+  max-width: 560px;
+  text-align: center;
+}
+
+.hero__mark {
+  display: block;
+  font-size: 42px;
+  margin-bottom: var(--space-3);
+}
+
+.hero__badges {
+  margin: var(--space-3) 0 var(--space-4);
+}
+
+.hero__copy {
+  margin: 0 0 var(--space-5);
+  font-size: var(--text-md);
+  line-height: 1.7;
+  color: var(--text-dim);
+}
+
+/* ------------------------------------------------ Settings native window -- */
+
+.settings-window {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  height: 100%;
+  padding: var(--space-3);
+  background: radial-gradient(
+    120% 90% at 50% 0%,
+    var(--surface-canvas-glow) 0%,
+    var(--surface-canvas) 62%
+  );
+}
+
+.settings-window__head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.settings-window__heading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Padding comes from the Card's own `padding` modifier; this only makes the
+   card the scrolling middle of the window column. */
+.settings-window__body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.settings-window__foot {
+  flex: 0 0 auto;
+}
+
+
+/* ------------------------------------------ Settings surface (tab layout) -- */
+
+.settings-modal {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.settings-modal__rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 0 0 152px;
+}
+
+.settings-modal__pane {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* --------------------------------------------------------- About pane ----- */
+/* Settings → About.  The top band is ~25% of the window height and splits into
+   two equal columns: application identity on the left, the offshore-vessels
+   visual on the right.  Layout only — every colour, radius and spacing value is
+   a token (the `--wm-radius-md` / `--wm-radius-lg` names in the request map to
+   `--radius-md` / `--radius-lg` in src/styles/theme.css). */
+
+.about__split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4);
+  align-items: stretch;
+  /* ≈25% of the window: 150 px in the default 600 px Settings window, and it
+     grows with the window rather than pinning the band to a fixed px height. */
+  min-height: 25vh;
+}
+
+.about__detail {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.about__visual {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Rounded-rectangle media frame carrying the same hairline as every card. */
+.about__image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.about__rows {
+  margin-top: var(--space-2);
+}
+
+/* ------------------------------------------------------- crash card -------- */
+
+.crash-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: var(--space-6);
+  background: var(--surface-canvas);
+}
+
+.crash-screen__card {
+  width: 100%;
+  max-width: 620px;
+}
+
+/* Stack trace well — the one place monospace diagnostics are rendered. */
+.crash-screen__stack {
+  max-height: 240px;
+  overflow: auto;
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  font: var(--text-xs) / var(--leading-body) var(--font-mono);
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  white-space: pre-wrap;
+}
+
+/* The Settings window can shrink to 660px; below that the rail folds above the
+   pane and the About band stacks instead of squeezing two columns. */
+@media (max-width: 720px) {
+  .settings-modal {
+    flex-direction: column;
+  }
+
+  .settings-modal__rail {
+    flex: 0 0 auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .about__split {
+    grid-template-columns: 1fr;
+    /* The band's 25vh floor is a wide-window device; stacked, the content sets
+       the height (the image keeps its ratio through the fixed aspect floor). */
+    min-height: 0;
+  }
+
+  .about__image {
+    aspect-ratio: 16 / 9;
+    height: auto;
+  }
+}

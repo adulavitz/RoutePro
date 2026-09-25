@@ -1,0 +1,31 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Generated: the embedded documentation bundle (npm run docs:build writes it into
+# Vite's publicDir; docs-site/ is the source of truth).
+public/docs
+
+# Generated: the dev-server port pin written by scripts/tauri-dev.mjs.
+.dev/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

@@ -1,0 +1,202 @@
+/* ============================================================================
+   Watermelon UI — centralized maritime design tokens (MASTER_GUARDRAILS.md Rule 7).
+   ----------------------------------------------------------------------------
+   This is the ONLY file allowed to declare raw colour, radius, spacing, motion
+   or typography values.  Every component in `src/components/ui/` and every
+   layout class in `src/App.css` consumes these variables and nothing else, so
+   the whole product (both native windows) can be re-skinned from one place.
+
+   Design DNA: dark-mode maritime — deep slate surfaces, operational blues,
+   rounded-rectangle containers, restrained borders.  There is deliberately NO
+   neon green anywhere in this sheet (Rule 7 restriction 2): the "ok" hue is a
+   seafoam teal (`--success`) drawn from the same family as the operational
+   blues.
+
+   `src/theme.ts` flips `[data-theme]` on <html>; the inline first-paint palette
+   in `index.html` mirrors the dark defaults below so the very first frame of a
+   native window is already themed.
+   ============================================================================ */
+
+:root {
+  color-scheme: dark;
+
+  /* --- Surface canvases ------------------------------------------------- */
+  --surface-canvas: #0f172a; /* page background canvas (slate-900)        */
+  --surface-canvas-glow: #16233d; /* radial top glow over the canvas      */
+  --surface-sunken: #0b1220; /* wells: inputs, switches, code blocks      */
+  --surface-card: #1e293b; /* card / panel / modal surfaces (slate-800)  */
+  --surface-raised: #273549; /* hover + secondary-control surfaces       */
+  --surface-overlay: rgba(4, 10, 22, 0.72); /* modal backdrop            */
+
+  /* --- Borders ---------------------------------------------------------- */
+  --border: #334155; /* clean 1px container border (slate-700)           */
+  --border-strong: #475569; /* hover / emphasis border (slate-600)        */
+  --border-subtle: rgba(51, 65, 85, 0.65); /* inner dividers             */
+
+  /* --- Text ------------------------------------------------------------- */
+  --text: #e2e8f0; /* primary copy (slate-200)                          */
+  --text-dim: #94a3b8; /* secondary copy (slate-400)                      */
+  --text-faint: #64748b; /* hints / meta (slate-500)                      */
+
+  /* --- Operational blues ------------------------------------------------ */
+  --accent: #0284c7; /* primary fill, selected state, focus border      */
+  --accent-hover: #0ea5e9; /* brightening hover for the fill             */
+  --accent-bright: #38bdf8; /* accent TEXT/icons on a dark surface       */
+  --accent-soft: rgba(2, 132, 199, 0.18); /* tinted accent background    */
+  --accent-ink: #04121f; /* ink rendered on top of an accent fill         */
+  --accent-ring: rgba(56, 189, 248, 0.35); /* keyboard focus halo         */
+
+  /* --- Status ----------------------------------------------------------- */
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  /* The maritime "ok" hue — seafoam teal, never a default neon green. */
+  --success: #2dd4bf;
+  --success-soft: rgba(45, 212, 191, 0.14);
+
+  /* --- Typography ------------------------------------------------------- */
+  --font-sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "JetBrains Mono", "SFMono-Regular", monospace;
+  --text-xs: 11px;
+  --text-sm: 12.5px;
+  --text-md: 13.5px;
+  --text-lg: 15px;
+  --text-xl: 17px;
+  --text-2xl: 20px;
+  --text-hero: 22px;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --tracking-label: 0.06em;
+  --leading-body: 1.6;
+
+  /* --- Radii (rounded-rectangle containers) ----------------------------- */
+  --radius-sm: 6px;
+  --radius-md: 8px; /* "rounded-md" — inputs, buttons, badges, toasts      */
+  --radius-lg: 12px; /* "rounded-lg" — cards, modals, window panels        */
+  --radius-xl: 16px;
+  --radius-full: 999px;
+
+  /* --- Spacing scale ---------------------------------------------------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* --- Elevation -------------------------------------------------------- */
+  --shadow-card: 0 10px 25px -8px rgba(2, 8, 23, 0.55);
+  --shadow-raised: 0 2px 10px rgba(2, 8, 23, 0.4);
+  --shadow-overlay: 0 24px 60px -16px rgba(2, 8, 23, 0.8);
+
+  /* --- Motion ----------------------------------------------------------- */
+  --transition-fast: 120ms ease;
+  --transition-base: 180ms ease;
+}
+
+
+/* ============================================================================
+   Light theme — the same token names, remapped.  Nothing downstream changes.
+   Surfaces become off-white while the operational blues keep their identity,
+   and every text tier stays at or above the WCAG AA 4.5:1 ratio on its own
+   surface so 11–13px labels remain readable.
+   ============================================================================ */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --surface-canvas: #f1f5f9;
+  --surface-canvas-glow: #e2e8f0;
+  --surface-sunken: #f8fafc;
+  --surface-card: #ffffff;
+  --surface-raised: #eef2f7;
+  --surface-overlay: rgba(15, 23, 42, 0.42);
+
+  --border: #cbd5e1;
+  --border-strong: #94a3b8;
+  --border-subtle: rgba(148, 163, 184, 0.6);
+
+  --text: #0f172a;
+  --text-dim: #475569;
+  --text-faint: #64748b;
+
+  --accent: #0369a1;
+  --accent-hover: #0284c7;
+  --accent-bright: #0369a1;
+  --accent-soft: rgba(2, 132, 199, 0.12);
+  --accent-ink: #f8fafc;
+  --accent-ring: rgba(2, 132, 199, 0.3);
+
+  --danger: #b91c1c;
+  --danger-soft: rgba(185, 28, 28, 0.1);
+  --warning: #92400e;
+  --warning-soft: rgba(146, 64, 14, 0.12);
+  --success: #0f766e;
+  --success-soft: rgba(15, 118, 110, 0.12);
+
+  --shadow-card: 0 10px 25px -12px rgba(15, 23, 42, 0.25);
+  --shadow-raised: 0 2px 8px rgba(15, 23, 42, 0.12);
+  --shadow-overlay: 0 24px 60px -20px rgba(15, 23, 42, 0.45);
+}
+
+/* ============================================================================
+   Base layer — token-driven element defaults shared by both native windows.
+   ============================================================================ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--surface-canvas);
+  color: var(--text);
+  font: var(--text-md) / var(--leading-body) var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+}
+
+/* Inherited by every control, so a component never has to restate the font. */
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+code,
+kbd,
+samp {
+  font-family: var(--font-mono);
+  font-size: 0.94em;
+  color: var(--accent-bright);
+}
+
+/* Single keyboard-only focus indicator for the whole product (Rule 7 clause 3:
+   one consistent interaction language).  Components additionally shift their
+   border colour on :focus-visible; they never declare their own outlines. */
+:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
