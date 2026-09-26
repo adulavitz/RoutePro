@@ -162,3 +162,28 @@
 - **Why it hides:** the symptom is a port that "was free" yet fails to bind, or — worse — an
   application pointed at a port another process owns. Both look like a flaky machine rather than a
   logic error, which is why the rule now names the families explicitly.
+
+## 14. Agent Skills: Silent Non-Loading
+- **Pitfall: a frontmatter `name` that does not match the folder.** The Agent Skills format
+  requires `name` to equal the parent folder name exactly. A mismatch does **not** error — the
+  skill simply never loads, and the symptom is "the agent ignored my instructions", which reads
+  like a model problem rather than a filename problem.
+- **Pitfall: an unquoted `: ` inside `description`.** `description: Use when X: do Y` is parsed as
+  a nested mapping by strict YAML parsers and fails, while lenient parsers accept it — so the same
+  file works in one client and is invisible in another. Single-quote the whole value and double
+  any inner apostrophe.
+- **Pitfall: assuming that writing a skill makes it active.** A skill folder is **inert**: nothing
+  reads it unless a context file names it. Perfectly good skill files can sit in a repository
+  forever and never be consulted. **Fix:** an explicit activation table
+  (`.cline/rules/agent-skills.md`) that is always in context, plus the rule that adding a skill is
+  a two-file change — the folder *and* the table.
+- **Pitfall: trusting an upstream repository's skill names over the requested path.** Upstream
+  names its skill `decisions`; the required folder here was `decision-critic`. The spec couples the
+  two, so the folder name (and therefore `name`) wins — rename the folder or the `name`, never
+  leave them disagreeing.
+- **Pitfall: treating `disable-model-invocation: true` as portable.** It is a client extension
+  (Claude Code, VS Code/Copilot); Codex uses `agents/openai.yaml` instead. Copying a manual-only
+  skill into a client that ignores the flag makes it *auto*-invocable — the opposite of the intent.
+  Read the target client's documentation rather than assuming a frontmatter key travels.
+- **Detected:** 2026-09-26 while adding the first skills to this template.
+

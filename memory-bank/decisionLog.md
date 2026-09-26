@@ -499,3 +499,56 @@
 
 
 
+## [2026-09-26] Agent Skills Activation (Rule 10)
+- **Decision:** Adopt the portable **Agent Skills** format (agentskills.io) for reusable agent
+  procedure, rooted at `.agent/skills/<skill-name>/SKILL.md`, and ship three skills:
+  `goal-loop` (persist autonomously to a verifiable stop condition), `setup-help` (walk a
+  multi-step setup one step at a time, every remaining step always visible) and
+  `decision-critic` (self-critical review of the decisions made, with confidence ratings and a
+  decision-log entry).
+- **Rationale:** this repository already mandates durable procedure for *humans* (numbered
+  guardrails, the memory bank) but had no mechanism for reusable *agent* procedure that loads only
+  when it is relevant. Skills are progressively disclosed — `name` + `description` are always in
+  context and the body loads on match — so a workflow can be packaged without being paid for in
+  every session. The folder format is an open standard, so the files stay portable to other
+  clients.
+- **Decision:** Activation is **explicit, never assumed.** `.cline/rules/agent-skills.md` carries
+  the trigger table and is always in the agent's context; `MASTER_GUARDRAILS.md` Rule 10 is the
+  canonical statement and `.cline/rules/tauri-standards.md` Rule 10 the condensed form. Adding,
+  renaming or removing a skill is a **two-file change**: the folder *and* the table.
+- **Rationale:** a skill folder is **inert** — nothing reads it unless a context file names it.
+  The upstream files could have been copied in byte-perfect and been completely unread, which is
+  indistinguishable from having no skills at all.
+- **Decision (upstream correspondence, verified against the live repository):** `goal-loop` and
+  `setup-help` are adapted from `davidondrej/skills`
+  (`skills/agent-orchestration/goal-loop/` and `skills/ops-and-setup/setup-help/`). The third
+  requested skill is `decision-critic`, adapted from upstream
+  `skills/thinking-and-docs/decisions/`. The folder was named as requested, so the frontmatter
+  `name` is `decision-critic` — the spec requires the two to agree exactly.
+- **Deliberate deviations from upstream:** (1) upstream `decisions` is manual-only
+  (`disable-model-invocation: true`) and is a single prompt; this template needs it as a workflow
+  gate with automated decision logging, so the skill is model-invocable, adds explicit confidence
+  ratings and writes to `memory-bank/decisionLog.md` in that file's existing format. (2)
+  `goal-loop`'s stop conditions name this repository's real gates (`npx tsc --noEmit`,
+  `npm run build`, `cargo check`, `npm run tauri build`) instead of generic ones. (3) `setup-help`
+  persists multi-session state to `memory-bank/setup-state.md` rather than holding it only in
+  context.
+- **Decision:** no new dependency, no capability scope, no build step. The skills are Markdown and
+  nothing under `.agent/skills/` is compiled, bundled or shipped in `dist/`.
+- **Alternatives rejected:** (a) authoring under `.claude/skills/` — the clients this repository
+  actually runs read `.cline/rules/`, and `.agent/skills/` was the requested path; (b) copying the
+  upstream files verbatim — they reference other runtimes' tooling and would have been silently
+  unread; (c) a single `AGENTS.md`-style mega-document — it loads in every session, which is the
+  opposite of progressive disclosure; (d) registering the skills only in `README.md` — a
+  human-facing file is not in the agent's context.
+- **Verification:** `npx tsc --noEmit` → EXIT 0; `npm run check:tokens` → EXIT 0
+  (`Token parity OK — 82 declarations across 2 token block(s) match.`); `npm run build` → EXIT 0,
+  with the dropped-in probe page present at every stage of the chain at an identical byte count
+  (17,516 bytes at `docs-site/build/user-help/verification/index.html`,
+  `public/docs/user-help/verification/index.html` and `dist/docs/user-help/verification/index.html`).
+  `npm run tauri build` → recorded in `memory-bank/progress.md` under the 2026-09-26 gates.
+- **Not yet run:** the visual confirmation that the packaged documentation window *paints* the new
+  page. A rendered window cannot be asserted from a terminal, and Rule 6 forbids standing up an
+  external browser to fake the evidence — the operator step is written down in `progress.md`
+  instead.
+

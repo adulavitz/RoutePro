@@ -189,3 +189,56 @@
   `npm run tauri:dev` while a second instance is running (the new session must take the next free
   port and both must work). Never verify through an external browser (Rule 6).
 
+
+## Rule 10: Agent Skills Standard (`.agent/skills/`)
+- **The Mandate:** Reusable agent procedure lives in `.agent/skills/<skill-name>/SKILL.md` — one
+  folder per concern, in the portable **Agent Skills** format (agentskills.io) — and every skill
+  in that tree is **registered** so the agent actually applies it. A skill folder is inert: no
+  client reads it unless a rule names it. This template therefore ships three skills and one
+  activation surface, and the two are updated together.
+- **The registered set.**
+  | Skill | Path | Applied when |
+  | --- | --- | --- |
+  | `goal-loop` | `.agent/skills/goal-loop/SKILL.md` | The work must persist autonomously to a **verifiable stop condition**, or a running loop needs monitoring, pausing, tightening or debugging. |
+  | `setup-help` | `.agent/skills/setup-help/SKILL.md` | The user wants a setup, install, configuration or environment bring-up walked through step by step. |
+  | `decision-critic` | `.agent/skills/decision-critic/SKILL.md` | Before declaring a non-trivial task done, or when the user asks to see or challenge the decisions made. |
+- **Restriction 1 — Recognition is explicit, never assumed.** The activation table lives in
+  `.cline/rules/agent-skills.md`, which is always in the agent's context. Adding, renaming or
+  removing a skill is a **two-file change**: the skill folder *and* that table (plus this rule,
+  which is the canonical statement). A skill that is not in the table is not part of the workflow.
+- **Restriction 2 — Read the body before producing the output it governs.** The frontmatter
+  `description` answers "should this fire?"; the body answers "how". Where a body prescribes a
+  shape — `setup-help`'s *Current step* / `----` / *Still remaining* block, `goal-loop`'s four-part
+  contract, `decision-critic`'s log-entry form — that shape is followed literally.
+  `references/` and `scripts/` load only when the body says so; never preloaded.
+- **Restriction 3 — The format contract holds.** Frontmatter `name` is lowercase, hyphenated and
+  **exactly matches the parent folder name** (a mismatch fails to load, silently). The
+  `description` carries *what* + *when* + the phrases a user would actually say, and the whole
+  value is single-quoted when it contains `: ` — an unquoted colon-space is a nested mapping to a
+  strict YAML parser. No `<` or `>` in frontmatter (system-prompt injection). Relative
+  forward-slash paths only. One concern per skill. No human-facing docs inside a skill folder.
+- **Restriction 4 — Skills sequence work around the guardrails; they never override one.** A
+  `goal-loop` stop condition is expressed as a real gate (`npx tsc --noEmit`, `npm run build`,
+  `cargo check`, `npm run tauri build`), not as a feeling. `setup-help` persists multi-session
+  setup state to `memory-bank/setup-state.md`, the same durable surface the memory-bank protocol
+  already uses, and deletes it when the setup completes. `decision-critic` writes in the
+  **existing** `memory-bank/decisionLog.md` shape (`## [YYYY-MM-DD] Title` + `- **Decision:**` /
+  `- **Rationale:**`), never rewrites an older entry, and never records a verification it did not
+  run (Rule 8).
+- **Restriction 5 — No new dependency, no new capability, no script execution by default.** The
+  skills are Markdown. Activating one adds no package, no capability scope and no build step, and
+  nothing in `.agent/skills/` is bundled into `dist/` or the binary.
+- **Restriction 6 — Adaptations are recorded, not smuggled.** A skill imported from an upstream
+  repository is re-bound to this template's gates *in the file*, and any deliberate divergence
+  from upstream (e.g. `goal-loop`'s stop conditions naming this repo's commands) is stated in the
+  skill body and in `memory-bank/decisionLog.md`.
+- **Why:** an unregistered skill is indistinguishable from no skill — the wording, the format and
+  the trigger conditions all exist already, but nothing tells the agent to look. Making
+  registration explicit also makes the set auditable: three rows, three folders, one table, and a
+  reviewer can see in one place which procedures the agent will apply without being asked.
+- **Enforcement / verification path:** the folder name matches the frontmatter `name` for each
+  skill; every skill in `.agent/skills/` appears in the activation table and vice versa (a
+  count-and-name cross-check, not a spot-check); `npx tsc --noEmit`, `npm run build` and
+  `cargo check` are unaffected because nothing here is compiled. Never verify through an external
+  browser (Rule 6).
+

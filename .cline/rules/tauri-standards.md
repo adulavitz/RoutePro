@@ -62,3 +62,14 @@
 - Free-port probes cover `127.0.0.1` **and** `::1`: `localhost` commonly resolves to `::1` on Windows, so a single-family probe hands out ports that are already served (measured in this repository).
 - Evidence, not assumption: `get_runtime_origin` reports the origin a window is really loaded from (live webview URL) and is rendered in Settings → Help; a development build probes the configured dev URL at start-up and records the outcome (Rule 8).
 - Verification: `npx tsc --noEmit`, `npm run build`, `cargo check`, then `npm run tauri:dev` alongside a second instance — the new session must take the next free port and both must work. Never verify through an external browser (Rule 6).
+
+## Rule 10: Agent Skills Standard (`.agent/skills/`)
+- Reusable agent procedure lives in `.agent/skills/<skill-name>/SKILL.md`, one folder per concern, in the portable Agent Skills format (agentskills.io).
+- Registered set: `goal-loop` (persist autonomously to a verifiable stop condition), `setup-help` (walk a multi-step setup one step at a time, remaining steps always visible), `decision-critic` (self-critical review of the decisions made, with confidence ratings and a decision-log entry).
+- Recognition is explicit: the trigger table lives in `.cline/rules/agent-skills.md` and is always in context. Adding or renaming a skill is a two-file change (the folder **and** the table, plus this rule).
+- Read the whole `SKILL.md` before producing the output it governs; follow a prescribed output shape literally. Load `references/` or `scripts/` only when the body says to.
+- Format contract: frontmatter `name` matches the parent folder name exactly; `description` carries what + when + the user's trigger phrases and is single-quoted when it contains `: `; no `<`/`>` in frontmatter; relative forward-slash paths only; one concern per skill; no human-facing docs inside a skill folder.
+- Skills sequence work around the guardrails and never override one: stop conditions are real gates (`npx tsc --noEmit`, `npm run build`, `cargo check`), multi-session setup state goes to `memory-bank/setup-state.md`, and decision entries use the existing `memory-bank/decisionLog.md` shape without rewriting history.
+- No new dependency, no new capability scope, no bundled asset: the skills are Markdown and nothing under `.agent/skills/` reaches `dist/`.
+- Verification: cross-check that every skill folder appears in the activation table and vice versa, and confirm `npx tsc --noEmit`, `npm run build`, `cargo check` are unaffected. Never verify through an external browser (Rule 6).
+

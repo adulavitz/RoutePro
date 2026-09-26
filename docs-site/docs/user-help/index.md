@@ -19,6 +19,8 @@ when something looks wrong.
   Settings window behaves.
 - **[Reading the log files](./support/diagnostics.md)** — what is recorded, where it
   lives, and how to send it to support.
+- **[Verifying the bundled documentation](./verification.md)** — confirm the help you
+  are reading is the build you are running, and what to do when it is not.
 
 ## How this documentation reaches you
 

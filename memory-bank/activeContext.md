@@ -1,6 +1,14 @@
 # Active Context
 
 ## Current Focus
+- **Reusable agent procedure is now a registered artefact (Rule 10).** `.agent/skills/` holds three
+  portable Agent Skills in the open agentskills.io format — `goal-loop` (persist to a verifiable
+  stop condition), `setup-help` (one step at a time, every remaining step visible) and
+  `decision-critic` (confidence ratings plus a `memory-bank/decisionLog.md` entry). A skill folder
+  is **inert** until a context file names it, so activation lives in
+  `.cline/rules/agent-skills.md` and adding a skill is a two-file change: the folder *and* the
+  table.
+
 - The **Settings surface is a genuine, independent native window**, aligned with the proven
   Vessel Network Sentinel multi-window architecture (no in-DOM overlay, no boot-time second
   window).
@@ -41,6 +49,15 @@
 
 ## Recent Changes
 - Initialized the base React + TypeScript Tauri v2 project structure.
+- **Added the Agent Skills subsystem (Rule 10).** `.agent/skills/{goal-loop,setup-help,decision-critic}/SKILL.md`
+  plus `.agent/skills/README.md` (the index and format contract), activated by the new
+  `.cline/rules/agent-skills.md` trigger table. `MASTER_GUARDRAILS.md` Rule 10 and
+  `.cline/rules/tauri-standards.md` Rule 10 carry the canonical and condensed statements, and the
+  README gained an *Agent skills (Rule 10)* section. No dependency, no capability scope, nothing
+  bundled: the skills are Markdown.
+- **Added the documentation probe page** `docs-site/docs/user-help/verification.md` (linked from
+  `docs-site/docs/user-help/index.md`) — an operator-facing page that doubles as the drop-in test
+  for the embedded documentation pipeline.
 - Created `MASTER_GUARDRAILS.md` and consolidated `.cline/rules/` for file handling, IPC safety, timestamp standards, and error resilience.
 - **Phase A — build/config alignment.** `tauri.conf.json` now declares one explicit
   `label: "main"` window (the boot-time `settings` window that caused the multi-window boot race

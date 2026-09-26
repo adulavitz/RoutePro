@@ -47,6 +47,23 @@ approved inventory and the pre-flight checklist.
 `devUrl`; `npm run tauri:dev` is the one that cannot collide with a lingering dev server
 (see `.cline/rules/dynamic-port-binding.md`).
 
+## Agent skills (Rule 10)
+
+Reusable agent procedure lives in `.agent/skills/`, one folder per concern, in the portable
+Agent Skills format (`SKILL.md` + YAML frontmatter):
+
+| Skill | Applied when |
+| --- | --- |
+| [`goal-loop`](.agent/skills/goal-loop/SKILL.md) | Work must persist autonomously to a **verifiable stop condition** — "keep going until `cargo check` is green". |
+| [`setup-help`](.agent/skills/setup-help/SKILL.md) | A setup, install or configuration has to be walked through one step at a time, with every remaining step visible. |
+| [`decision-critic`](.agent/skills/decision-critic/SKILL.md) | Before declaring a non-trivial task done, or whenever the decisions made should be challenged. |
+
+A skill folder is inert until a rule names it, so activation is **explicit**:
+`.cline/rules/agent-skills.md` carries the trigger table, `MASTER_GUARDRAILS.md` Rule 10 is the
+canonical statement, and `.agent/skills/README.md` documents the authoring contract. Adding or
+renaming a skill is a two-file change — the folder **and** the table. Nothing under
+`.agent/skills/` is compiled or bundled: the skills are Markdown.
+
 ## Embedded documentation (Rule 5 / Rule 9)
 
 Product documentation ships **inside the binary** and opens in its own native window, offline:
