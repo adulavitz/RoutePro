@@ -651,5 +651,73 @@
 - **Not run:** `npm run tauri dev` — a pure-arithmetic module has no runtime surface to observe, and
   no view consumes it yet. Named as owed rather than claimed (Rule 8).
 
+## What Works — Unit Converter IPC Surface + Opt-In Modal (2026-12-07)
+- [x] **`units.rs` stayed pure.** The five original functions and everything the previous pass added are
+      untouched; the module gained three pure helpers and nothing else:
+      `Dimension::key()` / `Dimension::from_key()` (a machine key for a stored row, distinct from the
+      display label), `Dimension::base_symbol()` (the pivot a custom unit's factor is defined against)
+      and `UnitRegistry::dimension_of()` (the decision the converter needs *before* it converts).
+- [x] **The wire layer is its own module** (`src-tauri/src/units_api.rs`): `UnitCatalog` /
+      `UnitDimension` / `UnitOption`, `UnitConversion`, `DensityReadings`, and four commands —
+      `get_unit_catalog`, `convert_unit`, `density_readings`, `register_custom_unit`. `units.rs` keeps
+      its "no I/O, no database, no IPC, no logging" header true, so its math is still testable without a
+      Tauri runtime.
+- [x] **Volume ↔ mass is bridged only at a stated density.** `convert_within` reads both dimensions; the
+      same dimension goes through `UnitRegistry::convert`, a volume-and-a-mass pair composes
+      `weight_pounds` / `volume_barrels` (no constant retyped, `bridged: true` in the answer), and that
+      pair **without** a specific gravity is refused with the sentence that says so. Every other
+      cross-dimension request is `units.rs`'s own refusal.
+- [x] **Custom units are durable (Rule 11).** `V002__custom_units.sql` (+ its `MIGRATIONS` entry — the
+      two-place change) creates `custom_units` with a PRIMARY KEY on the spelling, a `CHECK (factor > 0)`
+      and an `INTEGER … unixepoch()` stamp. Registration validates against a **copy** of the overlay,
+      persists, then adopts the copy; a stored row that no longer validates (a hand-edited factor, a
+      name that now shadows `gal`) is refused **and named** at startup instead of quietly vanishing.
+- [x] **One digit policy, in Rust.** `format_quantity` keeps ten significant digits, trims zeros and
+      switches to exponent form below 1e-4 / at 1e12 — so `ppb -> ratio` (1e-9) and `eV -> kWh` stay
+      readable, and the view never rounds.
+- [x] **`src/units.ts`** is the guarded door (Rules 1/2): four wrappers over `safeInvokeDetailed`, each
+      returning `failure` so a refusal is rendered rather than swallowed. The record mirrors live in
+      `src/types.ts`, snake_case field for field.
+- [x] **`src/components/UnitConverterModal.tsx`, unmounted.** `Modal` + `Combobox` / `Input` / `Button` /
+      `Card` / `Badge` / `Spinner` / `Toast`, dimension filter, value + from/swap/to, a result with
+      **Copy result** feedback (1.8 s, timer cancelled on unmount, clipboard refusal shown), the
+      SG → PPG/API bridge, and an inline `aria-expanded` custom-unit form. **Zero** new CSS rule, token,
+      icon package or dependency; `src/App.tsx` is untouched, and the shipped bundle carries
+      **no** `convert_unit` / `register_custom_unit` / `UnitConverter` string.
+
+## Verified Gates (2026-12-07, unit converter IPC + modal)
+- `cargo test --lib` → **77 passed, 0 failed, 0 ignored, 0 filtered** (65 → 77: three in `units.rs`, nine
+  in `units_api.rs`), finished in 1.33 s.
+- `cargo check --all-targets` → **EXIT 0, zero warnings**, after `cargo clean -p tauri-master-template`
+  forced a genuine recompile (8.81 s) — so the clean result is not a cached one.
+- `npx tsc --noEmit` → **EXIT 0** (the modal compiles under `strict` + `noUnusedLocals`; every state
+  slot is read by the render).
+- `npm run check:settings` → "Settings parity OK — 5 sections agree across tabs.ts, settings_window.rs,
+  SettingsWindow.tsx and the pane barrel (default: appearance)."
+- `npm run check:tokens` → **EXIT 0** — "Token parity OK — 90 declarations across 2 token block(s)";
+  unchanged, because this change adds no token.
+- `npm run build` → **EXIT 0**: parity gates → `docusaurus build` (`[SUCCESS]`, 40 files / 0.88 MB into
+  `public/docs`) → `tsc` → Vite **76 modules**, `dist/assets/index-*.css` **29.53 kB**,
+  `index-*.js` **272.59 kB** (byte-identical to the previous gate), `offshore-vessels-*.jpeg` 219.79 kB,
+  `dist/index.html` 1.47 kB with relative `./assets/...` URLs.
+- **Tree-shaking, measured:** a grep of `dist/assets/index-*.js` for `convert_unit`,
+  `register_custom_unit` and `UnitConverter` returns **nothing** (the single `copied` hit belongs to the
+  Settings Support pane), so the unmounted converter contributes no shipped byte — only its Rust commands
+  are in the binary, registered in `generate_handler!`.
+- **The new tests, specifically:** catalog grouping (16 dimensions; the unit total equals
+  `catalog().len()`), a custom unit joining its dimension and converting, a same-dimension conversion plus
+  an unknown-spelling refusal that names the spelling, an unrelated cross-dimension refusal, the bridge
+  (refused without SG; 260 bbl × 42 × 1.25 × 8.3454 lb; reversible; zero SG refused), the density
+  readings (water = 8.3454 PPG / API 10; zero and NaN refused), the formatter, a **V002 round-trip**
+  through an in-memory `configure()`d + migrated connection (including the PRIMARY KEY and the `CHECK`
+  refusing a zero factor), and a stored row shadowing `gal` never entering the overlay. In `units.rs`: the
+  key round-trip over all sixteen dimensions, every `base_symbol` resolving to its own dimension at
+  factor 1.0 / offset 0.0, and `dimension_of` for catalogue, custom and unknown.
+- **Not run — owed (Rule 6/8):** `npm run tauri dev`. The modal is unmounted by design, so the native
+  pass has no surface to paint until a fork wires it; the migration and the four commands will first be
+  exercised by that fork's run (the log shows the `db:` schema-version line, and the custom-unit load
+  line only once a unit exists). `npm run tauri build` was not re-run either.
+
+
 
 

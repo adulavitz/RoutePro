@@ -61,3 +61,57 @@ export interface QrRender {
   /** SVG path data; every dark module is a 1x1 rectangle merged into horizontal runs. */
   path: string;
 }
+
+/* ------------------------------------------------------------------ units -- */
+/* Mirrors of `src-tauri/src/units_api.rs`, snake_case field for field (Rule 11).  The conversion
+   arithmetic stays in `src-tauri/src/units.rs`; nothing here computes a factor. */
+
+/** One selectable unit — mirror of `UnitOption` in `src-tauri/src/units_api.rs`. */
+export interface UnitOption {
+  /** Canonical identifier a conversion is asked for. */
+  id: string;
+  /** Printed form; the backend falls back to `id` when a definition carries no symbol. */
+  symbol: string;
+  /** True for a unit registered at runtime (it lives in the `custom_units` table). */
+  custom: boolean;
+}
+
+/** One physical dimension and the units that convert within it — `UnitDimension`. */
+export interface UnitDimension {
+  /** `units::Dimension::key()` — a machine key, never a display label. */
+  id: string;
+  label: string;
+  /** Printed form of the dimension's base unit; a custom unit's factor is defined against it. */
+  base_symbol: string;
+  units: UnitOption[];
+}
+
+/** `UnitCatalog` — every dimension this build knows, custom units included. */
+export interface UnitCatalog {
+  dimensions: UnitDimension[];
+}
+
+/** `UnitConversion` — one answered conversion. */
+export interface UnitConversion {
+  /** The converted quantity, exactly as computed. */
+  value: number;
+  /** Formatted in Rust (`format_quantity`), so the view applies no digit policy of its own. */
+  display: string;
+  /** The source spelling as it was sent, trimmed. */
+  from: string;
+  /** The target spelling as it was sent, trimmed. */
+  to: string;
+  /** `Dimension::key()` of the source unit. */
+  dimension: string;
+  dimension_label: string;
+  /** True when the answer came through a volume ↔ mass density bridge. */
+  bridged: boolean;
+}
+
+/** `DensityReadings` — the three density figures one specific gravity implies. */
+export interface DensityReadings {
+  specific_gravity: number;
+  pounds_per_gallon: number;
+  api_gravity: number;
+}
+

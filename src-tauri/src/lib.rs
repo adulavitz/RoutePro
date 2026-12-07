@@ -14,6 +14,7 @@ mod qr;
 mod settings;
 mod settings_window;
 mod units;
+mod units_api;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -248,6 +249,19 @@ pub fn run() {
                 db.path().display(),
                 db.data_root().display()
             );
+
+            // Custom units (V002) layered over the static catalogue in `units.rs`.  Not fatal on
+            // purpose: an unreadable table leaves every catalogue unit usable, so the reason is
+            // recorded and the converter runs with an empty overlay rather than refusing to start.
+            // `load_registry` refuses and names any stored row that no longer validates.
+            let registry = match units_api::load_registry(&db) {
+                Ok(registry) => registry,
+                Err(err) => {
+                    log::error!("units: custom units could not be loaded ({err})");
+                    units::UnitRegistry::new()
+                }
+            };
+            app.manage(Mutex::new(registry));
             app.manage(db);
 
             Ok(())
@@ -292,6 +306,13 @@ pub fn run() {
             // image-based or mixed, and which pages need OCR.  Advisory — it answers a question and
             // records nothing.
             pdf_classify::classify_pdf,
+            // Unit conversion (src/units_api.rs): the catalogue a picker offers, one conversion —
+            // optionally bridged volume <-> mass at a stated specific gravity — the SG/PPG/API
+            // readings, and durable custom-unit registration layered over the static table.
+            units_api::get_unit_catalog,
+            units_api::convert_unit,
+            units_api::density_readings,
+            units_api::register_custom_unit,
             // Support bundle: log directory, its records and the remote-report actions
             // (src/diagnostics.rs, Rule 8).
             diagnostics::get_log_info,

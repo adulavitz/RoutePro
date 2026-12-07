@@ -1,7 +1,22 @@
 # Active Context
 
 ## Current Focus
-- **The unit catalogue is a real converter now (2026-12-07).** `src-tauri/src/units.rs` carries
+- **The unit catalogue now has an IPC surface and an opt-in converter (2026-12-07).** `src-tauri/src/units.rs`
+  stays pure arithmetic (no I/O, no database, no IPC, no logging) and gained only three pure helpers —
+  `Dimension::key()` / `from_key()`, `Dimension::base_symbol()` and `UnitRegistry::dimension_of()`.
+  The wire layer is a new sibling module, `src-tauri/src/units_api.rs`, which owns the records and four
+  commands: `get_unit_catalog`, `convert_unit` (bridging volume ↔ mass **only** when a specific gravity
+  is supplied), `density_readings` (SG → PPG + API) and `register_custom_unit`. Custom units are
+  **durable**: migration `V002__custom_units.sql` creates the `custom_units` table, the overlay is loaded
+  once at startup and written through on registration (validate on a copy → persist → adopt), and a
+  stored row that no longer validates is refused and NAMED rather than silently dropped. On the front
+  end, `src/units.ts` is the guarded door and `src/components/UnitConverterModal.tsx` is the surface:
+  dimension filter, value + from/swap/to, a result formatted **in Rust** (`format_quantity`), Copy with
+  feedback, the SG/PPG/API bridge, and an inline `aria-expanded` custom-unit form (never a nested modal).
+  The modal is **unmounted** — `src/App.tsx` is untouched, so default startup, the Settings window and the
+  docs window are unchanged. Evidence: `cargo test --lib` **77 passed** (was 65), `cargo check
+  --all-targets` zero warnings, `npx tsc --noEmit` clean, both parity gates green.
+- **The unit catalogue is a real converter (2026-12-07).** `src-tauri/src/units.rs` carries
   **186 units across sixteen dimensions** — volume, mass, length, area, pressure, the affine
   temperature scales, speed, volumetric flow, mass flow, energy, power, force, time, angle, ratio
   and mass concentration — in one static table resolved by `find_unit` / `convert`, plus a
@@ -9,12 +24,9 @@
   definitions are `const`-derived (psi, hp, ft³, the acre, the °F offset), `PPG_PER_SG = 8.3454`
   stays the four-decimal field convention *beside* the exact `lb/gal` row, `%`/`ppm` is a different
   dimension from `mg/L` (so `ppm -> mg/L` is refused rather than assumed), and an exact spelling wins
-  over the case-insensitive pass so `kN`/`kn` and `mL`/`ML` stay apart. The five functions this
-  module already shipped are untouched, byte for byte. **No IPC command, no `src/types.ts` mirror, no
-  capability change** — nothing consumes it yet, which is why `cargo test --lib` (65 tests) is the
-  evidence rather than a view.
-- **Opt-in shell skeletons are shipped and unmounted (2026-12-07).** Seven reusable surfaces now
-  live in `src/components/` and the dashboard is untouched by them: `AppShell` (the three-slot row,
+  over the case-insensitive pass so `kN`/`kn` and `mL`/`ML` stay apart.
+- **Opt-in shell skeletons are shipped and unmounted (2026-12-07).** Seven reusable surfaces live in
+  `src/components/` and the dashboard is untouched by them: `AppShell` (the three-slot row,
   and the `position: relative` the drawer grip anchors to), `NavRail` (collapsible sidebar — overlay
   expansion that never reflows the canvas, `aria-current` for the location, collapse-on-select, no
   icon dependency), `ContextDrawer` (right-side slide-over — in flow at width 0, `visibility: hidden`
@@ -22,9 +34,10 @@
   create/edit shape: a real `<form>`, ghost-Cancel/primary-Submit footer, `busy`, one danger `Toast`,
   and it stays open on refusal), `AuthForm` (identifier + secret, the secret cleared on submit
   whichever way the attempt went), and `ProfileAvatar` / `ProfileMenu` (initials-or-picture disc,
-  `Popover` account menu). Documented in `.cline/rules/ui-standards.md` §4d and the new Rule 7
-  bullet; **zero** new dependency, token, capability scope or Rust change. Visual confirmation is
-  still owed (Rule 6 — no browser harness).
+  `Popover` account menu). `UnitConverterModal` joined them the same day. Documented in
+  `.cline/rules/ui-standards.md` §4d and the Rule 7 bullet; **zero** new dependency, token,
+  capability scope or `App.css` rule. Visual confirmation is still owed (Rule 6 — no browser harness).
+
 - **Verified end to end, operator-confirmed (2026-12-07).** Port Phases 1–3 (Rules 11–12 utilities,
   the front-end shell, the settings pane split), the Vite docs dev-routing fix and the header
   cleanup were **interactively verified by the operator**: the dashboard header is clean
@@ -91,6 +104,15 @@
   really on.
 
 ## Recent Changes
+- **Unit converter IPC surface + opt-in modal (2026-12-07).** New `src-tauri/src/units_api.rs` (four
+  commands, the wire records, the registry's lifetime), `src-tauri/migrations/V002__custom_units.sql`
+  (+ its `MIGRATIONS` entry — the two-place change Rule 11 requires), `src/units.ts` (the guarded door),
+  the record mirrors in `src/types.ts`, and `src/components/UnitConverterModal.tsx`. `units.rs` gained
+  `Dimension::key` / `from_key` / `base_symbol` and `UnitRegistry::dimension_of` — nothing existing was
+  touched. The bridge composes the tested `weight_pounds` / `volume_barrels` rather than retyping the
+  field convention, and `format_quantity` in Rust is the only digit policy. `cargo test --lib`
+  **77 passed, 0 failed** (37 in `units.rs`, 9 in `units_api.rs`), `cargo check --all-targets` zero
+  warnings. Recorded in `decisionLog.md` — `[2026-12-07] Unit Converter IPC Surface & Opt-In Modal`.
 - **Unit conversion registry expanded (2026-12-07).** `src-tauri/src/units.rs` went from five
   hand-written units to one static catalogue of 186 across sixteen dimensions, plus `UnitRegistry` /
   `CustomUnit` for runtime-registered units (registration refuses a blank name, a non-positive or

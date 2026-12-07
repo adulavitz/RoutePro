@@ -51,10 +51,12 @@
 // the guard.
 //
 // The module-level `#![allow(dead_code)]` below is the condensed form of the convention `db.rs`
-// and `local_host.rs` apply per item: this file ships AHEAD of its first consumer (a quantity
-// read-out that offers a unit choice), and an item called only from this file's own tests does not
-// satisfy the `dead_code` lint.  Remove the attribute — and then the per-item ones — as real call
-// sites land.
+// and `local_host.rs` apply per item: part of this file still ships ahead of its caller, and an
+// item called only from this file's own tests does not satisfy the `dead_code` lint.  The IPC
+// surface in `units_api.rs` now consumes `catalog`, `find_unit`, `convert`, `UnitRegistry` and the
+// SG/PPG/API helpers; the legacy typed pair (`VolumeUnit`/`WeightUnit`) and `weight_pounds` /
+// `volume_barrels` are reachable from `units_api`'s density bridge but keep their allowance until a
+// view calls them directly.  Remove the attribute — and then the per-item ones — as call sites land.
 #![allow(dead_code)]
 
 use std::fmt;
@@ -235,6 +237,88 @@ impl fmt::Display for Dimension {
             Self::MassConcentration => "mass concentration",
         };
         f.write_str(label)
+    }
+}
+
+impl Dimension {
+    /// Stable machine key — what a stored row, a JSON record and a picker's `value` carry.
+    ///
+    /// Deliberately NOT [`Display`]: a display label is wording ("volumetric flow") that may be
+    /// reworded, while a key is an identity a database row relies on.  Two spellings of one
+    /// dimension in two vocabularies is exactly the drift this pairs away.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Volume => "volume",
+            Self::Mass => "mass",
+            Self::Length => "length",
+            Self::Area => "area",
+            Self::Pressure => "pressure",
+            Self::Temperature => "temperature",
+            Self::Speed => "speed",
+            Self::VolumetricFlow => "volumetric_flow",
+            Self::MassFlow => "mass_flow",
+            Self::Energy => "energy",
+            Self::Power => "power",
+            Self::Force => "force",
+            Self::Time => "time",
+            Self::Angle => "angle",
+            Self::Ratio => "ratio",
+            Self::MassConcentration => "mass_concentration",
+        }
+    }
+
+    /// The dimension a [`Dimension::key`] names, or `None` for a key this build does not know.
+    ///
+    /// `None` rather than a default: a stored row naming a dimension that no longer exists must be
+    /// refused, not silently reinterpreted as volume.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Some(match key.trim() {
+            "volume" => Self::Volume,
+            "mass" => Self::Mass,
+            "length" => Self::Length,
+            "area" => Self::Area,
+            "pressure" => Self::Pressure,
+            "temperature" => Self::Temperature,
+            "speed" => Self::Speed,
+            "volumetric_flow" => Self::VolumetricFlow,
+            "mass_flow" => Self::MassFlow,
+            "energy" => Self::Energy,
+            "power" => Self::Power,
+            "force" => Self::Force,
+            "time" => Self::Time,
+            "angle" => Self::Angle,
+            "ratio" => Self::Ratio,
+            "mass_concentration" => Self::MassConcentration,
+            _ => return None,
+        })
+    }
+
+    /// The printed form of this dimension's base unit — the pivot every conversion of the
+    /// dimension passes through.
+    ///
+    /// A caller defining a custom unit needs it ("the factor is how many litres is one of yours"),
+    /// and a test holds the list against the catalogue: each symbol must resolve back to this same
+    /// dimension with `factor == 1.0` and `offset == 0.0`, so these doc comments cannot drift from
+    /// the table below.
+    pub fn base_symbol(self) -> &'static str {
+        match self {
+            Self::Volume => "L",
+            Self::Mass => "kg",
+            Self::Length => "m",
+            Self::Area => "m²",
+            Self::Pressure => "Pa",
+            Self::Temperature => "K",
+            Self::Speed => "m/s",
+            Self::VolumetricFlow => "L/s",
+            Self::MassFlow => "kg/s",
+            Self::Energy => "J",
+            Self::Power => "W",
+            Self::Force => "N",
+            Self::Time => "s",
+            Self::Angle => "rad",
+            Self::Ratio => "ratio",
+            Self::MassConcentration => "kg/m³",
+        }
     }
 }
 
@@ -749,6 +833,15 @@ impl UnitRegistry {
         &self.custom
     }
 
+    /// The dimension a spelling names — overlay first, then the catalogue — or `None`.
+    ///
+    /// A caller that must decide *before* converting (a volume-and-a-mass need a density, two
+    /// volumes do not) cannot read that off [`UnitRegistry::convert`], which only reports the
+    /// mismatch after the fact.
+    pub fn dimension_of(&self, name: &str) -> Option<Dimension> {
+        self.lookup(name).map(|scale| scale.dimension)
+    }
+
     /// The unit a spelling names — custom units first, then the catalogue.
     ///
     /// A custom unit cannot shadow a catalogue row, so this order decides which table is searched
@@ -995,6 +1088,58 @@ mod tests {
         Dimension::Ratio,
         Dimension::MassConcentration,
     ];
+
+    #[test]
+    fn every_dimension_round_trips_through_its_machine_key() {
+        // A stored row and a JSON record carry the KEY, so a key that does not come back as the
+        // variant it came from would silently re-label a dataset.
+        for dimension in EVERY_DIMENSION {
+            assert_eq!(
+                Dimension::from_key(dimension.key()),
+                Some(dimension),
+                "{dimension} did not round-trip through its key"
+            );
+            assert!(
+                !dimension.key().contains(' '),
+                "{dimension}'s key must be a machine key, not a display label"
+            );
+        }
+        assert_eq!(Dimension::from_key(" volume "), Some(Dimension::Volume), "the key is trimmed");
+        assert_eq!(Dimension::from_key("volumetric flow"), None, "a display label is not a key");
+        assert_eq!(Dimension::from_key(""), None);
+    }
+
+    #[test]
+    fn every_base_symbol_names_this_dimensions_pivot_unit() {
+        // The doc comments on `Dimension` state a base unit per dimension, and a custom unit's
+        // factor is defined against it.  Holding the list against the catalogue is what keeps the
+        // comments from becoming a second, divergent vocabulary.
+        for dimension in EVERY_DIMENSION {
+            let symbol = dimension.base_symbol();
+            let found = find_unit(symbol)
+                .unwrap_or_else(|| panic!("{dimension}'s base symbol {symbol:?} is not a unit"));
+            assert_eq!(found.dimension, dimension, "{symbol} is not a {dimension} unit");
+            assert_eq!(found.factor, 1.0, "{symbol} must convert one-to-one onto the base unit");
+            assert_eq!(found.offset, 0.0, "{symbol} must share the base unit's zero");
+        }
+    }
+
+    #[test]
+    fn the_registry_reports_the_dimension_behind_any_spelling() {
+        let mut registry = UnitRegistry::new();
+        // Catalogue row, by an alias and by its symbol.
+        assert_eq!(registry.dimension_of("gallons"), Some(Dimension::Volume));
+        assert_eq!(registry.dimension_of("lb"), Some(Dimension::Mass));
+        assert_eq!(registry.dimension_of("nonsense"), None);
+        assert_eq!(registry.dimension_of("   "), None);
+
+        // A custom unit answers too — that is what lets the converter decide, before converting,
+        // whether a density has to be supplied.
+        registry
+            .register(CustomUnit::multiplicative("hogshead", Dimension::Volume, 238.0))
+            .expect("registration");
+        assert_eq!(registry.dimension_of("HOGSHEAD"), Some(Dimension::Volume));
+    }
 
     #[test]
     fn a_barrel_is_forty_two_gallons_and_the_defined_number_of_litres() {

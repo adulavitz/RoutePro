@@ -69,11 +69,18 @@ struct Migration {
 /// a new `V00N__*.sql` file registered here (a two-place change: the SQL file AND this table).  The
 /// contiguity check in `apply_migrations` turns a missing entry into a startup failure instead of a
 /// database that is silently missing half its schema.
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "V001__initial_schema.sql",
-    sql: include_str!("../migrations/V001__initial_schema.sql"),
-}];
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "V001__initial_schema.sql",
+        sql: include_str!("../migrations/V001__initial_schema.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "V002__custom_units.sql",
+        sql: include_str!("../migrations/V002__custom_units.sql"),
+    },
+];
 
 /// The shared database handle, managed by Tauri as `Arc<Db>`.
 ///

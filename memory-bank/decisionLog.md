@@ -1047,4 +1047,59 @@
   and no TypeScript mirror exist; `npm run tauri dev` has no surface to observe for a pure-arithmetic
   change, and is recorded as owed rather than claimed.
 
+## [2026-12-07] Unit Converter IPC Surface & Opt-In Modal
+
+- **Decision:** the four commands live in a new `src-tauri/src/units_api.rs`, and `units.rs` keeps its
+  "no I/O, no database, no IPC, no logging" contract. `units.rs` gained only three pure helpers —
+  `Dimension::key()` / `from_key()`, `Dimension::base_symbol()`, `UnitRegistry::dimension_of()`.
+- **Rationale:** the module's purity is why its math is testable without a runtime, and why a fork can
+  reuse it in a report generator. Adding `#[tauri::command]`, serde and a `State` handle to it would have
+  spent that property for nothing; the wire layer is a separate concern with a separate set of failure
+  modes (a poisoned lock, a refused lock, a failed insert).
+- **Decision:** custom units are **durable** (migration `V002__custom_units.sql`, the registry loaded once
+  at startup and written through), not an in-memory-only overlay.
+- **Rationale:** a converter whose custom units vanish on restart teaches an operator not to trust it, and
+  the template already ships the machinery (migrated SQLite, `Db::with_conn` logging, a single-row
+  INSERT). The write order is the guarantee: validate on a **copy** of the overlay → persist → adopt the
+  copy, so a refusal never reaches the disk and a failed write leaves the running application unchanged.
+- **Decision:** a stored row that no longer validates is **refused and named** at startup rather than
+  loaded or silently skipped. A hand-edited `gal` shadowing the catalogue is the dangerous case: admitting
+  it would change what an existing spelling means everywhere.
+- **Decision:** volume ↔ mass is bridged **only** when a specific gravity is supplied, and the bridge
+  composes `weight_pounds` / `volume_barrels` instead of re-deriving the field convention.
+- **Rationale:** `PPG_PER_SG = 8.3454` is the one figure that must not be retyped (the module header says
+  so), and "a mass from a volume with no density" is exactly the fabricated quantity Rule 8 forbids. The
+  refusal names the missing input; every other cross-dimension pair keeps `units.rs`'s own refusal.
+- **Decision:** the displayed quantity is formatted in **Rust** (`format_quantity`: ten significant
+  digits, trailing zeros trimmed, exponent form outside 1e-4…1e12) and the DTO carries both `value` and
+  `display`.
+- **Rationale:** one digit policy. A view that rounded would disagree with the module whose tests are the
+  gate, and the extremes (`ppb -> ratio` = 1e-9, `eV -> kWh` ≈ 4.5e-26) cannot be written in fixed
+  decimals at all. `display` is unit-tested rather than eyeballed.
+- **Decision:** the surface is `src/components/UnitConverterModal.tsx`, **unmounted**, and its
+  custom-unit form is an inline `aria-expanded` disclosure.
+- **Rationale:** the same rule the shell skeletons follow — the dashboard's startup is unchanged and a
+  fork opts in with one piece of state and one `MainHeader` `actions` entry (snippet in the component's
+  doc comment and `ui-standards.md` §4d). A stacked `Modal` would add a second Escape target and a second
+  focus trap for a six-field form.
+- **Rejected:** `tauri-plugin-sql` or any SQL in `src/` (Rule 11); a query against `custom_units` on every
+  conversion (the overlay is small and immutable between writes — a query per keystroke is latency for
+  nothing); newtype wrappers (`Barrels`, `SpecificGravity`) — still no consumer that transposes them;
+  comma-joined alias storage (no alias is collected yet, and a "for later" column is speculative
+  surface); an icon package for ⇄ / ＋ / ✓.
+- **Verification:** `cargo test --lib` **77 passed, 0 failed** (65 → 77; 37 in `units.rs`, 9 in
+  `units_api.rs`) · `cargo check --all-targets` EXIT 0, **zero warnings** after a forced
+  `cargo clean -p` recompile · `npx tsc --noEmit` EXIT 0 · `npm run check:settings` "5 sections agree…" ·
+  `npm run check:tokens` 90 declarations · `npm run build` EXIT 0, **76 modules**, CSS 29.53 kB, JS
+  272.59 kB (byte-identical to the previous gate) — and `convert_unit` / `register_custom_unit` /
+  `UnitConverter` are **absent** from the shipped bundle, which is the measurement that the unmounted
+  surface ships no byte.
+- **Owed / skipped:** `npm run tauri dev` (the modal is unmounted, so there is no native surface to
+  paint yet — the V002 migration and the commands will first be exercised by a fork's run, and that is
+  recorded rather than claimed); `npm run tauri build`. Deliberately not built: alias entry in the
+  custom-unit form (a persisted unit carries `id` + `symbol`, two spellings), and deriving a factor from
+  another unit instead of typing one (affine pairs make that ambiguous, and a typed factor plus
+  `base_symbol` in the hint is honest).
+
+
 

@@ -49,6 +49,7 @@ count rather than claiming coverage.
 | --- | --- |
 | UI control / layout | `src/components/ui/index.ts` + `ui-*` classes; tokens only (Rule 7) |
 | Shell skeleton (rail, drawer, form, auth, profile) | `src/components/{AppShell,NavRail,ContextDrawer,FormModal,AuthForm,ProfileAvatar,ProfileMenu}.tsx` — unmounted, opt-in (ui-standards §4d) |
+| Unit converter surface | `src/components/UnitConverterModal.tsx` — unmounted, opt-in; open it from `MainHeader`'s `actions` slot (snippet in its doc comment and ui-standards §4d) |
 | Design tokens | `src/styles/theme.css` — the only file with raw values; `npm run check:tokens` guards the docs copy |
 | Backend call | `src/ipc.ts` — `safeInvoke` / `safeListen` (Rule 1) |
 | Disk | `src/fileOps.ts` → `src-tauri/src/file_ops.rs` (Rule 2) |
@@ -58,7 +59,7 @@ count rather than claiming coverage.
 | Record types | `src/types.ts` (snake_case, mirrors the Rust struct) — Rule 3 |
 | Relational data | `src-tauri/src/db.rs` — `Db`, `configure()`, `MIGRATIONS`; SQL lives in Rust only (Rule 11) |
 | PDF classification | `src-tauri/src/pdf_classify.rs` → `classify_pdf` |
-| Unit conversion | `src-tauri/src/units.rs` → `convert()`, `find_unit()`, `catalog()`, `UnitRegistry` (Rust-only; no IPC command yet) |
+| Unit conversion | `src-tauri/src/units.rs` (pure arithmetic: `convert()`, `find_unit()`, `catalog()`, `UnitRegistry`, the SG/PPG/API bridge) behind `src-tauri/src/units_api.rs` → `src/units.ts` (`loadUnitCatalog`, `convertUnit`, `densityReadings`, `registerCustomUnit`) — SQL in Rust only |
 | Windows | runtime spawning from `async` Rust commands (`settings_window.rs`, `docs_window.rs`) — Rule 6 |
 | Ports / dev launch | `scripts/dev-port.mjs`, `npm run tauri:dev` (Rule 9) |
 | Verification | `npx tsc --noEmit`, `npm run build`, `npm run check:tokens`, `cargo check`, then `npm run tauri:dev` |

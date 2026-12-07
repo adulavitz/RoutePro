@@ -90,11 +90,15 @@
   library for two chevrons is a dependency this template does not carry; a nested choice is a
   sequence of `Combobox` fields until the set grows one deliberately.
 - **Opt-in shell skeletons are not part of this inventory.** `AppShell`, `NavRail`, `ContextDrawer`,
-  `FormModal`, `AuthForm`, `ProfileAvatar` and `ProfileMenu` live in `src/components/` — beside
-  `SlideDownDrawer` and `AppStatusBar` — ship **unmounted**, and compose the set above: a shell
-  surface is a layout, not a primitive. Their `App.css` classes (`app-shell__*`, `nav-rail__*`,
-  `context-drawer__*`, `context-grip`, `avatar__*`) are layout and reference tokens only, and none of
-  them adds an icon dependency, a capability scope or a new token.
+  `FormModal`, `AuthForm`, `ProfileAvatar`, `ProfileMenu` and `UnitConverterModal` live in
+  `src/components/` — beside `SlideDownDrawer` and `AppStatusBar` — ship **unmounted**, and compose the
+  set above: a shell surface is a layout, not a primitive. Their `App.css` classes (`app-shell__*`,
+  `nav-rail__*`, `context-drawer__*`, `context-grip`, `avatar__*`) are layout and reference tokens
+  only, and none of them adds an icon dependency, a capability scope or a new token.
+  `UnitConverterModal` carries one further contract: it computes nothing. Every answer comes from
+  `convert_unit` and is rendered as the `display` string Rust formatted, so the dialog cannot drift
+  from `cargo test --lib`; its custom-unit form is an inline `aria-expanded` disclosure, never a
+  stacked `Modal`.
 - **Settings is a pane, not a modal.** Settings is a genuine native window (Rule 6), so its surfaces
   are one-concern-per-file panes under `src/components/settings/` behind a barrel, with a single tab
   vocabulary (`tabs.ts`) that a parity gate checks against the Rust deep-link validator and the
@@ -279,9 +283,10 @@
 - **Status — implemented.** `src-tauri/src/db.rs` owns the connection, `configure()`, the migration
   runner and the single `MIGRATIONS` registry; `src-tauri/migrations/V001__initial_schema.sql` is a
   **placeholder** (one generic example table — the runner creates the `schema_migrations` ledger
-  itself); `rusqlite` with `bundled` is a dependency; `db::get_storage_info` is registered and
-  reports measured paths, the schema version and the row count. A fork replaces the placeholder in
-  **V002**, never by editing V001, and builds every real table to the contract below.
+  itself); **V002 ships `custom_units`** (the opt-in converter's durable unit overlay, Rule 12);
+  `rusqlite` with `bundled` is a dependency; `db::get_storage_info` is registered and reports
+  measured paths, the schema version and the row count. A fork replaces the placeholder in **V003**,
+  never by editing V001 or V002, and builds every real table to the contract below.
 - **The store.** `tauri-plugin-sql` is deliberately **not** a dependency: its JS API
   (`Database.load("sqlite:…").execute(…)`) would put SQL in the webview, which is precisely the
   boundary Rules 1/2 exist to hold. `rusqlite` with the `bundled` feature (SQLite compiled from
@@ -299,7 +304,8 @@
   **newer** build is refused at startup. **V001 is frozen** — a change arrives as a new version,
   never as an edit to an old one. The template's V001 is a deliberate **placeholder** (the audit
   table plus one empty example) so the two-place pattern is demonstrated by a file a fork may
-  delete; replacing it is V002, not an edit.
+  delete; the template's own V002 then *uses* the pattern (`custom_units`, the converter's overlay),
+  so a fork's first schema is V003 — never an edit to V001 or V002.
 
 - **Restriction 1 — connection configuration is code, and the tests use the same code.**
   `foreign_keys = ON`, `busy_timeout = 5 s`, `journal_mode = WAL`, `synchronous = NORMAL`, applied

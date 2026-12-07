@@ -147,6 +147,7 @@ styled from the `App.css` classes named in §1.
 | `AuthForm` | `AuthForm.tsx` | identifier + secret, one primary action, the secret cleared on submit whichever way the attempt went | `onSubmit` — verification stays behind the bridge |
 | `ProfileAvatar` | `ProfileAvatar.tsx` | the initials-or-picture disc (`contain`, never `cover`) | `avatar` + `fallbackName` |
 | `ProfileMenu` | `ProfileMenu.tsx` | the account menu: avatar trigger, `Popover` panel, the caller's action list | `name` / `detail` / `actions` |
+| `UnitConverterModal` | `UnitConverterModal.tsx` | the converter over the Rust catalogue: dimension filter, value + from/swap/to, a Rust-formatted result with **Copy result** feedback, the SG → PPG/API density bridge, and an inline disclosure for registering a custom unit (never a nested modal) | `open` + `onClose` — every value comes from `src/units.ts` |
 
 The whole change a fork makes to its dashboard:
 
@@ -166,6 +167,34 @@ The whole change a fork makes to its dashboard:
   <AppStatusBar mode={…} />
 </div>
 ```
+
+And the converter, which is the one skeleton that plugs into the header's slot rather than wrapping the
+canvas:
+
+```tsx
+const [converterOpen, setConverterOpen] = useState(false);
+
+<MainHeader
+  …
+  actions={
+    <Button
+      variant="icon"
+      aria-label="Open the unit converter"
+      title="Unit converter"
+      onClick={() => setConverterOpen(true)}
+    >
+      ⇄
+    </Button>
+  }
+/>
+<UnitConverterModal open={converterOpen} onClose={() => setConverterOpen(false)} />
+```
+
+Its contract is the same as the shells': **no new CSS, token or icon package** (it composes `Modal`,
+`Combobox`, `Input`, `Button`, `Card`, `Badge`, `Spinner` and `Toast` with the existing `ui-*` and
+`ui-defrow*` layout classes, and its glyphs are text); **no conversion logic in the view** — `display`
+is formatted in Rust, so the dialog cannot disagree with `cargo test --lib`; **one dialog, one Escape**
+— the custom-unit form is an inline `aria-expanded` disclosure, not a stacked `Modal`.
 
 The contracts they inherit from the set: **no icon dependency** (a glyph is a caller-supplied
 `ReactNode`, and `NavRail` falls back to the label's first character, so a rail with no artwork still
