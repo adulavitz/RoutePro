@@ -9,6 +9,7 @@ import {
   TAB_LABELS,
   TABS,
   TrayPane,
+  VesselPane,
   type SettingsTab,
 } from "./components/settings";
 import { Badge, Button, Card, Toast } from "./components/ui";
@@ -16,6 +17,7 @@ import { formatFullEpochSecs, relativeTime } from "./format";
 import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
 import { applyTheme, loadTheme } from "./theme";
 import { DEFAULT_SETTINGS, type AppSettings, type Theme } from "./types";
+import { VesselProvider } from "./vessel";
 
 /** Event pushed by `open_settings_window` when the dashboard gear is clicked again. */
 const NAV_EVENT = "settings:nav";
@@ -148,6 +150,14 @@ export default function SettingsWindow() {
         return (
           <AlertsPane settings={settings} onChange={(p) => void applySettings(p)} saving={saving} />
         );
+      case "vessel":
+        // The provider wraps this route only: the pane is the surface that reads the record, and
+        // remounting per visit re-reads it instead of keeping a copy a save elsewhere would stale.
+        return (
+          <VesselProvider>
+            <VesselPane />
+          </VesselProvider>
+        );
       case "tray":
         return (
           <TrayPane settings={settings} onChange={(p) => void applySettings(p)} saving={saving} />
@@ -165,7 +175,7 @@ export default function SettingsWindow() {
         <div className="settings-window__heading">
           <h1 className="ui-section-title ui-section-title--hero">Settings</h1>
           <p className="ui-section-sub">
-            Appearance, alerts and tray behaviour for this workstation.
+            Appearance, alerts, the vessel record and tray behaviour for this workstation.
           </p>
         </div>
         {/* One glance at the persistence state, instead of trailing "saving…" text. */}

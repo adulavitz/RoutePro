@@ -115,3 +115,60 @@ export interface DensityReadings {
   api_gravity: number;
 }
 
+/* ---------------------------------------------------------------- vessel -- */
+/* Mirrors of `src-tauri/src/vessel.rs`, snake_case field for field (Rule 11).  The record lives in
+   SQLite behind `get_vessel_info` / `save_vessel_info`; nothing here writes it. */
+
+/** The vessel this installation works on — the mirror of `VesselInfo` in `src-tauri/src/vessel.rs`. */
+export interface VesselInfo {
+  name: string;
+  imo_number: string;
+  call_sign: string;
+  flag: string;
+  port_of_registry: string;
+  owner_operator: string;
+  vessel_type: string;
+  notes: string;
+  /** Epoch seconds of the last successful save (Rule 3) — stamped in Rust, never sent by a view. */
+  updated_epoch_secs: number;
+}
+
+/**
+ * A blank record, for a form before anything has been saved.
+ *
+ * Unlike `DEFAULT_SETTINGS` this is **not** a mirror of a Rust default: a fresh installation has no
+ * vessel row at all (`get_vessel_info` answers `null`), and "not set up yet" is the honest state.
+ * This constant only gives an empty form a shape to bind to.
+ */
+export const EMPTY_VESSEL_INFO: VesselInfo = {
+  name: "",
+  imo_number: "",
+  call_sign: "",
+  flag: "",
+  port_of_registry: "",
+  owner_operator: "",
+  vessel_type: "",
+  notes: "",
+  updated_epoch_secs: 0,
+};
+
+/* ---------------------------------------------------------------- reports -- */
+
+/**
+ * `ReportOutcome` — the answer to one report generation (`src-tauri/src/report_api.rs`).
+ *
+ * A path and three measurements, never the document itself: the file is written by Rust, and a view
+ * reveals it with `openPath` from `./fileOps` (Rules 1/2).
+ */
+export interface ReportOutcome {
+  /** Absolute path of the written PDF. */
+  path: string;
+  /** Bytes on disk. */
+  bytes: number;
+  /** Pages the layout produced. */
+  pages: number;
+  /** `"portrait"` or `"landscape"` — echoed from the file that was written. */
+  orientation: string;
+}
+
+

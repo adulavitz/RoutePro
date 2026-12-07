@@ -12,10 +12,17 @@
  * Sections mirrored by `TABS` in `src-tauri/src/settings_window.rs` — a deep-link target that is
  * not in this list is normalized to "appearance" on the Rust side before it reaches the UI.
  */
-export type SettingsTab = "appearance" | "alerts" | "tray" | "support" | "about";
+export type SettingsTab = "appearance" | "alerts" | "vessel" | "tray" | "support" | "about";
 
 /** Ordered exactly like the Rust `TABS` constant so the rail never disagrees with validation. */
-export const TABS: SettingsTab[] = ["appearance", "alerts", "tray", "support", "about"];
+export const TABS: SettingsTab[] = [
+  "appearance",
+  "alerts",
+  "vessel",
+  "tray",
+  "support",
+  "about",
+];
 
 /**
  * A named group of rail entries.
@@ -34,7 +41,7 @@ export interface TabGroup {
 /** The rail's geometry — every section in `TABS` exactly once. */
 export const TAB_GROUPS: readonly TabGroup[] = [
   { label: null, tabs: ["appearance", "alerts"] },
-  { label: "Setup", tabs: ["tray"] },
+  { label: "Setup", tabs: ["vessel", "tray"] },
   { label: "Support", tabs: ["support", "about"] },
 ];
 
@@ -54,6 +61,7 @@ export const DEFAULT_TAB: SettingsTab = "appearance";
 export const TAB_LABELS: Record<SettingsTab, string> = {
   appearance: "Appearance",
   alerts: "Alerts",
+  vessel: "Vessel",
   tray: "Tray & Startup",
   support: "Support",
   about: "About",

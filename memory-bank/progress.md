@@ -721,3 +721,84 @@
 
 
 
+## What Works — Vessel Record, Splash Gate, Session Skeleton & PDF Report Helper (2026-12-07)
+- [x] **The vessel is a record, not a preference** (`src-tauri/migrations/V003__vessel_info.sql` +
+      its `MIGRATIONS` entry — the two-place change Rule 11 requires). One row, `CHECK (id = 1)`, a
+      `length(trim(name)) > 0` CHECK behind the Rust refusal, every optional column `NOT NULL DEFAULT
+      ''` so "not recorded" is the empty string and never a NULL the bridge has to interpret, and
+      `updated_epoch_secs INTEGER … unixepoch()` (Rule 3). V001 and V002 untouched.
+- [x] **`src-tauri/src/vessel.rs`** owns the record: `VesselInfo` (`Serialize` + `Deserialize`),
+      `normalized()` (trim, blank name refused with a sentence, every field bounded and the refusal
+      naming the field), `stamped()` (the clock is read in Rust), an `ON CONFLICT(id) DO UPDATE`
+      singleton write, and a read-back so `save_vessel_info` answers with the row that is stored.
+      `get_vessel_info` returns `Option` — a fresh installation is an absence, not an empty vessel —
+      and `save_vessel_info` broadcasts `vessel:changed`.
+- [x] **`src/vessel.tsx` is one module**: the guarded door (`loadVesselInfo` / `saveVesselInfo` over
+      `safeInvokeDetailed`, failures logged), `VesselProvider`, `useVessel()` (throws outside the
+      provider, like `useStatusActions`) and `vesselHeadline()` (the name · IMO · flag line, with an
+      unrecorded part left out). It folds `vessel:changed` in, so a save in one window reaches every
+      other surface. Record types mirror in `src/types.ts` snake_case field for field.
+- [x] **Settings → Vessel is the sixth pane** (Setup group): required name, IMO / call sign / flag /
+      port / owner-operator / type, and a `Textarea` for notes — **its first mount in the template**.
+      The form adopts the stored record only while it is untouched (a reload cannot erase a keystroke)
+      and a refusal keeps the values on screen with Rust's own sentence. A read that **failed** is a
+      `danger` Toast with its reason — never "no vessel recorded yet" — and while the read is in flight
+      the record row says it is reading. `npm run check:settings` passes across all four surfaces
+      (tabs.ts ↔ `settings_window.rs` ↔ `SettingsWindow.tsx` ↔ the pane barrel) at **6 sections**.
+- [x] **Portrait & landscape report layout, generated in Rust** (`src-tauri/src/report.rs`, pure: no
+      Tauri state, no database, no filesystem, no log). A4 both ways, header (title, subtitle,
+      metadata rows) on page one, body paragraphs word-wrapped and paginated, footer text left and
+      `Page N of M` right on **every** page, PDF-string escaping, and two named shortcuts (0.5 em
+      average glyph width; non-ASCII → `?`) because the template embeds no font.
+- [x] **One command writes it** (`src-tauri/src/report_api.rs`): reads the vessel itself and prepends
+      its non-empty rows (`Vessel`, `IMO number`, `Call sign`, `Flag`, …), skipping any label the
+      caller already supplied; a vessel read that fails is recorded and the report still goes out.
+      Writes `<local data dir>/reports/report-<epoch>.pdf`, with `-2`, `-3` … rather than overwriting,
+      and answers `{ path, bytes, pages, orientation }`. `src/reports.ts` is the guarded door; **no
+      report UI ships**.
+- [x] **`SplashScreen.tsx`, unmounted** — `APP_INFO` title/version, the vessel headline when a record
+      exists, a status line, a measured `Progress` or an indeterminate `Spinner`, and a **required**
+      `onReady`. It times nothing: readiness is the caller's fact.
+- [x] **`ProfileLoginModal.tsx`, unmounted** — `AuthForm` while signed out, the signed-in
+      `ProfileMenu` chip + a display-name field, `onLogin` / `onLogout` / `onUpdateProfile`, and
+      `dismissible={false}` by default while signed out. No role, roster, policy or storage of its own;
+      the secret is still cleared by `AuthForm`.
+- [x] **Zero new CSS vocabulary beyond one layout section**: `.splash`, `.splash__body`,
+      `.splash__vessel` in `App.css`, tokens only, no new token (so `check:tokens` is unchanged at 90).
+
+## Verified Gates (2026-12-07, vessel / splash / session / report helper)
+- `cargo test --lib` → **92 passed, 0 failed, 0 ignored** (77 → 92: **6** in `vessel.rs`, **5** in
+  `report.rs`, **4** in `report_api.rs`), finished in 0.83 s. One test failed on its first run and
+  was a *wrong expectation*, not a defect: the caller's own metadata label is echoed with its own
+  casing (`vessel: Caller supplied`), which is the designed behaviour.
+- `cargo check --all-targets` → **EXIT 0, zero warnings** (16.63 s — a genuine recompile, not a cache
+  hit). One real defect was caught here and fixed: `Db::with_conn` hands out `&mut Connection`, so
+  `load_vessel_info` reborrows it in a closure instead of passing the `fn(&Connection)` item.
+- `npx tsc --noEmit` → **EXIT 0**. Three real defects were caught here and fixed: `./vessel` resolved
+  to `vessel.ts` instead of `vessel.tsx` (a basename collision — the provider was unreachable), and
+  `Progress` requires `max`.
+- `npm run check:settings` → "Settings parity OK — **6** sections agree across tabs.ts,
+  settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance)."
+- `npm run check:tokens` → "Token parity OK — 90 declarations across 2 token block(s) match."
+  (unchanged: this change adds no token).
+- `npm run build` → **EXIT 0** (re-run on the final tree): parity gate → `docusaurus build`
+  (`[SUCCESS]`, 40 files / 0.88 MB into `public/docs`) → `tsc` → Vite **78 modules** (was 76),
+  `dist/assets/index-*.css` **29.92 kB** (was 29.53), `index-*.js` **278.55 kB** (was 272.59),
+  `dist/index.html` 1.47 kB.
+- **Tree-shaking, measured** (grep of `dist/assets/index-*.js`): `get_vessel_info`,
+  `save_vessel_info` and `vessel:changed` are **present** — the mounted pane really ships its door —
+  while `generate_report_pdf`, `SplashScreen` and `ProfileLoginModal` are **absent**, along with the
+  Rust-side phrase `reports folder`. The two unmounted surfaces and the report door contribute no
+  shipped byte; their Rust commands are registered in `generate_handler!` all the same.
+- **Stylesheet structure** (`memory-bank/mistakes.md` §11 check on `src/App.css`): braces balanced
+  (depth 0 at EOF, 715 lines) and **zero** rules authored inside another rule. Built-sheet audit: the
+  31 selectors containing two `.ui-` class names are the pre-existing compound (` .ui-btn--ghost.ui-btn--active`),
+  sibling (`~`) and `:has()` pairs plus the documented container→child ones — **no** new
+  prefixed-ancestor selector of the defect's shape, and `.splash` / `.splash__body` / `.splash__vessel`
+  are all emitted.
+- **Not run — owed (Rule 6/8):** `npm run tauri:dev` and `npm run tauri build`. The splash, the
+  session dialog and the report door are unmounted by design, so no window paints them until a fork
+  wires them; the Vessel pane's own rendered frame and the `reports/` folder appearing under
+  `%LOCALAPPDATA%\com.adula.tauri-master-template\reports\` are the interactive half. The Rust test
+  proves the write and that the bytes parse back through `lopdf` — not that a window painted.
+

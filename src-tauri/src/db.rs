@@ -80,6 +80,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "V002__custom_units.sql",
         sql: include_str!("../migrations/V002__custom_units.sql"),
     },
+    Migration {
+        version: 3,
+        name: "V003__vessel_info.sql",
+        sql: include_str!("../migrations/V003__vessel_info.sql"),
+    },
 ];
 
 /// The shared database handle, managed by Tauri as `Arc<Db>`.
@@ -489,6 +494,16 @@ mod tests {
         assert!(
             table_exists(&conn, "example_records"),
             "the V001 placeholder table is missing"
+        );
+        // ...and each later version's own table, so a migration that stops applying is caught here
+        // rather than by the first command that selects from it.
+        assert!(
+            table_exists(&conn, "custom_units"),
+            "the V002 table is missing"
+        );
+        assert!(
+            table_exists(&conn, "vessel_info"),
+            "the V003 vessel record is missing"
         );
 
         let ledger: i64 = conn

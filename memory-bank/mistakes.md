@@ -210,3 +210,15 @@
   namespace the way the packaged asset handler does.
 
 
+
+## 16. Two Modules With One Basename
+- **Pitfall:** shipping `src/vessel.ts` (the guarded IPC door) and `src/vessel.tsx` (the provider and
+  hook) side by side.  TypeScript and Vite both resolve `./vessel` by trying `.ts` before `.tsx`, so
+  every `import { VesselProvider } from "./vessel"` silently landed in the door file — which does not
+  export it — and the provider was unreachable.  `tsc` reported it as `TS2305: has no exported
+  member`, which reads like a forgotten export rather than a filename collision.
+- **Fix:** one module per basename.  The door's only consumer was the provider, so they were folded
+  into `src/vessel.tsx` (door + provider + hook + the headline helper) and the `.ts` sibling deleted.
+- **Why it hides:** both files compile in isolation, the editor resolves the import to *a* real file,
+  and the failure only appears where the missing name is used — three files away from the cause.
+- **Detected:** 2026-12-07 while adding the vessel record.

@@ -1103,3 +1103,88 @@
 
 
 
+
+## [2026-12-07] Vessel Record, Session Skeleton, Splash Gate & PDF Report Helper
+- **Decision:** The vessel is a SQLite **record** — one singleton row in `vessel_info`
+  (`id INTEGER PRIMARY KEY CHECK (id = 1)`), shipped as migration **V003** with its `MIGRATIONS`
+  entry. It is not a field group in `settings.json`.
+- **Rationale:** Rule 11 splits records from preferences. A vessel is printed on every report header,
+  is referenced by future documents and is read by name; a preference is a handful of scalars read
+  once at boot. The singleton is enforced by the schema rather than by convention, so two "current"
+  vessels cannot exist and no report has to choose between them — and `V001`/`V002` were not touched.
+- **Decision:** `src-tauri/src/vessel.rs` owns it: `VesselInfo` (`Serialize` + `Deserialize`),
+  `normalized()` (trim, blank name refused with a sentence, every field bounded), `stamped()` (the
+  clock is read in Rust — Rule 3), an `ON CONFLICT(id) DO UPDATE` singleton write, and a read-back so
+  `save_vessel_info` answers with the row that is actually stored. The save broadcasts
+  `vessel:changed` so another window cannot keep a stale copy.
+- **Decision:** Front-end state is `VesselProvider` / `useVessel()` plus the guarded door and a
+  `vesselHeadline()` formatter, in **one** module (`src/vessel.tsx`), mounted on the Settings → Vessel
+  route.
+- **Rationale:** one load per subtree and one source of truth across windows (the `settings:changed`
+  contract). The door was folded into the provider module because it had exactly one consumer, and
+  two modules sharing a basename is a resolution trap (`vessel.ts` wins over `vessel.tsx`, so every
+  import silently landed in the wrong file — `memory-bank/mistakes.md` §16).
+- **Decision:** Settings gains a sixth pane (`vessel`) in the `Setup` rail group;
+  `npm run check:settings` still enforces the four-surface agreement (vocabulary ↔ Rust validator ↔
+  routing table ↔ pane barrel), now over 6 sections. The pane surfaces a **failed** read as a
+  `danger` Toast with its reason and says "reading the record…" while the read is in flight, so a
+  database that cannot be reached is never rendered as "no vessel recorded yet" (Rule 8).
+- **Decision:** Reports are two Rust modules, mirroring `units.rs`/`units_api.rs`:
+  `src-tauri/src/report.rs` is the pure layout engine (spec in, PDF bytes out — portrait or landscape
+  A4, header on page one, body word-wrapped and paginated, `Page N of M` on every page) and
+  `src-tauri/src/report_api.rs` is the single `generate_report_pdf` command. `src/reports.ts` is the
+  guarded door. **No report UI ships.**
+- **Rationale:** the pure split is what makes the layout testable without a Tauri runtime; no report
+  UI because the request was a *helper*, and a screen would have decided an orientation control, a
+  file workflow and a content model nobody asked for. The door is typed, exported and registered —
+  the same status the converter held before its modal.
+- **Decision:** `lopdf` moved from `[dev-dependencies]` to `[dependencies]`.
+- **Rationale:** it is already in the graph (`pdf-inspector` pins this exact version), so the binary
+  gains no crate; a hand-assembled xref table is the fixture class that silently stops being a valid
+  PDF, and the tests read the output back through the same crate.
+- **Decision:** Rust writes the file to `<local data dir>/reports/report-<epoch>.pdf`, with a `-2`,
+  `-3` … suffix rather than overwriting an existing one. No path or name crosses the bridge.
+- **Rationale:** the strongest form of Rule 11's path rule — there is no caller-supplied path to
+  validate at all. Two reports in one second is plausible (a double click) and must not destroy the
+  first, which the operator may already have sent.
+- **Decision:** The vessel joins the report header **in Rust**, from the row the database holds; an
+  empty field is omitted, and a caller-supplied row with the same label wins.
+- **Rationale:** a caller's copy can be stale, and a report outlives the screen it came from.
+  Printing a blank `IMO number:` line is worse than omitting it; printing one label twice is worse
+  than either.
+- **Decision:** `src/components/SplashScreen.tsx` (unmounted) takes `onReady` as a **required**
+  callback and shows `APP_INFO` identity, the vessel headline when a record exists, and either a
+  measured `Progress` or an indeterminate `Spinner`.
+- **Rationale:** a splash with no way out is a trap. It times nothing and never invents a percentage
+  (Rule 8) — readiness is the caller's fact, not a guess this component makes.
+- **Decision:** `src/components/ProfileLoginModal.tsx` (unmounted) composes the existing `AuthForm`,
+  `ProfileAvatar` and `ProfileMenu`, takes `onLogin` / `onLogout` / `onUpdateProfile`, and defaults
+  to `dismissible={false}` while signed out.
+- **Rationale:** verification and storage stay behind the guarded bridge (Rules 1/2) — this dialog
+  knows no role, no roster and no policy, and writes nothing. A gate that dismisses itself opens
+  itself.
+- **Decision:** One token-only `App.css` section (`.splash`, `.splash__body`, `.splash__vessel`).
+- **Rationale:** a start-up gate must cover the canvas and centre its card; nothing that existed did
+  that, and `App.css` is the file allowed to own layout geometry. No new token, so the palette gate
+  is untouched.
+- **Verification:** `cargo test --lib` → **92 passed, 0 failed, 0 ignored** (77 → 92: 6 in
+  `vessel.rs`, 5 in `report.rs`, 4 in `report_api.rs`). `cargo check --all-targets` → **EXIT 0, zero
+  warnings** (16.63 s, a real recompile). `npx tsc --noEmit` → **EXIT 0**. `npm run check:settings` →
+  "6 sections agree…". `npm run check:tokens` → 90 declarations (unchanged: no new token).
+  `npm run build` → **EXIT 0**, docs `[SUCCESS]` (40 files / 0.88 MB), **78 modules**, `index-*.css`
+  **29.92 kB**, `index-*.js` **278.55 kB**, `dist/index.html` 1.47 kB.
+  Bundle audit: `get_vessel_info`, `save_vessel_info` and `vessel:changed` are **present** (the
+  mounted pane's door ships), while `generate_report_pdf`, `SplashScreen` and `ProfileLoginModal` are
+  **absent** — the measured proof that the unmounted surfaces cost the shipped bundle nothing.
+  Stylesheet structure: `App.css` braces balanced (depth 0 at EOF, 715 lines), **zero** rules authored
+  inside another rule; the built sheet's multi-`.ui-` selectors are the pre-existing compound /
+  sibling / `:has()` pairs and the documented container→child ones — **no** new prefixed ancestor
+  selector of the `memory-bank/mistakes.md` §11 shape.
+- **Owed / skipped:** `npm run tauri:dev` (the splash, the session dialog and the report door are
+  unmounted by design, so no window paints them until a fork wires them; the pane's own rendered frame
+  and the `reports/` folder landing are the interactive half — the Rust test proves the write and a
+  parsable PDF, not a painted window). Deliberately not built: a report UI (see above), a
+  vessel clear/delete command (nothing asked for one, and the empty string is already "not
+  recorded"), and a running header on continuation pages (page one only, recorded rather than
+  half-implemented).
+

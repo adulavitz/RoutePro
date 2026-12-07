@@ -17,3 +17,4 @@ export { AlertsPane } from "./AlertsPane";
 export { AppearancePane } from "./AppearancePane";
 export { SupportPane } from "./SupportPane";
 export { TrayPane } from "./TrayPane";
+export { VesselPane } from "./VesselPane";

@@ -101,6 +101,26 @@ One surface, both halves typed:
 
 Settings → Help → **Export report to file…** is the live example.
 
+## Vessel record & PDF reports (Rules 11/12)
+
+Two stores, on purpose: the vessel is a **record** (SQLite, `vessel_info`, migration **V003**, one
+singleton row) and the preferences stay a small JSON file. Both halves are typed, and neither is
+reachable from the webview as SQL:
+
+- **Rust:** `src-tauri/src/vessel.rs` — `get_vessel_info` / `save_vessel_info` (trim, validate, stamp
+  in Rust, answer with the row that was stored, broadcast `vessel:changed`).
+- **Front end:** `src/vessel.tsx` — the guarded door plus `VesselProvider` / `useVessel()`, mounted on
+  **Settings → Setup → Vessel** (`src/components/settings/VesselPane.tsx`).
+- **Reports:** `src-tauri/src/report.rs` lays a report out (portrait or landscape A4, header, wrapped
+  body, `Page N of M` on every page) and `src-tauri/src/report_api.rs` writes it to
+  `<local data dir>/reports/` with the vessel's own fields in the header when one is recorded. The
+  front end asks through `src/reports.ts` and never writes a file.
+
+Two opt-in surfaces compose the rest and ship unmounted: `src/components/SplashScreen.tsx` (identity,
+vessel headline, honest progress, a required `onReady`) and `src/components/ProfileLoginModal.tsx`
+(`AuthForm` while signed out, the profile chip when signed in, `onLogin` / `onLogout` /
+`onUpdateProfile`, no storage of its own).
+
 ## Recommended IDE Setup
 
 - [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)

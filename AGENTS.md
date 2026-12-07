@@ -58,6 +58,8 @@ count rather than claiming coverage.
 | Preferences | `src-tauri/src/settings.rs` + `src-tauri/src/settings_window.rs` |
 | Record types | `src/types.ts` (snake_case, mirrors the Rust struct) — Rule 3 |
 | Relational data | `src-tauri/src/db.rs` — `Db`, `configure()`, `MIGRATIONS`; SQL lives in Rust only (Rule 11) |
+| Vessel record | `src/vessel.ts` (guarded door) + `src/vessel.tsx` (`VesselProvider` / `useVessel`) → `src-tauri/src/vessel.rs` (SQLite V003); the mounted pane is `src/components/settings/VesselPane.tsx` |
+| Report PDFs | `src/reports.ts` → `src-tauri/src/report_api.rs` (`generate_report_pdf`), layout in `src-tauri/src/report.rs` — portrait/landscape A4 written into `<local data dir>/reports/`; the vessel joins the header when recorded |
 | PDF classification | `src-tauri/src/pdf_classify.rs` → `classify_pdf` |
 | Unit conversion | `src-tauri/src/units.rs` (pure arithmetic: `convert()`, `find_unit()`, `catalog()`, `UnitRegistry`, the SG/PPG/API bridge) behind `src-tauri/src/units_api.rs` → `src/units.ts` (`loadUnitCatalog`, `convertUnit`, `densityReadings`, `registerCustomUnit`) — SQL in Rust only |
 | Windows | runtime spawning from `async` Rust commands (`settings_window.rs`, `docs_window.rs`) — Rule 6 |

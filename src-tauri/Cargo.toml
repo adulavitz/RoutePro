@@ -43,15 +43,15 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 # `model-download`) pulls a PDFium binary, an ONNX runtime or a network downloader, none of which
 # belong in an offline desktop binary.  The bare crate adds no capability scope and no bundled asset.
 pdf-inspector = { version = "1.25.2", default-features = false }
+# PDF writing (`src/report.rs`): the report layout engine emits its pages through this crate rather
+# than hand-assembling an xref table — a hand-built PDF is the fixture class that silently stops
+# being a valid document.  It is ALREADY in the graph (`pdf-inspector` pins this exact version, which
+# is why the tests have used it as a dev-dependency since Phase 2), so promoting it to a runtime
+# dependency adds no crate and no download.  Writing only; no parsing feature is enabled.
+lopdf = { version = "0.45", default-features = false }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-
-# Test-only: synthesising real PDFs for `pdf_classify`'s positive-path tests needs a writer.
-# `pdf-inspector` already pins this exact version, so this adds no crate to the graph — it makes an
-# existing transitive dependency nameable from the tests instead of hand-writing xref tables.
-[dev-dependencies]
-lopdf = { version = "0.45", default-features = false }
 
 
 

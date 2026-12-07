@@ -681,3 +681,34 @@
   height: 100%;
   object-fit: contain;
 }
+
+/* Splash gate (opt-in; `src/components/SplashScreen.tsx`).  Layout only — every value below is a
+   token, and the layer sits under the modal (8000) so a sign-in dialog can open above a splash. */
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 7000;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+  background: var(--surface-canvas);
+  overflow: auto;
+}
+
+.splash__body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: 440px;
+  text-align: center;
+}
+
+.splash__vessel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+

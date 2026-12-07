@@ -4,10 +4,11 @@
 > connection, `configure()`, the migration runner and the single `MIGRATIONS` registry, and
 > `src-tauri/migrations/V001__initial_schema.sql` is a **placeholder**: it creates one generic
 > example table, and the runner creates the `schema_migrations` ledger before any migration runs.
-> **V002 ships `custom_units`** — the opt-in converter's durable unit overlay — so the two-place
-> pattern is in use, not only demonstrated. `rusqlite` (with `bundled`) is a dependency. A fork
-> replaces the placeholder in **V003** — never by editing V001 or V002 — and builds every real table
-> to the contract below.
+> **V002 ships `custom_units`** — the opt-in converter's durable unit overlay — and **V003 ships
+> `vessel_info`** (one row: the identity this installation works on), so the two-place pattern is in
+> use twice over, not only demonstrated. `rusqlite` (with `bundled`) is a dependency. A fork
+> replaces the placeholder in **V004** — never by editing V001–V003 — and builds every real table to
+> the contract below.
 
 ## The Mandate
 This product keeps **two kinds of state, in two places, on purpose**:
@@ -56,8 +57,8 @@ WAL-mode file inside a synchronised profile is a corruption recipe — while the
 - **The template's V001 is a placeholder, not a domain table.** It creates `schema_migrations` and
   one deliberately empty example table, so the two-place pattern is demonstrated by a file a fork
   can delete. It must not be replaced in place once a real schema is needed — the template's own
-  V002 (`custom_units`, the unit converter's overlay) is exactly that, and a fork's first schema is
-  V003.
+  V002 (`custom_units`, the unit converter's overlay) and V003 (`vessel_info`, the singleton vessel
+  record) are exactly that, and a fork's first schema is V004.
 
 ## 3. Connection configuration is code, not a script
 Every connection is configured by one function (`configure()` in `src-tauri/src/db.rs`), which the

@@ -11,10 +11,13 @@ mod file_ops;
 mod local_host;
 mod pdf_classify;
 mod qr;
+mod report;
+mod report_api;
 mod settings;
 mod settings_window;
 mod units;
 mod units_api;
+mod vessel;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -299,6 +302,14 @@ pub fn run() {
             // Relational records (src/db.rs, Rule 11): where this installation keeps its data, the
             // schema version and the row counts — all measured, never assumed.
             db::get_storage_info,
+            // The vessel record (src/vessel.rs, V003): one row, read back from the database after
+            // every save, broadcast as `vessel:changed` so no window keeps a stale copy.
+            vessel::get_vessel_info,
+            vessel::save_vessel_info,
+            // Report generation (src/report_api.rs): a portrait or landscape layout from
+            // `src-tauri/src/report.rs`, written by Rust into `<local data dir>/reports/`, with the
+            // vessel's own fields in the header when one is recorded.
+            report_api::generate_report_pdf,
             // A dependency-free QR symbol for anything a screen needs a scannable mark for
             // (src/qr.rs).  Pure computation: no file, no socket, no state.
             qr::render_qr,

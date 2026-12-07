@@ -1,6 +1,24 @@
 # Active Context
 
 ## Current Focus
+- **Vessel record, session skeleton, splash gate and report helper (2026-12-07).** Four surfaces landed
+  together and the template's second real relational consumer arrived with them. `vessel_info` is
+  **V003** — one singleton row (`CHECK (id = 1)`), validated and stamped in `src-tauri/src/vessel.rs`,
+  read back after every save and broadcast as `vessel:changed`. Settings gained a sixth pane
+  (**Setup → Vessel**) that reads and writes it through `VesselProvider` / `useVessel()` in
+  `src/vessel.tsx`, so a save in one window cannot leave another surface stale. Reports are a pure
+  layout engine (`src-tauri/src/report.rs`: portrait/landscape A4, header on page one, wrapped body,
+  `Page N of M` on every page) behind one command (`report_api.rs`) that reads the vessel itself,
+  de-duplicates its rows against the caller's, and writes
+  `<local data dir>/reports/report-<epoch>.pdf` — no path crosses the bridge. Two opt-in surfaces
+  compose what already existed and stay unmounted: `SplashScreen.tsx` (`APP_INFO` identity, the vessel
+  headline when present, measured `Progress` or indeterminate `Spinner`, **required** `onReady`) and
+  `ProfileLoginModal.tsx` (`AuthForm` + `ProfileAvatar` + `ProfileMenu`; `onLogin` / `onLogout` /
+  `onUpdateProfile`; no role, roster, policy or storage of its own). Evidence: `cargo test --lib`
+  **92 passed**, `cargo check --all-targets` zero warnings, `npx tsc --noEmit` clean, both parity gates
+  green, `npm run build` **78 modules**. `lopdf` moved from a dev-dependency to a dependency (already
+  in the graph) rather than hand-writing an xref table.
+
 - **The unit catalogue now has an IPC surface and an opt-in converter (2026-12-07).** `src-tauri/src/units.rs`
   stays pure arithmetic (no I/O, no database, no IPC, no logging) and gained only three pure helpers —
   `Dimension::key()` / `from_key()`, `Dimension::base_symbol()` and `UnitRegistry::dimension_of()`.
@@ -104,6 +122,18 @@
   really on.
 
 ## Recent Changes
+- **Vessel record, session skeleton, splash gate, report helper (2026-12-07).** New
+  `src-tauri/migrations/V003__vessel_info.sql` (+ its `MIGRATIONS` entry), `src-tauri/src/vessel.rs`
+  (record, validation, singleton UPSERT, read-back, `vessel:changed`), `src-tauri/src/report.rs` (pure
+  portrait/landscape layout engine) + `src-tauri/src/report_api.rs` (`generate_report_pdf`, vessel
+  header rows, `reports/` placement), `src/reports.ts`, `src/vessel.tsx` (door + `VesselProvider` +
+  `useVessel` + `vesselHeadline`), `src/components/settings/VesselPane.tsx`, the `vessel` tab across
+  `tabs.ts` / `settings_window.rs` / `SettingsWindow.tsx` / the pane barrel, `src/components/SplashScreen.tsx`,
+  `src/components/ProfileLoginModal.tsx`, the `VesselInfo` / `EMPTY_VESSEL_INFO` / `ReportOutcome`
+  mirrors in `src/types.ts`, and one token-only `.splash*` section in `src/App.css`. `lopdf` moved to
+  `[dependencies]`. `Textarea` gained its first mount. Recorded in `decisionLog.md` —
+  `[2026-12-07] Vessel Record, Session Skeleton, Splash Gate & PDF Report Helper`; the
+  same-basename trap is `mistakes.md` §16.
 - **Unit converter IPC surface + opt-in modal (2026-12-07).** New `src-tauri/src/units_api.rs` (four
   commands, the wire records, the registry's lifetime), `src-tauri/migrations/V002__custom_units.sql`
   (+ its `MIGRATIONS` entry — the two-place change Rule 11 requires), `src/units.ts` (the guarded door),

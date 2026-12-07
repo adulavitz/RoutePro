@@ -14,8 +14,8 @@ when it looks right.
   view. If a control genuinely does not exist, **add a variant to the component set first**, then
   use it — never fork the styling into the view.
 - Views may add **layout-only** classes from `src/App.css` (`app__*`, `workspace`, `hero__*`,
-  `settings-window__*`, `settings-modal__*`, `about__*`, `crash-screen__*`, and — for the opt-in
-  shell skeletons in §4d — `app-shell__*`, `nav-rail__*`, `context-drawer__*`, `context-grip`,
+  `settings-window__*`, `settings-modal__*`, `about__*`, `crash-screen__*`, `splash__*`, and — for
+  the opt-in surfaces in §4d — `app-shell__*`, `nav-rail__*`, `context-drawer__*`, `context-grip`,
   `avatar__*`). Those classes carry flex/grid geometry and reference tokens; they carry no visual
   identity of their own.
 
@@ -97,11 +97,13 @@ nesting a `<label>` inside another `<label>` is invalid HTML and would make the 
 ambiguous.
 
 **Currently unmounted in this template:** `Modal` (Settings is a genuine native window, Rule 6, so
-there is no in-DOM dialog to host), `RadioGroup` (the theme picker uses the Switch 10 control; the
-group remains the approved choice for 2–4 option sets), and `Textarea` / `Checkbox` / `Combobox` /
-`Popover` / `Progress` / `Spinner` (no surface asks for them yet — they ship typed, exported,
-styled and documented, exactly as `Modal` does). Unmounted is not "provisional": the same commit
-that gives one a mount moves its row into the table above and removes it from this sentence.
+there is no in-DOM dialog to host — `ProfileLoginModal` is the approved host when a fork needs one),
+`RadioGroup` (the theme picker uses the Switch 10 control; the group remains the approved choice for
+2–4 option sets), and `Checkbox` / `Combobox` / `Popover` / `Progress` / `Spinner` (no mounted
+surface asks for them yet — they ship typed, exported, styled and documented, exactly as `Modal`
+does). `Textarea` left this list when Settings → Vessel gave it its first mount (the record's notes
+field). Unmounted is not "provisional": the same commit that gives one a mount moves its row into
+the table above and removes it from this sentence.
 
 ## 4b. Vocabulary that is internal, or deliberately absent
 
@@ -130,11 +132,11 @@ A monolithic settings modal is the shape this replaces: it made every concern sh
 state object and one scroll surface. `src/components/SettingsModal.tsx` is **gone** — reintroducing
 it would put five concerns back in one component and fail the parity gate's routing check.
 
-## 4d. Opt-in shell skeletons (mounted by nobody)
+## 4d. Opt-in surfaces (mounted by nobody)
 
-Seven workspace surfaces ship **unmounted**, so the dashboard's default startup stays a centred
-workspace card with no rail and no panel. They exist because the shape is where the defects live,
-and re-deriving it per fork is how two shells end up disagreeing. They live in `src/components/`
+The surfaces below ship **unmounted**, so the dashboard's default startup stays a centred workspace
+card with no rail and no panel. They exist because the shape is where the defects live, and
+re-deriving it per fork is how two shells end up disagreeing. They live in `src/components/`
 (**not** the `ui/` barrel — a shell is a layout, not a primitive), compose the approved set, and are
 styled from the `App.css` classes named in §1.
 
@@ -148,6 +150,8 @@ styled from the `App.css` classes named in §1.
 | `ProfileAvatar` | `ProfileAvatar.tsx` | the initials-or-picture disc (`contain`, never `cover`) | `avatar` + `fallbackName` |
 | `ProfileMenu` | `ProfileMenu.tsx` | the account menu: avatar trigger, `Popover` panel, the caller's action list | `name` / `detail` / `actions` |
 | `UnitConverterModal` | `UnitConverterModal.tsx` | the converter over the Rust catalogue: dimension filter, value + from/swap/to, a Rust-formatted result with **Copy result** feedback, the SG → PPG/API density bridge, and an inline disclosure for registering a custom unit (never a nested modal) | `open` + `onClose` — every value comes from `src/units.ts` |
+| `SplashScreen` | `SplashScreen.tsx` | the start-up gate: `APP_INFO` title + version, the vessel headline when a record exists, a status line, a **measured** `Progress` or an indeterminate `Spinner`, and one `onReady` action (a splash with no way out is a trap, so the callback is required) | `onReady` + `vessel` + `status` / `progress` — nothing is timed or guessed |
+| `ProfileLoginModal` | `ProfileLoginModal.tsx` | the session dialog: `AuthForm` while signed out, the signed-in `ProfileMenu` chip plus a display-name field, and **no** role, roster or policy of its own | `session` + `onLogin` / `onLogout` / `onUpdateProfile` — verification and storage stay behind the bridge |
 
 The whole change a fork makes to its dashboard:
 
