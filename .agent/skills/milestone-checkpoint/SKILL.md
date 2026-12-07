@@ -36,7 +36,7 @@ them from an earlier run in the same session.
 | the token sheet or the docs palette | `npm run check:tokens` — it fails on a drifted name or value |
 | anything that ships | `npm run build` — the stylesheet size is a fingerprint: if it moved, a sheet moved |
 | Rust | `cargo check --all-targets` (zero warnings) |
-| logic that carries a test | `cargo test --lib` — the crate carries 38 tests today; a **smaller** count than the previous run means tests disappeared, not that less needed checking |
+| logic that carries a test | `cargo test --lib` — quote the count you measured; it must not shrink from the last row in `memory-bank/progress.md` (a smaller count means tests disappeared, not that less needed checking) |
 | a bundled asset, a migration, a build script | its own gate, plus `npm run tauri build` when the packaged path could regress |
 
 A red gate is not a checkpoint. Fix it, or state plainly which gate is red and why the commit is

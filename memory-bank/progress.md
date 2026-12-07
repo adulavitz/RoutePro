@@ -802,3 +802,60 @@
   `%LOCALAPPDATA%\com.adula.tauri-master-template\reports\` are the interactive half. The Rust test
   proves the write and that the bytes parse back through `lopdf` — not that a window painted.
 
+
+## What Works — Post-Project Harvest Skill (2026-12-07)
+
+`.agent/skills/template-harvest/` is the **ninth** registered skill. It turns "the donor app is
+finished, what should the template keep?" into a procedure rather than a mood, in four passes:
+
+1. **Inventory & diff** — one row per surface (Rust modules, `src-tauri/migrations/` + the `MIGRATIONS`
+   registry, `src/components/ui/` primitives, the opt-in shells, settings panes + `tabs.ts`, bridge
+   doors and `src/types.ts` mirrors, `scripts/`, tests) with the question that decides it.
+2. **Classify** — **Tier A hardening** (an edge case, an error path, a validation, a gate: it lands in
+   the file the template already owns, never as a parallel copy), **Tier B opt-in block** (domain
+   neutral, ships **unmounted** and registered in `ui-standards.md` §4d or the Rule 7 inventory), or
+   **leave behind** (the donor's domain workflow, any icon/media package, front-end `fs`/SQL, a second
+   logging backend, a capability scope, a dependency, a token nobody needs).
+3. **De-domain & boundary check** — names, types, prose and identity (`src/appInfo.ts`), the Rust
+   boundary (Rules 1/2/11), the two-place migration rule with V001–V003 frozen, token-only colour,
+   un-mountedness, asset casing. The boundary is **function, not vocabulary**, and the three
+   deliberately-retained "residue" items from `[2026-12-07] Checkpoint: What Counts as Donor Residue`
+   are named so a later pass does not clean them.
+4. **Gates, residue scan, record, commit** — the real commands, a `git grep` residue scan that must
+   return nothing, the bundle audit that proves an unmounted surface cost nothing, the memory-bank
+   entries, every rule/doc surface the harvest touched, the pre-commit audit and one conventional
+   commit.
+
+There is **no pre-commit hook framework** in this repository (no `.husky/`, no hook file), so the
+audit is a documented checklist of commands inside the skill rather than an installed gate — stated
+here so nobody assumes a hook will catch it.
+
+Registration: `.cline/rules/agent-skills.md` (count + row + a §3 compose bullet), `MASTER_GUARDRAILS.md`
+Rule 10 (count, table row, "nine rows, nine folders"), `.cline/rules/tauri-standards.md` Rule 10
+(`Registered set (nine)`), `.agent/skills/README.md` (index row + the "written for this repository"
+sentence), the root `README.md` (`Nine skills ship today` + row), and one routing row in `AGENTS.md`
+(*Where things already live*) — a pointer, not a sixth enumeration.
+
+## Verified Gates (2026-12-07, template-harvest skill)
+
+- Skill-set cross-check (Rule 10's own verification): **9 folders ↔ 9 activation rows**, "folders
+  missing from table: none", "table rows with no folder: none", and every frontmatter `name` equals its
+  folder name (nine of nine `OK`).
+- `cargo test --lib` → **92 passed, 0 failed, 0 ignored, 0 measured** (0.67 s) — unchanged, as expected:
+  the change is Markdown.
+- `cargo check --all-targets` → **EXIT 0, zero warnings**.
+- `npx tsc --noEmit` → **EXIT 0**.
+- `npm run check:settings` → "Settings parity OK — **6** sections agree across tabs.ts,
+  settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance)."
+- `npm run check:tokens` → "Token parity OK — **90** declarations across 2 token block(s) match."
+- `npm run build` → **EXIT 0**: parity gate → `docusaurus build` (`[SUCCESS]`, 40 files / 0.88 MB into
+  `public/docs`) → `tsc` → Vite **78 modules**, `dist/assets/index-*.css` **29.92 kB**,
+  `index-*.js` **278.55 kB**, `dist/index.html` 1.47 kB — **byte-identical to the previous checkpoint**,
+  which is the measured proof that a skill ships nothing into `dist/`.
+- Audit: `git status` showed the nine intended paths only (six modified rule/doc files, the three
+  memory-bank files in this pass, and the new `.agent/skills/template-harvest/` folder); no generated
+  path (`dist/`, `public/docs/`, `docs-site/build/`, `docs-site/.docusaurus/`, `src-tauri/target/`,
+  `node_modules/`, `.dev/`) appeared in the staged set.
+- **Not run — owed (Rule 6/8):** `npm run tauri:dev` and `npm run tauri build`. No window renders a
+  Markdown skill, so there is no interactive half to observe, and Rule 6 forbids a browser harness.
+

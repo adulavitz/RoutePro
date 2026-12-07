@@ -63,14 +63,15 @@
   second dashboard. Recorded as operator-confirmed rather than agent-measured — this session has no
   native input automation and Rule 6 forbids a browser harness; the agent's own evidence is the
   wire-level probe in `progress.md`.
-- **Reusable agent procedure is a registered artefact (Rule 10), now eight skills.** `.agent/skills/`
+- **Reusable agent procedure is a registered artefact (Rule 10), now nine skills.** `.agent/skills/`
   holds `goal-loop`, `setup-help`, `decision-critic`, `milestone-checkpoint`,
-  `anti-thrashing-guardrail`, `modular-architecture-enforcer`, `code-simplification` and
-  `interface-design-and-review` in the open agentskills.io format. A skill folder is **inert** until
-  a context file names it, so activation lives in `.cline/rules/agent-skills.md` and the set is named
-  in **five** surfaces (the folder, that table, `MASTER_GUARDRAILS.md` Rule 10,
-  `.cline/rules/tauri-standards.md` Rule 10, `.agent/skills/README.md`). `AGENTS.md` and the root
-  `README.md` point at them rather than keeping a sixth copy.
+  `anti-thrashing-guardrail`, `modular-architecture-enforcer`, `code-simplification`,
+  `interface-design-and-review` and `template-harvest` in the open agentskills.io format. A skill
+  folder is **inert** until a context file names it, so activation lives in
+  `.cline/rules/agent-skills.md` and the set is named in **five** surfaces (the folder, that table,
+  `MASTER_GUARDRAILS.md` Rule 10, `.cline/rules/tauri-standards.md` Rule 10,
+  `.agent/skills/README.md`). `AGENTS.md` points at those surfaces (one routing row, no sixth list),
+  and the root `README.md` repeats the set for a reader arriving from outside the agent's context.
 
 - **Port Phases 1–3 are complete.** `[2026-12-06] VCN Reusable-Module Port` added Rules 11 and 12,
   the Rust utilities (Phase 2: `db.rs` + V001 placeholder + `pdf_classify` + `qr` + `units` +
@@ -122,6 +123,19 @@
   really on.
 
 ## Recent Changes
+- **`template-harvest` — the ninth skill (2026-12-07).** New
+  `.agent/skills/template-harvest/SKILL.md` runs the harvest as four passes — inventory and diff
+  (Rust modules, migrations, primitives, shells, settings panes, bridge doors, scripts, tests),
+  classification into **Tier A hardening** (a fix that lands in the existing module) / **Tier B
+  opt-in block** (unmounted and registered, `App.tsx` untouched) / **leave behind** (domain workflow,
+  icon or media package, front-end `fs`/SQL, a second logging backend, a capability scope, a
+  dependency), de-domaining and boundary check, then the real gates, the donor-residue scan, the
+  memory-bank record and one checkpoint commit. Registered in all five surfaces plus the root README
+  table and one routing row in `AGENTS.md` (no sixth list). Rule 10 count 8 → 9. `milestone-checkpoint`
+  lost its stale test count ("38 tests today") in favour of a drift-proof instruction. Evidence:
+  `cargo test --lib` **92 passed**, `cargo check --all-targets` zero warnings, `npx tsc --noEmit`
+  clean, both parity gates green, `npm run build` **78 modules** with byte-identical CSS/JS — a skill
+  ships nothing.
 - **Vessel record, session skeleton, splash gate, report helper (2026-12-07).** New
   `src-tauri/migrations/V003__vessel_info.sql` (+ its `MIGRATIONS` entry), `src-tauri/src/vessel.rs`
   (record, validation, singleton UPSERT, read-back, `vessel:changed`), `src-tauri/src/report.rs` (pure

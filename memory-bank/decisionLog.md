@@ -1188,3 +1188,58 @@
   recorded"), and a running header on continuation pages (page one only, recorded rather than
   half-implemented).
 
+
+## [2026-12-07] Post-Project Harvest Skill (`template-harvest`, Rule 10)
+
+- **Decision:** harvesting a finished donor app is a **registered skill** (`.agent/skills/template-harvest/`),
+  not an ad-hoc pass each time: four ordered passes — inventory and diff, classification into Tier A
+  hardening / Tier B opt-in block / leave behind, de-domaining and boundary check, then gates, residue
+  scan, record and checkpoint.
+- **Rationale:** this repository has already been through the exercise twice (the VCN port phases and
+  the shell-skeleton pass), and both times the same two judgements decided the outcome: *does the
+  template already own this?* and *is this a fix or a new building block?* Written down, the second
+  pass costs less than the first, and a donor that arrives mid-flight cannot drag its domain in.
+- **Decision:** **Tier A lands in the existing file.** A donor's improved validation, error path or
+  edge case is merged into the module this template already owns; the donor's copy is discarded. A
+  second implementation of a derivation the template already has is the copy `mistakes.md` warns
+  about, not a harvest.
+- **Rationale:** two copies of one derivation keep the shape and drop the guard — the failure mode this
+  tree has already recorded. A fix belongs where the template's callers already point.
+- **Decision:** **Tier B ships unmounted and registered**, never mounted "to prove it works" — `tsc` is
+  the compile proof and the bundle audit is the cost proof (`dist/assets/index-*.js` carries no string
+  from an unmounted surface, measured in the previous checkpoint). Registration means
+  `ui-standards.md` §4d or the Rule 7 inventory, so an unmounted block is neither dead code nor an
+  unrecorded default-behaviour change.
+- **Rationale:** the template's value is a default startup that does not surprise a fork, plus a set of
+  proven shapes it can adopt deliberately. Mounting on the donor's behalf breaks the first; leaving
+  them undocumented breaks the second.
+- **Decision:** **leave behind is a first-class verdict**, named with its reason in one clause — the
+  donor's domain workflow, any icon or media package (`lucide-react`, `@zxing/library`), a front-end
+  `fs`/SQL/dialog shortcut, a second logging backend, a new capability scope, a dependency, a token
+  nobody needs.
+- **Rationale:** a harvest that carries everything is a port with extra steps, and every item on that
+  list has already been refused once in this tree (Rule 5/7/8/11/12 and the *Donor Residue*
+  checkpoint, which also names three items that must **not** be "cleaned").
+- **Decision:** the skill states the **pre-commit audit as commands**, because this repository has no
+  hook framework (no `.husky/`, no `pre-commit` file). Naming it a checklist is honest; implying an
+  installed gate would be a fabricated safety net.
+- **Verification (run this session):** `cargo test --lib` **92 passed, 0 failed, 0 ignored** (0.67 s) ·
+  `cargo check --all-targets` **EXIT 0, zero warnings** · `npx tsc --noEmit` **EXIT 0** ·
+  `npm run check:settings` "6 sections agree…" · `npm run check:tokens` 90 declarations ·
+  `npm run build` **EXIT 0** (docs `[SUCCESS]`, 40 files / 0.88 MB, **78 modules**, `index-*.css`
+  29.92 kB, `index-*.js` 278.55 kB — byte-identical to the last checkpoint). Skill-set cross-check:
+  9 folders ↔ 9 activation rows, no folder unregistered, no row unbacked, all nine frontmatter names
+  matching their folder.
+- **Registered in:** the folder, `.cline/rules/agent-skills.md` (count + row + compose bullet),
+  `MASTER_GUARDRAILS.md` Rule 10 (count, row, "nine rows, nine folders"), `.cline/rules/tauri-standards.md`
+  Rule 10 (`Registered set (nine)`), `.agent/skills/README.md` — plus the root `README.md` table
+  (`Nine skills ship today`) and one routing row in `AGENTS.md`, which stays a pointer rather than a
+  sixth enumeration.
+- **Tier A in the same change:** `milestone-checkpoint`'s gate table carried "38 tests today", stale
+  since the crate grew to 92. Replaced with a drift-proof instruction ("quote the count you measured;
+  it must not shrink from the last row in `memory-bank/progress.md`"), so the surface cannot rot again.
+- **Owed / skipped:** `npm run tauri:dev` and `npm run tauri build` not run — no window renders a
+  Markdown skill, and Rule 6 forbids a browser harness. Deliberately not added: a `scripts/` helper for
+  the residue scan (the greps live in the skill body; a script is a build-surface decision nobody
+  asked for, Rule 12) and a pre-commit hook framework (that is a dependency decision).
+

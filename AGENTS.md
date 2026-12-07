@@ -62,6 +62,7 @@ count rather than claiming coverage.
 | Report PDFs | `src/reports.ts` → `src-tauri/src/report_api.rs` (`generate_report_pdf`), layout in `src-tauri/src/report.rs` — portrait/landscape A4 written into `<local data dir>/reports/`; the vessel joins the header when recorded |
 | PDF classification | `src-tauri/src/pdf_classify.rs` → `classify_pdf` |
 | Unit conversion | `src-tauri/src/units.rs` (pure arithmetic: `convert()`, `find_unit()`, `catalog()`, `UnitRegistry`, the SG/PPG/API bridge) behind `src-tauri/src/units_api.rs` → `src/units.ts` (`loadUnitCatalog`, `convertUnit`, `densityReadings`, `registerCustomUnit`) — SQL in Rust only |
+| Harvesting a finished donor app | `.agent/skills/template-harvest/SKILL.md` (Rule 10) — inventory and diff, tiering, de-domain, gates, residue scan and the checkpoint; never a re-port |
 | Windows | runtime spawning from `async` Rust commands (`settings_window.rs`, `docs_window.rs`) — Rule 6 |
 | Ports / dev launch | `scripts/dev-port.mjs`, `npm run tauri:dev` (Rule 9) |
 | Verification | `npx tsc --noEmit`, `npm run build`, `npm run check:tokens`, `cargo check`, then `npm run tauri:dev` |

@@ -7,7 +7,7 @@ it unless a rule names it. This rule is the activation surface. Adding, renaming
 skill means editing the table below in the same change; a skill that is not in the table is not
 part of the workflow.
 
-**The registered set is eight skills.** A folder outside this table is dead weight; a row without a
+**The registered set is nine skills.** A folder outside this table is dead weight; a row without a
 folder is a promise the agent cannot keep.
 
 ## 1. Recognize (this table is always in context)
@@ -22,6 +22,7 @@ folder is a promise the agent cannot keep.
 | `modular-architecture-enforcer` | `.agent/skills/modular-architecture-enforcer/SKILL.md` | Adding a feature, refactoring, creating or extracting a module — "keep it modular", "apply clean architecture", "avoid coupling", "make it portable": one responsibility per file, contract-explicit DTOs, no hidden state or disk re-reads. |
 | `code-simplification` | `.agent/skills/code-simplification/SKILL.md` | Reviewing or refactoring toward the simplest solution that still meets the requirement — "simplify this", "reduce complexity", "clean this up", "remove the abstraction" — or a solution has grown more complex than the problem it solves. |
 | `interface-design-and-review` | `.agent/skills/interface-design-and-review/SKILL.md` | Designing, modifying or reviewing a UI surface — a view, layout, form, modal, popover or workflow: "review this screen", "this form feels cluttered", "fix this dropdown", "clean up this modal". Modal-vs-workspace separation, the keyboard/focus contract, field honesty and token-only colour, closed by a four-check self-critique. **Dormant** for backend Rust, file handling, SQL and migrations. |
+| `template-harvest` | `.agent/skills/template-harvest/SKILL.md` | Work from a **finished or mature donor app** has to come back into this template — "harvest this app into the template", "bring this back to the template", "what should we lift from this project", "de-domain this module", "post-project wrap-up". Four passes: inventory and diff, Tier A hardening versus Tier B opt-in block (unmounted by default) versus leave behind, de-domaining and boundary check, then gates, donor-residue scan, memory-bank record and one checkpoint commit. |
 
 ## 1b. Registration surfaces (all five move together)
 
@@ -80,6 +81,12 @@ sixth thing to drift.
   verifies the focus/keyboard contract the set already implements instead of re-implementing it, and
   reports each of its four checks honestly: a check that was not run is named as owed, never claimed.
   It is dormant on backend work.
+- `template-harvest` decides *what may cross* from a donor app: a Tier A fix lands in the existing
+  module (Rules 11–12 — never a parallel copy, never an edited V001–V003), a Tier B block arrives
+  unmounted and registered in the surface that documents it (Rule 7 / `ui-standards.md` §4d), and
+  everything else is named as left behind. Its gates are the real commands, and its residue scan
+  (`lucide-react`, `@zxing/library`, front-end `fs`/SQL, raw `invoke`, interpolated SQL) is measured
+  before the commit, not assumed.
 - No skill adds a dependency, a capability scope, or a bundled asset. Nothing under
   `.agent/skills/` reaches `dist/`.
 

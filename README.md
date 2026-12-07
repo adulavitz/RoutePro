@@ -50,7 +50,7 @@ approved inventory and the pre-flight checklist.
 ## Agent skills (Rule 10)
 
 Reusable agent procedure lives in `.agent/skills/`, one folder per concern, in the portable
-Agent Skills format (`SKILL.md` + YAML frontmatter). Eight skills ship today:
+Agent Skills format (`SKILL.md` + YAML frontmatter). Nine skills ship today:
 
 | Skill | Applied when |
 | --- | --- |
@@ -62,6 +62,7 @@ Agent Skills format (`SKILL.md` + YAML frontmatter). Eight skills ship today:
 | [`modular-architecture-enforcer`](.agent/skills/modular-architecture-enforcer/SKILL.md) | Adding, refactoring or extracting a module — one responsibility, explicit boundaries, no hidden state. |
 | [`code-simplification`](.agent/skills/code-simplification/SKILL.md) | Reviewing or refactoring toward the simplest solution that still meets the requirement. |
 | [`interface-design-and-review`](.agent/skills/interface-design-and-review/SKILL.md) | Designing or reviewing a UI surface — modal-vs-workspace, keyboard focus, field honesty, token-only colour, four-check self-critique. |
+| [`template-harvest`](.agent/skills/template-harvest/SKILL.md) | Bringing a finished donor app's work back — inventory and diff, Tier A hardening versus Tier B opt-in block versus leave behind, de-domain, gates, residue scan, checkpoint. |
 
 A skill folder is inert until a rule names it, so activation is **explicit**:
 `.cline/rules/agent-skills.md` carries the trigger table, `MASTER_GUARDRAILS.md` Rule 10 is the

@@ -9,9 +9,10 @@ portable to any client that reads `SKILL.md`. `goal-loop`, `setup-help` and `dec
 adapted from [davidondrej/skills](https://github.com/davidondrej/skills) and re-bound to this
 template's numbered guardrails; `code-simplification` is adapted from
 [sammcj/agentic-coding](https://github.com/sammcj/agentic-coding). `milestone-checkpoint`,
-`anti-thrashing-guardrail`, `modular-architecture-enforcer` and `interface-design-and-review` were
-written for this repository's own workflow (checkpoint practice, execution timing, module boundaries
-and UI review) and bound to its gates and records.
+`anti-thrashing-guardrail`, `modular-architecture-enforcer`, `interface-design-and-review` and
+`template-harvest` were written for this repository's own workflow (checkpoint practice, execution
+timing, module boundaries, UI review and the harvest pass that brings a finished donor app's hardening
+and domain-neutral blocks back here) and bound to its gates and records.
 
 ## The skills
 
@@ -25,6 +26,7 @@ and UI review) and bound to its gates and records.
 | `modular-architecture-enforcer` | `modular-architecture-enforcer/` | Adding a feature, refactoring, or creating/extracting a module — one responsibility per file, explicit DTOs across boundaries, no hidden state or disk re-reads, modules that stay portable. |
 | `code-simplification` | `code-simplification/` | Reviewing or refactoring toward the simplest solution that still meets the requirement — "simplify this", "reduce complexity", "clean this up", "remove the abstraction" — without dropping a requirement or a guardrail. |
 | `interface-design-and-review` | `interface-design-and-review/` | Designing, modifying or reviewing a UI surface — a view, layout, form, modal, popover or workflow ("review this screen", "this form feels cluttered", "fix this dropdown"): modal-vs-workspace separation, the keyboard/focus contract, field honesty and token-only colour, closed by a four-check self-critique. Dormant for backend Rust, file handling, SQL and migrations. |
+| `template-harvest` | `template-harvest/` | Work from a finished or mature donor app has to come back into this template — "harvest this app into the template", "what should we lift from this project", "de-domain this module", "post-project wrap-up": inventory and diff, Tier A hardening versus Tier B opt-in block (unmounted by default) versus leave behind, de-domaining and boundary check, then the gates, the donor-residue scan, the memory-bank record and one checkpoint commit. |
 
 `interface-design-and-review` ships one reference, loaded only when the body says so:
 `references/interface-review-checklist.md` — the per-check verification steps, the greps, and the
