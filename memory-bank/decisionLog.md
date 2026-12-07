@@ -985,4 +985,66 @@
 - **Not done:** `npm run tauri dev` — nothing mounts these yet, so a visual pass has nothing to show.
   Recorded as owed rather than claimed (Rule 8).
 
+## [2026-12-07] Unit Conversion Registry (`units.rs`, Rule 12)
+- **Decision:** grow `src-tauri/src/units.rs` from five hand-written units to a static catalogue of
+  **186 units across sixteen dimensions**, plus a `UnitRegistry` overlay that lets a caller register
+  multiplicative or affine units at runtime. The module stays pure arithmetic — no I/O, no IPC, no
+  logging, no new crate.
+- **Decision:** one base unit per dimension, expressed in a single AFFINE form
+  (`base = value * factor + offset`). One `apply()` therefore serves mass, pressure *and*
+  temperature, and an identity request short-circuits on the identifier so it is exact rather than a
+  multiply-and-divide that rounds back.
+- **Rationale:** the previous design had one multiply per family and no offset at all, so a
+  temperature could not be added without a second, parallel conversion path — exactly the second
+  formula that drifts from the first.
+- **Decision:** `Dimension` is a type-level fact, and `Ratio` (`%`, `ppm`, `ppb`) is a **different
+  dimension** from `MassConcentration` (kg/m³, `mg/L`, `lb/gal`).
+- **Rationale:** `ppm -> mg/L` is only true for a known density. Folding the two into one family
+  would let a caller convert between them without ever supplying that density — the silent
+  assumption this module exists to refuse.
+- **Decision:** keep `PPG_PER_SG = 8.3454` as the four-decimal *field convention*, and add the exact
+  `lb/gal` row (119.8264… kg/m³) to the concentration catalogue as a separate figure, with a comment
+  on each saying they are not the same number and must not be "reconciled".
+- **Rationale:** every tank gauge and load sheet assumes 8.3454; the exact conversion is what a
+  unit converter owes. Silently unifying them would move every derived quantity in a load sheet.
+- **Decision:** lookup is **exact spelling first, case/separator-insensitive second**.
+- **Rationale:** `kN`/`kn` (kilonewton/knot) and `mL`/`ML` (millilitre/megalitre) are different
+  units of different magnitudes. A resolver that folded case only would answer one of each pair a
+  thousand — or a quadrillion — times wrong, and would do it silently. The fallback still serves
+  `GALS`, `fl oz`, `sq_ft`, `µm` and `Micrometres`.
+- **Consequence, accepted:** the catalogue does not carry both members of a pair that *only* differ
+  in case and have no distinguishing word (`mW`/`MW`): a case-insensitive resolver cannot serve
+  both honestly, so the one a caller is likelier to type keeps the spelling.
+- **Decision:** `convert()` refuses a non-finite quantity (it already returns a `Result` the caller
+  inspects — `Ok(NaN)` is the poison Rule 8 forbids), while the legacy `convert_volume` /
+  `convert_weight` pair stays TOTAL and byte-identical to its previous implementation.
+- **Rationale:** the existing bit-exact assertions (`bbl -> gal == 42.0`, `gal -> L == 3.785411784`)
+  are the regression fence for the constants; rewriting them through the generic path would have
+  risked them for no gain.
+- **Decision:** custom units are a **Rust-only overlay** (`UnitRegistry` + `CustomUnit`), with **no
+  IPC command, no `src/types.ts` mirror, no capability scope and no SQLite write path**.
+- **Rationale:** no front-end consumer exists yet (Rule 12: no speculative surface). A fork that
+  wants one adds the command over this type. A registry is plain data, so two callers may hold
+  different overlays — including the same name with different factors — without colliding.
+- **Registration refuses**, each with a reason naming the offending value: a blank name, a factor
+  that is not positive and finite, a non-finite offset, and **any spelling that already resolves**
+  in the overlay or the catalogue. Shadowing `gal`, `ton` or `bbl` would change what an existing
+  string means, which is worse than a missing unit.
+- **Decision:** add API gravity beside SG and PPG (`API = 141.5/SG - 131.5`, and its inverse),
+  guarding the **denominator** (`API + 131.5 > 0`) rather than a plausible range.
+- **Rationale:** the same reason the module already declines a range test on SG — a range refuses
+  legitimate liquids and still misses a transposition. The floor is a mathematical fact (an infinite
+  density), which is the only boundary worth enforcing.
+- **Rejected:** newtype wrappers (`Barrels(f64)`, `SpecificGravity(f64)`) — still no consumer to
+  justify them; a global mutable registry — two overlays must not collide; typed decimal factors
+  where an exact definition exists — every composite (psi, hp, ft³, the acre, °F's offset) is
+  DERIVED by `const` arithmetic so `a -> b` and `a -> base -> b` cannot disagree.
+- **Verification:** `cargo test --lib` **65 passed, 0 failed** (37 of them in `units.rs`, up from 10)
+  · `cargo check --all-targets` EXIT 0, **zero warnings** · `npx tsc --noEmit` EXIT 0 ·
+  `npm run check:settings` "5 sections agree…" · `npm run check:tokens` 90 declarations ·
+  `npm run build` EXIT 0, **76 modules** (unchanged — no front-end file was touched).
+- **Owed / skipped:** nothing calls `convert()` or `UnitRegistry` from a view yet, so no IPC command
+  and no TypeScript mirror exist; `npm run tauri dev` has no surface to observe for a pure-arithmetic
+  change, and is recorded as owed rather than claimed.
+
 

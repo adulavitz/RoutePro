@@ -1,6 +1,18 @@
 # Active Context
 
 ## Current Focus
+- **The unit catalogue is a real converter now (2026-12-07).** `src-tauri/src/units.rs` carries
+  **186 units across sixteen dimensions** — volume, mass, length, area, pressure, the affine
+  temperature scales, speed, volumetric flow, mass flow, energy, power, force, time, angle, ratio
+  and mass concentration — in one static table resolved by `find_unit` / `convert`, plus a
+  `UnitRegistry` for custom multiplicative or affine units a caller registers at runtime. Exact
+  definitions are `const`-derived (psi, hp, ft³, the acre, the °F offset), `PPG_PER_SG = 8.3454`
+  stays the four-decimal field convention *beside* the exact `lb/gal` row, `%`/`ppm` is a different
+  dimension from `mg/L` (so `ppm -> mg/L` is refused rather than assumed), and an exact spelling wins
+  over the case-insensitive pass so `kN`/`kn` and `mL`/`ML` stay apart. The five functions this
+  module already shipped are untouched, byte for byte. **No IPC command, no `src/types.ts` mirror, no
+  capability change** — nothing consumes it yet, which is why `cargo test --lib` (65 tests) is the
+  evidence rather than a view.
 - **Opt-in shell skeletons are shipped and unmounted (2026-12-07).** Seven reusable surfaces now
   live in `src/components/` and the dashboard is untouched by them: `AppShell` (the three-slot row,
   and the `position: relative` the drawer grip anchors to), `NavRail` (collapsible sidebar — overlay
@@ -79,6 +91,14 @@
   really on.
 
 ## Recent Changes
+- **Unit conversion registry expanded (2026-12-07).** `src-tauri/src/units.rs` went from five
+  hand-written units to one static catalogue of 186 across sixteen dimensions, plus `UnitRegistry` /
+  `CustomUnit` for runtime-registered units (registration refuses a blank name, a non-positive or
+  non-finite factor, a non-finite offset, and any spelling that already resolves — shadowing `gal`,
+  `ton` or `bbl` would change what an existing string means). API gravity joined SG and PPG with the
+  `-131.5` denominator guarded instead of a plausible-range test. `cargo test --lib` **65 passed**
+  (37 in `units.rs`, up from 10), `cargo check --all-targets` zero warnings. Recorded in
+  `decisionLog.md` — `[2026-12-07] Unit Conversion Registry`.
 - Initialized the base React + TypeScript Tauri v2 project structure.
 - **Added the Agent Skills subsystem (Rule 10).** `.agent/skills/{goal-loop,setup-help,decision-critic}/SKILL.md`
   plus `.agent/skills/README.md` (the index and format contract), activated by the new

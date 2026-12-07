@@ -58,6 +58,7 @@ count rather than claiming coverage.
 | Record types | `src/types.ts` (snake_case, mirrors the Rust struct) — Rule 3 |
 | Relational data | `src-tauri/src/db.rs` — `Db`, `configure()`, `MIGRATIONS`; SQL lives in Rust only (Rule 11) |
 | PDF classification | `src-tauri/src/pdf_classify.rs` → `classify_pdf` |
+| Unit conversion | `src-tauri/src/units.rs` → `convert()`, `find_unit()`, `catalog()`, `UnitRegistry` (Rust-only; no IPC command yet) |
 | Windows | runtime spawning from `async` Rust commands (`settings_window.rs`, `docs_window.rs`) — Rule 6 |
 | Ports / dev launch | `scripts/dev-port.mjs`, `npm run tauri:dev` (Rule 9) |
 | Verification | `npx tsc --noEmit`, `npm run build`, `npm run check:tokens`, `cargo check`, then `npm run tauri:dev` |

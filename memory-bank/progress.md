@@ -598,5 +598,58 @@
   nothing to show until a fork (or a future route) mounts them. That is the honest status of a
   skeleton, and it is why `tsc` is the compile proof here rather than a screenshot.
 
+## What Works — Unit Conversion Registry (2026-12-07)
+- [x] **One static catalogue of 186 units across sixteen dimensions** (`src-tauri/src/units.rs`):
+      volume (23), mass (15), length (18), area (13), pressure (18), affine temperature (4), speed
+      (7), volumetric flow (15), mass flow (9), energy (15), power (9), force (10), time (9), angle
+      (7), ratio (6) and mass concentration (8). `catalog()` lists them; `find_unit()` resolves a
+      spelling; `convert()` remains the conversion.
+- [x] **One affine form serves every dimension** — `base = value * factor + offset`, so temperature
+      (°C/°F/K/°R) needs no second code path, and an identity request short-circuits on the
+      identifier so it cannot round.
+- [x] **Exact definitions, derived composites:** psi = lb·g₀/in², hp = 550 ft·lbf/s, PS = 75 kgf·m/s,
+      ft³ = 0.3048³, acre = 4840 yd², °F's offset = 273.15 − 32·5/9, angles from `f64::consts::PI` —
+      all `const` arithmetic, never typed decimals, so `a -> b` and `a -> base -> b` cannot disagree.
+      `PPG_PER_SG = 8.3454` stays the four-decimal field convention beside the exact `lb/gal` row.
+- [x] **Alias resolution:** case-insensitive over ids, symbols and plurals, with spaces/underscores/
+      hyphens stripped (`fl oz` = `fl_oz` = `floz`, `sq ft` = `sqft`, `µm` = `um`) — and an EXACT
+      spelling tried first, so `kN` (force) is not `kn` (speed) and `ML` (megalitre) is not `mL`.
+- [x] **A cross-dimension request is refused with both dimensions named.** `%`/`ppm`/`ppb` is its own
+      dimensionless family, so `ppm -> mg/L` — true only for a known density — is refused rather
+      than answered.
+- [x] **`UnitRegistry` / `CustomUnit`:** a per-caller overlay for multiplicative or affine units.
+      Registration refuses a blank name, a non-positive or non-finite factor, a non-finite offset,
+      and any spelling that already resolves in the overlay or the catalogue. Two registries may
+      hold the same name with different factors; the static catalogue never grows at runtime.
+- [x] **API gravity** (`api_from_sg` / `sg_from_api`) beside SG and PPG, guarding the mathematical
+      floor (`API + 131.5 > 0`, an infinite density) instead of a plausible range.
+- [x] **37 tests in `units.rs`** (from 10): every dimension's identity and reversibility over every
+      pair, per-dimension exact-factor checks, temperature anchors and round-trips, alias resolution,
+      the two case-only pairs, unknown-unit and cross-dimension refusals, non-finite quantities, the
+      custom-unit lifecycle (register / convert / affine / shadow / invalid) and the density guards
+      extended to API gravity.
+- [x] **No new surface outside the module:** no crate, no IPC command, no `src/types.ts` mirror, no
+      capability scope, no SQL string. The five pre-existing functions are byte-identical.
+
+## Verified Gates (2026-12-07, unit conversion registry)
+- `cargo test --lib` → **65 passed, 0 failed, 0 ignored** (38 → 65; the 37 in `units.rs` are 10
+  preserved + 27 new).
+- `cargo check --all-targets` → **EXIT 0, zero warnings** (the module-level `#![allow(dead_code)]`
+  still covers a surface no view calls yet).
+- `npx tsc --noEmit` → **EXIT 0**.
+- `npm run check:settings` → "Settings parity OK — 5 sections agree across tabs.ts,
+  settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance)."
+- `npm run check:tokens` → **EXIT 0** — "Token parity OK — 90 declarations across 2 token block(s)".
+- `npm run build` → **EXIT 0**: parity gate → `docusaurus build` (`[SUCCESS]`, 40 files / 0.88 MB
+  into `public/docs`) → `tsc` → Vite **76 modules** (unchanged — this change touches no front-end
+  file), `dist/assets/index-*.css` 29.53 kB, `index-*.js` 272.59 kB, `dist/index.html` 1.47 kB with
+  relative `./assets/...` URLs.
+- **Catalogue audit (measured, not asserted):** 186 `unit(` rows in the table; the test suite asserts
+  the count is inside `180..=220`, that every id is unique, that every factor is positive and finite,
+  that every offset is finite, and that **every name of every unit resolves back to that unit** —
+  which is the invariant that makes the case-insensitive pass safe.
+- **Not run:** `npm run tauri dev` — a pure-arithmetic module has no runtime surface to observe, and
+  no view consumes it yet. Named as owed rather than claimed (Rule 8).
+
 
 

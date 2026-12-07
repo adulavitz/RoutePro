@@ -378,7 +378,7 @@
 - **Restriction 5 — Lazy code without its check is unfinished.** New non-trivial logic — a branch, a
   loop, a parser, a permission or security decision, a validator, a whole script or command — leaves
   one small test or an assert-based self-check (`cargo test --lib`, or the gate that owns the
-  behaviour). Trivial changes need none. This crate now carries 38 Rust tests, so "it is covered" is
+  behaviour). Trivial changes need none. This crate now carries 65 Rust tests, so "it is covered" is
   a claim the gate can check: run it rather than asserting it. Report only gates actually run
   (Rule 8).
 - **Restriction 6 — Never cut, and never defer.** Trust-boundary validation (Rust path composition,

@@ -93,5 +93,5 @@
 - Never cut: trust-boundary validation, error handling that prevents data loss, security (capability scopes, no secret in a log), accessibility, honest failure reasons, native-runtime verification (Rule 6), or anything the user asked for.
 - End every non-trivial reply with one or two lines: what was skipped or not checked, and the risk the user must know.
 - This rule fires before code is written; `code-simplification` (review/refactor), `anti-thrashing-guardrail` (timing) and `modular-architecture-enforcer` (where surviving code lives) compose with it and override no numbered rule.
-- Verification: `npx tsc --noEmit`, `npm run build`, `cargo check`, `cargo test --lib` (the crate carries 38 tests: the migration contract, file ops, PDF classification, the QR encoder and unit conversion); behaviour ships only after `npm run tauri:dev`. Never verify through an external browser (Rule 6).
+- Verification: `npx tsc --noEmit`, `npm run build`, `cargo check`, `cargo test --lib` (the crate carries 65 tests: the migration contract, file ops, PDF classification, the QR encoder, and the unit catalogue with its custom-unit registry); behaviour ships only after `npm run tauri:dev`. Never verify through an external browser (Rule 6).
 
