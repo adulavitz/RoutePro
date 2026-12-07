@@ -528,3 +528,75 @@
 - Not run: `npm run tauri build`. The packaged path is untouched by this pass, so the only packaged
   risk is the one already recorded above (unchanged resolver, unverified bundled asset tree).
 
+## What Works — Optional Shell Skeletons & Generic Form Patterns (2026-12-07)
+- [x] **Seven opt-in skeletons in `src/components/`, mounted by nobody.** The dashboard is untouched
+      (`src/App.tsx` unchanged), so default startup, the Settings window and the docs window are all
+      byte-identical; a fork wires them with one `<AppShell rail={…} aside={…}>` wrapper.
+      - `AppShell` — the three-slot flex row, and the `position: relative` the drawer's edge grip
+        anchors to (a grip in an unpositioned parent pins to the wrong edge — that is the whole
+        reason the wrapper exists).
+      - `NavRail` — collapsible sidebar: 56 px icon column, expansion as an **overlay** (the open
+        surface leaves the flow, so the canvas never reflows), one button set for both states,
+        `aria-current="page"` via `Button.current`, collapse-on-select, native `title` as the
+        collapsed tooltip. **No icon dependency**: `icon` is a caller `ReactNode` and the fallback is
+        the label's first character.
+      - `ContextDrawer` — right-side slide-over: in-flow flex child at width 0, `aria-hidden` **and**
+        `visibility: hidden` while closed (the second keeps its controls out of the tab order), edge
+        grip as a **sibling** with `aria-expanded`/`aria-controls`, maximise/restore, and a reading
+        width that is internal state **released on close** and gated on `open` — the donor's
+        "workspace never springs back" defect removed by construction, not by a provider invariant.
+      - `FormModal` — the create/edit dialog shape the donor re-implemented four times: a real
+        `<form>` (Enter submits), ghost-Cancel/primary-Submit footer, `busy` swapping the submit
+        label, **one** danger `Toast`, and the dialog staying open on a refusal.
+      - `AuthForm` — identifier + secret, one primary action, and the secret cleared from state on
+        submit whichever way the attempt went (a rejected secret must not sit in state).
+      - `ProfileAvatar` / `ProfileMenu` — the initials-or-picture disc (`contain`, never `cover`) and
+        a `Popover` account menu whose actions are the caller's list.
+- [x] **A token-only stylesheet section** (`src/App.css`, ~240 lines): every colour, shadow, radius,
+      spacing and type value is a token; the only literals are the structural widths that *define*
+      the slots (56/224 px rail, 420/720 px panel, 72 px grip, 12 px grip tab, 24 px divider) — the
+      same latitude `.crash-screen__stack` already takes with a `max-height`. No new token, so
+      `check:tokens` is untouched. z-order stays inside the existing scale: drawer 500 < grip 600 ≪
+      modal 8000 < toast 8500.
+- [x] **Rule surfaces updated in the same change**: `MASTER_GUARDRAILS.md` Rule 7 gained the "opt-in
+      shell skeletons are not part of the inventory" bullet, `.cline/rules/ui-standards.md` §1 gained
+      the new `App.css` class families and **§4d** documents all seven with a wiring snippet, and
+      `AGENTS.md`'s "Where things already live" table gained one row. `src/components/ui/index.ts` is
+      deliberately **unchanged** — none of this is a `ui/` primitive.
+
+## Verified Gates (2026-12-07, optional shell skeletons)
+- `npx tsc --noEmit` → **EXIT 0** (the seven new modules type-check clean under `strict` +
+  `noUnusedLocals`).
+- `npm run check:settings` → "Settings parity OK — 5 sections agree across tabs.ts,
+  settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance)."
+- `npm run check:tokens` → "Token parity OK — 90 declarations across 2 token block(s) match."
+  (unchanged: the new stylesheet section adds no token).
+- `npm run build` → **EXIT 0**: parity gate → `docusaurus build` (`[SUCCESS]`, 40 files / 0.88 MB
+  into `public/docs`) → `tsc` → Vite **76 modules** — *the same count as before this change*, which
+  is the measured proof the skeletons are tree-shaken out and the shipped dashboard is unaffected;
+  `dist/assets/index-*.css` **29.53 kB** (was 26.73 kB) and `index-*.js` 272.59 kB;
+  `dist/index.html` still 1.47 kB with relative `./assets/...` URLs.
+- `cargo check --all-targets` → **EXIT 0**, no warnings (the backend is untouched; this re-validates
+  `tauri.conf.json` and the capability).
+- `cargo test --lib` → **38 passed**, 0 failed, 0 ignored (the count is unchanged — no test lost).
+- **Stylesheet structure audit** (`theme.css`, `ui.css`, `App.css`; the `mistakes.md` §11 check —
+  brace balance plus "no rule authored inside another rule", with at-rule and `@keyframes` nesting
+  understood): all three **clean**. `App.css` is now 683 lines and its two `@media` bodies are intact.
+  *(The first run of the check flagged every legitimate rule inside an `@media` — the validator, not
+  the sheet, was wrong; it now tracks at-rule nesting.)*
+- **Built-bundle selector audit** (`dist/assets/index-*.css`): all **13** new class names present
+  (`.nav-rail`, `.nav-rail__inner--open`, `.nav-rail__divider`, `.nav-rail__toggle`, `.app-shell`,
+  `.app-shell__main`, `.context-drawer`, `--open`, `--max`, `.context-grip`, `.avatar__disc`,
+  `--image`, `.avatar__image`), and exactly **two** descendant-scoped `.ui-` selectors — the two
+  documented container→child pairs (`.ui-toast-region .ui-toast`,
+  `.settings-window__rail .ui-btn--active`) — plus the one intentional
+  `.nav-rail__inner--open .nav-rail__divider`. No accidental nesting.
+- **Dependency / boundary audit:** `package.json` unchanged (no `lucide-react`, no
+  `@zxing/library`, no chart/map library); the seven new files import nothing but `react` and
+  `./ui` — no `invoke(`, no plugin binding, no SQL, no filesystem call.
+- **Not run:** `npm run tauri dev` — the skeletons have no mount to render, so a visual pass has
+  nothing to show until a fork (or a future route) mounts them. That is the honest status of a
+  skeleton, and it is why `tsc` is the compile proof here rather than a screenshot.
+
+
+

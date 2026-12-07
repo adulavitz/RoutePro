@@ -923,4 +923,66 @@
   the operator, not measured here — recorded as such in `activeContext.md` and `progress.md`.
 - **Not done:** `npm run tauri build` (packaged regression) was not re-run.
 
+## [2026-12-07] Optional Shell Skeletons & Generic Form Patterns (Rule 12)
+
+- **Decision:** the reference product's navigation rail, right-side context drawer and its
+  modal-form / auth / profile shapes are ported as **seven unmounted skeletons** in
+  `src/components/` — `AppShell`, `NavRail`, `ContextDrawer`, `FormModal`, `AuthForm`,
+  `ProfileAvatar`, `ProfileMenu` — and are **not** wired into the dashboard.
+- **Rationale:** the shape was the part worth keeping, and it is where the defects live: a push-based
+  rail reflowing the canvas, a drawer whose width outlived it, a grip hidden inside the panel it
+  controlled, a modal closing on a refusal, a secret left in state after a rejection. Shipping them
+  unmounted gives a fork a proven starting point with zero risk to this template's default startup —
+  `src/App.tsx` is untouched and the built chunk stays at **76 modules**.
+- **Decision:** they live in `src/components/`, not `src/components/ui/`, and
+  `src/components/ui/index.ts` is unchanged.
+- **Rationale:** Rule 7's inventory is what a *view* builds from. A shell surface is a layout — the
+  status `SlideDownDrawer` and `AppStatusBar` already hold — so adding it to the barrel would claim
+  a primitive no view composes directly.
+- **Decision:** no `DrawerProvider` / `useContextDrawer`. `open` is a controlled prop; `maximized` is
+  the drawer's own state, released when `open` falls and gated on `open` in the class list.
+- **Rationale:** the donor needed a context because its triggers sit deep in a product tree, and its
+  provider owns an invariant ("a closed drawer has no reading width") that holds only because two
+  callbacks remember to clear it. In a template that is a hook a fork must mount and an invariant it
+  must not break. With `open` controlled and the width internal, the bad state is unrepresentable
+  rather than merely documented. **Recorded trade-off:** a fork that wants "open the drawer from
+  anywhere" lifts that state itself — one `useState` in the view that already owns the selection.
+- **Decision:** no icon dependency. `NavRailEntry.icon` is a caller-supplied `ReactNode` and the
+  collapsed fallback is the label's first character; the toggle is `»`/`«`, the drawer's width
+  toggle `⇔`, the grip `⋮`.
+- **Rationale:** `lucide-react` is exactly the dependency this template refuses (Rule 12; the same
+  reasoning that excluded `TreeSelect`), and a plain glyph matches the chrome the header already
+  uses. A rail with no artwork still reads, and a fork with real icons passes them in without
+  touching the component.
+- **Decision:** `FormModal` renders a real `<form>`, and its footer submit button belongs to that
+  form through `form={id}` (from `useId`), while `busy` and `failure` stay owned by the caller.
+- **Rationale:** the donor's four form dialogs each re-decided the same six things, and one of them
+  — closing on a refusal — is how an operator learns to distrust a "saved" message. The `<form>`
+  gives Enter-to-submit and real form semantics for free; `form={id}` keeps the footer outside the
+  element without losing implicit submission. The state stays with the caller because only it knows
+  whether the write succeeded (Rule 8).
+- **Decision:** `AuthForm` clears the secret from state on submit, whichever way the attempt went,
+  and never compares, hashes or caches it.
+- **Rationale:** a rejected secret has no business sitting in state while the refusal is on screen,
+  and verification belongs behind the guarded bridge (Rules 1/2). There is no "continue anyway" path:
+  a bypass on a lock is not a fallback.
+- **Decision:** one token-only `App.css` section, and **no new token**.
+- **Rationale:** the structural widths (56/224 px rail, 420/720 px panel, 72 px grip, 12 px tab,
+  24 px divider) are layout geometry — the latitude `.crash-screen__stack` already takes with a
+  `max-height` — so four new tokens would have meant a docs-mirror edit and a parity-gate dependency
+  for values nothing else reads. Every colour, shadow, radius, spacing and type value is a token, and
+  z-order stays inside the existing scale (drawer 500 < grip 600 ≪ modal 8000 < toast 8500).
+- **Deliberately left behind:** `AvatarProfile` (profile media store, icon registry, native picker),
+  `StartupAuth`'s roster/PIN/Rust verification, the manifest and setup CRUD dialogs, `SetupTable`,
+  the SDS/reference drawer viewers and the CAMEO/PubChem launcher — domain or disk logic, none of it
+  a shape this template has a use for. `SlideDownDrawer` stays unmounted and undisturbed.
+- **Verification:** `npx tsc --noEmit` EXIT 0 · `npm run check:settings` "5 sections agree…" ·
+  `npm run check:tokens` 90 declarations · `npm run build` EXIT 0 (docusaurus `[SUCCESS]`, 40 files /
+  0.88 MB, **76 modules** — unchanged, i.e. the skeletons are tree-shaken; CSS 26.73 → 29.53 kB) ·
+  `cargo check --all-targets` EXIT 0, no warnings · `cargo test --lib` **38 passed, 0 failed** ·
+  stylesheet structure clean on all three sheets · the built bundle carries all 13 new class names
+  and only the two documented descendant-scoped `.ui-` pairs.
+- **Not done:** `npm run tauri dev` — nothing mounts these yet, so a visual pass has nothing to show.
+  Recorded as owed rather than claimed (Rule 8).
+
 

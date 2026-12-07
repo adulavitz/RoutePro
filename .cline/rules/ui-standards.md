@@ -14,8 +14,10 @@ when it looks right.
   view. If a control genuinely does not exist, **add a variant to the component set first**, then
   use it — never fork the styling into the view.
 - Views may add **layout-only** classes from `src/App.css` (`app__*`, `workspace`, `hero__*`,
-  `settings-window__*`, `settings-modal__*`, `about__*`, `crash-screen__*`). Those classes carry
-  flex/grid geometry and reference tokens; they carry no visual identity of their own.
+  `settings-window__*`, `settings-modal__*`, `about__*`, `crash-screen__*`, and — for the opt-in
+  shell skeletons in §4d — `app-shell__*`, `nav-rail__*`, `context-drawer__*`, `context-grip`,
+  `avatar__*`). Those classes carry flex/grid geometry and reference tokens; they carry no visual
+  identity of their own.
 
 ## 2. No Ad-Hoc Styling
 Forbidden, without exception:
@@ -127,6 +129,50 @@ never a `Modal`. The structure is **implemented** — one concern per file behin
 A monolithic settings modal is the shape this replaces: it made every concern share one file, one
 state object and one scroll surface. `src/components/SettingsModal.tsx` is **gone** — reintroducing
 it would put five concerns back in one component and fail the parity gate's routing check.
+
+## 4d. Opt-in shell skeletons (mounted by nobody)
+
+Seven workspace surfaces ship **unmounted**, so the dashboard's default startup stays a centred
+workspace card with no rail and no panel. They exist because the shape is where the defects live,
+and re-deriving it per fork is how two shells end up disagreeing. They live in `src/components/`
+(**not** the `ui/` barrel — a shell is a layout, not a primitive), compose the approved set, and are
+styled from the `App.css` classes named in §1.
+
+| Skeleton | File | What it is | Handed its data by |
+| --- | --- | --- | --- |
+| `AppShell` | `AppShell.tsx` | the three-slot flex row (`rail` / `main` / `aside`), and the `position: relative` the drawer's edge grip anchors to | the view |
+| `NavRail` | `NavRail.tsx` | collapsible sidebar: 56 px icon column, expansion as an **overlay** that never reflows the canvas, `aria-current` for the active location, collapse-on-select | `entries` / `secondary` / `footer` (`ReactNode`) |
+| `ContextDrawer` | `ContextDrawer.tsx` | right-side slide-over: in flow at width 0, `visibility: hidden` while closed, the edge grip as a **sibling**, maximise/restore | `open` + `onOpenChange` + a `ReactNode` body |
+| `FormModal` | `FormModal.tsx` | the create/edit dialog shape: a real `<form>`, ghost-Cancel / primary-Submit footer, `busy`, **one** danger `Toast`, and it stays open on refusal | `onSubmit` + `busy` + `failure` |
+| `AuthForm` | `AuthForm.tsx` | identifier + secret, one primary action, the secret cleared on submit whichever way the attempt went | `onSubmit` — verification stays behind the bridge |
+| `ProfileAvatar` | `ProfileAvatar.tsx` | the initials-or-picture disc (`contain`, never `cover`) | `avatar` + `fallbackName` |
+| `ProfileMenu` | `ProfileMenu.tsx` | the account menu: avatar trigger, `Popover` panel, the caller's action list | `name` / `detail` / `actions` |
+
+The whole change a fork makes to its dashboard:
+
+```tsx
+<div className="app">
+  <MainHeader … />
+  <AppShell
+    rail={<NavRail entries={…} />}
+    aside={
+      <ContextDrawer open={open} onOpenChange={setOpen} title="Details">
+        …
+      </ContextDrawer>
+    }
+  >
+    <div className="workspace">…</div>
+  </AppShell>
+  <AppStatusBar mode={…} />
+</div>
+```
+
+The contracts they inherit from the set: **no icon dependency** (a glyph is a caller-supplied
+`ReactNode`, and `NavRail` falls back to the label's first character, so a rail with no artwork still
+reads); **no file, database or command access of their own** (Rules 1/2/11 — the body is whatever
+`ReactNode` the caller passes); **no new token** (the structural widths are layout geometry in
+`App.css`, the one file allowed to own layout); and `open` controlled by the caller while the
+drawer's reading width stays internal, released the moment the panel closes.
 
 ## 5. Adding a Component or Variant
 1. Add the TypeScript wrapper in `src/components/ui/` with a doc comment explaining *why* it

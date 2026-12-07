@@ -89,6 +89,12 @@
 - **A hierarchical picker is not in the set.** A tree control needs icon glyphs, and adding an icon
   library for two chevrons is a dependency this template does not carry; a nested choice is a
   sequence of `Combobox` fields until the set grows one deliberately.
+- **Opt-in shell skeletons are not part of this inventory.** `AppShell`, `NavRail`, `ContextDrawer`,
+  `FormModal`, `AuthForm`, `ProfileAvatar` and `ProfileMenu` live in `src/components/` — beside
+  `SlideDownDrawer` and `AppStatusBar` — ship **unmounted**, and compose the set above: a shell
+  surface is a layout, not a primitive. Their `App.css` classes (`app-shell__*`, `nav-rail__*`,
+  `context-drawer__*`, `context-grip`, `avatar__*`) are layout and reference tokens only, and none of
+  them adds an icon dependency, a capability scope or a new token.
 - **Settings is a pane, not a modal.** Settings is a genuine native window (Rule 6), so its surfaces
   are one-concern-per-file panes under `src/components/settings/` behind a barrel, with a single tab
   vocabulary (`tabs.ts`) that a parity gate checks against the Rust deep-link validator and the

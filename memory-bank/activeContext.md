@@ -1,6 +1,18 @@
 # Active Context
 
 ## Current Focus
+- **Opt-in shell skeletons are shipped and unmounted (2026-12-07).** Seven reusable surfaces now
+  live in `src/components/` and the dashboard is untouched by them: `AppShell` (the three-slot row,
+  and the `position: relative` the drawer grip anchors to), `NavRail` (collapsible sidebar — overlay
+  expansion that never reflows the canvas, `aria-current` for the location, collapse-on-select, no
+  icon dependency), `ContextDrawer` (right-side slide-over — in flow at width 0, `visibility: hidden`
+  while closed, edge grip as a sibling, internal reading width released on close), `FormModal` (the
+  create/edit shape: a real `<form>`, ghost-Cancel/primary-Submit footer, `busy`, one danger `Toast`,
+  and it stays open on refusal), `AuthForm` (identifier + secret, the secret cleared on submit
+  whichever way the attempt went), and `ProfileAvatar` / `ProfileMenu` (initials-or-picture disc,
+  `Popover` account menu). Documented in `.cline/rules/ui-standards.md` §4d and the new Rule 7
+  bullet; **zero** new dependency, token, capability scope or Rust change. Visual confirmation is
+  still owed (Rule 6 — no browser harness).
 - **Verified end to end, operator-confirmed (2026-12-07).** Port Phases 1–3 (Rules 11–12 utilities,
   the front-end shell, the settings pane split), the Vite docs dev-routing fix and the header
   cleanup were **interactively verified by the operator**: the dashboard header is clean
@@ -185,6 +197,17 @@
   `vite.config.ts` became an async config that binds the injected port with `strictPort` when the
   launcher supplied it, and the pinned HMR port was deleted. New `src-tauri/src/local_host.rs`
   (`get_runtime_origin` + a start-up dev-port probe recorded per Rule 8) and the Rule 9 documents.
+
+- **Opt-in shell skeletons + generic form patterns (2026-12-07).** Seven unmounted surfaces ported
+  from the reference product's shell with the domain stripped out: `src/components/AppShell.tsx`,
+  `NavRail.tsx`, `ContextDrawer.tsx`, `FormModal.tsx`, `AuthForm.tsx`, `ProfileAvatar.tsx` and
+  `ProfileMenu.tsx`, plus a token-only `App.css` section (`app-shell__*`, `nav-rail__*`,
+  `context-drawer__*`, `context-grip`, `avatar__*`). `src/App.tsx` is untouched, so the dashboard
+  boots exactly as before and the shipped chunk stays **76 modules** — `tsc` is their compile proof;
+  they are tree-shaken out by design. Rule 7 gained the "opt-in shell skeletons are not in the `ui/`
+  inventory" bullet and `ui-standards.md` gained **§4d**. No `lucide-react`, no `@zxing/library`, and
+  no filesystem/SQLite code in `src/` — the drawer body and every form field are caller-supplied
+  `ReactNode`s.
 
 ## Immediate Next Steps
 - **Docs-window routing in dev — fixed 2026-12-07.** The Documentation window no longer opens a
