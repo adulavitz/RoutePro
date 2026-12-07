@@ -923,3 +923,341 @@
   box-shadow: var(--shadow-overlay);
   pointer-events: auto;
 }
+
+
+/* ==========================================================================
+   Primitives added with the shell port (Rule 7): Textarea, Checkbox, Popover, Combobox,
+   Progress, Spinner, and the --glow badge halo.  Token-only, like every rule above.
+   ========================================================================== */
+
+.ui-textarea {
+  display: block;
+  min-height: calc(var(--space-8) * 3);
+  line-height: var(--leading-body);
+  resize: vertical;
+}
+
+.ui-checkbox {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 4px 0;
+  font-size: var(--text-sm);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.ui-checkbox__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+.ui-checkbox__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  background: var(--surface-sunken);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.ui-checkbox__mark::after {
+  content: "âœ“";
+  font-size: var(--text-sm);
+  line-height: 1;
+  color: var(--accent-ink);
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    opacity var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.ui-checkbox:hover {
+  color: var(--text);
+}
+
+.ui-checkbox:hover .ui-checkbox__mark {
+  border-color: var(--accent-bright);
+}
+
+.ui-checkbox:has(.ui-checkbox__input:checked) {
+  color: var(--text);
+}
+
+.ui-checkbox__input:checked ~ .ui-checkbox__mark {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.ui-checkbox__input:checked ~ .ui-checkbox__mark::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.ui-checkbox__input:focus-visible ~ .ui-checkbox__mark {
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.ui-checkbox:has(.ui-checkbox__input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ui-checkbox__label {
+  min-width: 0;
+}
+
+.ui-checkbox--boxed {
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.ui-checkbox--boxed:hover {
+  border-color: var(--border-strong);
+}
+
+.ui-checkbox--boxed:has(.ui-checkbox__input:checked) {
+  background: var(--accent-soft);
+  border-color: var(--accent-bright);
+}
+
+.ui-checkbox--boxed .ui-checkbox__label {
+  white-space: nowrap;
+}
+
+.ui-badge--glow {
+  box-shadow: var(--glow);
+}
+
+.ui-combobox {
+  position: relative;
+}
+
+.ui-combobox__list {
+  position: absolute;
+  top: calc(100% - var(--space-2));
+  left: 0;
+  right: 0;
+  z-index: 200;
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  background: var(--surface-overlay);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-overlay);
+}
+
+.ui-combobox__option {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.ui-combobox__option--active {
+  background: var(--accent-soft);
+}
+
+.ui-combobox__option[aria-selected="true"] .ui-combobox__label {
+  color: var(--accent-bright);
+  font-weight: var(--weight-semibold);
+}
+
+.ui-combobox__label {
+  font-size: var(--text-md);
+  color: var(--text);
+}
+
+.ui-combobox__empty {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+.ui-popover-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.ui-popover__trigger {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ui-popover__trigger--icon {
+  width: 24px;
+  height: 24px;
+  justify-content: center;
+  font-size: var(--text-sm);
+  line-height: 1;
+  color: var(--text-dim);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.ui-popover__trigger--icon:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.ui-popover {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  z-index: 300;
+  width: min(340px, 82vw);
+  padding: var(--space-3);
+  color: var(--text);
+  background: var(--surface-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-overlay);
+}
+
+.ui-popover--start {
+  left: 0;
+}
+
+.ui-popover--end {
+  right: 0;
+}
+
+.ui-popover__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.ui-popover__title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.ui-progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+
+.ui-progress::-webkit-progress-bar {
+  background: var(--surface-sunken);
+  border-radius: var(--radius-full);
+}
+
+.ui-progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: var(--radius-full);
+  transition: width var(--transition-fast);
+}
+
+.ui-progress::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: var(--radius-full);
+}
+
+.ui-progress--success::-webkit-progress-value {
+  background: var(--success);
+}
+
+.ui-progress--success::-moz-progress-bar {
+  background: var(--success);
+}
+
+.ui-progress--warning::-webkit-progress-value {
+  background: var(--warning);
+}
+
+.ui-progress--warning::-moz-progress-bar {
+  background: var(--warning);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-progress::-webkit-progress-value {
+    transition: none;
+  }
+}
+
+.ui-spinner {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+.ui-spinner__mark {
+  flex: none;
+  border-radius: var(--radius-full);
+  border-style: solid;
+  border-color: var(--border-strong);
+  border-top-color: var(--accent-bright);
+  animation: ui-spin 720ms linear infinite;
+}
+
+.ui-spinner--sm .ui-spinner__mark {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+
+.ui-spinner--md .ui-spinner__mark {
+  width: 22px;
+  height: 22px;
+  border-width: 3px;
+}
+
+.ui-spinner__label {
+  color: var(--text-dim);
+}
+
+@keyframes ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-spinner__mark {
+    animation: none;
+  }
+}

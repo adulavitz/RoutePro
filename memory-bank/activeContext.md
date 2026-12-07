@@ -1,13 +1,32 @@
 # Active Context
 
 ## Current Focus
-- **Reusable agent procedure is now a registered artefact (Rule 10).** `.agent/skills/` holds three
-  portable Agent Skills in the open agentskills.io format — `goal-loop` (persist to a verifiable
-  stop condition), `setup-help` (one step at a time, every remaining step visible) and
-  `decision-critic` (confidence ratings plus a `memory-bank/decisionLog.md` entry). A skill folder
-  is **inert** until a context file names it, so activation lives in
-  `.cline/rules/agent-skills.md` and adding a skill is a two-file change: the folder *and* the
-  table.
+- **Verified end to end, operator-confirmed (2026-12-07).** Port Phases 1–3 (Rules 11–12 utilities,
+  the front-end shell, the settings pane split), the Vite docs dev-routing fix and the header
+  cleanup were **interactively verified by the operator**: the dashboard header is clean
+  (☀️/🌙 theme · 📚 documentation · ⚙️ Settings) and 📚 opens the Docusaurus window instead of a
+  second dashboard. Recorded as operator-confirmed rather than agent-measured — this session has no
+  native input automation and Rule 6 forbids a browser harness; the agent's own evidence is the
+  wire-level probe in `progress.md`.
+- **Reusable agent procedure is a registered artefact (Rule 10), now eight skills.** `.agent/skills/`
+  holds `goal-loop`, `setup-help`, `decision-critic`, `milestone-checkpoint`,
+  `anti-thrashing-guardrail`, `modular-architecture-enforcer`, `code-simplification` and
+  `interface-design-and-review` in the open agentskills.io format. A skill folder is **inert** until
+  a context file names it, so activation lives in `.cline/rules/agent-skills.md` and the set is named
+  in **five** surfaces (the folder, that table, `MASTER_GUARDRAILS.md` Rule 10,
+  `.cline/rules/tauri-standards.md` Rule 10, `.agent/skills/README.md`). `AGENTS.md` and the root
+  `README.md` point at them rather than keeping a sixth copy.
+
+- **Port Phases 1–3 are complete.** `[2026-12-06] VCN Reusable-Module Port` added Rules 11 and 12,
+  the Rust utilities (Phase 2: `db.rs` + V001 placeholder + `pdf_classify` + `qr` + `units` +
+  `lan_address`, 38 Rust tests) and the **front-end shell** (Phase 3): the seven new UI primitives,
+  `Badge.glow`, `Modal.inert`, `Input.help`, `Button.current`, four new tokens, a mounted
+  `AppStatusBar` with its two-context status contract, `SlideDownDrawer` (shipped unmounted — no form
+  to host), `modes.ts`, a `MainHeader` `actions` slot, and the **settings pane split**
+  (`components/settings/`, `SettingsModal.tsx` deleted, `npm run check:settings` enforcing
+  tabs.ts ↔ Rust ↔ routing ↔ barrel). Remaining known gaps: the Settings window's first paint is an
+  operator visual check, `TreeSelect` is deliberately excluded (no icon dependency), and
+  `SlideDownDrawer` is unmounted.
 
 - The **Settings surface is a genuine, independent native window**, aligned with the proven
   Vessel Network Sentinel multi-window architecture (no in-DOM overlay, no boot-time second
@@ -81,9 +100,10 @@
   label plus the `?view=settings` marker, installs an append-only `#runtime-fault-overlay`, and
   guards the `#root` mount point. `src/ipc.ts` is the never-rejecting guarded bridge,
   `src/components/ErrorBoundary.tsx` renders a labelled crash card, `src/SettingsWindow.tsx` owns
-  the settings slice for the floating window, `src/components/SettingsModal.tsx` is now a
-  content-only 5-tab surface (`appearance`, `alerts`, `tray`, `help`, `about`), and `src/App.tsx`
-  is purely the trigger (gear → `open_settings_window`).
+  the settings slice for the floating window, and `src/App.tsx` is purely the trigger (gear →
+  `open_settings_window`). *(The content-only tab surface this phase introduced lived in
+  `src/components/SettingsModal.tsx`, which **Port Phase 3 deleted**: settings is now one pane per
+  concern under `src/components/settings/` — see the Phase 3 entry below.)*
 - **Phase D — Watermelon UI system (Rule 7).** Stylesheets split by responsibility:
   `src/styles/theme.css` (new — the maritime token sheet plus base layer, and the only file with
   raw colour/radius/space/shadow/motion/type literals), `src/components/ui/ui.css` (new — the
@@ -167,10 +187,20 @@
   (`get_runtime_origin` + a start-up dev-port probe recorded per Rule 8) and the Rule 9 documents.
 
 ## Immediate Next Steps
+- **Docs-window routing in dev — fixed 2026-12-07.** The Documentation window no longer opens a
+  second dashboard under `tauri dev`: Vite's SPA fallback answered `/docs/user-help/` with the
+  application's `index.html` because its public-directory middleware has no directory index.
+  `docsDevRoutes()` in `vite.config.ts` now mirrors the packaged resolver (`index.html`, else
+  `docs/404.html`). Operator check still owed: click 📚 and confirm the site paints.
+- **The header is one door per surface — 2026-12-07.** The *Support & diagnostics* icon is removed;
+  support lives inside the Settings window (rail → Support) behind the gear. Current header:
+  ☀️/🌙 theme, 📚 documentation, ⚙️ Settings.
 - **Documentation window check (Phase D)** — `npm run tauri:dev`, click 📚 in the header: a second
   independent window must open on the landing page, offline, and the *User Help* / *Technical*
   sidebar switching must work. A second click while it is open must re-focus it; `docs/` must resolve
-  through the asset handler (not a 404 fallback to the app's own `index.html`).
+  through the asset handler (not a 404 fallback to the app's own `index.html`). **The dev half of
+  this is closed (see the 2026-12-07 entry); the click-through itself is still owed.**
+
 - **File-ops check (Phase E)** — Settings → Help → *Export report to file…*: the native folder picker
   must appear, a dismissed dialog must say nothing at all, and a chosen folder must receive
   `diagnostics-<epoch>.log` whose content matches *Copy diagnostics*. This is the only exercise of

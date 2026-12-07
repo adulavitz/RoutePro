@@ -48,3 +48,16 @@ export interface Attempt {
   /** Why it did not complete.  Rendered to the operator; never a silent no-op. */
   reason?: string;
 }
+
+/**
+ * A QR symbol the front end draws: a square view box and one SVG path covering every dark module.
+ *
+ * The geometry is composed in Rust (`src-tauri/src/qr.rs`, mirrored by `QrRender` there), so what is
+ * drawn and what was encoded cannot disagree — a view never does coordinate arithmetic.
+ */
+export interface QrRender {
+  /** Modules per side — the SVG `viewBox` is `0 0 size size`. */
+  size: number;
+  /** SVG path data; every dark module is a 1x1 rectangle merged into horizontal runs. */
+  path: string;
+}

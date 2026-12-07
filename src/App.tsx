@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { AppStatusBar } from "./components/AppStatusBar";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MainHeader } from "./components/MainHeader";
-import type { SettingsTab } from "./components/SettingsModal";
+import type { SettingsTab } from "./components/settings";
 import { Badge, Button, Card, Toast, ToastRegion, useToasts } from "./components/ui";
 import { openDocsWindow } from "./docsWindow";
 import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
+import { DEFAULT_MODE } from "./modes";
+import { StatusProvider, statusMessage, useStatusActions } from "./status";
 import { applyTheme, loadTheme } from "./theme";
 import { DEFAULT_SETTINGS, type AppSettings, type Theme } from "./types";
 
@@ -12,7 +15,7 @@ import { DEFAULT_SETTINGS, type AppSettings, type Theme } from "./types";
 const SETTINGS_EVENT = "settings:changed";
 
 /**
- * Dashboard window — the Settings *trigger*.
+ * Dashboard window body — the Settings *trigger*.
  *
  * Settings lives in its own independent native window (`open_settings_window`), so this
  * component keeps no dialog state: the gear requests the window and the header theme toggle
@@ -23,7 +26,8 @@ const SETTINGS_EVENT = "settings:changed";
  * panel, `Badge` for the stack chips, `Button` for the primary action and `Toast` /
  * `ToastRegion` for every notice — and `src/App.css` supplies layout classes only.
  */
-export function App() {
+function Dashboard() {
+  const { postIdle } = useStatusActions();
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [theme, setTheme] = useState<Theme>(loadTheme());
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +46,18 @@ export function App() {
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  // Publish the bar's steady state.  `postIdle` merges only while the centre is idle, so a
+  // transient step posted by another surface is never overwritten mid-way.
+  useEffect(() => {
+    postIdle({
+      center: offlinePreview
+        ? statusMessage("warning", "Offline preview — the Tauri backend is not connected.")
+        : statusMessage("ready", "Ready."),
+      left: offlinePreview ? [{ id: "offline", label: "No backend", variant: "warning" }] : [],
+      right: [{ id: "theme", label: "Theme", value: theme }],
+    });
+  }, [offlinePreview, postIdle, theme]);
 
   // Initial load plus the cross-window consistency channel.
   useEffect(() => {
@@ -135,7 +151,6 @@ export function App() {
         <MainHeader
           title="Tauri Master Template Workspace"
           onOpenSettings={() => openSettings("appearance")}
-          onOpenHelp={() => openSettings("help")}
           onOpenDocs={openDocs}
           onToggleTheme={() => void saveSettings({ theme: theme === "dark" ? "light" : "dark" })}
           isDarkMode={theme === "dark"}
@@ -180,6 +195,9 @@ export function App() {
           </Card>
         </main>
 
+        {/* The persistent footer: environment flags, the live status and the active mode. */}
+        <AppStatusBar mode={DEFAULT_MODE} />
+
         {/* Transient acknowledgements only — persistent notices stay inline above. */}
         <ToastRegion toasts={toasts} onDismiss={dismiss} />
       </div>
@@ -187,4 +205,19 @@ export function App() {
   );
 }
 
+/**
+ * Mounts the status provider once, unconditionally, and renders the dashboard inside it.
+ *
+ * The provider is the only reason this wrapper exists: `useStatusActions` throws rather than
+ * degrading into a bar that never updates, so the tree has exactly one owner of that state.
+ */
+export function App() {
+  return (
+    <StatusProvider>
+      <Dashboard />
+    </StatusProvider>
+  );
+}
+
 export default App;
+

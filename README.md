@@ -50,19 +50,26 @@ approved inventory and the pre-flight checklist.
 ## Agent skills (Rule 10)
 
 Reusable agent procedure lives in `.agent/skills/`, one folder per concern, in the portable
-Agent Skills format (`SKILL.md` + YAML frontmatter):
+Agent Skills format (`SKILL.md` + YAML frontmatter). Eight skills ship today:
 
 | Skill | Applied when |
 | --- | --- |
 | [`goal-loop`](.agent/skills/goal-loop/SKILL.md) | Work must persist autonomously to a **verifiable stop condition** — "keep going until `cargo check` is green". |
 | [`setup-help`](.agent/skills/setup-help/SKILL.md) | A setup, install or configuration has to be walked through one step at a time, with every remaining step visible. |
 | [`decision-critic`](.agent/skills/decision-critic/SKILL.md) | Before declaring a non-trivial task done, or whenever the decisions made should be challenged. |
+| [`milestone-checkpoint`](.agent/skills/milestone-checkpoint/SKILL.md) | A verified milestone is ready to close — "commit this", "checkpoint", "wrap up" — or a review pass has just gone green and the post-review prompt is owed. |
+| [`anti-thrashing-guardrail`](.agent/skills/anti-thrashing-guardrail/SKILL.md) | The agent is circling: re-planning accepted work or acknowledging instead of executing. |
+| [`modular-architecture-enforcer`](.agent/skills/modular-architecture-enforcer/SKILL.md) | Adding, refactoring or extracting a module — one responsibility, explicit boundaries, no hidden state. |
+| [`code-simplification`](.agent/skills/code-simplification/SKILL.md) | Reviewing or refactoring toward the simplest solution that still meets the requirement. |
+| [`interface-design-and-review`](.agent/skills/interface-design-and-review/SKILL.md) | Designing or reviewing a UI surface — modal-vs-workspace, keyboard focus, field honesty, token-only colour, four-check self-critique. |
 
 A skill folder is inert until a rule names it, so activation is **explicit**:
 `.cline/rules/agent-skills.md` carries the trigger table, `MASTER_GUARDRAILS.md` Rule 10 is the
-canonical statement, and `.agent/skills/README.md` documents the authoring contract. Adding or
-renaming a skill is a two-file change — the folder **and** the table. Nothing under
-`.agent/skills/` is compiled or bundled: the skills are Markdown.
+canonical statement, `.cline/rules/tauri-standards.md` Rule 10 is the condensed form, and
+`.agent/skills/README.md` documents the index and the authoring contract. A change to the set
+updates all of those together — five files, not two — and `AGENTS.md` points here rather than
+keeping a sixth copy. Nothing under `.agent/skills/` is compiled or bundled: the skills are
+Markdown.
 
 ## Embedded documentation (Rule 5 / Rule 9)
 

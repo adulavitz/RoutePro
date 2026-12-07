@@ -353,3 +353,178 @@
   the Settings / dashboard window smoke test from the 2026-09-25 list.
 
 
+
+## What Works — Rust Backend Utilities (2026-12-06, Port Phase 2)
+- [x] **Rust-owned SQLite (Rule 11 implemented)** (`src-tauri/src/db.rs`): one connection behind a
+      `Mutex`; `configure()` sets `foreign_keys = ON` (per connection — a migration file cannot),
+      `busy_timeout 5 s`, `journal_mode = WAL`, `synchronous = NORMAL`; the migration runner creates
+      `schema_migrations`, refuses a non-contiguous registry, refuses a database from a **newer**
+      build, applies one `BEGIN IMMEDIATE` per version and stamps `user_version` inside the same
+      transaction. `rusqlite` with `bundled` (no system library, no DLL to ship).
+- [x] **Frozen V001 placeholder** (`src-tauri/migrations/V001__initial_schema.sql`): one generic
+      `example_records` table (`created_at INTEGER DEFAULT (unixepoch())`, Rule 3) plus its index. The
+      audit ledger is created by the runner, so no migration file declares it. A fork replaces the
+      placeholder in V002, never by editing V001.
+- [x] **`get_storage_info`** registered: database path, data root, schema version, row count and file
+      bytes — all measured, never assumed.
+- [x] **PDF classification** (`src-tauri/src/pdf_classify.rs` -> `classify_pdf`): text-based /
+      scanned / image-based / mixed, per-page `scan_pages` map, OCR recommendation and reader-facing
+      notices. `pdf-inspector` with `default-features = false` (no PDFium, no ONNX, no downloader).
+- [x] **QR encoder** (`src-tauri/src/qr.rs` -> `render_qr`, `src/qr.ts`): dependency-free byte-mode
+      encoder, ECC level M, versions 1–4 (62 bytes), returning one SVG path. Every symbol is read
+      back by an independently written reader in the tests.
+- [x] **Exact unit + fluid math** (`src-tauri/src/units.rs`): one base unit per family so a conversion
+      is reversible, derived litre/barrel constants, and a density that cannot describe a liquid is
+      refused rather than rounded into a zero.
+- [x] **`lan_address()`** (`src-tauri/src/local_host.rs`): the machine's routable IPv4 via the routing
+      table — no dependency, no packet sent, `None` when there is no route.
+- [x] **File-ops parity** (`src-tauri/src/file_ops.rs`, `src/fileOps.ts`): `ensure_directory`
+      (idempotent precondition; the deliberate counterpart to the refusing `create_folder`),
+      `pick_file`, `pub(crate) safe_relative_path` (the lexical half of a containment check), plus the
+      `Scratch` test harness. Create-is-not-save semantics preserved.
+- [x] **38 Rust unit tests** (`cargo test --lib`): migration apply / idempotency / newer-schema
+      refusal / foreign-key enforcement / epoch projection / staging sweep / durable write, file-name
+      and relative-path validation, PDF classification (text, scanned, non-PDF), the whole QR
+      mathematics, and unit-conversion reversibility.
+
+## Verified Gates (2026-12-06, Port Phase 2 — Rust backend utilities)
+- `cargo check --all-targets` -> EXIT 0, **zero** warnings and zero errors (the eight `dead_code`
+  warnings the first pass raised were resolved: `classify_pdf` makes the classifier reachable, and
+  `units.rs` carries one documented module-level `#![allow(dead_code)]`).
+- `cargo test --lib` -> **38 passed, 0 failed**, 0 ignored, in 0.11 s.
+- `npx tsc --noEmit` -> EXIT 0.
+- `npm run build` -> EXIT 0; token parity OK (82 declarations); docs `[SUCCESS]`, 40 files / 0.88 MB
+  into `public/docs`; Vite 58 modules -> `index-nucmIZMX.css` 18.32 kB, `index-BmaUb3jw.js` 271.14 kB.
+- `npm run tauri:dev` — **first launch** (no database file present): the log records
+  `db: ...\tauri-master-template.db ready (journal_mode=wal)`, then
+  `db: applied V001__initial_schema.sql (schema version 1)`, then
+  `db: schema version 1 at ...\tauri-master-template.db | data root: ...\com.adula.tauri-master-template`,
+  and the dashboard window boots. `tauri-master-template.db` plus `-shm`/`-wal` sidecars appear.
+- `npm run tauri:dev` — **second launch** (after a force-kill, so the WAL was recovered from disk):
+  `applied V001__initial_schema.sql` still appears **exactly once** in the log, `schema version 1`
+  appears a second time, and the window boots — the migration is a genuine no-op on restart.
+- **Not run:** no front-end view consumes `classify_pdf`, `render_qr` or `get_storage_info` yet, so
+  the shipped bundle is unchanged (they are typed, exported and registered, and tree-shaken out until
+  a view calls them). `units.rs` likewise has no caller yet. Port Phase 3 (UI shell) is untouched.
+
+
+## What Works — Front-End Shell & Components (2026-12-06, Port Phase 3)
+- [x] **UI inventory completed** (`src/components/ui/`, barrel in `index.ts`): `Textarea`,
+      `Checkbox` (+ `boxed` tile), `Combobox` (real `role="combobox"` + `aria-activedescendant`),
+      `Popover` (in-tree, Escape claimed in the capture phase), `Progress` (native `<progress>`),
+      `Spinner` (`role="status"`, reduced-motion stops the spin), `Button.current`
+      (`aria-current="page"`), `Input.help`, `Modal.inert` + `sm`/`md`/`lg`, `Badge.glow`. `Badge`
+      carries the five status variants only — no domain chip family. `FieldHeader` is internal.
+- [x] **Four new tokens, dark and light** (`--glow`, `--shadow-inset-accent`, `--statusbar-height`,
+      `--statusbar-pulse-timing`), mirrored into `docs-site/src/css/tokens.css` so a **build gate**
+      enforces the palette (90 declarations, 2 token blocks).
+- [x] **Settings is five panes, not a modal** (`src/components/settings/`): `tabs.ts` (vocabulary),
+      `parts.tsx` (`PaneProps`/`SettingsPatch`/`PaneHead`/`DefRow`), `AppearancePane`, `AlertsPane`,
+      `TrayPane`, `SupportPane`, `AboutPane`, barrel. `SettingsWindow.tsx` is the surface only (grouped
+      rail + one-line routing table); **`SettingsModal.tsx` is deleted**. Sections:
+      appearance · alerts · tray · support · about.
+- [x] **`npm run check:settings`** (`scripts/check-settings-parity.mjs`) reads `tabs.ts`, the Rust
+      `TABS`/`DEFAULT_TAB`, `SettingsWindow.tsx`'s routing table and the pane barrel, and is first in
+      `npm run build`. Tamper-tested: it fails on drift.
+- [x] **Status bar + status contract** (`src/status.tsx`, `src/components/AppStatusBar.tsx`): two
+      contexts (state for the reader, stable actions for writers), three slots, live region scoped to
+      the centre, offline-preview flag and theme stat published from `src/App.tsx`.
+- [x] **Shell pieces**: `SlideDownDrawer` (in-flow `0fr → 1fr`, shipped unmounted — no form to host
+      yet), `modes.ts` (two-mode skeleton, no icon dependency), `MainHeader` with an `actions` slot.
+- [x] **`format.ts` / `ipc.ts`**: `splitList`, `formatEpochDate`, `epochSecsFromDateInput` (the only
+      place a date string becomes a timestamp) and `safeDragDrop`.
+
+## Verified Gates (2026-12-06, Port Phase 3 — front-end shell)
+- `npx tsc --noEmit` -> EXIT 0 (after fixing one real defect: a helper append in `format.ts` had
+  dropped `formatBytes`' closing brace).
+- `npm run check:settings` -> "5 sections agree across tabs.ts, settings_window.rs,
+  SettingsWindow.tsx and the pane barrel (default: appearance)". Tamper test: `"support"` → `"help"`
+  in the Rust array made it fail with the drift printed; restored, it passes.
+- `npm run check:tokens` -> EXIT 0 — 90 declarations across 2 token blocks.
+- `cargo check --all-targets` -> EXIT 0, zero warnings.
+- `npm run build` -> EXIT 0, parity gate first; docs 40 files / 0.88 MB; **76 modules** (was 58);
+  stylesheet **18,328 → 26,725 B**, JS **271,143 → 272,752 B**; 0 error markers.
+- Bundle grep: every new selector is present in the shipped CSS (`.ui-checkbox` ×24,
+  `.ui-popover` ×9, `.ui-combobox` ×8, `.ui-progress` ×9, `.ui-spinner` ×8, `.ui-textarea`,
+  `.ui-badge--glow`, `.app__statusbar` ×16, `.slide-down-drawer` ×8, `.settings-window__rail` ×3).
+- `npm run tauri:dev` -> boots with `db: schema version 1 at …`, `dev server reachable at
+  localhost:1420` and `dashboard window booted`; **zero** ERROR/panic/uncaught records, which is what
+  proves `App → StatusProvider → Dashboard → AppStatusBar → MainHeader` rendered rather than being
+  caught by the `ErrorBoundary`.
+
+### Operator step still outstanding (interactive)
+- Click the gear and confirm the **Settings window** paints: the grouped rail (Appearance / Alerts ·
+  Setup: Tray & Startup · Support: Support, About), a pane that scrolls independently, the Saved/
+  Defaults badge, and the same panes after switching the theme to Light (the four new tokens are
+  remapped there).
+- While there: Support → *Copy diagnostics* acknowledges with a toast, and the status bar's dot
+  turns teal once the window is in its ready state.
+
+## Verified Gates (2026-12-07, Docs-window routing in dev + header cleanup)
+- **Root cause, measured.** `tauri dev` answered `/docs/user-help/` with the application's own
+  `index.html` (Vite's SPA fallback, because the public-directory middleware has no directory
+  index), so the Documentation window rendered a second dashboard — status 200, no error anywhere.
+  Side by side on the same server: `/docs/` → 1,722 B *Tauri Master Template*,
+  `/docs/index.html` → 12,036 B *Overview*. The packaged build was always correct: Tauri resolves
+  `path` → `path.html` → `path/index.html` (`tauri-2.11.6/src/manager/mod.rs:384`).
+- **Fix:** `docsDevRoutes()` in `vite.config.ts` (`apply: "serve"`) rewrites an extension-less
+  `/docs/**` request to its `index.html`, or to `docs/404.html` when the route does not exist,
+  before Vite's internal middlewares run. The pathname Docusaurus reads is unchanged.
+- **Header:** the *Support & diagnostics* icon button is gone (`MainHeader` no longer takes
+  `onOpenHelp`); support remains Settings → rail → Support, and the shipped bundle carries no
+  `Support & diagnostics` string (grep of `dist/assets/*.js` → 0).
+- `npx tsc --noEmit` -> EXIT 0.
+- `npm run check:settings` -> "Settings parity OK — 5 sections agree across tabs.ts,
+  settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance)."
+- `npm run check:tokens` -> EXIT 0 — "Token parity OK — 90 declarations across 2 token block(s)".
+- `cargo check --all-targets` -> EXIT 0 (dev profile finished in 28.76 s, no warnings).
+- `npm run build` -> EXIT 0: parity gate → `docusaurus build` (`[SUCCESS]`, 40 files / 0.88 MB
+  bundled into `public/docs`) → `tsc` → Vite **76 modules**, `dist/index.html` 1.47 kB.
+- **Dev-server probe (the URL the docs window actually requests), after the fix:**
+  `/` → 200 / 1,723 B app · `/docs/` → 200 / 12,036 B *Overview* · `/docs/user-help/` → 200 /
+  14,138 B *User Help* · `/docs/technical/` → 200 / 16,281 B *Technical Documentation* ·
+  `/docs/user-help/getting-started/` → 200 / 16,687 B · `/docs/does-not-exist/` → 200 / 8,010 B
+  (`docs/404.html`, never the app) · `/docs/assets/css/styles.*.css` → 200 / 77,597 B ·
+  `/docs/img/logo.svg` → 200 / 970 B.
+- **`npm run tauri:dev` (native, Rule 6):** allocated 1420, Vite bound 1420, log shows
+  `dev server reachable at localhost:1420` and `dashboard window booted — http://localhost:1420/`,
+  with **zero** ERROR/panic/fault records in the session's tail.
+- **Session note (measured):** editing `vite.config.ts` mid-session restarts Vite, which re-bound on
+  1421 while the running app stayed pinned to 1420 (every request to 1420 then failed). Kill and
+  restart `npm run tauri:dev` after a dev-config edit; the probe above was re-run against a clean
+  session, which is why the port and the banner agree.
+- **Still owed (operator, not automatable):** click 📚 in the dashboard header and confirm the
+  documentation window paints the Docusaurus landing page (sidebar switch, second click re-focuses).
+  `npm run tauri build` was not re-run; the packaged resolver is unchanged and was read from source.
+
+## Checkpoint (2026-12-07 — Phases 1–3 + docs dev routing + header cleanup)
+- **Interactively verified by the operator** (reported in this session): the header carries only
+  ☀️/🌙 · 📚 · ⚙️, and 📚 opens the Docusaurus window instead of a second dashboard. Recorded as
+  operator-confirmed; the agent's own evidence is the wire-level probe in the section above, because
+  a native click cannot be automated here (Rule 6 — no browser harness).
+- **Pre-commit audit.** `git status --porcelain -uall` → **73** entries: 39 modified/deleted tracked
+  files + 34 untracked files (untracked directories expanded). **No generated path appears**:
+  `dist/`, `public/docs/`, `docs-site/build/`, `docs-site/.docusaurus/`, `src-tauri/target/`,
+  `node_modules/`, `.dev/`, `*.log` and `*.db` are all covered by `.gitignore` and all are absent
+  from the status output.
+- **Donor-residue scan** (`vessel|SDS|chemical|IMDG|manifest|lucide|zxing|Sentinel|VCN|hazard|
+  marine|maritime|shipyard` over `src/`, `src-tauri/src/`, `scripts/`, `docs-site/`, `package.json`,
+  `Cargo.toml`) — **two real leftovers found and removed**:
+  `SlideDownDrawer`'s prop doc (*"Phase 1 mounts the SDS ingestion form here"* → *"The form / content
+  the drawer hosts"*) and `docs-site/docs/user-help/index.md` (*"a workstation on a vessel or in a
+  shipyard"* → *"a workstation that is nowhere near a reliable network"*).
+- **Deliberately retained, not leakage:** `src/assets/offshore-vessels.jpeg` (Phase F asset, imported
+  by the About pane and referenced by `App.css`), the "maritime" design-DNA wording (Rule 7,
+  `Button`, `ErrorBoundary`, `using-the-dashboard.md`), and `Badge`'s comment recording **why** the
+  donor's hazard-class variants were not ported.
+- **Dependency surfaces clean:** `package.json` carries no `lucide-react`, no `@zxing/library`, no
+  chart/map library; `Cargo.toml` carries `tauri-plugin-{opener,dialog,log}`, `rusqlite`, `log`,
+  `pdf-inspector` and `lopdf` (dev-only, for the PDF tests).
+- Gates re-run **after** those two fixes: `npx tsc --noEmit` → EXIT 0 · `npm run check:settings` →
+  "5 sections agree…" · `npm run check:tokens` → 90 declarations · `npm run build` → EXIT 0
+  (`[SUCCESS] Generated static files`, 40 files / 0.88 MB bundled, 76 modules, `dist/index.html`
+  1.47 kB) · `cargo check --all-targets` → EXIT 0, no warnings (21.32 s) · `cargo test --lib` →
+  **38 passed, 0 failed** (the count matches the previously recorded 38 — no test disappeared).
+- Not run: `npm run tauri build`. The packaged path is untouched by this pass, so the only packaged
+  risk is the one already recorded above (unchanged resolver, unverified bundled asset tree).
+

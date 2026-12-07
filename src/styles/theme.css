@@ -95,6 +95,19 @@
   /* --- Motion ----------------------------------------------------------- */
   --transition-fast: 120ms ease;
   --transition-base: 180ms ease;
+
+  /* --- Halos & status chrome -------------------------------------------- */
+  /* A coloured halo that takes its tint from `currentColor`, so one rule gives a `danger` badge a
+     red glow and a `warning` badge an amber one (`.ui-badge--glow`). */
+  --glow: 0 0 12px -2px currentColor;
+  /* The active-entry marker a rail entry or list row uses: an inset accent bar on the leading
+     edge, so a selected row reads without a second border. */
+  --shadow-inset-accent: inset 3px 0 0 var(--accent);
+  /* The persistent footer bar's height — one value, read by the bar itself. */
+  --statusbar-height: 28px;
+  /* The "active" dot's pulse period: long enough to read as breathing rather than blinking, and
+     the only motion in the bar (a `prefers-reduced-motion` block stops it). */
+  --statusbar-pulse-timing: 1.4s ease-in-out;
 }
 
 
@@ -139,6 +152,13 @@
   --shadow-card: 0 10px 25px -12px rgba(15, 23, 42, 0.25);
   --shadow-raised: 0 2px 8px rgba(15, 23, 42, 0.12);
   --shadow-overlay: 0 24px 60px -20px rgba(15, 23, 42, 0.45);
+
+  /* Halos & status chrome — remapped, not re-invented: on a light surface a halo needs a softer
+     spread and a denser tint to stay visible without smearing over white. */
+  --glow: 0 0 10px -2px currentColor;
+  --shadow-inset-accent: inset 3px 0 0 var(--accent);
+  --statusbar-height: 28px;
+  --statusbar-pulse-timing: 1.4s ease-in-out;
 }
 
 /* ============================================================================

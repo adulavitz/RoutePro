@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type EventCallback, type EventName, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 
 /**
  * Guarded IPC bridge — the single front door for every Tauri command this front end calls.
@@ -142,6 +143,36 @@ export async function safeListen<T>(
     const message = describeIpcError(err);
     if (onError) onError(message);
     else console.debug(`[ipc] listen(${event}) failed:`, message);
+    return () => {};
+  }
+}
+
+/**
+ * Subscribes to the webview's native file drag-and-drop events, guarded.
+ *
+ * A dropped OS file arrives on the webview's drag-drop channel, not through an HTML5
+ * `dataTransfer` (a `File` there carries no path) — so this is the only way a component may learn
+ * the **absolute path** the backend needs, without the component importing
+ * `@tauri-apps/api/webview` itself (Rule 1: the bridge is reached through this module).
+ *
+ * Same contract as `safeListen`: outside the Tauri main frame — or if the subscription is refused
+ * — the handler simply never fires and a no-op unlisten is returned, so a caller's `unlisten?.()`
+ * cleanup stays valid with no bridge present.
+ */
+export async function safeDragDrop(
+  handler: (event: DragDropEvent) => void,
+  onError?: (message: string) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    warnBridgeMissing("drag-drop");
+    return () => {};
+  }
+  try {
+    return await getCurrentWebview().onDragDropEvent((event) => handler(event.payload));
+  } catch (err) {
+    const message = describeIpcError(err);
+    if (onError) onError(message);
+    else console.debug(`[ipc] drag-drop failed:`, message);
     return () => {};
   }
 }

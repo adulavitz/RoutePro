@@ -21,8 +21,14 @@
 // (the documentation is served by Tauri's asset protocol), so nothing here falls
 // back to a fixed port: a "just in case" default would reintroduce exactly the
 // collision the rule exists to prevent.
+//
+// It is also the sanctioned place to answer "which address is this machine on?" —
+// `lan_address` reads the routing table through the standard library, with no
+// dependency and no packet sent.  A screen that prints an address for somebody to
+// type (a share link, a pairing code, a support handover) asks here rather than
+// assembling one from a guess.
 
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -30,6 +36,32 @@ use tauri::{AppHandle, WebviewWindow};
 
 /// A loopback probe either answers immediately or is not going to.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(400);
+
+/// The IPv4 address this machine would present to another device on the same network.
+///
+/// The concrete address is discovered the only way the standard library can: open a UDP socket, ask
+/// the routing table which local address would carry a packet to a public address, and read it back.
+/// **No packet is sent** — `connect` on a UDP socket only records a route — so this works with no
+/// internet connection at all.
+///
+/// `None` is an honest answer rather than a failure: a machine with no default route has no address
+/// anything could dial, and a guessed `192.168.1.x` would send a user to a dead link (Rule 8 — never
+/// a fabricated value).
+///
+/// `#[allow(dead_code)]`: it ships ahead of its first consumer (a screen that prints an address for
+/// somebody to type) rather than being reinvented, differently, when that consumer lands.  Remove the
+/// attribute with the first real call site.
+#[allow(dead_code)]
+pub(crate) fn lan_address() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    // The destination is never contacted; any routable address answers the same question.
+    socket.connect(("8.8.8.8", 80)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(address) if !address.is_unspecified() && !address.is_loopback() => Some(address),
+        _ => None,
+    }
+}
+
 
 /// What the calling window is actually running on.
 #[derive(Serialize)]

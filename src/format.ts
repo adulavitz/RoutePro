@@ -68,3 +68,53 @@ export function formatBytes(bytes: number): string {
   const rounded = unit === 0 ? `${value}` : value < 10 ? value.toFixed(1) : `${Math.round(value)}`;
   return `${rounded} ${units[unit]}`;
 }
+
+/**
+ * The entries of a list-typed text field — comma, semicolon or newline separated, trimmed, blanks
+ * dropped.
+ *
+ * One parser for one field type: a draft in a form and a stored value that is read back must agree
+ * on what counts as an entry, so neither keeps its own copy of this regex.
+ */
+export function splitList(value: string): string[] {
+  return value
+    .split(/[\n,;]+/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+/**
+ * "2026-03-15" — a **calendar date** from i64 epoch seconds at UTC midnight.
+ *
+ * Deliberately distinct from `formatEpochSecs`, which renders a clock time: a revision date is a
+ * date, and rendering it in the viewer's local timezone could shift it by a day.  Rule 3 stores
+ * these at UTC midnight, so the UTC calendar day is the one that was recorded.  Absent (or a
+ * non-date) renders an em dash — never a fabricated epoch.
+ */
+export function formatEpochDate(epochSecs: number | null): string {
+  if (!epochSecs) return "—";
+  const date = new Date(epochSecs * 1000);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * A `<input type="date">` value (`YYYY-MM-DD`) as i64 epoch seconds at UTC midnight, or `null`.
+ *
+ * The inverse of `formatEpochDate`, and the ONLY place a date string becomes a timestamp: Rule 3
+ * says a date string never crosses IPC, so a form has to convert before it submits.
+ *
+ * Parsed by hand through `Date.UTC` rather than through `new Date(value)`: the string form is
+ * implementation-defined for anything but a full ISO timestamp, and a date that parsed differently
+ * in a second webview would be a validity window that moved by a day.  An empty or malformed field
+ * is `null` — an OPEN end, which Rust accepts — never `NaN` and never a fabricated midnight.
+ */
+export function epochSecsFromDateInput(value: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const [, year, month, day] = match;
+  const millis = Date.UTC(Number(year), Number(month) - 1, Number(day));
+  if (Number.isNaN(millis)) return null;
+  return Math.floor(millis / 1000);
+}
+

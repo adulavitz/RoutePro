@@ -11,8 +11,11 @@ description: The header actions, the hero panel, and how notices behave.
 | Control | What it does |
 | --- | --- |
 | ☀️ / 🌙 | Switches between the dark maritime theme and the light remap. The choice is persisted by the backend. |
-| 📖 | Opens this documentation in its own native window, offline. |
-| ⚙️ | Opens — or re-focuses — the Settings window. |
+| 📚 | Opens this documentation in its own native window, offline. |
+| ⚙️ | Opens — or re-focuses — the Settings window. Support and diagnostics are a section inside it (rail → **Support**). |
+
+The bar carries no separate support button: support is a section of Settings, so the
+gear is the one way in and a second glyph would only re-open the same window.
 
 ## The hero panel
 

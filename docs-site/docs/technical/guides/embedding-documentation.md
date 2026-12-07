@@ -33,7 +33,7 @@ documentation. In dev, `npm run tauri:dev` runs a cheap freshness check (any
 Markdown or site source newer than the last bundle rebuilds it) before the dev
 server starts.
 
-## Three configuration decisions are load-bearing
+## Four configuration decisions are load-bearing
 
 ### 1. `baseUrl: '/docs/'`
 
@@ -63,6 +63,22 @@ exactly the route Docusaurus's client router expects. Deep links work the same w
 Opening the file directly (`docs/index.html`) would **not** work: the pathname would
 be `/docs/index.html`, Docusaurus's router would find no such route, and the window
 would render the site's own 404 page.
+
+### 4. Development resolves routes the way the asset handler does
+
+The packaged application answers `/docs/user-help/` with
+`dist/docs/user-help/index.html`. Vite's dev server does not: its public-directory
+middleware serves *files*, so a directory request falls through to the SPA fallback,
+which answers with the application's own `index.html` — a **200 whose body is the
+dashboard**. The Documentation window then rendered a second copy of the app instead of
+the site, with nothing in the console or the log to explain it.
+
+`docsDevRoutes()` in `vite.config.ts` closes that gap for development only. Before
+Vite's internal middlewares run, it rewrites an extension-less `/docs/…` request to its
+`index.html` (or to `docs/404.html` when the bundle has no such route), leaving every
+other path — the application's own, and the site's assets — untouched. Only the request
+url changes; the pathname Docusaurus's router reads is still `/docs/user-help/`, which
+is what makes a deep link land on the right page in both modes.
 
 ## Adding documentation
 

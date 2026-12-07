@@ -62,6 +62,12 @@ Forbidden, without exception:
 | `Switch` (+ `SwitchControl`) | `Switch.tsx` | `checked` / `onChange` / `disabled` / `ariaLabel` / `onIcon` / `offIcon` | the standalone switch ("Switch 10": gradient track, glyph thumb) |
 | `Toggle` (+ `ToggleList`) | `Toggle.tsx` | `title` / `description` / `checked` / `disabled`; list `label` | preference rows ("Switch 12": copy left, switch right) and their stacked group |
 | `RadioGroup` | `Radio.tsx` | `label` / `value` / `options` / `disabled` | 2–4 option single choice |
+| `Textarea` | `Textarea.tsx` | `label` / `hint` / `help` / `invalid` / `mono` / native `rows` | multi-line entry — it composes the same `ui-input` shell and `FieldHeader` as `Input`, so a pasted block and a single-line value cannot become two visual languages |
+| `Checkbox` | `Checkbox.tsx` | `checked` / `onChange` / `label` / `hint` / `disabled` / `ariaLabel`; `boxed` (a rounded-rectangle tile whose checked state takes the accent fill + accent border a `Radio` option uses) | a boolean **form field** among others — a preference that changes what the application does is a `Toggle` row instead |
+| `Combobox` | `Combobox.tsx` | `label` / `hint` / `help` / `value` / `onValueChange` / `options` / `onSelect` / `selectedValue` / `invalid` / `emptyMessage` | type-ahead picker: a text field that filters a list as you type **and** behaves like a `select` (Arrow/Home/End/Enter/Escape, `aria-activedescendant`) |
+| `Popover` | `Popover.tsx` | `trigger` / `title` / `align` / `triggerLabel` / `icon` / `triggerMode` (`"click"` · `"hover"`) / `triggerVariant` (`"plain"` or a `Button` variant) | an anchored disclosure — a definition, a unit explanation, a help note — rendered in the React tree (no portal) |
+| `Progress` | `Progress.tsx` | `value` / `max` / `label` / `variant` accent·success·warning | a completion meter — a native `<progress>`, so the bar width is the platform's job (no inline `style`) and `progressbar` semantics come free |
+| `Spinner` | `Spinner.tsx` | `label` / `size` sm·md | an **indeterminate** activity mark — the counterpart to `Progress` for work with no honest percentage. `Progress` must never be given a fabricated value (Rule 8) |
 | `Card` (+ `CardHeader`, `CardBody`, `CardFooter`) | `Card.tsx` | `variant` surface·sunken·raised·plain·danger; `padding` none·sm·md·lg; `as`; header `headingLevel` / `titleClassName` / `icon` / `actions` | every container surface, including the crash card |
 | `Badge` | `Badge.tsx` | `variant` neutral·info·success·warning·danger; `pill`; `uppercase` | status chips, metadata |
 | `Modal` | `Modal.tsx` | `open` / `title` / `footer` / `size` / `dismissible` | in-window confirmations |
@@ -88,10 +94,39 @@ A caller that already owns a labelling element must compose `SwitchControl`, nev
 nesting a `<label>` inside another `<label>` is invalid HTML and would make the accessible name
 ambiguous.
 
-**Currently unmounted in this template:** `Modal` (Settings is a genuine native window, Rule 6,
-so there is no in-DOM dialog to host), `Input` (no free-text field yet) and `RadioGroup` (the
-theme picker moved to the Switch 10 control; the group remains the approved choice for 2–4
-option sets). All three ship typed, exported and documented for downstream views.
+**Currently unmounted in this template:** `Modal` (Settings is a genuine native window, Rule 6, so
+there is no in-DOM dialog to host), `RadioGroup` (the theme picker uses the Switch 10 control; the
+group remains the approved choice for 2–4 option sets), and `Textarea` / `Checkbox` / `Combobox` /
+`Popover` / `Progress` / `Spinner` (no surface asks for them yet — they ship typed, exported,
+styled and documented, exactly as `Modal` does). Unmounted is not "provisional": the same commit
+that gives one a mount moves its row into the table above and removes it from this sentence.
+
+## 4b. Vocabulary that is internal, or deliberately absent
+
+| Item | Why |
+| --- | --- |
+| `FieldHeader` *(internal)* | the shared label/help row `Input`, `Textarea` and `Combobox` all render — deliberately **not** in the barrel, because Rule 7's inventory is what *views* build from |
+| `TreeSelect` / a tree data layer *(absent)* | a hierarchical picker needs icon glyphs, and adding an icon library for two chevrons is a dependency this template does not carry; a nested choice is a sequence of `Combobox` fields until the set grows one deliberately |
+| domain chip variants *(absent)* | the repository this template was ported from carried hazard-class badge variants against a domain token family. A template shipping colours for a domain nobody has is dead weight — a fork adds a variant **and** the token pairs it reads (§5) |
+
+## 4c. Settings panes, not a modal
+
+Settings is a genuine native window (Rule 6), so a settings surface is a **pane inside that window**,
+never a `Modal`. The structure is **implemented** — one concern per file behind a barrel:
+
+- one pane file per concern (`components/settings/AppearancePane.tsx`, `…/AboutPane.tsx`, …), each
+  taking one shared props contract (`PaneProps` in `./parts`);
+- the **tab vocabulary in one place** (`components/settings/tabs.ts`), because the rail, the
+  deep-link validator on the Rust side and the window's routing cannot be allowed to disagree —
+  `npm run check:settings` (`scripts/check-settings-parity.mjs`) reads all four and fails the build;
+- shared presentational parts (`PaneHead`, `DefRow`) instead of each pane restating a heading and a
+  label/value row;
+- a pane never grows a form *and* a table *and* a manager: that is two panes, or a modal opened from
+  the pane.
+
+A monolithic settings modal is the shape this replaces: it made every concern share one file, one
+state object and one scroll surface. `src/components/SettingsModal.tsx` is **gone** — reintroducing
+it would put five concerns back in one component and fail the parity gate's routing check.
 
 ## 5. Adding a Component or Variant
 1. Add the TypeScript wrapper in `src/components/ui/` with a doc comment explaining *why* it
@@ -131,5 +166,8 @@ option sets). All three ship typed, exported and documented for downstream views
 - `MASTER_GUARDRAILS.md` Rule 7 (canonical statement).
 - `.cline/rules/tauri-standards.md` Rule 7 (condensed standards form).
 - `.cline/rules/native-tauri-execution.md` (Rule 6 — the native runtime this UI ships inside).
+- `.cline/rules/lazy-senior-dev.md` (Rule 12 — search the barrel before building a control).
 - `memory-bank/decisionLog.md` — `[2026-09-25] Unified UI Component Standard (Watermelon UI)`.
+- `memory-bank/decisionLog.md` — `[2026-12-06] VCN Reusable-Module Port (Rules 11–12, skills, shell)`
+  (the reserved §4b vocabulary and the §4c settings structure).
 - `memory-bank/progress.md` — verified gates for the token sheet and component base.

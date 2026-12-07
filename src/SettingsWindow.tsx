@@ -1,38 +1,52 @@
-import { useEffect, useRef, useState } from "react";
-import SettingsModal, { type SettingsTab } from "./components/SettingsModal";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  AboutPane,
+  AlertsPane,
+  AppearancePane,
+  DEFAULT_TAB,
+  SupportPane,
+  TAB_GROUPS,
+  TAB_LABELS,
+  TABS,
+  TrayPane,
+  type SettingsTab,
+} from "./components/settings";
 import { Badge, Button, Card, Toast } from "./components/ui";
 import { formatFullEpochSecs, relativeTime } from "./format";
 import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
 import { applyTheme, loadTheme } from "./theme";
 import { DEFAULT_SETTINGS, type AppSettings, type Theme } from "./types";
 
-/** Sections mirrored from `SettingsModal.tsx`, used to validate a deep-link target. */
-const TABS: SettingsTab[] = ["appearance", "alerts", "tray", "help", "about"];
 /** Event pushed by `open_settings_window` when the dashboard gear is clicked again. */
 const NAV_EVENT = "settings:nav";
 
-/** Keeps a deep-linked section honest: unknown input falls back to Appearance. */
+/** Keeps a deep-linked section honest: unknown input falls back to the default section. */
 function toSettingsTab(value: string | null | undefined): SettingsTab {
-  return TABS.find((tab) => tab === value) ?? "appearance";
+  return TABS.find((tab) => tab === value) ?? DEFAULT_TAB;
 }
 
 /**
  * Standalone page for the native Settings window (`index.html` labelled `settings`).
  *
- * The dashboard lives in its own window, so this page owns the whole settings slice: it loads
- * the persisted record, writes every change straight back through `apply_settings` (Rust stays
- * the single source of truth) and closes its own window through `close_settings_window`.  It
- * mirrors the dashboard's conventions — i64 epoch stamps formatted by ./format.ts, failures
- * surfaced through a `Toast`, no direct file access (Rule 1).
+ * This file is the *surface only*: the rail, the routing between panes and the window chrome.  Each
+ * concern lives in its own pane under `components/settings/` (one file per section, reached through
+ * a barrel), so a section is a file — never another block in a modal that keeps growing.  That is
+ * the structure `.cline/rules/ui-standards.md` §4c prescribes, and it is why `SettingsModal.tsx` no
+ * longer exists: a single component cannot be "one concern per file".
  *
- * Rule 7: the window frame is `Card` surfaces laid out by `src/App.css`, the status chip is a
- * `Badge`, the close/Done actions are `Button`s and the notices are inline `Toast`s — no raw
- * styled controls remain in this window.
+ * The window loads the persisted record, writes every change straight back through
+ * `apply_settings` (Rust stays the single source of truth) and closes itself through
+ * `close_settings_window`.  It mirrors the dashboard's conventions — i64 epoch stamps formatted by
+ * `./format.ts`, failures surfaced through a `Toast`, no direct file access (Rule 1).
+ *
+ * Rule 7: the frame is `Card` surfaces laid out by `src/App.css`, the rail entries are `Button`s in
+ * their `current` (navigation) state, the status chip is a `Badge` and the notices are inline
+ * `Toast`s — no raw styled control lives here.
  */
 export default function SettingsWindow() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [theme, setTheme] = useState<Theme>(loadTheme());
-  const [tab, setTab] = useState<SettingsTab>("appearance");
+  const [tab, setTab] = useState<SettingsTab>(DEFAULT_TAB);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Resolved once at mount: without the Tauri bridge (plain-browser preview) this window loads
@@ -119,6 +133,32 @@ export default function SettingsWindow() {
     );
   }
 
+  /** One pane per section — the whole routing table, in one readable place. */
+  function renderPane(): ReactNode {
+    switch (tab) {
+      case "appearance":
+        return (
+          <AppearancePane
+            theme={theme}
+            onChange={(patch) => void applySettings(patch)}
+            saving={saving}
+          />
+        );
+      case "alerts":
+        return (
+          <AlertsPane settings={settings} onChange={(p) => void applySettings(p)} saving={saving} />
+        );
+      case "tray":
+        return (
+          <TrayPane settings={settings} onChange={(p) => void applySettings(p)} saving={saving} />
+        );
+      case "support":
+        return <SupportPane />;
+      case "about":
+        return <AboutPane settings={settings} />;
+    }
+  }
+
   return (
     <div className="settings-window">
       <header className="settings-window__head">
@@ -160,16 +200,46 @@ export default function SettingsWindow() {
         </div>
       )}
 
-      <Card className="settings-window__body ui-scroll" padding="md">
-        {/* Keyed on the deep-linked section so a nav event remounts onto that pane. */}
-        <SettingsModal
-          key={tab}
-          settings={settings}
-          theme={theme}
-          initialTab={tab}
-          saving={saving}
-          onChange={(patch) => void applySettings(patch)}
-        />
+      <Card className="settings-window__body" padding="md">
+        <div className="settings-window__split">
+          <nav className="settings-window__rail" role="tablist" aria-label="Settings sections">
+            {TAB_GROUPS.map((group) => (
+              <div className="settings-window__group" key={group.label ?? "leading"}>
+                {group.label ? (
+                  <span className="settings-window__group-label">{group.label}</span>
+                ) : null}
+                {group.tabs.map((entry) => (
+                  <Button
+                    key={entry}
+                    role="tab"
+                    id={`settings-tab-${entry}`}
+                    variant="ghost"
+                    align="start"
+                    block
+                    active={entry === tab}
+                    aria-selected={entry === tab}
+                    aria-controls={`settings-pane-${entry}`}
+                    onClick={() => setTab(entry)}
+                  >
+                    {TAB_LABELS[entry]}
+                  </Button>
+                ))}
+              </div>
+            ))}
+          </nav>
+
+          <section
+            className="settings-window__pane ui-scroll"
+            role="tabpanel"
+            id={`settings-pane-${tab}`}
+            aria-labelledby={`settings-tab-${tab}`}
+          >
+            {/* Keyed on the section so a deep-link remounts the pane and re-runs its own load. */}
+            <div className="ui-stack" key={tab}>
+              {renderPane()}
+            </div>
+          </section>
+        </div>
       </Card>
 
       <Card className="settings-window__foot ui-cluster ui-cluster--wrap" padding="sm">
@@ -187,3 +257,4 @@ export default function SettingsWindow() {
     </div>
   );
 }
+

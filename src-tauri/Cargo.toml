@@ -26,9 +26,33 @@ tauri-plugin-dialog = "2"
 # Persistent diagnostic logging (Rule 8): Rust `log` records and the frontend guest bindings
 # both land in the OS application log directory, forever, on every platform.
 tauri-plugin-log = "2"
+# Relational records (Rule 11), owned entirely by Rust.
+#
+# `bundled` compiles SQLite from source (libsqlite3-sys -> SQLite 3.50.x), so there is no system
+# library to locate and no DLL to ship; `unixepoch()`, STRICT tables and window functions are all
+# available.  Every statement lives in Rust (`src-tauri/src/db.rs`) — the front end receives
+# records, never SQL and never an absolute path (Rules 1/2).  Deliberately NOT `tauri-plugin-sql`:
+# its JS API would let the webview run SQL directly, which is the boundary this repository keeps.
+rusqlite = { version = "0.37", features = ["bundled"] }
+# PDF classification (`src/pdf_classify.rs`): is this document text-based, scanned, image-based or
+# mixed, and WHICH pages carry no text layer?  A text extractor returns an empty string for a scan
+# and for a genuinely blank page alike; this separates them by sampling content streams for text
+# operators, so a scan is reported as a measured fact rather than inferred from "nothing came back".
+#
+# `default-features = false` deliberately: every opt-in feature (`ocr`, `vision`, `render-pdfium`,
+# `model-download`) pulls a PDFium binary, an ONNX runtime or a network downloader, none of which
+# belong in an offline desktop binary.  The bare crate adds no capability scope and no bundled asset.
+pdf-inspector = { version = "1.25.2", default-features = false }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Test-only: synthesising real PDFs for `pdf_classify`'s positive-path tests needs a writer.
+# `pdf-inspector` already pins this exact version, so this adds no crate to the graph — it makes an
+# existing transitive dependency nameable from the tests instead of hand-writing xref tables.
+[dev-dependencies]
+lopdf = { version = "0.45", default-features = false }
+
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -77,13 +77,24 @@
   cards), clean `#334155` borders, operational blues (`#0284c7` fill, `#38bdf8` accent text),
   rounded-rectangle card containers and the shared typography scale. The light theme is a
   remap of the *same token names*, never a second palette.
-- **Approved inventory:** `Button`, `Input`, `Switch` (+ `SwitchControl`), `Toggle` (+
-  `ToggleList`, the stacked-list container), `RadioGroup`, `Card` (+ `CardHeader` /
-  `CardBody` / `CardFooter`), `Badge`, `Modal`, `Toast` (+ `ToastRegion` / `useToasts`), plus the
-  `ui-*` layout and typography primitives in `ui.css` (`ui-stack`, `ui-cluster`, `ui-field`,
-  `ui-label`, `ui-hint`, `ui-defrow`, `ui-scroll`). Adding to this list is an architecture
-  change: update this rule, `.cline/rules/ui-standards.md` and the barrel doc comment in the
-  same change.
+- **Approved inventory:** `Button`, `Input`, `Textarea`, `Combobox`, `Switch` (+ `SwitchControl`),
+  `Toggle` (+ `ToggleList`, the stacked-list container), `RadioGroup`, `Checkbox` (+ its `boxed`
+  tile), `Card` (+ `CardHeader` / `CardBody` / `CardFooter`), `Badge` (+ its `glow` halo), `Modal`
+  (+ `inert` for stacked dialogs and `sm`/`md`/`lg` sizes), `Popover` (the anchored disclosure),
+  `Progress` (the native `<progress>` meter), `Spinner` (the indeterminate mark), `Toast` (+
+  `ToastRegion` / `useToasts`), plus the `ui-*` layout and typography primitives in `ui.css`
+  (`ui-stack`, `ui-cluster`, `ui-field`, `ui-label`, `ui-hint`, `ui-defrow`, `ui-scroll`).
+  `FieldHeader` is the internal label/help row `Input`, `Textarea` and `Combobox` compose — it is
+  deliberately **not** in the barrel, because the inventory is what views build from.
+- **A hierarchical picker is not in the set.** A tree control needs icon glyphs, and adding an icon
+  library for two chevrons is a dependency this template does not carry; a nested choice is a
+  sequence of `Combobox` fields until the set grows one deliberately.
+- **Settings is a pane, not a modal.** Settings is a genuine native window (Rule 6), so its surfaces
+  are one-concern-per-file panes under `src/components/settings/` behind a barrel, with a single tab
+  vocabulary (`tabs.ts`) that a parity gate checks against the Rust deep-link validator and the
+  window's own routing — never a monolithic modal that grows a form, a table and a manager.
+- Adding to this list is an architecture change: update this rule, `.cline/rules/ui-standards.md`
+  and the barrel doc comment in the same change.
 - **Single documented exception:** the runtime fault overlay and the missing-`#root` fallback in
   `src/main.tsx` write literal colours and geometry inline. They must render when the fault being
   reported *is* a failed asset/CSS load, so they cannot depend on the token sheet resolving.
@@ -194,18 +205,27 @@
 - **The Mandate:** Reusable agent procedure lives in `.agent/skills/<skill-name>/SKILL.md` — one
   folder per concern, in the portable **Agent Skills** format (agentskills.io) — and every skill
   in that tree is **registered** so the agent actually applies it. A skill folder is inert: no
-  client reads it unless a rule names it. This template therefore ships three skills and one
-  activation surface, and the two are updated together.
+  client reads it unless a rule names it. This template therefore ships **eight skills** and five
+  registration surfaces, and they are updated together.
 - **The registered set.**
   | Skill | Path | Applied when |
   | --- | --- | --- |
   | `goal-loop` | `.agent/skills/goal-loop/SKILL.md` | The work must persist autonomously to a **verifiable stop condition**, or a running loop needs monitoring, pausing, tightening or debugging. |
   | `setup-help` | `.agent/skills/setup-help/SKILL.md` | The user wants a setup, install, configuration or environment bring-up walked through step by step. |
   | `decision-critic` | `.agent/skills/decision-critic/SKILL.md` | Before declaring a non-trivial task done, or when the user asks to see or challenge the decisions made. |
+  | `milestone-checkpoint` | `.agent/skills/milestone-checkpoint/SKILL.md` | A verified piece of work is ready to close ("commit this", "checkpoint", "wrap up"), or a code-review pass has just been verified — the post-review prompt is mandatory. |
+  | `anti-thrashing-guardrail` | `.agent/skills/anti-thrashing-guardrail/SKILL.md` | The agent is circling: re-planning accepted work, acknowledging instead of executing, or declining to decide a direct choice. Consumed *before* multi-step planning. |
+  | `modular-architecture-enforcer` | `.agent/skills/modular-architecture-enforcer/SKILL.md` | Adding a feature, refactoring or extracting a module — one responsibility per unit, explicit DTOs across boundaries, no hidden state or disk re-reads. |
+  | `code-simplification` | `.agent/skills/code-simplification/SKILL.md` | Reviewing or refactoring toward the simplest solution that still meets the requirement ("simplify this", "reduce complexity", "remove the abstraction"). |
+  | `interface-design-and-review` | `.agent/skills/interface-design-and-review/SKILL.md` | Designing or reviewing a UI surface ("review this screen", "this form feels cluttered", "fix this dropdown") — modal-vs-workspace, keyboard/focus, field honesty, token-only colour, then a four-check self-critique. |
 - **Restriction 1 — Recognition is explicit, never assumed.** The activation table lives in
-  `.cline/rules/agent-skills.md`, which is always in the agent's context. Adding, renaming or
-  removing a skill is a **two-file change**: the skill folder *and* that table (plus this rule,
-  which is the canonical statement). A skill that is not in the table is not part of the workflow.
+  `.cline/rules/agent-skills.md`, which is always in the agent's context, and the set is named in
+  exactly **five** places: the skill folder, that table, this rule (the canonical statement), the
+  condensed `Rule 10` in `.cline/rules/tauri-standards.md`, and the index in
+  `.agent/skills/README.md`. Adding, renaming or removing a skill updates **all five** (plus the
+  count here). A skill that is not in the table is not part of the workflow. `AGENTS.md` and the root
+  `README.md` *point at* these surfaces rather than restating the set — a sixth list is a sixth thing
+  to drift.
 - **Restriction 2 — Read the body before producing the output it governs.** The frontmatter
   `description` answers "should this fire?"; the body answers "how". Where a body prescribes a
   shape — `setup-help`'s *Current step* / `----` / *Still remaining* block, `goal-loop`'s four-part
@@ -234,11 +254,148 @@
   skill body and in `memory-bank/decisionLog.md`.
 - **Why:** an unregistered skill is indistinguishable from no skill — the wording, the format and
   the trigger conditions all exist already, but nothing tells the agent to look. Making
-  registration explicit also makes the set auditable: three rows, three folders, one table, and a
+  registration explicit also makes the set auditable: eight rows, eight folders, one table, and a
   reviewer can see in one place which procedures the agent will apply without being asked.
 - **Enforcement / verification path:** the folder name matches the frontmatter `name` for each
   skill; every skill in `.agent/skills/` appears in the activation table and vice versa (a
   count-and-name cross-check, not a spot-check); `npx tsc --noEmit`, `npm run build` and
   `cargo check` are unaffected because nothing here is compiled. Never verify through an external
   browser (Rule 6).
+
+## Rule 11: Relational Data & Migrations (Rust-Owned SQLite)
+- **The Mandate:** This product keeps **two kinds of state, in two places, on purpose**: its
+  **records in SQLite** (`<local app data>/<bundle identifier>/<app>.db`) and its **preferences in
+  `settings.json`** (`<app data dir>`). The relational store is opened, migrated and queried **in
+  Rust only**: the webview receives records over the guarded bridge — never SQL, never a statement,
+  never a table name, never an absolute path. Two stores exist because the two kinds of state have
+  different shapes, lifetimes and audiences; a feature that needs both asks each for its own half
+  rather than inventing a third file.
+- **Status — implemented.** `src-tauri/src/db.rs` owns the connection, `configure()`, the migration
+  runner and the single `MIGRATIONS` registry; `src-tauri/migrations/V001__initial_schema.sql` is a
+  **placeholder** (one generic example table — the runner creates the `schema_migrations` ledger
+  itself); `rusqlite` with `bundled` is a dependency; `db::get_storage_info` is registered and
+  reports measured paths, the schema version and the row count. A fork replaces the placeholder in
+  **V002**, never by editing V001, and builds every real table to the contract below.
+- **The store.** `tauri-plugin-sql` is deliberately **not** a dependency: its JS API
+  (`Database.load("sqlite:…").execute(…)`) would put SQL in the webview, which is precisely the
+  boundary Rules 1/2 exist to hold. `rusqlite` with the `bundled` feature (SQLite compiled from
+  source, so a machine needs no system library and the binary ships no DLL) is used directly, behind
+  one connection and a `Mutex`, with long work on `tauri::async_runtime::spawn_blocking`. The
+  database and any file library beside it live under `app_local_data_dir()` — **local, never
+  roaming**, because a WAL-mode file inside a synchronised profile is a corruption recipe — while
+  the small, per-user `settings.json` stays in the roaming app-data directory.
+- **The migration contract.** Versioned SQL lives in `src-tauri/migrations/` (`V<nnn>__*.sql`),
+  **embedded with `include_str!`** so a packaged application applies its own schema with no external
+  resource to lose, and listed in exactly one registry (`MIGRATIONS` in `src-tauri/src/db.rs`).
+  Adding a migration is a **two-place change** (the file *and* the registry); the registry must be
+  contiguous from 1; each migration runs in one `BEGIN IMMEDIATE`; `PRAGMA user_version` is the gate
+  and `schema_migrations` the audit trail, written in the same transaction; a database written by a
+  **newer** build is refused at startup. **V001 is frozen** — a change arrives as a new version,
+  never as an edit to an old one. The template's V001 is a deliberate **placeholder** (the audit
+  table plus one empty example) so the two-place pattern is demonstrated by a file a fork may
+  delete; replacing it is V002, not an edit.
+
+- **Restriction 1 — connection configuration is code, and the tests use the same code.**
+  `foreign_keys = ON`, `busy_timeout = 5 s`, `journal_mode = WAL`, `synchronous = NORMAL`, applied
+  by one `configure()` function. `PRAGMA foreign_keys` is per connection, is not persisted, and is
+  **a no-op inside a transaction**, so a migration file cannot provide it: if it is not set at open
+  time, every `ON DELETE CASCADE` in the schema is decorative. `journal_mode` returns a row, so it
+  is read with `query_row` — an update-style execution of a row-producing statement is an error.
+- **Restriction 2 — time is `i64` epoch seconds across the boundary (Rule 3).** A timestamp column
+  is `INTEGER` written with `unixepoch()`; a legacy `TIMESTAMP` TEXT column is projected with
+  `COALESCE(CAST(strftime('%s', <column>) AS INTEGER), 0)`. A date string never crosses IPC and a
+  NULL never becomes a fabricated zero.
+- **Restriction 3 — paths are relative in the database and never absolute over the bridge.** A
+  stored file reference is relative to its library root, `/`-separated; that root is resolved in
+  Rust and never leaves the process; an "open it" command takes an **id**, and every resolve
+  re-validates the stored value lexically (`file_ops::safe_relative_path`) *and* by canonical
+  containment inside the root, so a hand-edited row cannot become "open any file on this machine".
+- **Restriction 4 — every multi-step write is compensable.** Validate → copy into `.staging` outside
+  the database lock → `BEGIN IMMEDIATE` → insert → atomic `fs::rename` → update the stored path →
+  commit; a failure undoes every step that completed (rollback **and** file removal), abandoned
+  staging files are swept at startup with each removal recorded, and every refusal names its reason.
+  Either the row and the file agree, or neither exists.
+- **Restriction 5 — a failed read is never rendered as a measured zero.** The `src/types.ts` mirrors
+  (snake_case field for field, the Rust struct named in the doc comment) and the feature modules'
+  bridges are the only route to this data, and a query that could not be answered returns *why*:
+  "no records yet" and "the database could not be reached" are different sentences, and only one of
+  them is safe to show a user.
+- **Why:** these are records that must be joined, counted, audited and restored, that must stay
+  correct when a laptop loses power mid-write, and that must be legible to whoever is asked to prove
+  what the data said. A flat file — or SQL issued from the webview — buys nothing here and costs the
+  two guarantees that matter: an enforced schema and a single writer.
+- **Enforcement / verification path:** `cargo check` and `cargo test --lib` (the migration runner,
+  idempotency, the newer-schema refusal, foreign-key enforcement and the epoch projection are all
+  asserted against an in-memory database), `npx tsc --noEmit`, `npm run build`, then
+  `npm run tauri:dev` — the log file must show the applied migration line, the database path and the
+  schema version, and a second launch must apply nothing. Never verify through an external browser
+  (Rule 6).
+
+## Rule 12: Lazy Senior Dev — Reuse Before Write
+- **The Mandate:** The best code is the code we never write. Solve the whole problem with the least
+  new code — never with less correctness. Before a file, component, helper, type, command or script
+  is added, **search this tree for the primitive that already does the job** and take the first
+  option that fully works. Deletion beats addition, reuse beats reinvention, and the shortest working
+  diff wins. Adapted from `DietrichGebert/ponytail` (`AGENTS.md`), re-bound to this repository's
+  primitives, gates and memory-bank lessons.
+- **Restriction 1 — Scope before code.** Read the task and the code it touches, then name every place
+  the change must reach: callers, the `src/types.ts` mirror, a migration file **and** its
+  `MIGRATIONS` registry entry, parity gates, tests and the rule surfaces that describe it. That list
+  is the scope — and name what it could break for users: data it would destroy or expose, callers
+  that stop working. Anything beyond it is a feature nobody asked for. Finish the whole list —
+  laziness applies to the *solution*, never to the change.
+- **Restriction 2 — The reuse ladder; take the first option that fully works.**
+  1. **Does it need to exist?** Skip features, options and flexibility nobody asked for, and name
+     what was skipped in one line. A vague request gets the smallest version that does the core job.
+  2. **Already in this codebase?** Use it the way the surrounding code does: the
+     `src/components/ui/` barrel and its `ui-*` primitives before any new control; `src/ipc.ts`,
+     `src/fileOps.ts`, `src/logging.ts`, `src/diagnostics.ts`, `src/types.ts`; the existing Rust
+     modules; the `scripts/` gates. Extend a primitive as a registered variant rather than forking a
+     second copy — a copied derivation keeps the shape and drops the guard.
+  3. **Platform or standard library?** Use it unless the project has its own — `WebviewWindow`,
+     `inert`, `<progress>`, SQLite, `std`. A house component beats a native widget (Rule 7).
+  4. **An installed dependency?** Use it. `package.json` / `Cargo.toml` is the default set; a new
+     dependency is a recorded decision, not a reflex for a few lines.
+  5. **One clear line** a reader understands at a glance.
+  6. **Otherwise:** the minimum code that works.
+- **Restriction 3 — Deletion beats addition; no speculative surface.** No abstraction, wrapper, type
+  conversion, option, config flag, boilerplate or "for later" code nobody asked for. Keep values in
+  the form the boundary already gives them (Rule 3: `i64` epoch seconds; Rule 11: records, never
+  SQL). Keep the existing layers and conventions; when a change replaces a path, remove the old one
+  in the same diff. Comment only the *why* the code cannot show — an invariant, a trap, a measured
+  constraint — never what the next line does, and as short as the reason allows.
+- **Restriction 4 — Fix the root cause once, in shared code.** A bug fix greps every caller of the
+  function it touches before editing, then repairs the one shared implementation rather than each
+  symptom. Code moved or merged keeps its validation and error handling verbatim. Between two options
+  of equal size, take the one correct on edge cases. Never "reuse" by copying: one module owns the
+  derivation and the callers receive the answer, so a bypass is impossible by signature.
+- **Restriction 5 — Lazy code without its check is unfinished.** New non-trivial logic — a branch, a
+  loop, a parser, a permission or security decision, a validator, a whole script or command — leaves
+  one small test or an assert-based self-check (`cargo test --lib`, or the gate that owns the
+  behaviour). Trivial changes need none. This crate now carries 38 Rust tests, so "it is covered" is
+  a claim the gate can check: run it rather than asserting it. Report only gates actually run
+  (Rule 8).
+- **Restriction 6 — Never cut, and never defer.** Trust-boundary validation (Rust path composition,
+  SQL binding, import validation), error handling that prevents data loss (compensable writes,
+  rollback plus file cleanup), security (capability scopes, no secret in a log, relative paths),
+  accessibility (native semantics, accessible names, focus, reduced motion), honest failure reasons —
+  never a fabricated zero — the native-runtime verification Rule 6 requires, and anything the user
+  asked for. An IPC DTO, a Rust struct or the `src/types.ts` mirror is a required contract at a trust
+  boundary, not "boilerplate" this rule can remove. A deliberate shortcut keeps its limit visible in
+  one comment: `// shortcut: <the limit>, <when to upgrade>`.
+- **Restriction 7 — Say what you skipped.** End every non-trivial reply with one or two lines: what
+  was skipped or not checked, and the risk the user must know. An unstated omission is a failed
+  handover, and this is the line that keeps "lazy" from meaning "quietly incomplete".
+- **Why:** every added line is a future reader, a future test and a future defect surface, and a
+  copied helper silently loses the guard it was copied from. The cheapest correct change is easier to
+  audit, easier to restore and less likely to misreport the data. The rule removes *speculative*
+  code, never correctness.
+- **Relationship to the skills (Rule 10):** this rule fires at the "before you write" moment;
+  `code-simplification` fires when reviewing or refactoring; `modular-architecture-enforcer` governs
+  where the surviving code lives; `anti-thrashing-guardrail` governs when. None overrides a numbered
+  rule, and none is an excuse to leave a required branch unfinished.
+- **Enforcement / verification path:** search before creating (`git grep` / the agent's code search
+  by behaviour, not only by name); then `npx tsc --noEmit`, `npm run build`, `cargo check` (plus
+  `cargo test --lib` for non-trivial logic), and the full Rule 6 native confirmation
+  (`npm run tauri:dev`) for behaviour that ships. Never verify through an external browser (Rule 6).
 

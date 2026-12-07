@@ -41,8 +41,12 @@ const WINDOW_MIN_WIDTH: f64 = 660.0;
 const WINDOW_MIN_HEIGHT: f64 = 460.0;
 /// Section the window opens on when the caller does not ask for one.
 const DEFAULT_TAB: &str = "appearance";
-/// Sections mirrored from `SettingsTab` in `src/components/SettingsModal.tsx`.
-const TABS: [&str; 5] = ["appearance", "alerts", "tray", "help", "about"];
+/// Sections mirrored by `SettingsTab` in `src/components/settings/tabs.ts`.
+///
+/// The `help` section is now `support` (the pane is the operator-facing logging surface).  A
+/// stale `help` deep-link is not an error: `normalized_tab` falls back to the default section,
+/// which is exactly the honest behaviour for a target this build no longer has.
+const TABS: [&str; 5] = ["appearance", "alerts", "tray", "support", "about"];
 
 /// Section requested by the most recent `open_settings_window` call.
 ///

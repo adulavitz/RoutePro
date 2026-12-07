@@ -187,3 +187,26 @@
   Read the target client's documentation rather than assuming a frontmatter key travels.
 - **Detected:** 2026-09-26 while adding the first skills to this template.
 
+## 15. A 200 Is Not the Page You Asked For (Vite's SPA fallback under `/docs/`)
+- **Pitfall:** `tauri dev` served the **dashboard** inside the Documentation window. The window
+  asked the dev server for `/docs/user-help/`; Vite's public-directory middleware serves *files*,
+  not directory indexes, so the request fell through to the SPA fallback, which rewrote it to `/`
+  and answered with the application's own `index.html`. Status `200`, no console error, no log
+  line — the docs window simply rendered a second copy of the app.
+- **Why it hid for so long:** the earlier verification recorded "HTTP GET against the dev server
+  returned **200** for `/docs/`… so the docs window resolves through the dev server too". A status
+  code was taken as proof of content. Measured side by side on Vite 8.3.0, the same server returns
+  1,722 bytes titled *Tauri Master Template* for `/docs/` and 12,036 bytes titled *Overview* for
+  `/docs/index.html`: one of those is the application, the other is the site.
+- **Why the packaged build was fine:** Tauri's `AppManager::get_asset` resolves `path` →
+  `path.html` → `path/index.html` (`tauri-2.11.6/src/manager/mod.rs`), so only development had the
+  gap — and a bug that exists in exactly one mode is the one that gets shipped unverified.
+- **Fix:** `docsDevRoutes()` in `vite.config.ts` (serve-only) rewrites an extension-less
+  `/docs/**` request to its `index.html` — or to `docs/404.html` when the bundle has no such
+  route — before Vite's internal middlewares run. Only the request url changes, so the pathname
+  Docusaurus's router reads stays `/docs/user-help/`.
+- **General rule:** when a static bundle is embedded under a namespace, prove the served
+  **document** (title/byte count), never the status code; and make the dev server resolve that
+  namespace the way the packaged asset handler does.
+
+

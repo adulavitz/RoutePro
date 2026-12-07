@@ -552,3 +552,375 @@
   external browser to fake the evidence — the operator step is written down in `progress.md`
   instead.
 
+## [2026-12-06] VCN Reusable-Module Port — Phase 1 (Rules 11–12, skills, guardrail refresh)
+- **Decision:** port the application-agnostic *governance* layer of `vessel-chemical-navigator`
+  into this template — nothing else in this phase. Eleven files changed and two created, all of them
+  Markdown; **no `src-tauri/src/` and no `src/` runtime file was touched**. The donor audit produced
+  a three-way classification (port as-is / port after stripping / do not port); that matrix and its
+  evidence are the record of the read-only pass that preceded this one.
+- **Decision (D1 — relational data):** adopt **Rule 11 (Relational Data & Migrations)** as a
+  *contract* with a **generic** V001 placeholder, and record honestly that the module does not exist
+  yet. Far more reusable than any single table: the migration registry, the `configure()` pragma set
+  (`foreign_keys` is per-connection and a no-op inside a transaction — the trap the rule exists for),
+  the `user_version` + `schema_migrations` pair, the newer-schema refusal and the compensable-write
+  order are all application-independent. Excluded: the donor's database file name, its 13
+  project-specific migrations and every product/SDS/location/manifest/ERAD table name. `rusqlite`
+  was **not** added to `Cargo.toml` — a dependency no `src/` file names is a dependency that rots.
+- **Decision (D2 — documents):** the only document capability this phase references is a generic
+  **PDF classification** utility (is this text-based, scanned, image-based or mixed, and which pages
+  need OCR). The donor's layout-and-field extraction pipeline is **excluded**, and so is its PDFium
+  air-gap caveat: the layout crate's build script auto-downloads PDFium unless a vendored copy is
+  pre-seeded, and the packaged binary must ship the library — a cost with no template-wide
+  justification.
+- **Decision (D3 — no icon dependency):** the ported rules require **neither `lucide-react` nor
+  `@zxing/library`**. (The donor declares `@zxing/library` and never imports it.) Consequence: a
+  hierarchical `TreeSelect` is **deliberately outside** the approved UI set — two chevrons are not
+  worth an icon library — and `ui-standards.md` §4b says so, so a later author does not re-litigate
+  it by accident.
+- **Decision (D4 — no LAN/TLS):** the donor's LAN service, self-signed-certificate TLS and companion
+  web app are **excluded** from the template's rules. `.cline/rules/dynamic-port-binding.md` was
+  therefore left **untouched**: its donor §6 exception ("the LAN service is the one listening
+  socket") is only true there, and importing it would teach the template to expect a socket it does
+  not open. `.cline/rules/diagnostic-logging.md` was likewise untouched — its diff against the donor
+  is four bytes (the log file name).
+- **Decision (D5 — no operator identity):** profiles, PIN hashing, avatars and their bundled icon
+  set are excluded. They are reusable, but they drag in three crates and an asset set, and nothing in
+  the template needs them yet.
+- **Decision (D6 — settings as panes):** record the modular settings structure — one concern per pane
+  behind a barrel, the tab vocabulary in one file that the rail, the Rust deep-link validator and the
+  window's own `TABS` must agree with, and shared `PaneHead`/`DefRow` parts — in **both**
+  `MASTER_GUARDRAILS.md` Rule 7 and `.cline/rules/ui-standards.md` §4c, so a monolithic settings modal
+  becomes a rule violation rather than a matter of taste. The template keeps its current
+  single-window implementation until Phase 3.
+- **Decision (D7 — the skills index filename):** `.agent/skills/README.md` stays the index — the
+  donor renamed it `SKILLS_GUIDE.md`, and adopting that name would break this repository's existing
+  pointers for no gain. What was adopted is the *content*: the exact registration surfaces, because
+  this template's own `README.md` said "two-file change" while `milestone-checkpoint` already existed
+  as a folder and the activation table did not mention it — the precise failure the donor's guide
+  documents. The set is now named in **five** surfaces (folder · `.cline/rules/agent-skills.md` ·
+  `MASTER_GUARDRAILS.md` Rule 10 · `.cline/rules/tauri-standards.md` Rule 10 ·
+  `.agent/skills/README.md`), and `AGENTS.md` plus the root `README.md` deliberately **point at**
+  them instead of enumerating: a sixth list is a sixth thing to drift.
+- **Decision (D8 — no history import):** `memory-bank/*.md` was **not** copied. Those files are the
+  donor's project history (811 KB of decision log) and importing them would fabricate a past this
+  repository did not have. Only the *protocol* travels, and `.cline/rules/memory-bank-protocol.md`
+  was already identical. This entry plus the refreshed `activeContext.md` bullets are the record.
+- **Decision — the skill set goes from three to eight.** `anti-thrashing-guardrail` and
+  `modular-architecture-enforcer` were copied **as-is** (both application-agnostic);
+  `code-simplification` and `interface-design-and-review` (with its `references/` checklist) were
+  adapted to this workspace's modules and gates; `milestone-checkpoint` replaced an 18-line stub with
+  the full protocol (post-review prompt, gate table, record-before-commit, commit hygiene,
+  boundaries). `goal-loop`, `setup-help` and `decision-critic` are unchanged.
+- **Decision — the UI inventory is split into "present" and "reserved".** A rule that lists a
+  component the barrel does not export is a promise nobody can keep; a rule that omits approved
+  vocabulary invites duplication. `ui-standards.md` §4b therefore specifies `Textarea`, `Checkbox`,
+  `Combobox`, `Popover`, `Progress`, `Spinner` and the internal `FieldHeader` as **approved but not
+  yet present**, with the contract that matters for each (native `<progress>`, `role="combobox"` +
+  `aria-activedescendant`, an in-tree popover with no portal, commit on `mousedown`), and says that
+  the commit adding one moves its row into §4.
+- **Why:** the donor's value to this template is not its domain — it is the *rules that were paid for
+  in defects*: per-connection `foreign_keys`, an embedded migration registry with a frozen V001, a
+  compensable two-store write, a reuse ladder, a checkpoint that will not commit a red tree, and an
+  index whose count is stated where it is enforced. Copying those costs Markdown and nothing else;
+  rediscovering them costs the same defects again.
+- **Alternatives rejected:** (a) copying the donor's `SKILLS_GUIDE.md` byte-for-byte — it names six
+  registration places this repository does not have, so it would have been wrong on arrival;
+  (b) importing the donor's `ui-standards.md` wholesale — 36 `--imdg-*` tokens, a `TreeSelect` that
+  needs icons and nine mount tables for views that do not exist here; (c) writing Rule 11 only once
+  `db.rs` exists — then the first feature to need a store would invent a shape, which is the whole
+  problem the rule prevents; (d) declaring Rule 11's module as present, or shipping an inert
+  `rusqlite` dependency — both are statements about code that is not there; (e) a sixth skill list
+  in `AGENTS.md` — one more thing to drift, in the file most likely to be read alone.
+- **Verification (run this session):** `npx tsc --noEmit` → EXIT 0. `npm run build` → completed with
+  no error markers: the docs step reported `[SUCCESS] Generated static files in "build"` and
+  `[docs] bundled 40 file(s), 0.88 MB → public/docs`, and Vite emitted
+  `dist/assets/index-nucmIZMX.css` 18,328 B and `dist/assets/index-BmaUb3jw.js` 271,143 B from 58
+  transformed modules. `cargo check --all-targets` → EXIT 0 with **0** `warning:`/`error` diagnostic
+  lines. Skill cross-check: 8 folders under `.agent/skills/`, each frontmatter `name` matching its
+  folder exactly; the activation table carries 8 data rows; all five surfaces name all 8 skills and
+  none is missing. A domain-leak sweep over every ported file found **no** occurrences of SDS / CAS /
+  GHS / IMDG / hazard / manifest / lucide / zxing / project name.
+- **Not yet run / not done:** Phases 2 and 3 (Rust utilities and the front-end shell) — deliberately
+  out of scope here; `cargo test` (the crate still has no tests, so `cargo test --lib` was not a
+  meaningful gate); `npm run tauri:dev` — every change in this phase is Markdown, so there is no
+  runtime behaviour to observe, and Rule 6 forbids inventing evidence for one.
+- **Owed:** Phase 2 must add the first `#[cfg(test)]` blocks with the data layer, or Rule 11's own
+  verification line (migration apply / idempotency / newer-schema refusal / foreign-key enforcement /
+  epoch projection) stays unproven.
+
+
+
+## [2026-12-06] VCN Reusable-Module Port — Phase 2 (Rust backend utilities)
+- **Decision:** port the application-agnostic **Rust** half of the donor into this template, and
+  nothing above the backend. Five files are new (`db.rs`, `pdf_classify.rs`, `qr.rs`, `units.rs`,
+  `migrations/V001__initial_schema.sql`) plus `src/qr.ts`; six are modified (`lib.rs`,
+  `local_host.rs`, `file_ops.rs`, `Cargo.toml`, `src/fileOps.ts`, `src/types.ts`). **No `src/` view
+  was touched**, so the shipped bundle is byte-identical to Phase 1's.
+- **Decision (D1 — `db.rs` + migrations):** port the generic core and leave every domain table
+  behind: `Db` (one connection behind a `Mutex`), `configure()` (foreign keys per connection, 5 s
+  busy timeout, WAL, `synchronous = NORMAL`), the migration runner (`BEGIN IMMEDIATE` per version,
+  `user_version` gate, `schema_migrations` audit written in the same transaction, contiguity check,
+  newer-schema refusal), `sweep_staging`, `write_durably`/`flush_to_disk`, and `get_storage_info`.
+  Stripped: the donor's database file name, its `SDS_*`/`PROFILE_*` directories,
+  `library_root`/`media_root`, its 13 migrations and its 13-table schema assertion.
+- **Decision — `schema_migrations` is created by the runner, not declared in V001.** The request
+  described V001 as "schema_migrations + one placeholder table"; the ledger exists from V001 onward
+  exactly as asked, but only one file may define it. Two definitions of one table is the drift
+  Rule 11 exists to prevent, so the migration carries a comment naming the runner as the owner and a
+  test asserts the ledger exists after `apply_migrations`.
+- **Decision — V001's placeholder is one generic table plus its index** (`example_records`,
+  `created_at INTEGER NOT NULL DEFAULT (unixepoch())`). It demonstrates the shape (epoch seconds per
+  Rule 3, NOT NULL, an index a fork's first list query would want) while staying a file a fork
+  deletes in V002 rather than edits.
+- **Decision (D2 — PDF):** port the classifier only. `pdf-inspector` with `default-features = false`
+  answers a question a text extractor cannot (is this a scan, and which pages?), and adds no PDFium
+  binary, no ONNX runtime and no network downloader. PDF *text* extraction, image extraction and the
+  layout pre-pass are excluded — they pull several crates and, for the layout pre-pass, an air-gap
+  caveat (PDFium must be vendored at build time and shipped beside the executable).
+- **Decision — the classifier gained one command (`classify_pdf`) it did not have in the donor.**
+  There, `classify` was called by the extraction pipeline; here it would have had no caller at all.
+  Rather than blanket-allow a dead-code warning, the module got the minimal honest door: a registered
+  command that validates its path with the same `file_ops::absolute_path` rule and runs on the
+  blocking pool. `absolute_path` therefore became `pub(crate)` — one definition with two entry
+  points, instead of a second copy in the new module.
+- **Decision (D3 — no icon/QR crates):** `qr.rs` was copied and **re-worded**, not rewritten: the
+  encoder and all twelve of its tests are byte-identical, and only four places changed to remove
+  donor-specific framing (the module header, the `render_qr` doc line, and the two failure
+  sentences, which now say "payload" instead of "access link"). No QR crate was added; the argument
+  that `cargo test --lib` is the only way this repository can verify the arithmetic still holds.
+- **Decision — `units.rs` carries one module-level `#![allow(dead_code)]`, deliberately.** The module
+  genuinely ships ahead of its first consumer (a quantity read-out with a unit choice), and the
+  donor's convention was a per-item attribute on nearly every item; condensing that to one documented
+  inner attribute keeps the intent visible and states the removal condition. `db.rs`, `local_host.rs`
+  and `file_ops.rs` use **per-item** attributes for the same reason, each naming the call site that
+  would retire it — `lan_address`, `safe_relative_path`, `write_durably`, `flush_to_disk`.
+- **Decision (D4 — no LAN/TLS/companion):** `lan_service.rs`, `network.rs`, `pairing.rs` and
+  `lan_tls.rs` are **not** ported, and `capabilities/default.json` is untouched. Only `lan_address()`
+  came across, because it is the standard-library fact `local_host` already owned the right to
+  answer — one function, no dependency, no socket.
+- **Decision — file-ops parity merges, never replaces.** `ensure_directory` (with its synchronous
+  `ensure_dir`, so a test needs no webview), `pick_file`, `pub(crate) safe_relative_path` and the
+  `Scratch` harness joined the existing file. The template's `create_file`/`create_folder`
+  refuse-an-existing-target semantics are unchanged, and `ensure_directory` stays distinct from them:
+  "was this folder new?" and "does it exist now?" are different questions, and collapsing them would
+  hide the surprise `create_folder` exists to report.
+- **Decision — `lopdf 0.45` is a dev-dependency, not a dependency.** The classifier's positive-path
+  tests must *write* a real PDF. `pdf-inspector` already pins that exact version, so naming it under
+  `[dev-dependencies]` adds no crate to the graph, while a hand-assembled xref table would be a
+  fixture that silently stops being a valid PDF — and then a green test proves nothing.
+- **Why:** these are the modules whose value is independent of the donor's domain — a migration
+  contract that has already paid for itself in defects (per-connection `foreign_keys`, a frozen V001,
+  a loud newer-schema refusal), a classifier that turns "no text came back" into a measured fact, a
+  QR encoder with no dependency, exact unit maths that refuses an impossible density, and one path
+  validator instead of three. Every one of them is now covered by a gate the repository already runs.
+- **Alternatives rejected:** (a) shipping `rusqlite` with no caller — the dependency now has a module,
+  a command and eight tests behind it; (b) declaring `schema_migrations` in both the runner and
+  V001 — two owners, guaranteed to drift; (c) `#[allow(dead_code)]` across `pdf_classify` — it hides
+  the real defect, that nothing could reach the code; (d) hand-written PDF fixtures — a fixture that
+  is not really a PDF; (e) copying `qr.rs` verbatim including its "vessel-LAN access link" prose — D4
+  keeps LAN concepts out of the template; (f) merging `ensure_directory` into `create_folder` — it
+  would delete the "create is not save" distinction Rule 2 exists to keep.
+- **Verification (run this session, after the final code edit):** `cargo check --all-targets` →
+  EXIT 0 with **zero** warnings and zero errors. `cargo test --lib` → **38 passed, 0 failed**, in
+  0.11 s (migration apply / idempotency / newer-schema refusal / foreign-key enforcement / epoch
+  projection / staging sweep / durable write; file-name and relative-path validation; PDF
+  classification for text, scanned and non-PDF inputs; the whole QR mathematics; unit-conversion
+  reversibility). `npx tsc --noEmit` → EXIT 0. `npm run build` → EXIT 0 (token parity OK, 82
+  declarations; docs 40 files / 0.88 MB into `public/docs`; 58 modules → css 18.32 kB, js 271.14 kB).
+  `npm run tauri:dev`, **first launch with no database file present** → the log records
+  `db: ...\tauri-master-template.db ready (journal_mode=wal)`,
+  `db: applied V001__initial_schema.sql (schema version 1)` and
+  `db: schema version 1 at ...\tauri-master-template.db | data root: ...`; the `.db` plus its
+  `-shm`/`-wal` sidecars appear, and the dashboard window boots. **Second launch** (after a
+  force-kill, so the WAL had to be recovered from disk) → `applied V001__initial_schema.sql` appears
+  **exactly once** in the log, `schema version 1` appears again, and the window boots: the migration
+  is a genuine no-op on restart.
+- **Not done / owed:** Port Phase 3 (UI shell: the reserved `Textarea`/`Checkbox`/`Combobox`/
+  `Popover`/`Progress`/`Spinner` set, the settings pane split; `TreeSelect` stays excluded). No
+  front-end view calls `classify_pdf`, `render_qr` or `get_storage_info` yet, and `units.rs` has no
+  caller — all are registered, typed and tested, and tree-shaken out of the bundle until a view uses
+  them. PDF text extraction, image extraction and the layout pre-pass remain deliberately unported.
+
+
+## [2026-12-06] VCN Reusable-Module Port — Phase 3 (front-end shell & components)
+- **Decision:** port the application-agnostic **UI half** of the donor, and restructure the settings
+  surface while doing it. Fourteen files created, ten modified, one **deleted**
+  (`src/components/SettingsModal.tsx`). No Rust logic changed except the section vocabulary.
+- **Decision (D3 — no icon dependency, so no tree picker):** `lucide-react` and `@zxing/library` are
+  **not** dependencies and nothing imports them. `TreeSelect.tsx` + `tree.ts` were therefore **not**
+  ported — a hierarchical picker needs two chevron glyphs, and an icon library for two glyphs is a
+  dependency this template does not carry. It is recorded as *deliberately absent* in
+  `.cline/rules/ui-standards.md` §4b, so the next author does not re-litigate it by accident.
+  `LeftNavRail` was skipped for the same reason: its five glyphs are the whole component.
+- **Decision (D4 / D5 — no LAN and no identity UI):** nothing from the LAN service, TLS, pairing or
+  profile/avatar surfaces was ported, and no profile surface exists. `lan_address()` stays a
+  Rust-side fact with no UI.
+- **Decision (D6 — the settings split is now the implemented structure):** `SettingsModal.tsx` is
+  **deleted**, not deprecated. `src/components/settings/` holds `tabs.ts` (the vocabulary),
+  `parts.tsx` (`PaneProps`, `SettingsPatch`, `PaneHead`, `DefRow`) and one file per section —
+  `AppearancePane`, `AlertsPane`, `TrayPane`, `SupportPane`, `AboutPane` — behind an `index.ts`
+  barrel. `SettingsWindow.tsx` is now the **surface only**: a grouped rail, a one-line routing table
+  and the window chrome. The `help` section became **`support`** (it *is* the logging/support
+  surface); a stale `help` deep link falls back to `appearance` through the Rust normaliser, which is
+  the honest answer for a target this build no longer has.
+- **Decision — a parity gate was added rather than a promise.** `scripts/check-settings-parity.mjs`
+  (`npm run check:settings`, and first in `npm run build`) reads **four** artefacts — `tabs.ts`
+  (`TABS`, `DEFAULT_TAB`, `TAB_LABELS`), the Rust `TABS`/`DEFAULT_TAB` in `settings_window.rs`, the
+  `case "<tab>"` routing table in `SettingsWindow.tsx`, and the pane exports in the barrel — and
+  fails on any disagreement. It was **tamper-tested**: flipping `"support"` → `"help"` in the Rust
+  array made the gate fail with the drift printed; restoring it passed.
+- **Decision — the eight new tokens became four, deliberately.** The donor's only non-domain token
+  additions were nine: `--glow`, `--shadow-inset-accent`, `--dropzone-glow{,-strong}`,
+  `--dropzone-pulse-timing`, `--statusbar-height`, `--statusbar-pulse-timing`, `--print-paper`,
+  `--print-ink`. Four are consumed by surfaces this template actually ships — `--glow` (Badge halo),
+  `--shadow-inset-accent` (the active rail entry), `--statusbar-height` and
+  `--statusbar-pulse-timing` (the footer bar). The other five describe a file dropzone and a printed
+  sign sheet, neither of which exists here; adding them would be five dead declarations, which Rule
+  12 forbids. Both token blocks (dark **and** light) carry the four, and
+  `docs-site/src/css/tokens.css` mirrors them — `npm run check:tokens` reports **90 declarations
+  across 2 blocks**.
+- **Decision — the new primitives are ported byte-for-byte, then de-domained.** `Checkbox`,
+  `Textarea`, `Progress`, `Spinner`, `FieldHeader`, `Popover`, `Combobox`, `Input` (the `help` slot),
+  `Modal` (`inert` + `sm`/`md`/`lg`), `Button` (the `current` navigation state) and `Toggle` are the
+  donor's files with **only doc-comment edits**: four named a domain (a pictogram picker, a Safety
+  Data Sheet paste, an "AI extraction modal", a hazard-class reference popover) and one cited a
+  table that does not exist in this crate. The behaviour — `role="combobox"` with
+  `aria-activedescendant`, Escape claimed by the panel in the capture phase, commit on `mousedown`,
+  a native `<progress>`, one documented focus-handoff effect per dialog — is untouched.
+- **Decision — `Badge` was rewritten, not copied.** The donor's `class1`…`class9` hazard variants
+  read a domain token family this template does not have. The template's `Badge` keeps the five
+  status variants plus `glow`, and its doc comment states why a domain vocabulary is absent and what
+  a fork does to add one (§5 of `ui-standards.md`).
+- **Decision — `ui.css` grew by section, not by file.** The 50 rule blocks the seven new primitives
+  need were extracted from the donor's stylesheet (comment-stripped, top-level-block parsed) and
+  appended under one banner; nothing else of the donor's 39 KB came across. The sheet went 925 →
+  1,263 lines and its braces balance 186/186. `src/App.css` gained the pane layout, the status bar
+  (with `--statusbar-height`/`--statusbar-pulse-timing` and a `prefers-reduced-motion` block) and the
+  slide-down drawer, and lost the `settings-modal__*` classes the deleted modal used.
+- **Decision — the shell pieces are the jurisdiction-agnostic ones only.** Ported: `status.tsx` (two
+  contexts on purpose — state for the reader, stable actions for writers), `AppStatusBar` (three
+  slots, live region scoped to the centre only), `SlideDownDrawer` (in-flow `0fr → 1fr` collapse),
+  `modes.ts` as a **two-mode skeleton** with no icons, and `MainHeader` with one **`actions` slot**
+  instead of one prop per future feature. `RightContextDrawer`/`contextDrawer` and the donor's
+  per-mode header logic were not ported.
+- **Decision — `AppStatusBar` is mounted; `SlideDownDrawer` is not.** The bar earns its mount
+  immediately: it publishes the offline-preview state as a flag and the theme as a stat, and
+  `App.tsx` gained a thin `App` wrapper owning `StatusProvider` around a now-inner `Dashboard` (that
+  wrapper is the only reason the provider exists — `useStatusActions` throws rather than degrading
+  into a bar that never updates). The drawer has **no form to host yet**, so mounting it with
+  invented content would be the speculative surface Rule 12 forbids: it ships typed, exported and
+  documented, the same status `Modal` has held since Phase 1.
+- **Decision — `format.ts` and `ipc.ts` took the two additions that are genuinely reusable.**
+  `splitList`, `formatEpochDate` and `epochSecsFromDateInput` (the only place a date string becomes a
+  timestamp, because Rule 3 says one must never cross IPC), and `safeDragDrop` (a dropped OS file's
+  path arrives on the webview channel, so a view must not import `@tauri-apps/api/webview` itself).
+- **Why:** the donor's UI value is not its domain screens — it is the primitives whose contracts were
+  paid for in accessibility defects (a combobox that dismisses without trapping focus, a dialog that
+  does not steal focus on re-render, a progress bar that cannot be handed a fabricated number) and
+  the settings structure that keeps five concerns out of one file. Those are cheap to copy and
+  expensive to rediscover.
+- **Alternatives rejected:** (a) keeping `SettingsModal.tsx` beside the panes — two surfaces for one
+  window, which is exactly what the parity gate's routing check now forbids; (b) adding
+  `lucide-react` for `TreeSelect` and the nav rail — two glyphs are not worth a dependency, and D3
+  says so; (c) porting all nine donor tokens — five would be dead declarations for surfaces this
+  template does not have; (d) copying `ui.css` wholesale — 12 KB of rules for mounts that do not
+  exist here; (e) mounting `SlideDownDrawer` with a placeholder form — invented content in a shipped
+  surface; (f) editing the four settings artefacts by hand with no gate — that is the drift the gate
+  catches, and the tamper test proves it does.
+- **Verification (run this session, after the final edit):** `npx tsc --noEmit` → EXIT 0.
+  `npm run check:settings` → "5 sections agree across tabs.ts, settings_window.rs,
+  SettingsWindow.tsx and the pane barrel (default: appearance)", and a deliberate `"support"` →
+  `"help"` tamper made it fail loudly before the file was restored. `npm run check:tokens` → EXIT 0,
+  90 declarations across 2 token blocks. `cargo check --all-targets` → EXIT 0, zero warnings.
+  `npm run build` → EXIT 0 with the parity gate first in the chain; **76 modules** transformed (was
+  58), stylesheet **18,328 → 26,725 bytes**, JS **271,143 → 272,752 bytes**; 0 error markers. The
+  built bundle was then grepped for the new selectors and carries every one of them
+  (`.ui-checkbox` ×24, `.ui-popover` ×9, `.ui-combobox` ×8, `.ui-progress` ×9, `.ui-spinner` ×8,
+  `.ui-textarea`, `.ui-badge--glow`, `.app__statusbar` ×16, `.slide-down-drawer` ×8,
+  `.settings-window__rail` ×3). `npm run tauri:dev` → the window boots with
+  `db: schema version 1 at …`, `dev server reachable at localhost:1420` and
+  `dashboard window booted`, and **zero** ERROR/panic/uncaught records among the lines it wrote —
+  which is what proves the mounted tree (`App` → `StatusProvider` → `Dashboard` → `AppStatusBar` →
+  `MainHeader`) rendered rather than being caught by the `ErrorBoundary`.
+- **Not done / owed:** the **Settings window's first paint is not visually verified** — it mounts
+  only when the gear is clicked, this session has no input automation, and Rule 6 forbids standing up
+  a browser to fake the evidence. What *is* proven: its types compile, its four routing artefacts
+  agree, and every pane's imports resolve into the built bundle. The visual pass (rail grouping,
+  pane scrolling, the new tokens under the light theme) is an operator step recorded in
+  `progress.md`. `SlideDownDrawer` is unmounted by design; `TreeSelect` remains excluded.
+
+## [2026-12-07] Docs-Window Routing in Dev & Header Decoupling
+- **Symptom:** clicking 📚 in `tauri dev` opened a *second dashboard*, not Docusaurus — and the
+  packaged build was fine, so the fault lived in one mode only.
+- **Cause (measured, not inferred):** the window asks the dev server for `/docs/user-help/`
+  (`WebviewUrl::App` → `Url::join(devUrl)`, `tauri-2.11.6/src/manager/webview.rs:444`). Vite's
+  public-directory middleware serves *files*, not directory indexes, so the request fell through to
+  the SPA fallback and was answered with the application's own `index.html` — a **200 whose body is
+  the app**. Same server, side by side: `/docs/` → 1,722 B *Tauri Master Template*;
+  `/docs/index.html` → 12,036 B *Overview | Tauri Master Template*.
+- **Decision:** resolve the `/docs/` namespace in development with a serve-only Vite middleware,
+  `docsDevRoutes()` in `vite.config.ts`, that mirrors the packaged resolver.
+- **Rationale:** Tauri's `AppManager::get_asset` already tries `path` → `path.html` →
+  `path/index.html` (`tauri-2.11.6/src/manager/mod.rs:384`), which is why every built-mode deep link
+  worked. The dev server is the only party that disagreed, so it is the party that gets fixed; the
+  window URL, the Rust command and the Docusaurus build stay exactly as they were. Only the request
+  url is rewritten, so the pathname Docusaurus's router reads is still `/docs/user-help/` — the
+  property the trailing-slash rule exists to preserve.
+- **A route the bundle does not have** resolves to `docs/404.html` in dev, so a typo can never show
+  the application inside the documentation window (packaged mode falls back to the embedded root
+  `index.html`, which is the same failure mode; the Rust `TOPICS` whitelist bounds it today).
+- **Alternatives rejected:** (a) `WebviewUrl::App("docs/index.html")` — changes the pathname, so
+  Docusaurus renders its own 404 page (already documented in the embedding guide); (b) a Rust-side
+  redirect — the URL was right, the *answer* was wrong; (c) rendering nothing at `/docs/` in the app
+  — treats the symptom and would still not serve the site.
+- **Decision:** the header's *Support & diagnostics* glyph is removed. Support is a **section of the
+  Settings window** (rail → Support), so the gear is the single door; `MainHeader` lost its
+  `onOpenHelp` prop and `src/App.tsx` lost the `openSettings("support")` wiring. Nothing became
+  unreachable — the pane, its tab id and the parity gate are untouched.
+- **Verification (run this session, after the final edit):** `npx tsc --noEmit` → EXIT 0;
+  `npm run check:settings` → "5 sections agree…"; `npm run check:tokens` → EXIT 0, 90 declarations;
+  `cargo check --all-targets` → EXIT 0; `npm run build` → EXIT 0 (docs 40 files / 0.88 MB,
+  **76 modules**). Against the live `tauri:dev` server on its allocated port: `/` → 1,723 B app,
+  `/docs/` → 12,036 B *Overview*, `/docs/user-help/` → 14,138 B *User Help*, `/docs/technical/` →
+  16,281 B *Technical Documentation*, docs CSS/SVG assets 200, and a missing route → `docs/404.html`
+  (8,010 B) rather than the app. The app's own log shows `dev server reachable at localhost:1420`,
+  `dashboard window booted — http://localhost:1420/` and **zero** ERROR/panic/fault records; the
+  shipped JS contains no `Support & diagnostics` string.
+- **Observed, not caused by this change:** editing `vite.config.ts` while a dev session is running
+  restarts Vite, which re-binds (the session measured landing on 1421 while Tauri stayed pinned to
+  the 1420 it allocated). Restart `npm run tauri:dev` after a config edit; never test against the
+  half-restarted server.
+- **Not done / owed:** the interactive click-through (📚 paints Docusaurus; a second click
+  re-focuses the window) is an operator step — this session has no input automation and Rule 6
+  forbids a browser harness. `npm run tauri build` was not re-run; nothing in the packaged path
+  changed, and its resolver order was read from the crate source rather than assumed.
+
+## [2026-12-07] Checkpoint: What Counts as Donor Residue
+- **Decision:** two references from the source project were removed in this pass — `SlideDownDrawer`'s
+  prop doc (*"Phase 1 mounts the SDS ingestion form here"*, a Safety Data Sheet form that exists in
+  the donor and not here) and a sentence in `docs-site/docs/user-help/index.md` (*"the normal
+  condition for a workstation on a vessel or in a shipyard"*), rewritten as *"a workstation that is
+  nowhere near a reliable network"*.
+- **Rationale:** the boundary is *function*, not vocabulary. Copy that promises a form, a table or a
+  workflow this template does not have is a false claim to the next reader; product prose that names
+  the donor's industry narrows a general template. Neither was worth keeping as "just a comment".
+- **Decision:** three things that *look* like residue are deliberately retained and named here so a
+  later pass does not "clean" them: `src/assets/offshore-vessels.jpeg` (a real Phase F asset,
+  imported by the About pane and referenced from `App.css`), the **maritime design DNA** wording
+  (Rule 7, `Button`, `ErrorBoundary`, the dashboard docs — it is this template's visual identity),
+  and `Badge.tsx`'s comment that records why the donor's hazard-class variants were **not** ported
+  (that comment is the exclusion's only audit trail).
+- **Decision:** one commit for the whole set (Phases 1–3 + the docs dev-routing fix + the header
+  cleanup). The phases were never committed separately — their intermediate trees do not exist — so
+  the body says so instead of inventing tidy per-phase history.
+- **Verification (run this session, after the fixes):** `npx tsc --noEmit` EXIT 0 ·
+  `npm run check:settings` "5 sections agree…" · `npm run check:tokens` 90 declarations ·
+  `npm run build` EXIT 0 (docusaurus `[SUCCESS]`, 40 files / 0.88 MB, 76 modules) ·
+  `cargo check --all-targets` EXIT 0, no warnings (21.32 s) · `cargo test --lib` **38 passed,
+  0 failed** · audit: 73 status entries, zero generated paths, no donor dependency in
+  `package.json`/`Cargo.toml`.
+- **Operator-confirmed:** the interactive pass (clean header, 📚 opens Docusaurus) was reported by
+  the operator, not measured here — recorded as such in `activeContext.md` and `progress.md`.
+- **Not done:** `npm run tauri build` (packaged regression) was not re-run.
+
+

@@ -4,12 +4,16 @@
 // Rule 1: all persistence and system work lives here; the front end reaches it only through the
 // guarded IPC bridge (`src/ipc.ts`).  Rule 3: every stored timestamp is i64 epoch seconds.
 
+mod db;
 mod diagnostics;
 mod docs_window;
 mod file_ops;
 mod local_host;
+mod pdf_classify;
+mod qr;
 mod settings;
 mod settings_window;
+mod units;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -221,6 +225,31 @@ pub fn run() {
                 settings_dir,
                 log_dir,
             });
+
+            // Rule 11: the relational half of the application's state is opened, migrated and owned
+            // entirely in Rust.  `app_local_data_dir()` — deliberately NOT `app_data_dir()` —
+            // because the database is machine-bound: a WAL-mode file inside a synchronised roaming
+            // profile is a corruption recipe (the `-wal` sidecar is machine state, not user data).
+            // `settings.json` stays in the roaming directory, where a small preference file belongs.
+            //
+            // Fatal on purpose.  An application that starts with a silently empty dataset is worse
+            // than one that refuses to start and says why — and the release binary owns no console
+            // (`windows_subsystem = "windows"`), so the log file is the only place this can surface.
+            let local_data_dir = app.path().app_local_data_dir()?;
+            let db = Arc::new(db::Db::open(&local_data_dir).map_err(|err| {
+                log::error!("db: {err}");
+                err
+            })?);
+            // The first launch's record an operator (or a support engineer) actually needs: which
+            // schema this build applied, where the file is, and the directory it owns.
+            log::info!(
+                "db: schema version {} at {} | data root: {}",
+                db.schema_version()?,
+                db.path().display(),
+                db.data_root().display()
+            );
+            app.manage(db);
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -244,9 +273,25 @@ pub fn run() {
             file_ops::save_text_file,
             file_ops::create_file,
             file_ops::create_folder,
+            // The idempotent counterpart to `create_folder`: "make sure this folder exists"
+            // (a precondition), as opposed to "was this folder new?".
+            file_ops::ensure_directory,
             file_ops::path_exists,
             file_ops::open_path_with_default_app,
             file_ops::pick_directory,
+            // The file picker beside the folder picker: the same single disk surface rather than a
+            // second door into the dialog plugin.
+            file_ops::pick_file,
+            // Relational records (src/db.rs, Rule 11): where this installation keeps its data, the
+            // schema version and the row counts — all measured, never assumed.
+            db::get_storage_info,
+            // A dependency-free QR symbol for anything a screen needs a scannable mark for
+            // (src/qr.rs).  Pure computation: no file, no socket, no state.
+            qr::render_qr,
+            // Document classification (src/pdf_classify.rs): is this PDF text-based, scanned,
+            // image-based or mixed, and which pages need OCR.  Advisory — it answers a question and
+            // records nothing.
+            pdf_classify::classify_pdf,
             // Support bundle: log directory, its records and the remote-report actions
             // (src/diagnostics.rs, Rule 8).
             diagnostics::get_log_info,

@@ -30,6 +30,14 @@ import { cx } from "./cx";
  * Behaviour: Escape and backdrop presses close a `dismissible` dialog, focus
  * moves into the dialog on open and returns to the previously focused element on
  * close, and the dialog is labelled by its own heading.
+ *
+ * `inert` exists for STACKED dialogs: a parent passes `inert` while a nested `Modal` is open, so
+ * Tab and pointer input cannot reach the surface behind the topmost layer.  The attribute is
+ * omitted when false, keeping the DOM of a single dialog byte-identical.
+ *
+ * The focus handoff belongs to OPENING the dialog, never to re-rendering it: a
+ * parent that passes a fresh `onClose` closure on every render must not have
+ * focus stolen out of a field the operator is typing in.
  */
 
 export type ModalSize = "sm" | "md" | "lg";
@@ -44,6 +52,11 @@ export interface ModalProps {
   size?: ModalSize;
   /** Escape / backdrop dismissal. Set false for dialogs that must be answered. */
   dismissible?: boolean;
+  /**
+   * Makes the whole dialog (backdrop and content) inert.  A parent dialog passes this while a nested
+   * one is open, so keyboard focus cannot enter the surface behind the topmost layer.
+   */
+  inert?: boolean;
   closeLabel?: string;
 }
 
@@ -55,23 +68,54 @@ export function Modal({
   onClose,
   size = "md",
   dismissible = true,
+  inert = false,
   closeLabel = "Close dialog",
 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
+  /**
+   * The close handler, read through a ref so the effect below never depends on its identity.
+   *
+   * `onClose` is normally a fresh closure on every parent render (`onClose={() => setOpen(false)}`),
+   * and an effect that listed it as a dependency re-ran on every keystroke inside the dialog: the
+   * cleanup restored focus to whatever was focused before the dialog opened, then the body moved
+   * focus straight back to the dialog box — so a text field lost focus after its first character.
+   * Nothing about the focus handoff depends on the handler's identity.
+   */
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  });
+
+  /**
+   * `dismissible`, read through a ref so the effect below depends only on `open`.
+   *
+   * Two open dialogs (a confirmation stacked above a form) make the parent's `dismissible` change
+   * while it stays open.  Listing it as an effect dependency re-ran the FOCUS HANDOFF on that
+   * re-render — restoring focus outside the dialog and then pulling it back — which is exactly the
+   * focus theft this component's contract forbids.  Only opening a dialog may move focus.
+   */
+  const dismissibleRef = useRef(dismissible);
+  useEffect(() => {
+    dismissibleRef.current = dismissible;
+  });
+
   useEffect(() => {
     if (!open) return undefined;
 
-    // Focus handoff: move into the dialog while it is open, restore afterwards.
+    // Focus handoff: move into the dialog while it is open, restore afterwards.  A control inside
+    // that already claimed focus — an `autoFocus` field — keeps it: the contract is that focus is
+    // INSIDE the dialog, not that the container itself holds it, and taking it back would leave a
+    // field the operator was just handed unable to accept a keystroke.
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.focus();
+    if (!dialogRef.current?.contains(document.activeElement)) dialogRef.current?.focus();
 
     function handleKeyDown(event: KeyboardEvent): void {
-      if (dismissible && event.key === "Escape") {
+      if (dismissibleRef.current && event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        closeRef.current();
       }
     }
 
@@ -80,13 +124,14 @@ export function Modal({
       document.removeEventListener("keydown", handleKeyDown);
       previouslyFocused?.focus();
     };
-  }, [open, dismissible, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
   return (
     <div
       className="ui-modal-backdrop"
+      inert={inert || undefined}
       // mousedown, not click: a drag that starts inside the dialog and ends on
       // the backdrop must not dismiss it.
       onMouseDown={(event) => {

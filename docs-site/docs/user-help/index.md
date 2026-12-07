@@ -28,5 +28,5 @@ The pages you are reading are **built into the application**. There is no server
 involved and no network access is required: the window you are looking at was
 loaded from assets compiled into the same binary that runs the dashboard. That
 also means the documentation always matches the build you are running, and that it
-is available on a machine with no internet connection, which is the normal
-condition for a workstation on a vessel or in a shipyard.
+is available on a machine with no internet connection — the normal condition for a
+workstation that is nowhere near a reliable network.

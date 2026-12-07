@@ -1,7 +1,11 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
+// @ts-expect-error type error without @types/node package
+import { existsSync } from "node:fs";
+// @ts-expect-error type error without @types/node package
+import { join } from "node:path";
 // The dev-port resolver is shared with `scripts/tauri-dev.mjs`; it is plain Node
 // ESM with no type declarations, so it is imported without types.
 // @ts-expect-error no declaration file for the plain-JS resolver module
@@ -34,6 +38,41 @@ async function resolveDevPort(): Promise<{ port: number; strict: boolean }> {
   return { port, strict: false };
 }
 
+/**
+ * Development-only: resolve the embedded documentation's directory routes.
+ *
+ * Vite's public-directory middleware serves files, not directory indexes, so a request for
+ * `/docs/user-help/` never reaches `public/docs/user-help/index.html` — it falls through to the
+ * SPA fallback, which answers with the application's own `index.html`.  The Documentation window
+ * then renders a second **dashboard** instead of Docusaurus, with no error anywhere to explain it.
+ * The packaged build has no such gap: Tauri's asset resolver tries `path` → `path.html` →
+ * `path/index.html`.
+ *
+ * This mirrors that resolution for the `/docs/` namespace — and only for it, and only for
+ * extension-less routes, because `/docs/assets/…` are files the public middleware already serves.
+ * The *request* url is rewritten; the visible pathname (which Docusaurus's router reads, and which
+ * the trailing-slash rule exists to preserve) is untouched.
+ */
+function docsDevRoutes(): Plugin {
+  return {
+    name: "tmt-docs-dev-routes",
+    apply: "serve",
+    configureServer(server) {
+      const publicDir = server.config.publicDir;
+      // Registered directly in `configureServer`, which runs *before* Vite's internal
+      // middlewares: the rewrite has to happen before the public middleware and the SPA fallback.
+      server.middlewares.use((req: { url?: string }, _res: unknown, next: () => void) => {
+        const url = (req.url ?? "").split("?")[0];
+        if (!url.startsWith("/docs/") || /\.[a-z0-9]+$/i.test(url)) return next();
+        const index = `${url.endsWith("/") ? url : `${url}/`}index.html`;
+        // A route the bundle does not have is Docusaurus's own 404 page, never the app.
+        req.url = existsSync(join(publicDir, index)) ? index : "/docs/404.html";
+        next();
+      });
+    },
+  };
+}
+
 // https://vite.dev/config/
 //
 // Single-entry by design: BOTH native windows load this one `index.html` and the one bundle it
@@ -45,7 +84,7 @@ export default defineConfig(async () => {
   const { port, strict } = await resolveDevPort();
 
   return {
-    plugins: [react()],
+    plugins: [react(), docsDevRoutes()],
     // Build assets with relative paths (`./assets/...`) so the packaged Tauri app
     // resolves them against the loaded document under the asset protocol.  An
     // absolute `/assets/...` URL points at the protocol root and 404s in the

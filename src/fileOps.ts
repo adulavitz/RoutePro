@@ -43,6 +43,12 @@ export interface DirectoryPickResult extends Attempt {
   cancelled?: boolean;
 }
 
+/** A file picker's outcome.  `cancelled` is NOT a failure. */
+export interface FilePickResult extends Attempt {
+  path?: string;
+  cancelled?: boolean;
+}
+
 /** A path question: `exists` is only meaningful when `ok` is true. */
 export interface PathCheckResult extends Attempt {
   exists: boolean;
@@ -134,6 +140,23 @@ export async function createFolder(path: string): Promise<FileOpResult> {
 }
 
 /**
+ * Ensures a folder exists, creating it (and any missing parent) when it does not.
+ *
+ * The idempotent counterpart to `createFolder`: that one answers *was this folder new?* and refuses
+ * an existing target, while this one answers *does it exist now?* and succeeds either way — the shape
+ * a caller needs when a location is a **precondition** for other work (a staging area, a chosen
+ * export folder) rather than something it is uniquely responsible for creating.  A path that exists
+ * as a *file* is refused, so "make sure this folder exists" can never quietly aim a later write at
+ * the wrong thing.
+ */
+export async function ensureDirectory(path: string): Promise<FileOpResult> {
+  if (!isTauriRuntime()) return { ok: false, reason: OFFLINE_REASON };
+  const { value, failure } = await call<string>("ensure_directory", { path });
+  if (failure) return { ok: false, reason: failure };
+  return { ok: true, path: value ?? path };
+}
+
+/**
  * Asks whether a path exists.
  *
  * A missing path answers `{ ok: true, exists: false }` — that is an answer, not a
@@ -168,6 +191,30 @@ export async function pickDirectory(options?: {
   if (!isTauriRuntime()) return { ok: false, reason: OFFLINE_REASON };
   const { value, failure } = await call<string | null>("pick_directory", {
     title: options?.title ?? null,
+    initialDirectory: options?.initialDirectory ?? null,
+  });
+  if (failure) return { ok: false, reason: failure };
+  if (!value) return { ok: true, cancelled: true };
+  return { ok: true, path: value };
+}
+
+/**
+ * Shows the native file picker.
+ *
+ * Same contract as `pickDirectory`: the dialog is the plugin's **Rust** API (no `dialog:*`
+ * permission joins the capability), the pick is a **result, not a handle**, and a dismissed dialog
+ * resolves `cancelled: true` rather than an error.  `extensions` are bare suffixes without the dot
+ * (`["pdf"]`); an empty list means no filter is applied.
+ */
+export async function pickFile(options?: {
+  title?: string;
+  extensions?: string[];
+  initialDirectory?: string;
+}): Promise<FilePickResult> {
+  if (!isTauriRuntime()) return { ok: false, reason: OFFLINE_REASON };
+  const { value, failure } = await call<string | null>("pick_file", {
+    title: options?.title ?? null,
+    extensions: options?.extensions ?? null,
     initialDirectory: options?.initialDirectory ?? null,
   });
   if (failure) return { ok: false, reason: failure };

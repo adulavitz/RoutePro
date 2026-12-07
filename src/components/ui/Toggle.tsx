@@ -8,7 +8,7 @@ import { SwitchControl } from "./Switch";
  * The **"Switch 12"** treatment: compact stacked-list rows where the copy sits on
  * the left and the switch rides on the right, wrapped in a `ToggleList` that
  * supplies the group surface, the hairline separators and the rounded frame.
- * Multi-item configuration groups (Alerts, Tray & Startup, and anything that
+ * Multi-item configuration groups (Tray & Startup, and anything that
  * follows) therefore read as one tight list instead of a stack of loose blocks —
  * the row itself carries no border or background of its own.
  *

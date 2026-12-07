@@ -1,0 +1,79 @@
+# AGENTS.md — Tauri Master Template
+
+Portable adapter for agents that read `AGENTS.md` (Codex, Cursor, Copilot, Cline, …).
+`MASTER_GUARDRAILS.md` is canonical; `.cline/rules/*.md` are the always-on operative copies. If your
+client loads those too, they win — this file carries the same non-negotiables in one place and
+deliberately does **not** restate the detailed inventories, because a second list is a second thing
+to drift.
+
+## Startup (first turn of every session)
+
+1. State: *"Initializing agent session under MASTER_GUARDRAILS and anti-thrashing rules."*
+2. Confirm anti-thrashing compliance: one-pass planning, binary decisions, execution over
+   perfection — plan once, decide definitively, act.
+3. Before multi-step work, read `memory-bank/activeContext.md`, `progress.md`, `decisionLog.md` and
+   `mistakes.md`.
+
+## Rule 12 — lazy senior dev (the default mindset)
+
+The best code is the code we never write. Before adding a file, helper, component, type, command or
+script, search this tree for the primitive that already does the job, then take the first option that
+fully works:
+
+1. **Does it need to exist?** Skip features and options nobody asked for; name them in one line.
+2. **Already in this codebase?** Use it the way the surrounding code does.
+3. **Platform or stdlib?** Use it unless the project has its own (a house component beats a native
+   widget).
+4. **Installed dependency?** Use it; never add one for a few lines.
+5. **One clear line.**
+6. **Otherwise:** the minimum code that works.
+
+Deletion beats addition. No speculative abstraction, wrapper, option, config, boilerplate or "for
+later" code. The shortest working diff wins once the full scope is known — a one-liner that needs
+decoding is not short. Finish the whole change: every caller, the `src/types.ts` mirror, a migration
+file **and** its `MIGRATIONS` entry (once the data layer lands, Rule 11), parity gates and tests —
+and name what it could break for users (data destroyed or exposed, callers that stop working). A bug
+fix greps every caller and fixes the root cause once in shared code; never reuse by copying. Comment
+only the *why* the code cannot show, never what the next line does.
+
+Never cut: trust-boundary validation, error handling that prevents data loss, security (capability
+scopes, no secret in a log), accessibility, honest failure reasons (never a fabricated zero),
+native-runtime verification, or anything the user asked for. A deliberate shortcut gets
+`// shortcut: <the limit>, <when to upgrade>`. Non-trivial logic gets one small test or
+assert-based self-check — this crate carries Rust tests, so run `cargo test --lib` and quote the
+count rather than claiming coverage.
+
+## Where things already live
+
+| Need | Use |
+| --- | --- |
+| UI control / layout | `src/components/ui/index.ts` + `ui-*` classes; tokens only (Rule 7) |
+| Design tokens | `src/styles/theme.css` — the only file with raw values; `npm run check:tokens` guards the docs copy |
+| Backend call | `src/ipc.ts` — `safeInvoke` / `safeListen` (Rule 1) |
+| Disk | `src/fileOps.ts` → `src-tauri/src/file_ops.rs` (Rule 2) |
+| Logging | `src/logging.ts` — `logError` / `logWarn` / `logInfo` / `logDebug` (Rule 8) |
+| Support / diagnostics | `src/diagnostics.ts` → `src-tauri/src/diagnostics.rs` |
+| Preferences | `src-tauri/src/settings.rs` + `src-tauri/src/settings_window.rs` |
+| Record types | `src/types.ts` (snake_case, mirrors the Rust struct) — Rule 3 |
+| Relational data | `src-tauri/src/db.rs` — `Db`, `configure()`, `MIGRATIONS`; SQL lives in Rust only (Rule 11) |
+| PDF classification | `src-tauri/src/pdf_classify.rs` → `classify_pdf` |
+| Windows | runtime spawning from `async` Rust commands (`settings_window.rs`, `docs_window.rs`) — Rule 6 |
+| Ports / dev launch | `scripts/dev-port.mjs`, `npm run tauri:dev` (Rule 9) |
+| Verification | `npx tsc --noEmit`, `npm run build`, `npm run check:tokens`, `cargo check`, then `npm run tauri:dev` |
+
+## Reusable procedures and the durable record
+
+Agent procedure lives in `.agent/skills/` (Rule 10). The activation table is in
+`.cline/rules/agent-skills.md` and the index in `.agent/skills/README.md` — **read those rather than
+relying on memory**: a skill folder is inert until a rule names it, and the registered set, its count
+and its trigger conditions are maintained in exactly those five surfaces. The durable project record
+is `memory-bank/` (see `.cline/rules/memory-bank-protocol.md`).
+
+## Closing the turn
+
+End every non-trivial reply with one or two lines: what was skipped or not checked, and the risk the
+user must know.
+
+Full rules: `MASTER_GUARDRAILS.md` (Rules 1–12) · operative copies in `.cline/rules/` · reusable
+procedures in `.agent/skills/` (Rule 10). Verification is native Tauri only — never an external
+browser (Rule 6).
