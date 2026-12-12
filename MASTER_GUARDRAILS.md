@@ -218,7 +218,7 @@
 - **The Mandate:** Reusable agent procedure lives in `.agent/skills/<skill-name>/SKILL.md` — one
   folder per concern, in the portable **Agent Skills** format (agentskills.io) — and every skill
   in that tree is **registered** so the agent actually applies it. A skill folder is inert: no
-  client reads it unless a rule names it. This template therefore ships **nine skills** and five
+  client reads it unless a rule names it. This template therefore ships **ten skills** and five
   registration surfaces, and they are updated together.
 - **The registered set.**
   | Skill | Path | Applied when |
@@ -232,6 +232,7 @@
   | `code-simplification` | `.agent/skills/code-simplification/SKILL.md` | Reviewing or refactoring toward the simplest solution that still meets the requirement ("simplify this", "reduce complexity", "remove the abstraction"). |
   | `interface-design-and-review` | `.agent/skills/interface-design-and-review/SKILL.md` | Designing or reviewing a UI surface ("review this screen", "this form feels cluttered", "fix this dropdown") — modal-vs-workspace, keyboard/focus, field honesty, token-only colour, then a four-check self-critique. |
   | `template-harvest` | `.agent/skills/template-harvest/SKILL.md` | Bringing work from a **finished or mature donor app** back into this template ("harvest this app into the template", "what should we lift from this project", "de-domain this module", "post-project wrap-up") — inventory and diff, Tier A hardening versus Tier B opt-in block versus leave behind, de-domaining and boundary check, then gates, residue scan, record and checkpoint. |
+  | `technical-documentation` | `.agent/skills/technical-documentation/SKILL.md` | Writing, auditing or rewriting **human-facing documentation** — a README, a User Help page, a Technical page or a guide. The reader and the document type are named up front (confirmed with the user when unstated), every command and label is verified against the tree, and Google's Developer Documentation Style Guide is applied in severity order. Dormant for agent-only surfaces. |
 - **Restriction 1 — Recognition is explicit, never assumed.** The activation table lives in
   `.cline/rules/agent-skills.md`, which is always in the agent's context, and the set is named in
   exactly **five** places: the skill folder, that table, this rule (the canonical statement), the
@@ -243,7 +244,8 @@
 - **Restriction 2 — Read the body before producing the output it governs.** The frontmatter
   `description` answers "should this fire?"; the body answers "how". Where a body prescribes a
   shape — `setup-help`'s *Current step* / `----` / *Still remaining* block, `goal-loop`'s four-part
-  contract, `decision-critic`'s log-entry form — that shape is followed literally.
+  contract, `decision-critic`'s log-entry form, `technical-documentation`'s `Documentation Audit:`
+  block — that shape is followed literally.
   `references/` and `scripts/` load only when the body says so; never preloaded.
 - **Restriction 3 — The format contract holds.** Frontmatter `name` is lowercase, hyphenated and
   **exactly matches the parent folder name** (a mismatch fails to load, silently). The
@@ -268,7 +270,7 @@
   skill body and in `memory-bank/decisionLog.md`.
 - **Why:** an unregistered skill is indistinguishable from no skill — the wording, the format and
   the trigger conditions all exist already, but nothing tells the agent to look. Making
-  registration explicit also makes the set auditable: nine rows, nine folders, one table, and a
+  registration explicit also makes the set auditable: ten rows, ten folders, one table, and a
   reviewer can see in one place which procedures the agent will apply without being asked.
 - **Enforcement / verification path:** the folder name matches the frontmatter `name` for each
   skill; every skill in `.agent/skills/` appears in the activation table and vice versa (a

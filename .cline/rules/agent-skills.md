@@ -7,7 +7,7 @@ it unless a rule names it. This rule is the activation surface. Adding, renaming
 skill means editing the table below in the same change; a skill that is not in the table is not
 part of the workflow.
 
-**The registered set is nine skills.** A folder outside this table is dead weight; a row without a
+**The registered set is ten skills.** A folder outside this table is dead weight; a row without a
 folder is a promise the agent cannot keep.
 
 ## 1. Recognize (this table is always in context)
@@ -23,6 +23,8 @@ folder is a promise the agent cannot keep.
 | `code-simplification` | `.agent/skills/code-simplification/SKILL.md` | Reviewing or refactoring toward the simplest solution that still meets the requirement — "simplify this", "reduce complexity", "clean this up", "remove the abstraction" — or a solution has grown more complex than the problem it solves. |
 | `interface-design-and-review` | `.agent/skills/interface-design-and-review/SKILL.md` | Designing, modifying or reviewing a UI surface — a view, layout, form, modal, popover or workflow: "review this screen", "this form feels cluttered", "fix this dropdown", "clean up this modal". Modal-vs-workspace separation, the keyboard/focus contract, field honesty and token-only colour, closed by a four-check self-critique. **Dormant** for backend Rust, file handling, SQL and migrations. |
 | `template-harvest` | `.agent/skills/template-harvest/SKILL.md` | Work from a **finished or mature donor app** has to come back into this template — "harvest this app into the template", "bring this back to the template", "what should we lift from this project", "de-domain this module", "post-project wrap-up". Four passes: inventory and diff, Tier A hardening versus Tier B opt-in block (unmounted by default) versus leave behind, de-domaining and boundary check, then gates, donor-residue scan, memory-bank record and one checkpoint commit. |
+
+| `technical-documentation` | `.agent/skills/technical-documentation/SKILL.md` | Writing, auditing, rewriting or updating **human-facing documentation** — a README, a User Help page, a Technical page, a guide, or a docs-set-wide style pass: "audit our docs", "review this README", "write a getting-started guide", "these docs are confusing". **Confirm the target audience and the document type with the user before writing; ask when either is unstated.** Google's Developer Documentation Style Guide in severity order, reported in its fixed `Documentation Audit:` block. **Dormant** for code comments, UI copy, memory-bank entries, `.cline/rules`, `AGENTS.md` / `MASTER_GUARDRAILS.md`, and anything under `.agent/skills/`. |
 
 ## 1b. Registration surfaces (all five move together)
 
@@ -49,6 +51,9 @@ sixth thing to drift.
   conventional subject followed by an evidence body and its memory-bank entries, and
   `interface-design-and-review`'s four named self-critique checks (each with a verdict, never a
   blanket "looks good").
+- `technical-documentation` is never applied to a documentation pass whose **audience and document
+  type** have not been confirmed: ask first, then read `references/audit-checklist.md` before auditing,
+  and report in the fixed `Documentation Audit:` block.
 - Load `references/` or run `scripts/` only when the body says to — never preload them.
 - Skills snapshot at session start. If you edit one, say so: the change lands in a new session.
 

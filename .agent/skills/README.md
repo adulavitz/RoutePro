@@ -12,7 +12,11 @@ template's numbered guardrails; `code-simplification` is adapted from
 `anti-thrashing-guardrail`, `modular-architecture-enforcer`, `interface-design-and-review` and
 `template-harvest` were written for this repository's own workflow (checkpoint practice, execution
 timing, module boundaries, UI review and the harvest pass that brings a finished donor app's hardening
-and domain-neutral blocks back here) and bound to its gates and records.
+and domain-neutral blocks back here) and bound to its gates and records. `technical-documentation` is
+**vendored** from [wondelai/skills](https://github.com/wondelai/skills) (MIT) — an adaptation of
+Google's Developer Documentation Style Guide and Technical Writing courses, CC BY 4.0 — with its seven
+`references/` files kept byte-identical to upstream and one repository-owned `## Local binding` section
+appended, so an upstream upgrade is a file swap.
 
 ## The skills
 
@@ -26,11 +30,18 @@ and domain-neutral blocks back here) and bound to its gates and records.
 | `modular-architecture-enforcer` | `modular-architecture-enforcer/` | Adding a feature, refactoring, or creating/extracting a module — one responsibility per file, explicit DTOs across boundaries, no hidden state or disk re-reads, modules that stay portable. |
 | `code-simplification` | `code-simplification/` | Reviewing or refactoring toward the simplest solution that still meets the requirement — "simplify this", "reduce complexity", "clean this up", "remove the abstraction" — without dropping a requirement or a guardrail. |
 | `interface-design-and-review` | `interface-design-and-review/` | Designing, modifying or reviewing a UI surface — a view, layout, form, modal, popover or workflow ("review this screen", "this form feels cluttered", "fix this dropdown"): modal-vs-workspace separation, the keyboard/focus contract, field honesty and token-only colour, closed by a four-check self-critique. Dormant for backend Rust, file handling, SQL and migrations. |
+| `technical-documentation` | `technical-documentation/` | Writing, auditing, rewriting or updating **human-facing documentation** — a README, a User Help page, a Technical page, a guide, or a docs-set-wide style pass ("audit our docs", "review this README", "these docs are confusing"): confirm the reader and the document type first, verify every command, label and path against the code, then apply Google's Developer Documentation Style Guide in severity order (structure → voice → words) and report the fixed `Documentation Audit:` block. **Dormant** for code comments, UI copy, memory-bank entries and anything under `.cline/` or `.agent/skills/`. |
 | `template-harvest` | `template-harvest/` | Work from a finished or mature donor app has to come back into this template — "harvest this app into the template", "what should we lift from this project", "de-domain this module", "post-project wrap-up": inventory and diff, Tier A hardening versus Tier B opt-in block (unmounted by default) versus leave behind, de-domaining and boundary check, then the gates, the donor-residue scan, the memory-bank record and one checkpoint commit. |
 
 `interface-design-and-review` ships one reference, loaded only when the body says so:
 `references/interface-review-checklist.md` — the per-check verification steps, the greps, and the
 pitfalls this tree has already been bitten by.
+
+`technical-documentation` ships seven, and the body names the moment for each:
+`references/document-types.md` (choosing or restructuring a doc type), `references/audit-checklist.md`
+(**before** any audit or rewrite — the rule IDs cited in findings live there),
+`references/procedures-and-code.md`, `references/structure-and-formatting.md`,
+`references/voice-and-words.md`, `references/api-reference.md` and `references/release-notes.md`.
 
 ## Format contract (do not break these)
 
