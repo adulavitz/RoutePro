@@ -1064,3 +1064,55 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
       layers start at z11/z14); an operator has to zoom to z14. `npm run tauri build` was not re-run
       after the CSP change, and the docs window has not been opened since.
 
+## What Works — Offline Land Backdrop, Zoom-Out Fallback & Coverage Outlines (2026-12-17)
+
+- [x] **Low-zoom backdrop archive** (`src-tauri/resources/backdrop/land-110m.pmtiles`): Natural Earth
+      1:110m land polygons (public domain, 127 features), **97,571 bytes**, MVT/gzip, z0–4, layer
+      `land`, header bounds `[-180, -85, 180, 83.64513]`; built by
+      `scripts/chart-pipeline/build-backdrop.mjs` (clip to ±85.0511° before reprojection, CONF layer
+      config, clip scan, `pmtiles verify`, 400,000-byte budget) and gated by
+      `scripts/chart-pipeline/validate-backdrop.mjs` (**11/11** checks). Shipped as a Tauri resource
+      (`bundle.resources`) — the executable does not grow.
+- [x] **Shared pipeline helper:** `scanClipNotices` in `tools.mjs` used by both `convert-enc.mjs` and
+      `build-backdrop.mjs`; `validate-archive.mjs` exports `lonLatToTile`, `runBinary`, `cellExtent`
+      for the backdrop gate; the converter re-run unchanged (8 layers, 1,948 features).
+- [x] **Rust backdrop module** (`src-tauri/src/chart_backdrop.rs`): `BACKDROP_RESOURCE`,
+      `ChartBackdrop::load` over `ChartArchive::open`, info/reason/snapshot, once-only first-tile log;
+      a missing or corrupt resource is a recorded reason, never fatal; 4 tests.
+- [x] **Routing + status** (`chart_api.rs`, `chart_store.rs`, `lib.rs`): `read_chart_tile` resolves
+      active chart archive → backdrop → stale/no-archive; out-of-range backdrop zoom answers empty;
+      `ChartStatus` gained `backdrop`, `backdrop_reason`, `coverage`; `installed_coverage()` reads
+      every installed `chart-*.pmtiles` header (corrupt skipped with a logged reason); 8 tests.
+- [x] **Fallback + outlines UI** (`chartStyle.ts`, `ChartView.tsx`, `types.ts`, `App.css`): unified
+      `buildChartStyle(chart, backdrop, coverage)`; `backdrop-land` fill and two coverage line layers
+      from `coverageFeatureCollection`; live `CoverageState` (`in`/`below-scale`/`outside`) with a
+      warning `Badge`, inline `Toast`, click-only **Return to chart** `Button`; tokens only.
+- [x] **Unchanged on purpose:** `src/chartProtocol.ts`, `src/chart.ts`, `capabilities/default.json`,
+      `Cargo.toml`, `package.json`, `V004__chart_archives.sql`, the `MIGRATIONS` registry.
+
+## Verified Gates (2026-12-17, Phase 4 — backdrop, zoom-out fallback, coverage outlines)
+- `node scripts/chart-pipeline/check-tools.mjs` → 6/6, exit 0.
+- `build-backdrop.mjs --land …` → 127 features, clip scan clean, 97,571 bytes, `pmtiles verify` OK,
+  size gate `97,571 <= 400,000`.
+- `validate-backdrop.mjs --archive … --source …` → **Backdrop data gate PASSED** (11/11: verify,
+  MVT/gzip/z0–4, world bounds, `land` only, z0 127 features, z2 land 9, z3 ocean empty, bounds vs
+  Mercator-clamped source extent, size budget).
+- `convert-enc.mjs` → 8 layers, 1,948 features, clip scan clean; `validate-archive.mjs` → PASSED.
+- `npx tsc --noEmit` → exit 0 · `npm run check:tokens` → 90 declarations match ·
+  `npm run check:settings` → 6 sections agree · `npm run build` → exit 0, **85 modules** (+7).
+- `cargo check --all-targets` → exit 0, zero warnings · `cargo test --lib` → **128 passed, 0 failed,
+  1 ignored** (was 116; +4 chart_backdrop, +6 chart_api, +2 chart_store).
+- `npm run tauri:dev` → `chart backdrop: ready — 1b9892eaf8d0e014 "land-110m" (97571 bytes, z0-4)`,
+  `chart backdrop: served its first tile over IPC — z4/2/6, 267 byte(s)`; active archive served
+  `z9/87/205`; **zero** ERROR/WARN/map-error/failed lines; `db: schema version 3`.
+- Dev resource resolution proven: `src-tauri/target/debug/resources/backdrop/land-110m.pmtiles`
+  (97,571 bytes) copied beside the binary.
+- `npm run tauri build` → Finished 2 bundles (msi 6,017,024 B · nsis 4,357,494 B · exe 10,555,904 B);
+  `target/release/resources/backdrop/land-110m.pmtiles` (97,571 B) beside the exe; packaged binary run:
+  `chart backdrop: ready — 1b9892eaf8d0e014 "land-110m" (97571 bytes, z0-4)`, `dashboard window
+  booted — http://tauri.localhost/`, backdrop `z4/2/6` and chart archive `z9/86/205` served.
+- **Not run / not checked:** the interactive visual pass (Rule 6) — paint, zoom-out by hand, Return
+  to chart, theme toggle out of coverage (M1 regression), no-archive backdrop, glyph check at z14
+  (still owed from M2), packaged binary with the network adapter disabled; `ocr delegate` pass runs
+  after the checkpoint commit.
+

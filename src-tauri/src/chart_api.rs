@@ -22,6 +22,12 @@
 //     work is `spawn_blocking`, so a 60 MB copy cannot stall a pan and a tile read never runs on
 //     the UI thread (Rule 6's window/IPC rule).
 
+//   * **A tile request names EITHER the active chart archive OR the app-owned backdrop.**  Both
+//     are addressed as `routepro-tile://{archive_id}/{z}/{x}/{y}` — the active archive's
+//     content-derived id, or the backdrop's — so `src/chartProtocol.ts` knows nothing about the
+//     backdrop.  The backdrop is checked only after the active archive, and BEFORE the no-archive
+//     refusal, because MapLibre requests backdrop tiles even when no chart archive is installed.
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -29,6 +35,7 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::chart::{ChartArchiveInfo, TileLookup};
+use crate::chart_backdrop::ChartBackdrop;
 use crate::chart_store::{ChartStatus, ChartStore};
 use crate::{chart_store, file_ops};
 
@@ -42,11 +49,13 @@ pub const CHART_EVENT: &str = "chart:changed";
 #[tauri::command]
 pub async fn get_chart_status(
     state: State<'_, Arc<ChartStore>>,
+    backdrop: State<'_, Arc<ChartBackdrop>>,
 ) -> Result<ChartStatus, String> {
     let store = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || store.status())
+    let status = tauri::async_runtime::spawn_blocking(move || store.status())
         .await
-        .map_err(|err| format!("the chart status could not be read ({err})"))
+        .map_err(|err| format!("the chart status could not be read ({err})"))?;
+    Ok(with_backdrop(status, backdrop.inner()))
 }
 
 /// Validates and installs an archive as the active one, then broadcasts `chart:changed`.
@@ -58,6 +67,7 @@ pub async fn get_chart_status(
 pub async fn activate_chart_archive(
     app: AppHandle,
     state: State<'_, Arc<ChartStore>>,
+    backdrop: State<'_, Arc<ChartBackdrop>>,
     path: String,
 ) -> Result<ChartArchiveInfo, String> {
     let source = file_ops::absolute_path(&path)?;
@@ -67,12 +77,13 @@ pub async fn activate_chart_archive(
         .map_err(|err| format!("the archive activation task failed ({err})"))??;
 
     // The status is the payload: a window showing the previous archive learns both the new one and
-    // the fact that the swap completed, in one event.
+    // the fact that the swap completed, in one event — coverage rows and backdrop included.
     let status = {
         let store = Arc::clone(&state);
-        tauri::async_runtime::spawn_blocking(move || store.status())
+        let status = tauri::async_runtime::spawn_blocking(move || store.status())
             .await
-            .map_err(|err| format!("the chart status could not be read ({err})"))?
+            .map_err(|err| format!("the chart status could not be read ({err})"))?;
+        with_backdrop(status, backdrop.inner())
     };
     if let Err(err) = app.emit(CHART_EVENT, &status) {
         // A failed broadcast is not a failed swap — the archive IS active — but it is recorded.
@@ -81,42 +92,115 @@ pub async fn activate_chart_archive(
     Ok(info)
 }
 
-/// Reads one tile from the active archive as raw bytes.
+/// How one tile request was answered — the command needs to know which log line to write.
+pub(crate) enum RoutedTile {
+    /// Bytes from the active chart archive.
+    Chart(Vec<u8>),
+    /// Bytes from the app-owned low-zoom backdrop.
+    Backdrop(Vec<u8>),
+    /// No tile: a coordinate the archive does not hold, a stale swap id, or a zoom outside the
+    /// backdrop's range.  An empty body, not an error (MapLibre renders nothing).
+    Empty,
+}
+
+/// Resolves a tile request without touching Tauri state, so routing is unit-testable.
 ///
-/// * a tile the archive holds → the uncompressed MVT bytes;
-/// * a coordinate the archive does not hold → an empty body (MapLibre renders nothing);
-/// * a request naming an archive that is no longer active → an empty body, logged once (a tile
-///   that was in flight during a swap);
-/// * no archive installed, or a read failure → `Err(reason)`, which the JS handler rethrows.
+/// Order matters:
+///   1. the active chart archive, when the id matches;
+///   2. the app-owned backdrop, when the id matches — checked BEFORE the no-archive refusal,
+///      because MapLibre requests backdrop tiles even with no chart archive installed;
+///   3. an unmatched id: a stale swap answers empty (logged once); with no active archive at all
+///      the request is a real failure (`Err`), exactly as before the backdrop existed.
+pub(crate) fn routed_tile(
+    store: &ChartStore,
+    backdrop: &ChartBackdrop,
+    archive_id: &str,
+    z: u8,
+    x: u32,
+    y: u32,
+) -> Result<RoutedTile, String> {
+    if let Some(active) = store.snapshot() {
+        if archive_id == active.info().archive_id.as_str() {
+            return match active.tile(z, x, y)? {
+                TileLookup::Found(bytes) => Ok(RoutedTile::Chart(bytes)),
+                TileLookup::Missing => Ok(RoutedTile::Empty),
+            };
+        }
+    }
+    if let Some(archive) = backdrop.snapshot() {
+        let info = archive.info();
+        if archive_id == info.archive_id.as_str() {
+            if z < info.min_zoom || z > info.max_zoom {
+                // A zoom gesture crossing the backdrop's range answers "no data at this zoom",
+                // never an error banner.  The style's source min/max zoom keeps MapLibre inside
+                // the range; this is the guard for a stray request.
+                log::debug!(
+                    "chart backdrop: z{z} is outside the backdrop range {}-{} — answering empty",
+                    info.min_zoom,
+                    info.max_zoom
+                );
+                return Ok(RoutedTile::Empty);
+            }
+            return match archive.tile(z, x, y)? {
+                TileLookup::Found(bytes) => Ok(RoutedTile::Backdrop(bytes)),
+                TileLookup::Missing => Ok(RoutedTile::Empty),
+            };
+        }
+    }
+    match store.snapshot() {
+        Some(active) => {
+            store.note_stale_request(archive_id, &active.info().archive_id);
+            Ok(RoutedTile::Empty)
+        }
+        None => Err(store.unavailable_reason()),
+    }
+}
+
+/// Folds the backdrop's own state into a status record (the store does not own the backdrop).
+fn with_backdrop(mut status: ChartStatus, backdrop: &ChartBackdrop) -> ChartStatus {
+    status.backdrop = backdrop.info();
+    status.backdrop_reason = backdrop.reason_text();
+    status
+}
+
+/// Reads one tile as raw bytes, from the active chart archive or the app-owned backdrop.
+///
+/// * a tile the named archive holds → the uncompressed MVT bytes;
+/// * a coordinate it does not hold, a stale swap id, or a zoom outside the backdrop's range → an
+///   empty body (MapLibre renders nothing);
+/// * neither id matches and no archive is installed, or a read failure → `Err(reason)`, which the
+///   JS handler rethrows so the view can show the reason.
 #[tauri::command]
 pub async fn read_chart_tile(
     state: State<'_, Arc<ChartStore>>,
+    backdrop: State<'_, Arc<ChartBackdrop>>,
     archive_id: String,
     z: u8,
     x: u32,
     y: u32,
 ) -> Result<Response, String> {
     let store = Arc::clone(&state);
-    let Some(archive) = store.snapshot() else {
-        return Err(store.unavailable_reason());
-    };
+    let backdrop_handle = Arc::clone(&backdrop);
+    let task_store = Arc::clone(&store);
+    let task_backdrop = Arc::clone(&backdrop_handle);
+    let routed = tauri::async_runtime::spawn_blocking(move || {
+        routed_tile(&task_store, &task_backdrop, &archive_id, z, x, y)
+    })
+    .await
+    .map_err(|err| format!("the tile read task failed ({err})"))??;
 
-    let active_id = archive.info().archive_id.clone();
-    if archive_id != active_id {
-        store.note_stale_request(&archive_id, &active_id);
-        return Ok(Response::new(Vec::new()));
-    }
-
-    let lookup = tauri::async_runtime::spawn_blocking(move || archive.tile(z, x, y))
-        .await
-        .map_err(|err| format!("the tile read task failed ({err})"))??;
-
-    match lookup {
-        TileLookup::Found(bytes) => {
-            store.note_tile_served(&active_id, z, x, y, bytes.len());
+    match routed {
+        RoutedTile::Chart(bytes) => {
+            if let Some(active) = store.snapshot() {
+                store.note_tile_served(&active.info().archive_id, z, x, y, bytes.len());
+            }
             Ok(Response::new(bytes))
         }
-        TileLookup::Missing => Ok(Response::new(Vec::new())),
+        RoutedTile::Backdrop(bytes) => {
+            backdrop_handle.note_tile_served(z, x, y, bytes.len());
+            Ok(Response::new(bytes))
+        }
+        RoutedTile::Empty => Ok(Response::new(Vec::new())),
     }
 }
 
@@ -142,4 +226,154 @@ pub fn open_store(local_data_dir: &Path) -> ChartStore {
     let root = charts_root(local_data_dir);
     log::debug!("chart: charts directory {}", root.display());
     chart_store::ChartStore::open(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use pmtiles::TileType;
+
+    use crate::chart::tests::{write_fixture, CENTRE_TILE};
+    use crate::chart_backdrop::BACKDROP_RESOURCE;
+
+    const BACKDROP_METADATA: &str =
+        r#"{"name":"Backdrop fixture","vector_layers":[{"id":"land"}]}"#;
+    const CHART_A_TILE: &[u8] = b"MVT-CHART-A-TILE";
+    const CHART_B_TILE: &[u8] = b"MVT-CHART-B-TILE";
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(label: &str) -> Self {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0);
+            let path = std::env::temp_dir().join(format!("tmt-api-{label}-{unique}"));
+            fs::create_dir_all(&path).expect("scratch directory");
+            Self(path)
+        }
+
+        fn join(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A backdrop fixture planted at the shipped resource path plus a fresh store beside it.
+    fn backdrop_and_store(scratch: &Scratch) -> (ChartBackdrop, String, ChartStore) {
+        let resource = scratch.join(BACKDROP_RESOURCE);
+        fs::create_dir_all(resource.parent().expect("resource parent")).expect("resource dir");
+        write_fixture(
+            &resource,
+            TileType::Mvt,
+            BACKDROP_METADATA,
+            &[(1, 1, 1, CENTRE_TILE)],
+            None,
+        );
+        let backdrop = ChartBackdrop::load(&scratch.0);
+        let id = backdrop.info().expect("backdrop loaded").archive_id;
+        let store = ChartStore::open(scratch.join("charts"));
+        (backdrop, id, store)
+    }
+
+    /// A chart archive fixture outside the charts root, as a picked file would be.
+    fn chart_fixture(scratch: &Scratch, name: &str, title: &str, tile: &[u8]) -> PathBuf {
+        let path = scratch.join(name);
+        let metadata = format!(r#"{{"name":"{title}","vector_layers":[{{"id":"depare"}}]}}"#);
+        write_fixture(&path, TileType::Mvt, &metadata, &[(1, 1, 1, tile)], None);
+        path
+    }
+
+    #[test]
+    fn the_backdrop_is_served_with_no_chart_archive_installed() {
+        let scratch = Scratch::new("backdrop-only");
+        let (backdrop, id, store) = backdrop_and_store(&scratch);
+        match routed_tile(&store, &backdrop, &id, 1, 1, 1).expect("routed") {
+            RoutedTile::Backdrop(bytes) => assert_eq!(bytes, CENTRE_TILE),
+            _ => panic!("the backdrop must answer even with no chart archive installed"),
+        }
+    }
+
+    #[test]
+    fn a_backdrop_tile_outside_its_zoom_range_answers_empty_not_an_error() {
+        let scratch = Scratch::new("backdrop-range");
+        let (backdrop, id, store) = backdrop_and_store(&scratch);
+        for z in [5u8, 9u8] {
+            let routed = routed_tile(&store, &backdrop, &id, z, 1, 1).expect("routed");
+            assert!(matches!(routed, RoutedTile::Empty), "z{z} must answer empty");
+        }
+    }
+
+    #[test]
+    fn the_active_chart_archive_answers_by_its_own_id() {
+        let scratch = Scratch::new("chart-active");
+        let (backdrop, _backdrop_id, store) = backdrop_and_store(&scratch);
+        let source = chart_fixture(&scratch, "chart-a.pmtiles", "Chart A", CHART_A_TILE);
+        let info = store.activate(&source).expect("activated");
+        match routed_tile(&store, &backdrop, &info.archive_id, 1, 1, 1).expect("routed") {
+            RoutedTile::Chart(bytes) => assert_eq!(bytes, CHART_A_TILE),
+            _ => panic!("the active chart archive must answer by its own id"),
+        }
+    }
+
+    #[test]
+    fn an_unknown_id_with_no_archive_states_the_no_archive_reason() {
+        let scratch = Scratch::new("no-archive");
+        let (backdrop, _backdrop_id, store) = backdrop_and_store(&scratch);
+        let err = match routed_tile(&store, &backdrop, "0000000000000000", 1, 1, 1) {
+            Ok(_) => panic!("an unmatched id with no archive must be an error"),
+            Err(err) => err,
+        };
+        assert!(err.contains("no chart archive has been installed yet"), "{err}");
+    }
+
+    #[test]
+    fn a_stale_chart_id_answers_empty_after_a_swap_and_the_backdrop_survives() {
+        let scratch = Scratch::new("swap");
+        let (backdrop, backdrop_id, store) = backdrop_and_store(&scratch);
+        let source_a = chart_fixture(&scratch, "chart-a.pmtiles", "Chart A", CHART_A_TILE);
+        let source_b = chart_fixture(&scratch, "chart-b.pmtiles", "Chart B", CHART_B_TILE);
+        let a = store.activate(&source_a).expect("activated A");
+        let b = store.activate(&source_b).expect("activated B");
+        assert_ne!(a.archive_id, b.archive_id);
+
+        // The previous archive's id is a tile that was in flight during the swap: empty, not error.
+        let stale = routed_tile(&store, &backdrop, &a.archive_id, 1, 1, 1).expect("routed");
+        assert!(matches!(stale, RoutedTile::Empty));
+
+        // The backdrop is addressed by its own id and is untouched by the chart swap.
+        match routed_tile(&store, &backdrop, &backdrop_id, 1, 1, 1).expect("routed") {
+            RoutedTile::Backdrop(bytes) => assert_eq!(bytes, CENTRE_TILE),
+            _ => panic!("the backdrop must survive a chart swap"),
+        }
+        match routed_tile(&store, &backdrop, &b.archive_id, 1, 1, 1).expect("routed") {
+            RoutedTile::Chart(bytes) => assert_eq!(bytes, CHART_B_TILE),
+            _ => panic!("the new archive must answer by its own id"),
+        }
+    }
+
+    #[test]
+    fn status_carries_the_backdrop_when_loaded_and_its_reason_when_not() {
+        let scratch = Scratch::new("status");
+        let (backdrop, id, store) = backdrop_and_store(&scratch);
+        let status = with_backdrop(store.status(), &backdrop);
+        assert_eq!(status.backdrop.expect("backdrop").archive_id, id);
+        assert!(status.backdrop_reason.is_none());
+
+        let missing = ChartBackdrop::load(&scratch.join("empty-resource-root"));
+        let status = with_backdrop(store.status(), &missing);
+        assert!(status.backdrop.is_none());
+        let reason = status.backdrop_reason.expect("a reason is stated");
+        assert!(reason.contains("land-110m.pmtiles"), "{reason}");
+    }
 }

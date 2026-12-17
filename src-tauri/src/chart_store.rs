@@ -41,7 +41,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::chart::{ChartArchive, ChartArchiveInfo};
+use crate::chart::{ChartArchive, ChartArchiveInfo, ChartBounds};
 use crate::db::{flush_to_disk, sweep_staging, write_durably};
 use crate::settings::get_current_epoch_secs;
 
@@ -67,6 +67,22 @@ pub struct ActiveChart {
     pub installed_epoch_secs: i64,
 }
 
+/// One installed chart archive's coverage — a row of the outline layer the map draws.
+///
+/// Derived from the archive's own header bounds, which are the same numbers the style uses as the
+/// chart source's `bounds` (so the outline and MapLibre's tile-clipping region cannot disagree).
+/// Mirrored in `src/types.ts` (Rule 11).  This is the shape the future `V004__chart_archives.sql`
+/// rows will populate: only the source of the rows changes, never this record or the front end.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ChartCoverage {
+    pub archive_id: String,
+    pub title: String,
+    pub bounds: ChartBounds,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub is_active: bool,
+}
+
 /// What the front end asks for: which archive is active, or why none is.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct ChartStatus {
@@ -78,6 +94,14 @@ pub struct ChartStatus {
     pub charts_directory: String,
     /// Versioned archives found on disk, measured at call time.
     pub archives_on_disk: usize,
+    /// Every installed chart archive's extent — outlined on the map (measured at call time; a file
+    /// that no longer opens is skipped with a logged reason).
+    pub coverage: Vec<ChartCoverage>,
+    /// The app-owned low-zoom land backdrop, when it loaded.  Composed by `chart_api` from
+    /// `chart_backdrop` — the store does not own it and it is never one of the installed archives.
+    pub backdrop: Option<ChartArchiveInfo>,
+    /// Why the backdrop is unavailable, when it is (mirrors the `active` / `reason` pair).
+    pub backdrop_reason: Option<String>,
 }
 
 /// The store: one root directory, one pointer, one active snapshot.
@@ -142,12 +166,55 @@ impl ChartStore {
         } else {
             Some(self.no_archive_reason())
         };
+        let coverage = self.installed_coverage(active.as_ref().map(|info| info.archive_id.as_str()));
         ChartStatus {
             active,
             reason,
             charts_directory: self.root.display().to_string(),
             archives_on_disk: self.archives_on_disk(),
+            coverage,
+            // The backdrop is owned by `chart_backdrop.rs`; `chart_api` fills these two in.
+            backdrop: None,
+            backdrop_reason: None,
         }
+    }
+
+    /// One coverage row per installed `chart-*.pmtiles` in the charts root, measured at call time.
+    ///
+    /// Each row's bounds come from the archive's own header through `ChartArchive::open` — the same
+    /// validation every activation runs.  A file that no longer opens is skipped **with a reason
+    /// logged** rather than breaking the whole status or being silently dropped (Rule 8).
+    fn installed_coverage(&self, active_id: Option<&str>) -> Vec<ChartCoverage> {
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(ARCHIVE_PREFIX) && name.ends_with(ARCHIVE_SUFFIX))
+            .collect();
+        // Deterministic order: the map's outline layer should not reshuffle between status calls.
+        names.sort();
+        let mut rows = Vec::with_capacity(names.len());
+        for name in names {
+            match ChartArchive::open(&self.root.join(&name)) {
+                Ok(archive) => {
+                    let info = archive.info();
+                    rows.push(ChartCoverage {
+                        archive_id: info.archive_id.clone(),
+                        title: info.title.clone(),
+                        bounds: info.bounds.clone(),
+                        min_zoom: info.min_zoom,
+                        max_zoom: info.max_zoom,
+                        is_active: active_id == Some(info.archive_id.as_str()),
+                    });
+                }
+                Err(err) => log::warn!(
+                    "chart: installed archive {name} could not be read for coverage ({err})"
+                ),
+            }
+        }
+        rows
     }
 
     /// Records the first stale-archive tile request of a swap and returns `true` for it.
@@ -754,5 +821,61 @@ mod tests {
         let reopened = ChartStore::open(root);
         assert!(reopened.status().active.is_some());
         assert!(!orphan.exists(), "the orphan is removed once an archive opens");
+    }
+
+    #[test]
+    fn coverage_lists_installed_archives_marks_the_active_one_and_matches_its_bounds() {
+        let scratch = Scratch::new("coverage");
+        let source = source_archive(&scratch, "picked.pmtiles", CENTRE_TILE);
+        let root = scratch.join("charts");
+        let store = ChartStore::open(root.clone());
+        let active = store.activate(&source).expect("activation");
+
+        // A second installed archive, placed in the charts root as a previous install would be.
+        let second = root.join("chart-secondfixture.pmtiles");
+        write_fixture(
+            &second,
+            TileType::Mvt,
+            r#"{"name":"Second chart","vector_layers":[{"id":"depare"}]}"#,
+            &[(1, 1, 1, WRAPPED_TILE)],
+            None,
+        );
+
+        let status = store.status();
+        assert_eq!(status.coverage.len(), 2, "both installed archives are outlined");
+
+        let active_row = status
+            .coverage
+            .iter()
+            .find(|row| row.is_active)
+            .expect("exactly one row is the active archive");
+        assert_eq!(active_row.archive_id, active.archive_id);
+        // The outline is drawn from the same numbers the chart source's bounds use.
+        assert_eq!(active_row.bounds, active.bounds);
+        assert_eq!(active_row.min_zoom, active.min_zoom);
+        assert_eq!(active_row.max_zoom, active.max_zoom);
+
+        let other = status
+            .coverage
+            .iter()
+            .find(|row| !row.is_active)
+            .expect("the second archive is an inactive row");
+        assert_eq!(other.title, "Second chart");
+        assert_ne!(other.archive_id, active.archive_id);
+    }
+
+    #[test]
+    fn a_corrupt_installed_archive_is_skipped_from_coverage_without_breaking_status() {
+        let scratch = Scratch::new("coverage-corrupt");
+        let source = source_archive(&scratch, "picked.pmtiles", CENTRE_TILE);
+        let root = scratch.join("charts");
+        let store = ChartStore::open(root.clone());
+        store.activate(&source).expect("activation");
+        fs::write(root.join("chart-broken.pmtiles"), b"not an archive").expect("garbage file");
+
+        let status = store.status();
+        assert!(status.active.is_some(), "the active archive is unaffected");
+        assert_eq!(status.coverage.len(), 1, "only the readable archive is outlined");
+        assert_eq!(status.archives_on_disk, 2, "the broken file is still counted on disk");
     }
 }

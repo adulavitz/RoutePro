@@ -124,6 +124,23 @@ export function run(file, args, options = {}) {
   };
 }
 
+/**
+ * Scans every captured GDAL call for the tiler's clipping notices.
+ *
+ * GDAL's clipping notices are the one failure the archive itself does not show: a tile over
+ * MAX_SIZE is written with reduced precision or dropped features, and nothing else records it.
+ * Shared so the chart converter and the backdrop builder cannot disagree about what "clean" means.
+ */
+export function scanClipNotices(gdalLog) {
+  const notices = gdalLog.flatMap((entry) =>
+    entry.text
+      .split(/\r?\n/)
+      .filter((line) => /MAX_SIZE|MAX_FEATURES|reduced precision|discard/i.test(line))
+      .map((line) => line.trim()),
+  );
+  return [...new Set(notices)];
+}
+
 /** Parses the `GDAL X.Y.Z` version banner. */
 export function parseGdalVersion(text) {
   const match = /GDAL (\d+)\.(\d+)(?:\.(\d+))?/i.exec(text);

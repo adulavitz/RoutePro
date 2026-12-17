@@ -111,6 +111,44 @@ RP_CHART_ARCHIVE=… cargo test --lib -- --ignored sandbox_archive → 1 passed
 tauri:dev log → active archive 3a94bee41069ec66 … served its first tile over IPC z9/87/205, 1279 byte(s)
 ```
 
+## Phase 4 — Low-Zoom Offline Backdrop, Zoom-Out Fallback & Coverage Outlines
+
+- [x] Natural Earth `ne_110m_land.geojson` (public domain, 127 features, extent `[-180, -90, 180, 83.64513]`) staged under `tile-sandbox-eval/scratch/backdrop/` (gitignored; pipeline input only)
+- [x] `scripts/chart-pipeline/build-backdrop.mjs` created and exercised — `src-tauri/resources/backdrop/land-110m.pmtiles` **97,571 bytes** (95.3 kB), MVT/gzip, z0–4, layer `land`, header bounds `[-180, -85, 180, 83.64513]`, clip scan clean, 400,000-byte budget held
+- [x] `scripts/chart-pipeline/validate-backdrop.mjs` created and passing — 11/11: verify, header (mvt · gzip · z0–4 · world bounds), `land` only, z0 127 features, z2 land 9 features, z3 open-ocean empty, bounds = Mercator-clamped source extent, size budget
+- [x] `scripts/chart-pipeline/tools.mjs` gained shared `scanClipNotices` (used by `convert-enc.mjs` and `build-backdrop.mjs`); `validate-archive.mjs` exports `lonLatToTile`, `runBinary`, `cellExtent`; converter re-run — 8 layers, 1,948 features, archive gate PASSED
+- [x] `src-tauri/src/chart_backdrop.rs` — `BACKDROP_RESOURCE`, `ChartBackdrop::load` over `ChartArchive::open`, info/reason/snapshot, once-only first-tile log; 4 tests (planted fixture, missing resource, corrupt resource, first-tile log)
+- [x] `src-tauri/src/chart_store.rs` — `ChartCoverage` DTO, `ChartStatus.coverage`, `installed_coverage()` (header bounds per installed archive, corrupt skipped with a logged reason); 2 tests (rows + `is_active` + bounds alignment; corrupt skip)
+- [x] `src-tauri/src/chart_api.rs` — backdrop state on all three commands, `routed_tile` (active → backdrop → stale/no-archive), `with_backdrop`, out-of-range backdrop zoom answers empty; 6 tests
+- [x] `src-tauri/src/lib.rs` — `mod chart_backdrop`, `resource_dir()` lookup at setup, managed `Arc<ChartBackdrop>`; `src-tauri/tauri.conf.json` — `bundle.resources: ["resources/backdrop/land-110m.pmtiles"]` (no capability change)
+- [x] `src/types.ts` — `ChartCoverage` mirror, `ChartStatus` + `EMPTY_CHART_STATUS` fields (`backdrop`, `backdrop_reason`, `coverage`)
+- [x] `src/chartStyle.ts` — unified `buildChartStyle(chart, backdrop, coverage)`, `coverageFeatureCollection`, `backdrop-land` fill and two coverage line layers (tokens only)
+- [x] `src/components/ChartView.tsx` — live `CoverageState` (`in` / `below-scale` / `outside`), warning `Badge`, inline `Toast`, click-only **Return to chart** `Button`, `aria-label`; `src/App.css` gained `.chart-view__actions` (layout only)
+- [x] `src/chartProtocol.ts` and `src/chart.ts` unchanged — the backdrop rides the existing `routepro-tile://{archive_id}/{z}/{x}/{y}` protocol
+- [x] `V004__chart_archives.sql` not created; `MIGRATIONS` untouched; DB schema remains version 3
+- [x] Packaged check (`npm run tauri build`) — Finished 2 bundles: MSI 6,017,024 B, NSIS 4,357,494 B, exe 10,555,904 B; `src-tauri/target/release/resources/backdrop/land-110m.pmtiles` (97,571 B) sits beside the exe; a packaged binary run logged `chart backdrop: ready — 1b9892eaf8d0e014 "land-110m" (97571 bytes, z0-4)`, `dashboard window booted — http://tauri.localhost/`, backdrop served `z4/2/6` and the chart archive served `z9/86/205`
+- [ ] Phase 4 close-out: `ocr delegate` pass runs after the checkpoint commit (same pattern as the Phase 3 pass); operator-owed visual checks listed in README §8
+
+**Phase 4 gate log (exact):**
+```text
+node scripts/chart-pipeline/check-tools.mjs          → 6/6, exit 0
+build-backdrop.mjs --land …                          → 127 feature(s); clip-warning scan clean; archive 97,571 bytes; size gate 97,571 <= 400,000
+validate-backdrop.mjs --archive … --source …         → Backdrop data gate PASSED (11/11 checks)
+convert-enc.mjs --cells US5CA1LC,US4CA1ER            → 8 layers, 1,948 features; validate-archive → Archive data gate PASSED
+npx tsc --noEmit                                     → exit 0
+npm run check:tokens                                 → Token parity OK — 90 declarations across 2 token block(s) match
+npm run check:settings                               → Settings parity OK — 6 sections agree
+npm run build                                        → 85 modules transformed, built in 1.64 s
+cargo check --all-targets                            → exit 0, zero warnings
+cargo test --lib                                     → 128 passed; 0 failed; 1 ignored
+tauri:dev log → chart backdrop: ready — 1b9892eaf8d0e014 "land-110m" (97571 bytes, z0-4)
+tauri:dev log → chart backdrop: served its first tile over IPC — z4/2/6, 267 byte(s)
+tauri:dev log → zero ERROR/WARN/map-error/failed lines; chart archive 3a94bee41069ec66 served z9/87/205
+tauri build → Finished 2 bundles (msi 6,017,024 B · nsis 4,357,494 B · exe 10,555,904 B)
+packaged run → chart backdrop: ready — 1b9892eaf8d0e014 "land-110m" (97571 bytes, z0-4)
+packaged run → dashboard window booted — http://tauri.localhost/ · backdrop z4/2/6 · chart z9/86/205
+```
+
 ## Delegate Review — `ocr delegate` pass over `cd5c397..2f6b486` (2026-12-17)
 
 - [x] `ocr delegate preview --from cd5c397 --to 2f6b486` — 22 reviewable / 34 total files, `mode: range`, `merge_base: cd5c397`

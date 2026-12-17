@@ -1411,3 +1411,39 @@
 - **Owed:** M2 — the glyph path is still unexercised live (no symbol layer below z11, opened at z9);
   `npm run tauri build` not re-run after the CSP change; docs window not re-opened.
 
+## [2026-12-17] Tile Manager Sandbox — Phase 4 (offline land backdrop, zoom-out fallback, coverage outlines)
+
+- **Decision:** the low-zoom backdrop is a committed Natural Earth 1:110m `land` PMTiles
+  (`src-tauri/resources/backdrop/land-110m.pmtiles`, 97,571 bytes, z0–4, layer `land`) shipped as a
+  Tauri **resource** (`bundle.resources`), built by `scripts/chart-pipeline/build-backdrop.mjs` and
+  gated by `validate-backdrop.mjs` (11 checks, 400,000-byte budget).
+- **Rationale:** the executable does not grow, and serving the backdrop as one more archive id on
+  `routepro-tile://{archive_id}/{z}/{x}/{y}` leaves `src/chartProtocol.ts` and `src/chart.ts`
+  unchanged. Embedding via `include_bytes!` would have forced a `PmTilesReader<Bytes>` backend
+  through `ChartArchive`.
+- **Decision:** `src-tauri/src/chart_backdrop.rs` owns the backdrop; `chart_store.rs` never sees it.
+  It lives beside the binary, outside the charts directory, so swap/retire/orphan sweeps cannot
+  touch it. `chart_api::read_chart_tile` resolves active chart archive → backdrop → stale/no-archive,
+  and a zoom outside the backdrop range answers empty (never an error banner).
+- **Decision:** coverage rows come from each installed `chart-*.pmtiles` archive's **header bounds**
+  (`ChartStore::installed_coverage`, exposed on `ChartStatus.coverage`) — the same numbers the style
+  uses as the chart source's `bounds`, so outline and MapLibre tile-clipping align by construction.
+  Directory iteration was rejected: `PmTilesReader::entries()` is behind the `iter` feature and
+  pulls async crates into this sync binary.
+- **Decision:** `ChartView` derives `CoverageState` (`in` / `below-scale` / `outside`) from live
+  `move`/`zoom` events, re-rendering only on a change; the fallback notice is a `Badge` + inline
+  `Toast` and return-to-chart is a click-only `Button` (`fitBounds`), so the M1 theme-toggle rule
+  holds.
+- **Decision:** `V004__chart_archives.sql` is still not created — the gate-scoped `active.json`
+  exception continues; when V004 lands, `installed_coverage` only changes its row source, not the
+  DTO, the status shape or the front end.
+- **Verification:** `check-tools` 6/6 · `build-backdrop` 97,571 bytes ≤ 400,000 · `validate-backdrop`
+  PASSED (11 checks) · `validate-archive` PASSED · `tsc` 0 · `check:tokens` OK · `check:settings`
+  OK · `npm run build` 85 modules · `cargo check --all-targets` exit 0 zero warnings ·
+  `cargo test --lib` **128 passed, 0 failed, 1 ignored** (was 116) · `npm run tauri:dev` log:
+  backdrop ready + first tile over IPC (z4/2/6), zero ERROR/WARN · `npm run tauri build` Finished 2
+  bundles and the packaged binary logged backdrop ready + tiles served (`http://tauri.localhost/`).
+- **Owed:** interactive visual checks (Rule 6) — paint, zoom-out by hand, Return to chart, theme
+  toggle out of coverage (M1), no-archive backdrop, packaged binary with adapter down; the
+  `ocr delegate` pass runs after the checkpoint commit.
+

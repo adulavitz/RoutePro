@@ -299,3 +299,27 @@ Three failures, each silent or misleading, hit while building
   `base-uri 'self'` and "no `http(s)` origin" unchanged. Rule of thumb: **whenever `devCsp` and `csp`
   differ, every window is a test target for the packaged policy.**
 - **Detected:** 2026-12-17, `ocr delegate` review of the sandbox range.
+
+## 22. GDAL's PMTiles Writer and Backdrop Tile Probes
+
+Two silent surprises while building the Natural Earth backdrop (`scripts/chart-pipeline/build-backdrop.mjs`):
+
+- **Pitfall: Antarctica breaks the Mercator reprojection.** `ne_110m_land.geojson` reaches the south
+  pole (−90°), which EPSG:3857 cannot represent; reprojecting it directly leaves the tiler with
+  out-of-domain coordinates. **Fix:** clip in WGS84 *before* the reprojection pass —
+  `ogr2ogr … -clipsrc -180 -85.0511 180 85.0511` — matching what the projection can actually show.
+- **Pitfall: the header's south bound is not −85.0511.** GDAL writes the clamped edge of its PMTiles
+  header bounds as **−85** (not the Web Mercator constant), while the other three edges match the
+  source extent to five decimals (`83.64513`). An equality check with a `1e-6` epsilon fails on a
+  perfectly good archive. **Fix (measured, not guessed):** compare each edge with a **0.1°**
+  tolerance against the Mercator-clamped source extent and state the measured pair in the gate output.
+- **Pitfall: an "open ocean" probe tile can legitimately contain land.** Fiji is split across the
+  antimeridian in Natural Earth, so a z2 tile touching `−180°` (and its z3 children) carries a
+  genuine land sliver at lon −180…−179.8. A gate that calls that tile "ocean" fails on correct data.
+  **Fix:** choose an ocean probe well away from ±180° (used: `lon −110°, lat −25°` at z3 → tile
+  `3/1/4`, empty) and confirm interactively with `pmtiles tile` before encoding it in a test.
+- **Environment note (not a repo defect):** a `tauri dev` session left running from a previous
+  session watches `src-tauri/` and rebuilds on every edit, which holds Cargo's build-directory lock
+  (`Blocking waiting for file lock on build directory`) and makes a separate `cargo check` look
+  stuck. Check for a live `tauri.js dev` / `vite.js` process before blaming the toolchain.
+- **Detected:** 2026-12-17, tile sandbox Phase 4.

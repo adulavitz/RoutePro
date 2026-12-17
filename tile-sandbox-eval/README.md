@@ -312,3 +312,71 @@ three-place change Rule 11 requires is: the SQL file, its `MIGRATIONS` registry 
 `tile-sandbox-eval/scratch/`, `src-tauri/src/chart*.rs`, `src/chart*.ts*` and the glyph asset
 removes it cleanly — no migration was ever written.
 
+## 8. Phase 4 — offline land backdrop, zoom-out fallback and coverage outlines (2026-12-17)
+
+### Backdrop source and provenance
+
+- **Source:** Natural Earth **1:110m land polygons** (`ne_110m_land.geojson`), public domain
+  (naturalearthdata.com; staged from `nvkelso/natural-earth-vector`), 127 features, extent
+  `[-180, -90, 180, 83.64513]`. Staged locally under
+  `tile-sandbox-eval/scratch/backdrop/ne_110m_land.geojson` — pipeline input only, gitignored.
+- **Built artifact:** `src-tauri/resources/backdrop/land-110m.pmtiles` — **97,571 bytes** (95.3 kB),
+  MVT, gzip, `minzoom 0` / `maxzoom 4`, one source layer `land`, header bounds
+  `[-180, -85, 180, 83.64513]`. Shipped via `bundle.resources` (a Tauri resource beside the binary,
+  so the executable itself does not grow).
+- **Build:** `node scripts/chart-pipeline/build-backdrop.mjs --land tile-sandbox-eval/scratch/backdrop/ne_110m_land.geojson`
+  (GDAL 3.12.1 PMTiles writer, `TYPE=baselayer`, `CONF` layer config `minzoom:0 maxzoom:4`,
+  `-clipsrc` to Web Mercator's ±85.0511° latitude limit before reprojection, clip-notice scan,
+  `pmtiles verify`, 400,000-byte size budget).
+- **Data gate:** `node scripts/chart-pipeline/validate-backdrop.mjs --archive src-tauri/resources/backdrop/land-110m.pmtiles --source tile-sandbox-eval/scratch/backdrop/ne_110m_land.geojson`
+  — 11/11 checks: `pmtiles verify`; MVT/gzip/z0–4 header; world-covering bounds; `land` layer only;
+  z0 tile decodes 127 land features; z2 tile over central Europe 9 features; z3 open-ocean tile
+  empty; bounds equal the Mercator-clamped source extent; size within the 400,000-byte budget.
+
+### Serving contract
+
+- The backdrop is one more `archive_id` on the existing protocol:
+  `routepro-tile://{archive_id}/{z}/{x}/{y}` — `src/chartProtocol.ts` and `src/chart.ts` are
+  unchanged. `chart_api::read_chart_tile` resolves the active chart archive first, then the
+  backdrop (`chart_backdrop::BACKDROP_RESOURCE`), then the existing stale-swap / no-archive answers.
+  A request for a zoom outside the backdrop range answers **empty**, never an error banner.
+- `ChartBackdrop::load` opens the resource with `ChartArchive::open` (same validation as any
+  archive) and logs `chart backdrop: ready — <id> "<title>" (bytes, z0-4)`; a missing or unreadable
+  resource is a recorded `backdrop_reason`, never fatal.
+- `ChartStatus` gained `backdrop`, `backdrop_reason` and `coverage` (one row per installed
+  `chart-*.pmtiles`, measured from its header bounds; a corrupt file is skipped with a logged
+  reason). Mirrored in `src/types.ts`.
+
+### Style and fallback behaviour
+
+- Layer order: sea background → `backdrop-land` (backdrop source, source layer `land`) → chart
+  layers → `chart-coverage-outline` / `chart-coverage-outline-active` (GeoJSON polygons from each
+  archive's header bounds — the same numbers as the chart source's `bounds`).
+- `ChartView` derives `CoverageState` (`in` / `below-scale` / `outside`) from `move`/`zoom` events,
+  rendering only on a state change; it shows a warning `Badge`, an inline `Toast` and an explicit
+  **Return to chart** `Button` (`fitBounds`, click-only — the M1 theme-toggle rule is untouched).
+- MapLibre's own source `minzoom`/`maxzoom`/`bounds` clipping means zooming out past coverage stops
+  chart tile requests; the backdrop (source z0–4, over-zoomed by MapLibre) stays painted.
+
+### Live evidence (`npm run tauri:dev`, 2026-12-17)
+
+- `chart backdrop: ready — 1b9892eaf8d0e014 "land-110m" (97571 bytes, z0-4)`
+- `chart backdrop: served its first tile over IPC — z4/2/6, 267 byte(s)`
+- active chart archive `3a94bee41069ec66` served its first tile `z9/87/205`; **zero**
+  ERROR/WARN/map-error/failed lines in the session; `db: schema version 3` (no migration touched).
+- Resource copied beside the dev binary: `src-tauri/target/debug/resources/backdrop/land-110m.pmtiles`
+  (97,571 bytes) — `resource_dir().join("resources/backdrop/…")` resolves as designed.
+- Packaged build (`npm run tauri build`) — **Finished 2 bundles** (msi 6,017,024 B; nsis 4,357,494 B;
+  exe 10,555,904 B) and a packaged binary run logged `chart backdrop: ready — 1b9892eaf8d0e014
+  "land-110m" (97571 bytes, z0-4)`, `dashboard window booted — http://tauri.localhost/`, backdrop
+  `z4/2/6` and chart archive `z9/86/205` — the `bundle.resources` path resolves in the packaged
+  layout as well as in dev.
+
+### Not verified here (owed to an operator)
+
+The native window is interactive and Rule 6 forbids a browser harness, so these remain operator
+checks: the visual paint of the backdrop and outlines, zooming out below z9 by hand, panning off
+the archive's bounds, clicking **Return to chart**, the theme toggle while out of coverage (M1
+regression), the backdrop with **no** archive installed, and the packaged binary with the network
+adapter disabled.
+

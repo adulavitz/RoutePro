@@ -737,6 +737,13 @@
   min-width: 0;
 }
 
+.chart-view__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
 .chart-view__map {
   position: relative;
   inline-size: 100%;

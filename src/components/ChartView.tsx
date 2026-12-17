@@ -33,7 +33,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { activateChartArchive, getChartStatus, onChartChanged } from "../chart";
 import { logExternalRequest, registerChartProtocol } from "../chartProtocol";
-import { blankChartStyle, buildChartStyle } from "../chartStyle";
+import { buildChartStyle } from "../chartStyle";
 import { pickFile } from "../fileOps";
 import { logError, logInfo } from "../logging";
 import { applyTheme } from "../theme";
@@ -42,6 +42,51 @@ import { Badge, Button, Toast } from "./ui";
 
 // v6: the worker is a module file, so the bundler's `?url` asset has to be handed over explicitly.
 setWorkerUrl(workerUrl);
+
+/** Which part of the fallback the view is in — derived from the live map, never a mode flag. */
+type CoverageState = "in" | "below-scale" | "outside";
+
+/**
+ * Derives the coverage state from the live map view.
+ *
+ * Below the archive's minimum zoom the chart source requests no tiles (its `minzoom` clips them),
+ * so the backdrop is already what the operator is looking at; outside its bounds the chart source
+ * stops requesting tiles for the same reason (`bounds`).
+ */
+function coverageStateFor(map: MapLibreMap, archive: ChartArchiveInfo): CoverageState {
+  if (map.getZoom() < archive.min_zoom) return "below-scale";
+  const view = map.getBounds();
+  const west = view.getWest();
+  const east = view.getEast();
+  // A viewport wider than the globe, or one wrapping the antimeridian (west > east), overlaps a
+  // non-wrapping archive bounds — never report "outside" for it.
+  if (east - west >= 360 || east <= west) return "in";
+  const { min_longitude, min_latitude, max_longitude, max_latitude } = archive.bounds;
+  const intersects =
+    west <= max_longitude &&
+    east >= min_longitude &&
+    view.getSouth() <= max_latitude &&
+    view.getNorth() >= min_latitude;
+  return intersects ? "in" : "outside";
+}
+
+/** One sentence explaining the state — shared by the notice and the map's accessible name. */
+function coverageNotice(archive: ChartArchiveInfo, state: CoverageState): string {
+  if (state === "below-scale") {
+    return `Zoomed below this chart's minimum scale — chart detail starts at z${archive.min_zoom}.`;
+  }
+  if (state === "outside") {
+    return "The view is outside this chart's bounds — chart detail is inside the outlined coverage.";
+  }
+  return "Chart detail is in view.";
+}
+
+/** The map's accessible name, including the fallback state when there is one. */
+function chartAriaLabel(archive: ChartArchiveInfo | null, state: CoverageState): string {
+  if (!archive) return "Depth chart (no archive installed)";
+  if (state === "in") return `Depth chart: ${archive.title}`;
+  return `Depth chart: ${archive.title} — ${coverageNotice(archive, state)} Showing the offline land backdrop.`;
+}
 
 export interface ChartViewProps {
   /** The live theme — the style is rebuilt from the tokens whenever it changes. */
@@ -57,6 +102,7 @@ export function ChartView({ theme }: ChartViewProps) {
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [protocolReady, setProtocolReady] = useState(true);
+  const [coverageState, setCoverageState] = useState<CoverageState>("in");
 
   // Status on mount, plus the cross-window channel: a swap made anywhere updates this view.
   useEffect(() => {
@@ -87,7 +133,7 @@ export function ChartView({ theme }: ChartViewProps) {
     }
     const options: MapOptions = {
       container,
-      style: blankChartStyle(),
+      style: buildChartStyle(null, null, []),
       center: [0, 0],
       zoom: 1,
       attributionControl: false,
@@ -123,7 +169,7 @@ export function ChartView({ theme }: ChartViewProps) {
 
   // Rebuild the style on a theme change or an archive swap (the URL carries the archive id).
   // Only an archive change moves the view: a theme toggle repaints the same tiles, and re-centring
-  // there would throw away wherever the operator had panned to.
+  // there would throw away wherever the operator had panned to (M1).
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -132,8 +178,8 @@ export function ChartView({ theme }: ChartViewProps) {
     const archiveId = current?.archive_id ?? null;
     const archiveChanged = archiveId !== shownArchiveRef.current;
     shownArchiveRef.current = archiveId;
+    map.setStyle(buildChartStyle(current, status.backdrop, status.coverage));
     if (current) {
-      map.setStyle(buildChartStyle(current));
       if (archiveChanged) {
         map.jumpTo({
           center: [current.center_longitude, current.center_latitude],
@@ -142,10 +188,47 @@ export function ChartView({ theme }: ChartViewProps) {
         logInfo(`[chart] view centred on archive ${current.archive_id}`);
       }
       logInfo(`[chart] style built for archive ${current.archive_id}`);
-    } else {
-      map.setStyle(blankChartStyle());
     }
   }, [status, theme]);
+
+  // Coverage state: recomputed on every move/zoom, but only a CHANGE re-renders — a pan does not
+  // cause a render per frame.  Subscribed here (not inside the map-creation effect) so an archive
+  // swap re-evaluates immediately against the new archive's bounds.
+  useEffect(() => {
+    const map = mapRef.current;
+    const archive = status.active;
+    if (!map) return;
+    if (!archive) {
+      setCoverageState("in");
+      return;
+    }
+    const update = () => {
+      const next = coverageStateFor(map, archive);
+      setCoverageState((previous) => (previous === next ? previous : next));
+    };
+    map.on("move", update);
+    map.on("zoom", update);
+    update();
+    return () => {
+      map.off("move", update);
+      map.off("zoom", update);
+    };
+  }, [status.active]);
+
+  /** An explicit operator action — the only place this view moves the map besides an archive change. */
+  function returnToChart(archive: ChartArchiveInfo): void {
+    const map = mapRef.current;
+    if (!map) return;
+    const { min_longitude, min_latitude, max_longitude, max_latitude } = archive.bounds;
+    map.fitBounds(
+      [
+        [min_longitude, min_latitude],
+        [max_longitude, max_latitude],
+      ],
+      { padding: 48, maxZoom: archive.max_zoom },
+    );
+    logInfo(`[chart] returned to archive ${archive.archive_id}`);
+  }
 
   async function install(): Promise<void> {
     setBusy(true);
@@ -188,14 +271,32 @@ export function ChartView({ theme }: ChartViewProps) {
               </Badge>
               <Badge variant="neutral">{active.archive_tile_compression}</Badge>
               {active.has_soundings ? <Badge variant="success">soundings</Badge> : null}
+              {coverageState === "below-scale" ? (
+                <Badge variant="warning">Below chart scale — z &lt; {active.min_zoom}</Badge>
+              ) : null}
+              {coverageState === "outside" ? (
+                <Badge variant="warning">Outside chart coverage</Badge>
+              ) : null}
             </>
           ) : (
             <Badge variant="warning">No chart archive</Badge>
           )}
         </div>
-        <Button variant="primary" radius="lg" disabled={busy} onClick={() => void install()}>
-          {active ? "Swap chart archive…" : "Install chart archive…"}
-        </Button>
+        <div className="chart-view__actions">
+          {active && coverageState !== "in" ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              radius="lg"
+              onClick={() => returnToChart(active)}
+            >
+              Return to chart
+            </Button>
+          ) : null}
+          <Button variant="primary" radius="lg" disabled={busy} onClick={() => void install()}>
+            {active ? "Swap chart archive…" : "Install chart archive…"}
+          </Button>
+        </div>
       </div>
 
       {!protocolReady && (
@@ -214,12 +315,22 @@ export function ChartView({ theme }: ChartViewProps) {
           {failure}
         </Toast>
       )}
+      {status.backdrop === null && status.backdrop_reason && (
+        <Toast variant="warning" title="Offline land backdrop unavailable">
+          {status.backdrop_reason}
+        </Toast>
+      )}
+      {active && coverageState !== "in" && (
+        <Toast variant="info" title="Showing the offline land backdrop">
+          {coverageNotice(active, coverageState)}
+        </Toast>
+      )}
 
       <div
         className="chart-view__map"
         ref={containerRef}
         role="application"
-        aria-label={active ? `Depth chart: ${active.title}` : "Depth chart (no archive installed)"}
+        aria-label={chartAriaLabel(active, coverageState)}
       />
 
       {active && (

@@ -168,7 +168,7 @@ export function decodeMvt(raw) {
 
 /* ------------------------------------------------------------------ tiling math -- */
 
-function lonLatToTile(lon, lat, zoom) {
+export function lonLatToTile(lon, lat, zoom) {
   const n = 2 ** zoom;
   const x = Math.floor(((lon + 180) / 360) * n);
   const latRad = (lat * Math.PI) / 180;
@@ -228,13 +228,13 @@ function parseArgs(argv) {
 }
 
 /** `pmtiles tile` emits raw bytes, so this one call must not go through the utf8 runner. */
-function runBinary(file, args) {
+export function runBinary(file, args) {
   const result = spawnSync(file, args, { encoding: "buffer", maxBuffer: 64 * 1024 * 1024 });
   return { status: result.status ?? 1, stdout: result.stdout ?? Buffer.alloc(0), stderr: result.stderr ?? Buffer.alloc(0) };
 }
 
-/** Dataset extent of an S-57 cell, read from the driver's own `Extent:` line. */
-function cellExtent(gdal, cellPath) {
+/** Dataset extent of a vector dataset, read from the driver's own `Extent:` line. */
+export function cellExtent(gdal, cellPath) {
   const info = run(gdal.ogrinfo, ["-so", "-al", cellPath], { env: gdalEnv(gdal.root) });
   const match = /Extent: \((-?[\d.]+), (-?[\d.]+)\) - \((-?[\d.]+), (-?[\d.]+)\)/.exec(
     `${info.stdout}${info.stderr}`,

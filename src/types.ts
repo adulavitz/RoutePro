@@ -213,6 +213,17 @@ export interface ChartArchiveInfo {
   addressed_tiles: number | null;
 }
 
+/** One installed archive's coverage — the outline the map draws (`ChartCoverage` in `chart_store.rs`). */
+export interface ChartCoverage {
+  archive_id: string;
+  title: string;
+  bounds: ChartBounds;
+  min_zoom: number;
+  max_zoom: number;
+  /** Exactly one row is the active archive; the others are installed, outlined alternatives. */
+  is_active: boolean;
+}
+
 /** The archive status — `ChartStatus` in `src-tauri/src/chart_store.rs`. */
 export interface ChartStatus {
   active: ChartArchiveInfo | null;
@@ -220,6 +231,12 @@ export interface ChartStatus {
   reason: string | null;
   charts_directory: string;
   archives_on_disk: number;
+  /** Every installed chart archive's extent — outlined on the map. */
+  coverage: ChartCoverage[];
+  /** The app-owned low-zoom land backdrop (`chart_backdrop.rs`), when it loaded. */
+  backdrop: ChartArchiveInfo | null;
+  /** Why the backdrop is unavailable, when it is — never a silent `null`. */
+  backdrop_reason: string | null;
 }
 
 /**
@@ -231,6 +248,9 @@ export const EMPTY_CHART_STATUS: ChartStatus = {
   reason: "The chart status has not been read yet.",
   charts_directory: "",
   archives_on_disk: 0,
+  coverage: [],
+  backdrop: null,
+  backdrop_reason: null,
 };
 
 

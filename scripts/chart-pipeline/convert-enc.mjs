@@ -27,7 +27,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
-import { REPO_ROOT, findCellFile, gdalEnv, resolveGdal, run } from "./tools.mjs";
+import { REPO_ROOT, findCellFile, gdalEnv, resolveGdal, run, scanClipNotices } from "./tools.mjs";
 
 /** Layer whitelist.  Names are the S-57 object classes exactly as `ogrinfo` reports them. */
 const WHITELIST = [
@@ -245,15 +245,10 @@ function main() {
 
   // GDAL's clipping notices are the one failure the archive itself does not show: a tile over
   // MAX_SIZE is written with reduced precision or dropped features, and nothing else records it.
-  const clipNotices = gdalLog.flatMap((entry) =>
-    entry.text
-      .split(/\r?\n/)
-      .filter((line) => /MAX_SIZE|MAX_FEATURES|reduced precision|discard/i.test(line))
-      .map((line) => line.trim()),
-  );
+  const clipNotices = scanClipNotices(gdalLog);
   if (clipNotices.length > 0) {
     console.error(`\n[FAIL] GDAL reported tile clipping — the archive is not a faithful copy:`);
-    for (const line of [...new Set(clipNotices)]) console.error(`       ${line}`);
+    for (const line of clipNotices) console.error(`       ${line}`);
     process.exit(1);
   }
   console.log("\nclip-warning scan: zero MAX_SIZE / MAX_FEATURES notices in the GDAL log");

@@ -6,6 +6,7 @@
 
 mod chart;
 mod chart_api;
+mod chart_backdrop;
 mod chart_glyphs;
 mod chart_store;
 mod db;
@@ -285,6 +286,14 @@ pub fn run() {
                 }
             );
             app.manage(chart_store);
+
+            // The app-owned low-zoom land backdrop (src/chart_backdrop.rs): a Natural Earth archive
+            // shipped as a Tauri resource beside the binary, outside the charts directory so a
+            // chart swap can never touch it.  Not fatal on purpose — a missing resource leaves the
+            // chart view working over the chart archive and states the reason in the status.
+            let resource_dir = app.path().resource_dir()?;
+            let chart_backdrop = Arc::new(chart_backdrop::ChartBackdrop::load(&resource_dir));
+            app.manage(Arc::clone(&chart_backdrop));
 
             Ok(())
         })
