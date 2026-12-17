@@ -19,6 +19,22 @@ public/docs
 # Generated: the dev-server port pin written by scripts/tauri-dev.mjs.
 .dev/
 
+# Sandbox scratch: the chart pipeline's working data and the downloaded `pmtiles` CLI.
+# Nothing here is a source of truth — the archives are rebuilt by
+# `scripts/chart-pipeline/convert-enc.mjs` from NOAA ENC cells, and the measurements that
+# matter are recorded in tile-sandbox-eval/README.md.
+.tools/
+tile-sandbox-eval/scratch/
+
+# S-57 ENC cells and the artifacts the chart pipeline produces.  Scoped to the scratch tree
+# on purpose: a bare `*.001` pattern would also hide a tracked fixture, and `*.pbf` is NOT
+# ignored because the embedded glyph range is a committed asset.
+tile-sandbox-eval/scratch/**/*.000
+tile-sandbox-eval/scratch/**/*.001
+tile-sandbox-eval/scratch/**/*.002
+tile-sandbox-eval/scratch/**/*.gpkg
+tile-sandbox-eval/scratch/**/*.pmtiles
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

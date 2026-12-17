@@ -214,11 +214,48 @@
 ## 16. Two Modules With One Basename
 - **Pitfall:** shipping `src/vessel.ts` (the guarded IPC door) and `src/vessel.tsx` (the provider and
   hook) side by side.  TypeScript and Vite both resolve `./vessel` by trying `.ts` before `.tsx`, so
-  every `import { VesselProvider } from "./vessel"` silently landed in the door file � which does not
-  export it � and the provider was unreachable.  `tsc` reported it as `TS2305: has no exported
+  every `import { VesselProvider } from "./vessel"` silently landed in the door file � which does not
+  export it � and the provider was unreachable.  `tsc` reported it as `TS2305: has no exported
   member`, which reads like a forgotten export rather than a filename collision.
 - **Fix:** one module per basename.  The door's only consumer was the provider, so they were folded
   into `src/vessel.tsx` (door + provider + hook + the headline helper) and the `.ts` sibling deleted.
 - **Why it hides:** both files compile in isolation, the editor resolves the import to *a* real file,
-  and the failure only appears where the missing name is used � three files away from the cause.
+  and the failure only appears where the missing name is used � three files away from the cause.
 - **Detected:** 2026-12-07 while adding the vessel record.
+
+## 17. GDAL `ogr2ogr` Traps in the ENC → PMTiles Pipeline
+
+Three failures, each silent or misleading, hit while building
+`scripts/chart-pipeline/convert-enc.mjs` (RoutePro tile sandbox, Phase 0):
+
+- **Pitfall:** `ogr2ogr -append -select <fields>` is rejected outright —
+  `ERROR 5: if -append is specified, -select cannot be used (use -fieldmap or -sql instead)`.
+  **Fix:** the *first* contributing cell creates the layer with `-select` (fields + geometry), the
+  later cells `-append` without it — in append mode fields are matched by name, so the other cells'
+  ~40 S-57 attributes are ignored rather than added.
+- **Pitfall:** the error's own suggestion (`-sql 'SELECT DRVAL1, DRVAL2, SCAMIN FROM DEPARE'`) drops
+  the geometry column: the layer is written as `Geometry: None` and the PMTiles writer then fails
+  with a bare **`ERROR 1: Invalid bounds`** — a message that names neither SQL nor geometry.
+  (Both OGR SQL and the SQLite dialect behaved this way with an explicit field list.)
+  **Fix:** no SQL pass at all; use the create-with-`-select` shape above.
+- **Pitfall:** `ogr2ogr -f GPKG -nln layer2 tiles.gpkg cell.gpkg LAYER2` **deletes and recreates**
+  `tiles.gpkg` unless `-update` is given — the second layer's create pass wiped the first layer's
+  data and the run still exited 0, so the loss only showed up in the archive's layer list.
+  **Fix:** `-update` on every call after the first (and *not* on the very first, where `-update`
+  refuses because there is nothing to open yet).
+- **Why it hides:** all three are shape-of-command issues, not data issues; the pipeline reported
+  layer counts from the stage GeoPackage, so the only symptom of the third was a missing layer in
+  `pmtiles show --metadata`.
+
+## 18. An Unelevated Shell Cannot Install an MSI (winget blocks on UAC with no prompt)
+
+- **Pitfall:** `winget install --id GISInternals.GDAL --silent --disable-interactivity` hung with an
+  empty installer log for over two minutes and installed nothing: the package is a WiX **MSI**, the
+  shell is not an administrator (`IsInRole(Administrator)` → `False`), and the elevation prompt was
+  never visible to the session. A 30-second command timeout hid even the hang.
+- **Fix:** use the same distribution's portable release zip
+  (`release-1944-x64-gdal-3-12-1-mapserver-8-6-0.zip`) extracted under `.tools/gdal`, and let
+  `scripts/chart-pipeline/tools.mjs` resolve GDAL from `PATH` **or** that directory and set
+  `GDAL_DATA` / `GDAL_DRIVER_PATH` / `PROJ_LIB` from its layout (mirrors the distribution's
+  `SDKShell.bat`; the apps sit in `bin/gdal/apps`, not `bin`).
+- **Detected:** 2026-12-17, tile sandbox Phase 0.

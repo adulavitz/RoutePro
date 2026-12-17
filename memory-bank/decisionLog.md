@@ -1243,3 +1243,56 @@
   the residue scan (the greps live in the skill body; a script is a build-surface decision nobody
   asked for, Rule 12) and a pre-commit hook framework (that is a dependency decision).
 
+## [2026-12-17] Tile Manager Sandbox — Phase 0 (toolchain, dependencies, gate-scoped `active.json`)
+
+- **Decision:** Execute the RoutePro tile sandbox as four verifiable phases with a live checklist in
+  `tile-sandbox-eval/TODO.md`, an `ocr` review and one Milestone Checkpoint commit per phase.
+- **Rationale:** the sandbox is a kill-gate — its first step must be able to fail with zero
+  application code written, and a phase that cannot show its gates has not finished.
+- **Decision (Rule 11 exception, gate-scoped):** the active chart-archive pointer lives in
+  `active.json` under `<app_local_data>/charts/`, **not** in a SQLite migration, for the duration of
+  the PoC. No `V004__chart_archives.sql` is written until the gate passes.
+- **Rationale:** migrations in this repository are append-only and V001 is frozen because every
+  existing database has applied them. If the gate fails, a committed V004 is permanent residue — a
+  tombstone that renumbers the real first schema, or a history rewrite that breaks the very rule the
+  migration would be honouring. State that may die with the gate must not touch the append-only
+  ledger.
+- **Exit plan:** on a PASS, the first post-gate commit is `V004__chart_archives.sql` plus its
+  `MIGRATIONS` registry entry and the schema test, migrating the pointer off `active.json`; on a
+  FAIL the pointer file is deleted and nothing else changes.
+- **Decision:** `pmtiles = { version = "0.28", default-features = false }`, with
+  `features = ["write"], default-features = false` as a **dev-dependency**; `maplibre-gl@6.22.0` as a
+  front-end dependency.
+- **Rationale (measured):** the crate's default set is `["file-async-tokio", "iter"]`;
+  `cargo tree -e normal -p pmtiles` resolves to `bytes, fast_hilbert, flate2, integer-encoding,
+  thiserror` — **no tokio** on a sync desktop path. `write` adds only `twox-hash` and
+  `cargo tree -i twox-hash` shows it only under `[dev-dependencies]`. gzip is core; `brotli`/`zstd`
+  stay off (an archive using either is refused at open with a reason).
+- **Decision:** GDAL comes from the GISInternals **portable release zip** in `.tools/gdal`, resolved
+  by `scripts/chart-pipeline/tools.mjs`, not from `winget install GISInternals.GDAL`.
+- **Rationale:** the winget package is a WiX MSI and this session is unelevated — the install blocked
+  on UAC with an empty log and installed nothing. The zip needs no administrator rights. Floor
+  asserted at **>= 3.11** (not 3.8): the PMTiles writer exists since 3.8, but the
+  GeoPackage -> PMTiles crash (OSGeo/gdal#10199) was fixed in 3.11.0, and a GPKG is exactly what this
+  pipeline tiles from.
+- **Decision:** the gate archive is built from `US5CA1LC` (harbor, usage band 5) + `US4CA1ER`
+  (approach, band 4), both Santa Barbara Island, CA. The harbor cell lies **entirely inside** the
+  approach cell's extent — that overlap is the seam check. Neither cell carries `.001`/`.002`
+  updates (read from the extracted directories).
+- **Rationale:** the pair was chosen from the NOAA catalogue by extent, not by name: an earlier
+  candidate pair (San Clemente Island harbor + San Francisco approach) did not overlap at all.
+- **Decision:** per-layer zoom staggering is expressed through the PMTiles driver's `CONF` creation
+  option (JSON map of source layer -> `{target_name, minzoom, maxzoom}`) rather than repeated `-lco`.
+- **Rationale:** `-lco` applies to every layer of one `ogr2ogr` run; `CONF` is the documented way to
+  give layers different zoom ranges in a single pass (verified against the GDAL PMTiles driver docs).
+- **Measured toolchain fact (Phase 3 input):** `maplibre-gl@6.22.0` exports `Map`, `setWorkerUrl` and
+  `addProtocol` (`Ln as addProtocol`) from `dist/maplibre-gl.mjs`, and ships
+  `dist/maplibre-gl-worker.mjs`, but `dist/maplibre-gl.d.ts` has **no** `addProtocol` member — only
+  the `Map` instance method. Phase 3 therefore calls the typed `map.addProtocol(...)` after the map
+  is constructed with a source-less style, before the tile source is set.
+- **Owed / skipped:** `ocr review` could not run — this machine has no configured LLM provider:
+  `Error: resolve LLM endpoint: resolve OCR config file: provider "OpenRouter" is set but not
+  configured in providers section`. What did run: `ocr review --preview` (file selection) and
+  `ocr delegate preview` / `ocr delegate rule` (reviewable file set + the resolved JS/TS rule set),
+  against which the phase diff was self-reviewed.
+

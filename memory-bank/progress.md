@@ -859,3 +859,53 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run — owed (Rule 6/8):** `npm run tauri:dev` and `npm run tauri build`. No window renders a
   Markdown skill, so there is no interactive half to observe, and Rule 6 forbids a browser harness.
 
+## What Works — Tile Manager Sandbox Phase 0 (2026-12-17)
+
+- [x] **Execution checklist** `tile-sandbox-eval/TODO.md`: Phases 0–3 plus the per-phase close-out
+      loop, updated with exact gate output as each phase runs.
+- [x] **Toolchain resolved without elevation.** `winget install GISInternals.GDAL` is a WiX MSI and
+      this shell is not an administrator — it blocked on UAC with an empty installer log and installed
+      nothing (killed after ~2 minutes). Replaced with the same distribution's portable release zip
+      (`release-1944-x64-gdal-3-12-1-mapserver-8-6-0.zip`, 61,700,158 bytes) in `.tools/gdal`
+      (**GDAL 3.12.1 "Chicoutimi"**) plus the `pmtiles` CLI 1.31.2 in `.tools/pmtiles`. Both
+      directories are gitignored.
+- [x] **`scripts/chart-pipeline/tools.mjs`** — one place that resolves `ogr2ogr`/`ogrinfo` (PATH or
+      `.tools/gdal`), builds the GDAL environment from the distribution's own layout (`GDAL_DATA`,
+      `GDAL_DRIVER_PATH`, `PROJ_LIB`; the apps live in `bin/gdal/apps`, not `bin`), resolves
+      `pmtiles`, and parses the `GDAL X.Y.Z` banner. The version floor is **>= 3.11**, because the
+      GeoPackage→PMTiles writer crash (OSGeo/gdal#10199) was fixed there.
+- [x] **`scripts/chart-pipeline/check-tools.mjs`** — 6 checks: Node >= 20, GDAL floor, PMTiles
+      `Create()`, S-57 driver, S-57 CSV resolution, `pmtiles` CLI.
+- [x] **`scripts/chart-pipeline/convert-enc.mjs`** — S-57 → GeoPackage (`SPLIT_MULTIPOINT=ON`,
+      `ADD_SOUNDG_DEPTH=ON`) → whitelist pass (14 S-57 classes, explicit attributes) → one
+      `-f PMTiles -t_srs EPSG:3857` run with per-layer zoom staggering through the driver's `CONF`
+      creation option, a clip-warning scan of the whole GDAL log, and a run summary. Three GDAL
+      command-shape traps were found and fixed while exercising it (see `memory-bank/mistakes.md` §17).
+- [x] **Dependencies:** `pmtiles 0.28.1` (`default-features = false`; dev-only `write` feature),
+      `maplibre-gl@6.22.0`. No tokio on the normal path (`cargo tree -e normal -p pmtiles`).
+- [x] **ENC pair staged** (gitignored inputs): `US5CA1LC` (harbor) + `US4CA1ER` (approach), both
+      Santa Barbara Island, CA; the harbor cell lies entirely inside the approach cell. Neither
+      carries `.001`/`.002` updates.
+- [x] **Gate-scoped Rule 11 exception recorded** in `decisionLog.md`: the pointer stays in
+      `active.json`; `V004__chart_archives.sql` is the first post-gate commit on a PASS.
+
+## Verified Gates (2026-12-17, tile sandbox Phase 0)
+
+- `node scripts/chart-pipeline/check-tools.mjs` → **exit 0**, 6/6:
+  `node >= 20 (v24.13.0)` · `GDAL 3.12.1 "Chicoutimi" (portable)` · `PMTiles driver supports Create()`
+  · `S-57 driver present` · `S-57 CSVs resolve (s57objectclasses.csv)` · `pmtiles 1.31.2`.
+- `node scripts/chart-pipeline/convert-enc.mjs --cells US5CA1LC,US4CA1ER …` → **exit 0**:
+  8 layers tiled (`depare` 138, `lndare` 35, `depcnt` 155, `lights` 4, `bcnsp` 2, `uwtroc` 83,
+  `obstrn` 4, `soundg` 1527 features), 6 whitelisted layers absent and named
+  (`TSSBND, TSSLPT, BOYLAT, BOYSAW, BCNLAT, WRECKS`), **zero** `MAX_SIZE`/`MAX_FEATURES` notices,
+  archive 759,777 bytes. `pmtiles verify` → exit 0; `pmtiles show --header-json` → `tile_type: mvt`,
+  `tile_compression: gzip`, `minzoom 9`, `maxzoom 15`, bounds `[-119.1, 33.3, -118.8, 33.6]`.
+- `npx tsc --noEmit` → exit 0 · `npm run check:settings` → OK, 6 sections agree ·
+  `cargo check --all-targets` → exit 0, zero warnings.
+- **Not run — owed:** `ocr review` (no configured LLM provider on this machine:
+  `provider "OpenRouter" is set but not configured in providers section`); `ocr review --preview`,
+  `ocr delegate preview` and `ocr delegate rule` ran instead, and the phase diff was self-reviewed
+  against the delegated JS/TS rule set (two findings fixed: a nested ternary in `check-tools.mjs`,
+  an empty `-select` list in `convert-enc.mjs`). `npm run build`, `npm run tauri:dev` and
+  `npm run tauri build` were not run in this phase (no front-end or Rust source changed).
+
