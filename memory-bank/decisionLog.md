@@ -1536,3 +1536,37 @@
 - **Owed:** interactive visual checks unchanged from the Phase 5 entry; no `V004` and no selection
   UI added.
 
+## [2026-12-17] Tile Manager Sandbox — Phase 6 (nautical colour & contrast refinement)
+
+- **Decision:** keep the existing token sheet and both themes untouched; refine only
+  `src/chartStyle.ts` using existing tokens through `token(...)`. No chart mode/settings/drawer/
+  layer-toggle UI, no Rust/protocol/bridge/archive edit, no `V004`.
+- **Audit findings that drove the changes:** light-theme `lndare` fill (`surface-raised`) was
+  almost the same value as the sea; light-theme `lights` ring was invisible because `accent` and
+  `accent-bright` coincide in the light palette; `depcnt` used `border` (faint on the light sea);
+  labels were 10px with 1px halos; `obstrn` had no rim.
+- **Decision (depth progression):** five `DRVAL1` tiers on one hue (`accent-bright`) at 0.32 /
+  0.24 / 0.16 / 0.10 / 0.06 (thresholds 5 / 10 / 30 / 100). One hue keeps luminance monotonic in
+  both themes (measured shallow-vs-deep contrast 1.78 dark / 1.49 light; adjacent 1.21/1.20/1.13/
+  1.08 dark, 1.13/1.13/1.09/1.06 light); the 0.32 ceiling is lower than the previous 0.34 step so
+  the doubled-alpha buffer band on adjacent tile edges is softer. A two-colour step at 30 was
+  measured and rejected (dark 10–30m vs 30–100m came out at 1.00 contrast — hue shift only).
+- **Decision (land / outlines):** `lndare` fill `border` + `border-strong` outline; backdrop land
+  `border` at 0.42 + soft `border` outline; active coverage outline `accent` solid 2.0, inactive
+  `border-strong` dashed 6-4 at 0.9. Active outline is operational blue, separate from the cyan
+  water/sounding family, grey contours and muted backdrop land.
+- **Decision (labels / symbols):** `depcnt` and `soundg` labels 11px `text` with sea halo 1.5;
+  contours `text-dim`, zoom 0.6→1.0 px, 0.7 opacity; `uwtroc`/`obstrn` danger dots with a 0.8 sea
+  rim; `bcnsp` 1.0 rim; `lights` accent fill with a `text` ring so the rim reads in both themes.
+- **Purity / M1:** `buildChartStyle` remains pure over its arguments; `ChartView.tsx` untouched, so
+  the no-recentre-on-theme fix is preserved.
+- **Verification:** `tsc` 0 · `check:tokens` 90 (theme.css unchanged) · `check:settings` 6 ·
+  `npm run build` 85 modules in 625 ms (`index-B3slMz7s.js` 1,377.97 kB; CSS 102.23 kB unchanged) ·
+  `npm run tauri:dev` smoke: style built for archive `f9ad96db76ef5473`, chart tile `z9/87/205`
+  (1,283 B), backdrop `z4/2/6` (267 B), 26 new log lines with 0 ERROR/WARN/map-error/failed/CSP/
+  external lines, `db: schema version 3`.
+- **Owed:** interactive side-by-side dark/light visual pass over the harbor + approach boundary,
+  z13–14 seam overdraw check, z14+ sounding-label readability/M2 glyph round-trip, hazard/navaid
+  hierarchy, coverage outline vs backdrop land, packaged binary; `npm run tauri build` not re-run;
+  `ocr delegate` pass over this phase and its fixes.
+

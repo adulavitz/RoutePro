@@ -112,26 +112,28 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
   layers: ChartStyle["layers"];
 } {
   const sea = token("--surface-canvas");
-  const land = token("--surface-raised");
+  const land = token("--border");
   const landEdge = token("--border-strong");
-  const contour = token("--border");
+  const contour = token("--text-dim");
   const accent = token("--accent");
   const accentBright = token("--accent-bright");
   const text = token("--text");
-  const textDim = token("--text-dim");
   const danger = token("--danger");
   const warning = token("--warning");
 
   const layers: ChartStyle["layers"] = [
     {
-      // Depth areas: a step on DRVAL1, so shallow water reads stronger than deep water.
+      // Depth areas: five DRVAL1 tiers on one hue, so luminance falls monotonically from shallow
+      // to deep in both themes (measured shallow-vs-deep contrast 1.78 dark / 1.49 light).  The
+      // opacity ceiling is 0.32 with a gentle tail so the doubled-alpha band on buffered
+      // adjacent-tile edges stays softer than the former 0.34 step.
       id: "depare",
       type: "fill",
       source: "chart",
       "source-layer": "depare",
       paint: {
         "fill-color": accentBright,
-        "fill-opacity": ["step", ["get", "DRVAL1"], 0.34, 10, 0.24, 30, 0.14, 100, 0.08],
+        "fill-opacity": ["step", ["get", "DRVAL1"], 0.32, 5, 0.24, 10, 0.16, 30, 0.10, 100, 0.06],
       },
     },
     {
@@ -146,7 +148,12 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       type: "line",
       source: "chart",
       "source-layer": "depcnt",
-      paint: { "line-color": contour, "line-width": 0.7, "line-opacity": 0.8, "line-dasharray": [3, 2] },
+      paint: {
+        "line-color": contour,
+        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 1],
+        "line-opacity": 0.7,
+        "line-dasharray": [3, 2],
+      },
     },
     {
       id: "depcnt-label",
@@ -157,9 +164,9 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       layout: {
         "text-field": ["to-string", ["get", "VALDCO"]],
         "text-font": [CHART_FONT_STACK],
-        "text-size": 10,
+        "text-size": 11,
       },
-      paint: { "text-color": textDim, "text-halo-color": sea, "text-halo-width": 1 },
+      paint: { "text-color": text, "text-halo-color": sea, "text-halo-width": 1.5 },
     },
     {
       id: "uwtroc",
@@ -168,9 +175,10 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       "source-layer": "uwtroc",
       paint: {
         "circle-color": danger,
-        "circle-radius": 2.4,
+        "circle-radius": 2.6,
+        "circle-opacity": 0.95,
         "circle-stroke-color": sea,
-        "circle-stroke-width": 0.6,
+        "circle-stroke-width": 0.8,
       },
     },
     {
@@ -178,7 +186,13 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       type: "circle",
       source: "chart",
       "source-layer": "obstrn",
-      paint: { "circle-color": danger, "circle-radius": 2.6, "circle-opacity": 0.9 },
+      paint: {
+        "circle-color": danger,
+        "circle-radius": 2.8,
+        "circle-opacity": 0.95,
+        "circle-stroke-color": sea,
+        "circle-stroke-width": 0.8,
+      },
     },
     {
       id: "bcnsp",
@@ -189,18 +203,20 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
         "circle-color": warning,
         "circle-radius": 3,
         "circle-stroke-color": sea,
-        "circle-stroke-width": 0.8,
+        "circle-stroke-width": 1,
       },
     },
     {
+      // Lights keep the operational accent fill and take the primary ink as their ring, so the
+      // rim stays distinct in both themes (in the light theme accent and accent-bright coincide).
       id: "lights",
       type: "circle",
       source: "chart",
       "source-layer": "lights",
       paint: {
         "circle-color": accent,
-        "circle-radius": 3.4,
-        "circle-stroke-color": accentBright,
+        "circle-radius": 3.2,
+        "circle-stroke-color": text,
         "circle-stroke-width": 1,
       },
     },
@@ -213,7 +229,7 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       paint: {
         "circle-color": accentBright,
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 1.2, 15, 2],
-        "circle-opacity": 0.85,
+        "circle-opacity": 0.9,
       },
     },
     {
@@ -225,11 +241,11 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       layout: {
         "text-field": ["to-string", ["get", "DEPTH"]],
         "text-font": [CHART_FONT_STACK],
-        "text-size": 10,
+        "text-size": 11,
         "text-anchor": "top",
         "text-offset": [0, 0.5],
       },
-      paint: { "text-color": text, "text-halo-color": sea, "text-halo-width": 1 },
+      paint: { "text-color": text, "text-halo-color": sea, "text-halo-width": 1.5 },
     },
   ];
 
@@ -267,17 +283,19 @@ export function buildChartStyle(
   coverage: ChartCoverage[],
 ): ChartStyle {
   const sea = token("--surface-canvas");
-  const land = token("--surface-raised");
+  const land = token("--border");
   const landEdge = token("--border-strong");
-  const accentBright = token("--accent-bright");
+  const outlineActive = token("--accent");
 
   const sources: ChartStyle["sources"] = {};
   const layers: ChartStyle["layers"] = [
     { id: "background", type: "background", paint: { "background-color": sea } },
   ];
 
-  // The backdrop sits directly above the sea and below every chart layer.  Its own vector_layers
-  // gate keeps a backdrop build without `land` from asking for a source layer it does not carry.
+  // The backdrop sits directly above the sea and below every chart layer.  It uses the same
+  // neutral land token at lower opacity with a softer outline than chart LNDARE, so it reads as
+  // context without competing with the active coverage outline.  Its own vector_layers gate keeps a
+  // backdrop build without `land` from asking for a source layer it does not carry.
   if (backdrop && backdrop.vector_layers.includes("land")) {
     sources.backdrop = {
       type: "vector",
@@ -291,7 +309,7 @@ export function buildChartStyle(
       type: "fill",
       source: "backdrop",
       "source-layer": "land",
-      paint: { "fill-color": land, "fill-opacity": 0.55, "fill-outline-color": landEdge },
+      paint: { "fill-color": land, "fill-opacity": 0.42, "fill-outline-color": land },
     });
   }
 
@@ -308,18 +326,27 @@ export function buildChartStyle(
     };
     layers.push(
       {
+        // Inactive archive extents: dashed and muted so they sit beside the map without competing
+        // with chart contours or the active outline.
         id: "chart-coverage-outline",
         type: "line",
         source: "chart-coverage",
         filter: ["==", ["get", "is_active"], false],
-        paint: { "line-color": landEdge, "line-width": 1.2, "line-dasharray": [3, 2] },
+        paint: {
+          "line-color": landEdge,
+          "line-width": 1.2,
+          "line-opacity": 0.9,
+          "line-dasharray": [6, 4],
+        },
       },
       {
+        // Active archive extent: solid operational blue (distinct from the cyan sounding/water
+        // family and from backdrop land in both themes) and wide enough to read clearly.
         id: "chart-coverage-outline-active",
         type: "line",
         source: "chart-coverage",
         filter: ["==", ["get", "is_active"], true],
-        paint: { "line-color": accentBright, "line-width": 1.6 },
+        paint: { "line-color": outlineActive, "line-width": 2 },
       },
     );
   }

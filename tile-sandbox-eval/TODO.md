@@ -6,7 +6,7 @@ justified it. Nothing is checked from assumption.
 
 ## Per-Phase Close-Out Loop (run at the end of every completed phase)
 
-> **Status: executed at the end of Phases 0–5.** The four steps below are the definition of
+> **Status: executed at the end of Phases 0–6.** The four steps below are the definition of
 > the loop; each phase's own *"Phase N close-out loop complete"* row records what actually happened,
 > including that `ocr review` could not run (no configured LLM provider) and which self-review
 > findings were fixed.
@@ -193,6 +193,29 @@ cargo test --lib                                            → 129 passed; 0 fa
 RP_CHART_ARCHIVE=… cargo test --lib -- --ignored sandbox_archive → 2 passed; 0 failed
 tauri:dev log → active archive f9ad96db76ef5473 "Santa Barbara Island (S-57 ENC)" (650910 bytes, z9-15)
 tauri:dev log → f9ad96db76ef5473 served its first tile over IPC — z9/87/205, 1283 byte(s)
+tauri:dev log → 26 new lines, 0 ERROR/WARN/map-error/failed/CSP/external URL; db: schema version 3
+```
+
+## Phase 6 — Nautical Colour & Contrast Refinement (2026-12-17)
+
+- [x] Audited every layer in `src/chartStyle.ts` in both themes using token values and measured blend/contrast ratios (sea, `depare` tiers, `lndare`, `depcnt` + label, `soundg` + label, `uwtroc`, `obstrn`, `lights`, `bcnsp`, `backdrop-land`, coverage outlines): found light-theme `lndare` almost equal to the sea, light-theme `lights` ring invisible because `accent` == `accent-bright`, low-contrast `depcnt` in light theme, 10px labels with 1px halos, and no consistent hazard rim
+- [x] Refinements applied in `src/chartStyle.ts` only, token-derived values only (no raw hex; `theme.css` untouched): 5-tier monotonic `depare` progression (0.32/0.24/0.16/0.10/0.06 at `DRVAL1` 5/10/30/100, shallow-vs-deep contrast 1.78 dark / 1.49 light); `lndare` fill `border` + `border-strong` outline; `depcnt` `text-dim` 0.6→1.0px 0.7 opacity; `depcnt-label` 11px `text` + 1.5 sea halo; `soundg` 0.9 opacity / `soundg-label` 11px + 1.5 halo; `uwtroc`/`obstrn` danger family with 0.8 sea rim; `bcnsp` 1.0 rim; `lights` `text` ring (visible in both themes); `backdrop-land` `border` 0.42 with soft outline; active coverage outline `accent` 2.0 solid, inactive `border-strong` dash 6-4
+- [x] `buildChartStyle` stays pure over its arguments; `ChartView.tsx` untouched, so the `M1` no-recentre-on-theme fix is preserved
+- [x] Gates: `npx tsc --noEmit` exit 0 · `npm run check:tokens` 90 declarations match (theme.css unchanged) · `npm run check:settings` 6 sections agree · `npm run build` exit 0, 85 modules, built in 625 ms (`index-B3slMz7s.js` 1,377.97 kB; CSS unchanged 102.23 kB)
+- [x] Native smoke (`npm run tauri:dev`): `style built for archive f9ad96db76ef5473`, map created, chart tile `z9/87/205` (1,283 bytes), backdrop `z4/2/6` (267 bytes), 26 new log lines with **0** ERROR/WARN/map-error/failed/CSP/external URL lines; `db: schema version 3`
+- [x] Evidence docs: `tile-sandbox-eval/README.md` §10; memory-bank `progress.md` / `decisionLog.md`
+- [ ] `ocr delegate preview` + `ocr delegate rule` + host review over this Phase 6 change, report `tile-sandbox-eval/09-style-delegate-review.md`, findings fixed and gates re-run
+- [ ] Milestone Checkpoint commit `style(chart): refine nautical layer contrast and depth hierarchy` with evidence body, staged-file inspection and `git cat-file commit HEAD` verified
+- [ ] Operator-owed visual checks (Rule 6): dark & light themes side-by-side over the Santa Barbara harbor + approach boundary; `z13–14` seam overdraw check on `depare`/`depcnt`; `z14+` sounding-label readability and glyph round-trip (M2); hazard/navaid hierarchy over contours; active coverage outline vs backdrop land; packaged binary
+- [ ] Not run: `npm run tauri build` (front-end style only); Rust files, `chartProtocol.ts`, `chart.ts`, `santa-barbara.pmtiles` and `V004` untouched; no chart modes, settings, drawers or layer toggles added
+
+**Phase 6 gate log (exact):**
+```text
+npx tsc --noEmit              → exit 0
+npm run check:tokens          → Token parity OK — 90 declarations across 2 token block(s) match
+npm run check:settings        → Settings parity OK — 6 sections agree
+npm run build                 → 85 modules transformed, built in 625ms; index-B3slMz7s.js 1,377.97 kB; CSS 102.23 kB unchanged
+tauri:dev log → style built for archive f9ad96db76ef5473; chart z9/87/205 1,283 B; backdrop z4/2/6 267 B
 tauri:dev log → 26 new lines, 0 ERROR/WARN/map-error/failed/CSP/external URL; db: schema version 3
 ```
 

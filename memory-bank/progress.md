@@ -1186,3 +1186,41 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   90, `check:settings` 6, `npm run build` 85 modules, `cargo check --all-targets` 0 warnings,
   `cargo test --lib` 129 passed / 2 ignored, ignored gate 2 passed).
 
+## What Works — Tile Manager Sandbox Phase 6 (2026-12-17)
+
+- **Audit (both themes, token-derived ratios):** light-theme `lndare` fill was nearly the sea
+  colour (~1.01 contrast); light-theme `lights` had an invisible ring because `accent` equals
+  `accent-bright`; `depcnt` used `border` (low contrast on the light sea); labels were 10px with
+  1px halos; `obstrn` had no rim. `depare` used 4 tiers at 0.34/0.24/0.14/0.08.
+- **Refinements in `src/chartStyle.ts` only (no raw hex, `theme.css` untouched):**
+  - `depare`: 5 tiers on one hue at 0.32 / 0.24 / 0.16 / 0.10 / 0.06 for `DRVAL1` 5 / 10 / 30 / 100
+    — monotonic luminance, shallow-vs-deep contrast 1.78 dark / 1.49 light, adjacent 1.21/1.20/
+    1.13/1.08 dark and 1.13/1.13/1.09/1.06 light; lower 0.32 ceiling softens the doubled-alpha
+    buffer band at tile seams.
+  - `lndare`: fill `border`, outline `border-strong` (1.72 dark / 1.36 light fill, 2.36 / 2.34
+    outline vs sea); `backdrop-land`: fill `border` at 0.42, soft `border` outline.
+  - `depcnt`: `text-dim`, zoom 0.6→1.0 px, 0.7 opacity, dash 3-2; `depcnt-label`: 11px `text`, sea
+    halo 1.5. `soundg`: dot opacity 0.9; `soundg-label`: 11px `text`, sea halo 1.5.
+  - `uwtroc`/`obstrn`: danger dots 2.6/2.8 at 0.95 opacity with 0.8 sea rim; `bcnsp`: 1.0 sea rim;
+    `lights`: operational accent fill with `text` ring (visible in both themes) at radius 3.2.
+  - Coverage outlines: inactive `border-strong` dashed 6-4 at 0.9; active `accent` solid 2.0.
+- **Purity / M1 preserved:** `buildChartStyle` is still pure over its arguments; `ChartView.tsx`
+  untouched, so theme toggles repaint without moving the viewport.
+- **Scope boundary held:** no chart modes, settings, drawers, layer toggles, Rust files,
+  `chartProtocol.ts`, `chart.ts`, archive or `V004` changes.
+
+## Verified Gates (2026-12-17, Tile Manager Sandbox Phase 6)
+
+- `npx tsc --noEmit` → exit 0 · `npm run check:tokens` → 90 declarations across 2 token blocks match
+  · `npm run check:settings` → 6 sections agree · `npm run build` → 85 modules, built in 625 ms
+  (`dist/assets/index-B3slMz7s.js` 1,377.97 kB; CSS unchanged 102.23 kB).
+- `npm run tauri:dev` smoke → `style built for archive f9ad96db76ef5473`, MapLibre map created,
+  chart tile `z9/87/205` (1,283 bytes), backdrop `z4/2/6` (267 bytes), 26 new log lines with
+  **0** ERROR/WARN/map-error/failed/CSP/external-URL lines; `db: schema version 3`.
+- **Not run / not checked:** interactive visual pass (Rule 6) — dark and light themes side-by-side
+  over the Santa Barbara harbor + approach boundary, z13–14 seam overdraw on `depare`/`depcnt`,
+  z14+ sounding labels and glyph round-trip (M2), hazard/navaid hierarchy over contours, active
+  coverage outline vs backdrop land, packaged binary with adapter off; `npm run tauri build` not
+  re-run (front-end style only).
+- **Owed:** `ocr delegate` pass over the Phase 6 change and its fixes, then the checkpoint commit.
+

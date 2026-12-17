@@ -481,4 +481,45 @@ packaged binary with the network adapter disabled.
 catalog/cell code and a staged hybrid recommendation. No selection UI and no
 `V004__chart_archives.sql` were implemented.
 
+## 10. Phase 6 — nautical colour and contrast refinement (2026-12-17)
+
+**Scope kept:** existing light/dark tokens only (`src/styles/theme.css` untouched — `check:tokens`
+still 90 declarations); only `src/chartStyle.ts` changed; no chart modes, settings, drawers, layer
+toggles, Rust files, protocol/bridge files, archive changes or `V004`.
+
+### Audit and refinements (token-derived values only)
+
+| Layer | Before | After | Why |
+| --- | --- | --- | --- |
+| `depare` | 4 tiers on `accent-bright`, 0.34 / 0.24 / 0.14 / 0.08 | 5 tiers on one hue (`accent-bright`), 0.32 / 0.24 / 0.16 / 0.10 / 0.06 at `DRVAL1` 5 / 10 / 30 / 100 | Monotonic luminance: shallow-vs-deep contrast **1.78 dark / 1.49 light**; adjacent tiers 1.21/1.20/1.13/1.08 dark and 1.13/1.13/1.09/1.06 light; lower 0.32 ceiling softens the doubled-alpha buffer band at tile seams |
+| `lndare` | fill `surface-raised`, outline `border-strong` | fill `border`, outline `border-strong` | Light-theme land was nearly the sea colour (~1.01 contrast); now 1.72 dark / 1.36 light fill plus 2.36 / 2.34 outline against the sea |
+| `depcnt` | `border` 0.7px / 0.8 opacity, dash 3-2 | `text-dim`, zoom 0.6→1.0px, 0.7 opacity, dash 3-2 | Contours readable in both themes without competing with the coverage outline |
+| `depcnt-label` | 10px `text-dim`, halo 1 | 11px `text`, sea halo 1.5 | Primary-ink labels crisp over shoal, land and deep water |
+| `soundg` / `soundg-label` | dot opacity 0.85; label 10px, halo 1 | dot opacity 0.9; label 11px, sea halo 1.5 | Depth labels readable at z14+ against dark and light fills |
+| `uwtroc` / `obstrn` | danger dots 2.4 / 2.6, uwtroc stroke 0.6, obstrn no stroke | 2.6 / 2.8, 0.95 opacity, sea ring 0.8 on both | One hazard family with a consistent dark/light rim |
+| `bcnsp` | warning dot 3, stroke 0.8 | warning dot 3, stroke 1.0 | Slightly stronger aid-to-navigation rim |
+| `lights` | accent fill, `accent-bright` stroke 1 | accent fill, **`text`** stroke 1, radius 3.2 | In the light theme `accent` and `accent-bright` coincide; the primary ink ring is visible in both themes |
+| `backdrop-land` | `surface-raised` at 0.55, `border-strong` outline | `border` at 0.42, `border` outline | Context landmass is softer than chart `lndare` in both themes |
+| coverage outlines | inactive `border-strong` dash 3-2; active `accent-bright` 1.6 | inactive `border-strong` dash 6-4 / 0.9; active **`accent`** solid 2.0 | Active archive extent reads as operational blue, distinct from the cyan sounding/water family, muted backdrop land and grey contour lines |
+
+`buildChartStyle` remains pure over its arguments and reads tokens through `token(...)`; no raw hex
+literal was added. `ChartView.tsx` was not touched, so the `M1` theme-toggle fix (repaint without
+`jumpTo`) is unchanged.
+
+### Verified gates
+
+- `npx tsc --noEmit` → exit 0 · `npm run check:tokens` → 90 declarations match · `npm run
+  check:settings` → 6 sections agree · `npm run build` → exit 0, 85 modules, built in 625 ms
+  (`dist/assets/index-B3slMz7s.js` 1,377.97 kB; CSS unchanged 102.23 kB).
+- `npm run tauri:dev` smoke → `style built for archive f9ad96db76ef5473`, map created, chart tile
+  `z9/87/205` (1,283 bytes), backdrop `z4/2/6` (267 bytes), 26 new log lines with **0**
+  ERROR/WARN/map-error/failed/CSP/external URL lines; `db: schema version 3`.
+
+### Not verified here (owed to an operator, Rule 6)
+
+Visual pass comparing **dark and light themes side-by-side** over the Santa Barbara harbor +
+approach boundary; the `z13–14` tile-seam overdraw check on `depare`/`depcnt`; `z14+` sounding-label
+readability and glyph round-trip (M2); hazard/navaid hierarchy over contours; active coverage
+outline against backdrop land; `npm run tauri build` not re-run (front-end style only).
+
 
