@@ -381,3 +381,104 @@ the archive's bounds, clicking **Return to chart**, the theme toggle while out o
 regression), the backdrop with **no** archive installed, and the packaged binary with the network
 adapter disabled.
 
+## 9. Phase 5 — multi-tile stitching verification and usage-band precedence (2026-12-17)
+
+### What the archive looked like before the fix
+
+- **Adjacent tiles exist across the harbor cell:** z13 tile bbox `1385..1387 × 3285..3287` — 9/9
+  tiles present, 0 empty, 69,812 B, 1,810 features; z14 bbox `2771..2775 × 6570..6574` — 25/25 tiles
+  present, 0 empty, 82,440 B, 1,929 features.
+- **Edges are buffered, not hard-clipped:** GDAL's PMTiles defaults are `EXTENT=4096`, `BUFFER=80`
+  (`ogrinfo --format PMTiles`); decoded tiles carry vertices outside the tile extent (`x[-80, 4176]`,
+  `y[-80, 4176]`), and adjacent tile pairs share buffered point features across both axes. This is
+  what lets polygon fills and lines meet across a seam; the same overlap band is the overdraw risk
+  for translucent `depare`/`depcnt` styles and needs the native visual check.
+- **Overlap defect (measured):** both cells were tiled in full — every layer's archive total equalled
+  the sum of the two cells (depare 76 + 62 = 138, lndare 24 + 11 = 35, depcnt 75 + 80 = 155, soundg
+  832 + 695 = 1,527, uwtroc 61 + 22 = 83, obstrn 2 + 2 = 4, lights 2 + 2 = 4, bcnsp 1 + 1 = 2).
+  Exact duplicate feature signatures appeared in the harbor-footprint tiles (52 duplicates at
+  z13/z14: `lndare`, `uwtroc`, `depare`, `obstrn`, `lights` with conflicting `SCAMIN`), so
+  semi-transparent fills double-blended and the approach (band 4) cell was appended after — and drew
+  over — the harbor (band 5) cell. The new gate run against this archive **failed only** the
+  `overlap: no duplicated cell features over US5CA1LC` check (52 duplicates).
+
+### Fix — S-57 usage-band precedence (`scripts/chart-pipeline/convert-enc.mjs`)
+
+- Each cell's `DSID_INTU` usage band is read from its own `DSID` layer via `ogrinfo` (harbor
+  `US5CA1LC` = band 5, approach `US4CA1ER` = band 4), not parsed from the file name.
+- A lower-band cell is clipped with `ogr2ogr -clipsrc <WKT>` to its extent **minus** every
+  higher-band cell extent inside it. Because the harbor cell shares the approach extent's west edge,
+  a plain polygon-with-hole WKT is invalid; the boundary is traced on the extent grid into a valid
+  single-ring WKT. Partial overlaps, same-band overlaps, and overlapping holes are refused with a
+  named reason rather than tiled.
+- `LIGHTS` keeps `SECTR1`/`SECTR2` in its whitelist: the harbor cell carries two sector records of
+  one light at the same position, identical after the previous four-field whitelist; keeping the
+  sector bounds makes them distinct (and carries real chart data into the tiles).
+- Rebuilt archive: **650,910 bytes**, **1,642 features** across 8 layers — depare 76 + 31 = 107,
+  lndare 24, depcnt 75 + 49 = 124, lights 2, bcnsp 1, uwtroc 61, obstrn 2, soundg 832 + 489 = 1,321;
+  clip-warning scan clean; archive id `f9ad96db76ef5473`, title preserved as
+  `Santa Barbara Island (S-57 ENC)`; header bounds and z9–15 range unchanged. Built with
+  `--cells US5CA1LC,US4CA1ER --name "Santa Barbara Island (S-57 ENC)"`.
+- Shared helpers moved into `scripts/chart-pipeline/tools.mjs`: `cellExtent` (used by the archive
+  gate, the backdrop gate and the converter) and new `cellUsageBand`; `validate-backdrop.mjs`
+  imports `cellExtent` from `tools.mjs`.
+
+### Gate additions (`scripts/chart-pipeline/validate-archive.mjs`)
+
+The data gate now measures stitching and overlap at both z13 and z14 through the shared decoder:
+
+- `adjacent tiles cover US5CA1LC at z13` → **9/9**, 1,423 features, 56,466 bytes
+- `adjacent tiles cover US5CA1LC at z14` → **25/25**, 1,476 features, 66,007 bytes
+- `tile geometry is buffered across the tile seam` → **5,951 vertices** outside the tile extent,
+  `x[-80, 4176] y[-80, 4176]`
+- `adjacent tiles share buffered point features across both seams` → horizontal **92**, vertical **67**
+- `overlap: no duplicated cell features over US5CA1LC` → 34 tiles, **zero** duplicate signatures
+  (the same check failed on the pre-precedence archive with 52 duplicates)
+- `seam: US5CA1LC lies inside US4CA1ER` now prints both measured usage bands (5 within 4).
+
+### Rust verification (`src-tauri/src/chart.rs`)
+
+- New unit test `adjacent_tiles_are_served_independently` (synthesized fixture: three adjacent
+  coordinates answer with their own bytes, the missing neighbour is `Missing`).
+- New opt-in gate `sandbox_archive_serves_every_tile_over_the_harbour_cell` — every tile
+  intersecting `US5CA1LC` at z13 (9 tiles) and z14 (25 tiles) is present and non-empty through the
+  Rust reader. Both ignored sandbox tests pass with `RP_CHART_ARCHIVE` pointed at the rebuilt
+  archive.
+
+### Symbol / label behaviour across tile boundaries (measured, follow-up noted)
+
+`depcnt-label` (z11+) uses the default `symbol-placement: point` on contour line features; a
+contour clipped into multiple tiles can anchor a label per tile-segment copy, with MapLibre's
+collision (default `text-allow-overlap` false) suppressing the visible duplicates but allowing an
+anchor to shift across a seam. `soundg-label` (z14+) is point-placed; buffered duplicate points
+rely on the same collision logic. No style change was made blind in this phase; switching
+`depcnt-label` to `symbol-placement: "line"` is the candidate follow-up once the visual check at
+z13/z14 confirms the behaviour.
+
+### Live evidence (`npm run tauri:dev`, 2026-12-17)
+
+- Active archive installed into the local charts folder from the rebuilt scratch archive (pointer
+  `chart-f9ad96db76ef5473.pmtiles`): `chart: active archive f9ad96db76ef5473 "Santa Barbara Island
+  (S-57 ENC)" (650910 bytes, z9-15)`, centre tile `z9 (86/205)`, 43,636 bytes.
+- `chart: f9ad96db76ef5473 served its first tile over IPC — z9/87/205, 1283 byte(s)`; backdrop
+  `1b9892eaf8d0e014` ready and served `z4/2/6`, 267 byte(s); `[chart] protocol routepro-tile://
+  registered`; `[chart] MapLibre map created`; `view centred on archive f9ad96db76ef5473`; `style
+  built for archive f9ad96db76ef5473`.
+- 26 new log lines; **0** lines matching ERROR/WARN/map-error/failed/CSP/external URL; `db: schema
+  version 3` (no migration touched).
+
+### Not verified here (owed to an operator, Rule 6)
+
+Interactive checks: the visual paint of adjacent tiles across z13/z14 seams (translucent `depare`
+fill bands, `depcnt` dashed lines, `lndare` edges), the harbor-footprint overlap now rendering from
+one cell (and the scale transition at the harbor cell boundary), `depcnt` / `soundg` labels at z14
+(glyph round-trip M2 still owed), live panning across tiles, the DevTools network panel, and the
+packaged binary with the network adapter disabled.
+
+### Selection mechanism proposal
+
+`tile-sandbox-eval/07-chart-archive-selection-proposal.md` — options by region, state/sector,
+catalog/cell code and a staged hybrid recommendation. No selection UI and no
+`V004__chart_archives.sql` were implemented.
+
+

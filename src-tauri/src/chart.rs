@@ -592,6 +592,43 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn adjacent_tiles_are_served_independently() {
+        let scratch = Scratch::new("adjacent");
+        let path = scratch.join("adjacent.pmtiles");
+        write_fixture(
+            &path,
+            TileType::Mvt,
+            METADATA,
+            &[
+                (1, 0, 1, CENTRE_TILE),
+                (1, 1, 1, WRAPPED_TILE),
+                (1, 1, 0, LEAF_TILE),
+            ],
+            None,
+        );
+        let archive = ChartArchive::open(&path).expect("archive opens");
+
+        // Adjacent coordinates in the same zoom level answer with their own bytes; the missing
+        // neighbour is a `Missing` tile, never an error and never another tile's data.
+        assert_eq!(
+            archive.tile(1, 0, 1).expect("tile read"),
+            TileLookup::Found(CENTRE_TILE.to_vec())
+        );
+        assert_eq!(
+            archive.tile(1, 1, 1).expect("tile read"),
+            TileLookup::Found(WRAPPED_TILE.to_vec())
+        );
+        assert_eq!(
+            archive.tile(1, 1, 0).expect("tile read"),
+            TileLookup::Found(LEAF_TILE.to_vec())
+        );
+        assert_eq!(
+            archive.tile(1, 0, 0).expect("tile read"),
+            TileLookup::Missing
+        );
+    }
+
+    #[test]
     fn zoom_outside_the_archive_range_is_refused() {
         let scratch = Scratch::new("zoom");
         let path = standard_archive(&scratch);
@@ -703,6 +740,43 @@ pub(crate) mod tests {
                 );
             }
             TileLookup::Missing => panic!("the sandbox archive has a tile at its centre"),
+        }
+    }
+
+    /// Opt-in stitching gate against the real sandbox archive: every tile intersecting the harbor
+    /// cell's extent at z13 and z14 must be present — the adjacent-tile claim measured in JS by
+    /// `validate-archive.mjs`, repeated through the Rust reader the app actually serves tiles with.
+    ///
+    /// `RP_CHART_ARCHIVE=<path> cargo test --lib -- --ignored sandbox_archive`
+    #[test]
+    #[ignore = "needs RP_CHART_ARCHIVE to point at a real .pmtiles archive"]
+    fn sandbox_archive_serves_every_tile_over_the_harbour_cell() {
+        let path = std::env::var("RP_CHART_ARCHIVE").expect("RP_CHART_ARCHIVE must be set");
+        let archive = ChartArchive::open(Path::new(&path)).expect("the sandbox archive opens");
+
+        // US5CA1LC extent (harbor, usage band 5) — inside US4CA1ER's approach extent.
+        let (west, south, east, north) = (-119.1, 33.45, -119.025, 33.525);
+        for (zoom, expected_tiles) in [(13u8, 9usize), (14u8, 25usize)] {
+            let (x0, y0) = lon_lat_to_tile(west, north, zoom);
+            let (x1, y1) = lon_lat_to_tile(east, south, zoom);
+            let mut found = 0usize;
+            let mut bytes = 0usize;
+            for x in x0..=x1 {
+                for y in y0..=y1 {
+                    match archive.tile(zoom, x, y).expect("tile read") {
+                        TileLookup::Found(tile) => {
+                            assert!(!tile.is_empty(), "z{zoom}/{x}/{y} has bytes");
+                            found += 1;
+                            bytes += tile.len();
+                        }
+                        TileLookup::Missing => {
+                            panic!("z{zoom}/{x}/{y} is inside the harbor cell but is missing")
+                        }
+                    }
+                }
+            }
+            assert_eq!(found, expected_tiles, "z{zoom} tile count over US5CA1LC");
+            assert!(bytes > 0, "z{zoom} served bytes");
         }
     }
 }

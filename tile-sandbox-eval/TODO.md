@@ -162,6 +162,40 @@ packaged run → dashboard window booted — http://tauri.localhost/ · backdrop
 - [x] Gates re-run after the fixes: `check-tools` 6/6 · `validate-archive` PASSED · `convert-enc` 759,777 bytes · `tsc` 0 · `check:tokens` OK · `check:settings` OK · `npm run build` 0 · `cargo check --all-targets` 0 · `cargo test --lib` **116 passed, 1 ignored** · ignored gate 1 passed
 - [ ] Owed to an operator (from the review): **zoom to z14** so a symbol layer requests glyphs (**M2** — the glyph round-trip is still unexercised live), and open the 📚 docs window in a packaged build to confirm it renders dark under the relaxed script policy (**H1**); `npm run tauri build` was not re-run after the CSP change
 
+## Phase 5 — Multi-Tile Stitching Verification & Overlap Precedence (2026-12-17)
+
+- [x] Pre-fix measurements: harbor-cell tile coverage z13 `9/9` tiles (69,812 B, 1,810 features) and z14 `25/25` (82,440 B, 1,929 features); GDAL PMTiles `EXTENT=4096` / `BUFFER=80` confirmed from `ogrinfo --format PMTiles`; decoded geometry spans `x[-80,4176] y[-80,4176]` (buffered edges); adjacent tile pairs share point features horizontally and vertically; both cells tiled in full (every layer total = sum of two cells) and 52 exact duplicate feature signatures found in the harbor-footprint tiles (`lndare`, `uwtroc`, `depare`, `obstrn`, `lights` with conflicting `SCAMIN`)
+- [x] New gate checks added to `scripts/chart-pipeline/validate-archive.mjs` (shared decoder): adjacent-tile coverage at z13/z14, buffered geometry past the tile extent, shared buffered point features across both seams, zero duplicated cell features in the harbor overlap; seam line now prints measured usage bands. Run against the pre-fix archive: **FAILED only** the overlap check (52 duplicates)
+- [x] `scripts/chart-pipeline/convert-enc.mjs` — S-57 usage-band precedence: read `DSID_INTU` per cell via `ogrinfo` (harbor 5, approach 4); clip lower-band cell with `ogr2ogr -clipsrc` to the traced extent difference (valid single-ring WKT because the hole shares the west edge); refuse partial/same-band/overlapping-hole cases with a reason; keep `LIGHTS` `SECTR1`/`SECTR2` so the two sector records at one position stay distinct
+- [x] `scripts/chart-pipeline/tools.mjs` — `cellExtent` moved here (imported by `validate-archive.mjs`, `validate-backdrop.mjs`, `convert-enc.mjs`) and new `cellUsageBand`; no duplicate helper copies
+- [x] Rebuilt archive (scratch, gitignored): **650,910 bytes**, **1,642 features**, 8 layers — depare 76 + 31 = 107, lndare 24, depcnt 75 + 49 = 124, lights 2, bcnsp 1, uwtroc 61, obstrn 2, soundg 832 + 489 = 1,321; clip scan clean; id `f9ad96db76ef5473`; title `Santa Barbara Island (S-57 ENC)` preserved via `--name`; `validate-archive.mjs` → **Archive data gate PASSED (15/15 checks)**
+- [x] `src-tauri/src/chart.rs` — new unit test `adjacent_tiles_are_served_independently`; new opt-in ignored gate `sandbox_archive_serves_every_tile_over_the_harbour_cell` (z13 9 tiles, z14 25 tiles, all `Found` non-empty); both ignored sandbox tests pass with `RP_CHART_ARCHIVE`
+- [x] Live native check: rebuilt archive installed into the local charts folder (pointer `chart-f9ad96db76ef5473.pmtiles`); `npm run tauri:dev` logged `active archive f9ad96db76ef5473 "Santa Barbara Island (S-57 ENC)" (650910 bytes, z9-15)`, protocol registered, map created, style built, chart first tile `z9/87/205` (1,283 bytes), backdrop `z4/2/6` (267 bytes); **0** ERROR/WARN/map-error/failed/CSP/external URL lines across 26 new log lines; `db: schema version 3`
+- [x] Evidence and proposal docs: `tile-sandbox-eval/README.md` §9; `tile-sandbox-eval/07-chart-archive-selection-proposal.md` (options by region, state/sector, catalog/cell code, staged hybrid recommendation; self-critique; **no selection UI or V004 implemented**); memory-bank `progress.md` / `decisionLog.md` / `mistakes.md` updated
+- [ ] `ocr delegate preview` + `ocr delegate rule` + host review over this Phase 5 change, report `tile-sandbox-eval/08-stitching-delegate-review.md`, findings fixed and gates re-run
+- [ ] Milestone Checkpoint commit(s) with evidence body, staged-file inspection and `git cat-file commit HEAD` verified
+- [ ] Operator-owed (Rule 6, README §9): visual seam check across z13/z14 tile boundaries (translucent `depare`/`depcnt` overdraw risk, `lndare` edges), harbor-footprint overlap single-cell rendering and the scale transition at the harbor boundary, `depcnt`/`soundg` labels at z14 (glyph M2), live panning across tiles, DevTools network panel empty, packaged binary with the adapter disabled
+- [ ] Not run: `npm run tauri build` (no app runtime/bundle-CSP/resource change — scripts and tests only; the packaged check remains the Phase 4 result)
+
+**Phase 5 gate log (exact):**
+```text
+node scripts/chart-pipeline/check-tools.mjs                 → 6/6 checks, exit 0
+convert-enc.mjs --cells US5CA1LC,US4CA1ER --name "…"        → 8 layers, 1,642 features; clip-warning scan clean; archive 650,910 bytes
+validate-archive.mjs --archive … --cells US5CA1LC,US4CA1ER  → Archive data gate PASSED (15/15 checks)
+  pre-fix archive on the same gate                          → FAILED: 1 check (52 duplicate features in the overlap)
+validate-backdrop.mjs --archive … --source …                → Backdrop data gate PASSED (11/11 checks)
+npx tsc --noEmit                                            → exit 0
+npm run check:tokens                                        → Token parity OK — 90 declarations across 2 token block(s) match
+npm run check:settings                                      → Settings parity OK — 6 sections agree
+npm run build                                               → 85 modules transformed, built in 872ms
+cargo check --all-targets                                   → exit 0, zero warnings
+cargo test --lib                                            → 129 passed; 0 failed; 2 ignored (was 128 passed, 1 ignored)
+RP_CHART_ARCHIVE=… cargo test --lib -- --ignored sandbox_archive → 2 passed; 0 failed
+tauri:dev log → active archive f9ad96db76ef5473 "Santa Barbara Island (S-57 ENC)" (650910 bytes, z9-15)
+tauri:dev log → f9ad96db76ef5473 served its first tile over IPC — z9/87/205, 1283 byte(s)
+tauri:dev log → 26 new lines, 0 ERROR/WARN/map-error/failed/CSP/external URL; db: schema version 3
+```
+
 ## Gate Log
 
 _Exact command output is appended per phase as it is run._

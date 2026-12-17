@@ -323,3 +323,24 @@ Two silent surprises while building the Natural Earth backdrop (`scripts/chart-p
   (`Blocking waiting for file lock on build directory`) and makes a separate `cargo check` look
   stuck. Check for a live `tauri.js dev` / `vite.js` process before blaming the toolchain.
 - **Detected:** 2026-12-17, tile sandbox Phase 4.
+
+## 23. Overlapping S-57 Cells Tiled Into One Archive Need Usage-Band Precedence
+
+- **Pitfall:** `convert-enc.mjs` appended every supplied cell into the same layers. With a harbor
+  cell (`US5CA1LC`, `DSID_INTU=5`) lying inside an approach cell (`US4CA1ER`, `DSID_INTU=4`), every
+  shared feature was tiled twice — measured totals equalled the two cells' sum for every layer, and
+  the harbor-footprint tiles carried 52 exact duplicate signatures (`lndare`, `uwtroc`, `depare`,
+  `obstrn`, `lights` with conflicting `SCAMIN`). The archive still passed the original data gate,
+  and the later-appended coarser approach cell was drawn over the harbor cell; translucent `depare`
+  fills blended twice in the overlap rectangle.
+- **Fix:** read each cell's usage band from its `DSID` layer (`DSID_INTU`) and clip lower-band cells
+  with `ogr2ogr -clipsrc` to their extent minus every higher-band cell extent inside them; the gate
+  now fails on duplicated signatures in the overlap footprint (and passed 15/15 after the rebuild).
+- **Sub-trap (same phase):** a polygon-with-hole WKT is invalid when the hole shares an outer edge
+  (the harbor extent's west edge equals the approach extent's west edge) — GDAL refused it with
+  “clipsrc geometry is invalid”. Trace the axis-aligned difference into a valid ring instead.
+- **Sub-trap (same phase):** the harbor cell holds two `LIGHTS` sector records at one position; the
+  old four-field whitelist collapsed them to identical duplicate features. Keeping `SECTR1`/`SECTR2`
+  in the whitelist keeps them distinct (and keeps the duplicate check strict rather than excluding
+  `lights`).
+- **Detected:** 2026-12-17, tile sandbox Phase 5 (multi-tile stitching verification).

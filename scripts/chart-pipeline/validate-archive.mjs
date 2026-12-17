@@ -18,6 +18,9 @@
  *   4. A mid-zoom tile decodes to non-zero features per layer.
  *   5. Five decoded soundings match a source SOUNDG point (position and depth in metres).
  *   6. Harbor-cell extent lies inside the approach-cell extent (the seam the archive must cover).
+ *   7. Multi-tile stitching over the harbor cell at z13 and z14: every intersecting tile exists and
+ *      decodes, geometry is buffered past the tile extent, adjacent tiles share buffered point
+ *      features across both axes, and the overlap carries no feature duplicated from both cells.
  *
  * The MVT decoder below is deliberately dependency-free (varint protobuf + the geometry command
  * stream), so the gate runs with the toolchain `check-tools.mjs` already verified.
@@ -27,7 +30,16 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
-import { REPO_ROOT, findCellFile, gdalEnv, resolveGdal, resolvePmtiles, run } from "./tools.mjs";
+import {
+  REPO_ROOT,
+  cellExtent,
+  cellUsageBand,
+  findCellFile,
+  gdalEnv,
+  resolveGdal,
+  resolvePmtiles,
+  run,
+} from "./tools.mjs";
 
 /* ------------------------------------------------------------------ protobuf -- */
 
@@ -233,16 +245,6 @@ export function runBinary(file, args) {
   return { status: result.status ?? 1, stdout: result.stdout ?? Buffer.alloc(0), stderr: result.stderr ?? Buffer.alloc(0) };
 }
 
-/** Dataset extent of a vector dataset, read from the driver's own `Extent:` line. */
-export function cellExtent(gdal, cellPath) {
-  const info = run(gdal.ogrinfo, ["-so", "-al", cellPath], { env: gdalEnv(gdal.root) });
-  const match = /Extent: \((-?[\d.]+), (-?[\d.]+)\) - \((-?[\d.]+), (-?[\d.]+)\)/.exec(
-    `${info.stdout}${info.stderr}`,
-  );
-  if (!match) throw new Error(`no Extent line for ${cellPath}`);
-  return match.slice(1, 5).map(Number);
-}
-
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || !args.archive || !args.cells?.length) {
@@ -281,7 +283,7 @@ function main() {
   const cellPaths = args.cells.map((cell) => {
     const path = findCellFile(args.scratch, cell);
     if (!path) throw new Error(`cell ${cell}: no ${cell}.000 under ${join(args.scratch, "enc", cell)}`);
-    return { cell, path, extent: cellExtent(gdal, path) };
+    return { cell, path, extent: cellExtent(gdal, path), band: cellUsageBand(gdal, path) };
   });
   const union = cellPaths.reduce(
     (acc, { extent: [w, s, e, n] }) => [
@@ -301,17 +303,144 @@ function main() {
   );
 
   // Seam: with two cells, the smaller extent must sit inside the larger one — that is the area the
-  // archive has to cover without a gap.
-  if (cellPaths.length >= 2) {
-    const area = (e) => (e[2] - e[0]) * (e[3] - e[1]);
-    const inner = [...cellPaths].sort((a, b) => area(a.extent) - area(b.extent))[0];
-    const outer = [...cellPaths].sort((a, b) => area(b.extent) - area(a.extent))[0];
+  // archive has to cover without a gap.  The cells' usage bands are reported beside it because the
+  // higher band owns the overlap (checked below).
+  const area = (e) => (e[2] - e[0]) * (e[3] - e[1]);
+  const byArea = [...cellPaths].sort((a, b) => area(a.extent) - area(b.extent));
+  const inner = byArea.length >= 2 ? byArea[0] : null;
+  const outer = byArea.length >= 2 ? byArea[byArea.length - 1] : null;
+  if (inner && outer) {
     const [iw, is, ie, inorth] = inner.extent;
     const [ow, os, oe, on] = outer.extent;
     check(
       `seam: ${inner.cell} lies inside ${outer.cell}`,
       iw >= ow - eps && is >= os - eps && ie <= oe + eps && inorth <= on + eps,
-      `${inner.cell} [${inner.extent.join(", ")}] within ${outer.cell} [${outer.extent.join(", ")}]`,
+      `${inner.cell} [${inner.extent.join(", ")}] (usage band ${inner.band}) within ` +
+        `${outer.cell} [${outer.extent.join(", ")}] (usage band ${outer.band})`,
+    );
+  }
+
+  // 4b — multi-tile stitching and overlap.  The harbour cell is the hardest case: its footprint is
+  // covered by several tiles at every zoom, and it sits inside the approach cell.  Four measured
+  // properties: every tile over the inner cell exists; geometry is buffered past the tile extent
+  // (no hard clip at seams); adjacent tiles share buffered point features in both directions; and
+  // the overlap carries no feature duplicated from both cells (the higher usage band owns it).
+  if (inner) {
+    const grid = new Map();
+    for (const stitchZoom of [13, 14]) {
+      const [w, s, e, n] = inner.extent;
+      const [x0, y0] = lonLatToTile(w, n, stitchZoom);
+      const [x1, y1] = lonLatToTile(e, s, stitchZoom);
+      const missing = [];
+      let bytes = 0;
+      let features = 0;
+      for (let x = x0; x <= x1; x += 1) {
+        for (let y = y0; y <= y1; y += 1) {
+          const result = runBinary(pmtiles, ["tile", archive, String(stitchZoom), String(x), String(y)]);
+          if (result.status !== 0 || result.stdout.length === 0) {
+            missing.push(`${stitchZoom}/${x}/${y}`);
+            continue;
+          }
+          const decoded = decodeMvt(result.stdout);
+          grid.set(`${stitchZoom}/${x}/${y}`, { zoom: stitchZoom, x, y, decoded });
+          bytes += result.stdout.length;
+          features += Object.values(decoded).reduce((sum, layer) => sum + layer.features.length, 0);
+        }
+      }
+      const expected = (x1 - x0 + 1) * (y1 - y0 + 1);
+      check(
+        `adjacent tiles cover ${inner.cell} at z${stitchZoom}`,
+        missing.length === 0 && features > 0,
+        `${expected - missing.length}/${expected} tile(s) decode — ${features} feature(s), ${bytes} byte(s)` +
+          (missing.length ? `; missing: ${missing.join(", ")}` : ""),
+      );
+    }
+
+    // Buffered geometry: a vertex outside [0, extent] is a feature carried past the tile edge so
+    // the neighbouring tile can complete it — no hard clipping at the seam.
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let outside = 0;
+    for (const tile of grid.values()) {
+      for (const layer of Object.values(tile.decoded)) {
+        for (const feature of layer.features) {
+          for (const [px, py] of feature.points) {
+            minX = Math.min(minX, px);
+            maxX = Math.max(maxX, px);
+            minY = Math.min(minY, py);
+            maxY = Math.max(maxY, py);
+            if (px < 0 || px > layer.extent || py < 0 || py > layer.extent) outside += 1;
+          }
+        }
+      }
+    }
+    check(
+      "tile geometry is buffered across the tile seam",
+      outside > 0,
+      `${outside} vertex/vertices outside the tile extent — x[${minX}, ${maxX}] y[${minY}, ${maxY}]`,
+    );
+
+    // Shared buffered point features across adjacent tile pairs, horizontally and vertically.
+    const pointSets = (tile) => {
+      const perLayer = new Map();
+      for (const [layerName, layer] of Object.entries(tile.decoded)) {
+        const keys = new Set();
+        for (const feature of layer.features) {
+          if (feature.points.length !== 1) continue;
+          const [px, py] = feature.points[0];
+          const [lon, lat] = tilePointToLonLat(px, py, layer.extent, tile.zoom, tile.x, tile.y);
+          keys.add(`${JSON.stringify(feature.properties)}@${lon.toFixed(6)},${lat.toFixed(6)}`);
+        }
+        perLayer.set(layerName, keys);
+      }
+      return perLayer;
+    };
+    const shared = { horizontal: 0, vertical: 0 };
+    for (const tile of grid.values()) {
+      const own = pointSets(tile);
+      for (const [dx, dy, direction] of [
+        [1, 0, "horizontal"],
+        [0, 1, "vertical"],
+      ]) {
+        const neighbour = grid.get(`${tile.zoom}/${tile.x + dx}/${tile.y + dy}`);
+        if (!neighbour) continue;
+        const other = pointSets(neighbour);
+        for (const [layerName, keys] of own) {
+          const otherKeys = other.get(layerName);
+          if (!otherKeys) continue;
+          for (const key of keys) if (otherKeys.has(key)) shared[direction] += 1;
+        }
+      }
+    }
+    check(
+      "adjacent tiles share buffered point features across both seams",
+      shared.horizontal > 0 && shared.vertical > 0,
+      `shared point features — horizontal ${shared.horizontal}, vertical ${shared.vertical}`,
+    );
+
+    // Overlap precedence: an exact duplicate (properties + geometry) inside one tile means both
+    // cells were tiled into the overlap — the higher usage band must own it.
+    const duplicates = [];
+    for (const tile of grid.values()) {
+      for (const [layerName, layer] of Object.entries(tile.decoded)) {
+        const seen = new Set();
+        for (const feature of layer.features) {
+          const key = `${JSON.stringify(feature.properties)}|${feature.points
+            .map(([px, py]) => `${px},${py}`)
+            .join(";")}`;
+          if (seen.has(key)) duplicates.push(`${layerName} at z${tile.zoom}/${tile.x}/${tile.y}`);
+          seen.add(key);
+        }
+      }
+    }
+    check(
+      `overlap: no duplicated cell features over ${inner.cell}`,
+      duplicates.length === 0,
+      duplicates.length === 0
+        ? `${grid.size} tile(s) over ${inner.cell} carry zero duplicate feature signatures`
+        : `${duplicates.length} duplicated feature(s): ${[...new Set(duplicates)].slice(0, 6).join("; ")}`,
     );
   }
 

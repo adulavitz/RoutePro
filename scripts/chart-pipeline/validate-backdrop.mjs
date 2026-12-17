@@ -19,8 +19,8 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { resolveGdal, resolvePmtiles, run } from "./tools.mjs";
-import { cellExtent, decodeMvt, lonLatToTile, runBinary } from "./validate-archive.mjs";
+import { cellExtent, resolveGdal, resolvePmtiles, run } from "./tools.mjs";
+import { decodeMvt, lonLatToTile, runBinary } from "./validate-archive.mjs";
 
 function parseArgs(argv) {
   const args = { maxzoom: 4, budgetBytes: 400_000 };

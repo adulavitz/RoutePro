@@ -178,3 +178,32 @@ export function findCellFile(scratch, cell) {
   }
   return null;
 }
+
+/**
+ * Dataset extent of a vector dataset, read from the driver's own `Extent:` line.
+ *
+ * Shared by the archive gate, the backdrop gate and the converter's usage-band precedence pass, so
+ * "which cell covers what" has one source and cannot disagree between building and validating.
+ */
+export function cellExtent(gdal, path) {
+  const info = run(gdal.ogrinfo, ["-so", "-al", path], { env: gdalEnv(gdal.root) });
+  const match = /Extent: \((-?[\d.]+), (-?[\d.]+)\) - \((-?[\d.]+), (-?[\d.]+)\)/.exec(
+    `${info.stdout}${info.stderr}`,
+  );
+  if (!match) throw new Error(`no Extent line for ${path}`);
+  return match.slice(1, 5).map(Number);
+}
+
+/**
+ * S-57 usage band (`DSID_INTU`) of one cell, read from its `DSID` layer.
+ *
+ * 1 overview … 4 approach, 5 harbour, 6 berthing: a higher band is a larger-scale chart and
+ * supersedes a lower band where their cell extents overlap.  Read from the cell's own record
+ * rather than parsed from the file name.
+ */
+export function cellUsageBand(gdal, path) {
+  const info = run(gdal.ogrinfo, ["-al", "-q", path, "DSID"], { env: gdalEnv(gdal.root) });
+  const match = /DSID_INTU \(Integer\) = (\d+)/.exec(`${info.stdout}${info.stderr}`);
+  if (!match) throw new Error(`no DSID_INTU value in ${path}`);
+  return Number(match[1]);
+}

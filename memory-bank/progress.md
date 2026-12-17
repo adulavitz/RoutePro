@@ -1120,3 +1120,63 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `tsc` / `check:tokens` / `check:settings` / `npm run build` (85 modules) re-run green;
   `ocr review` failed with the recorded OpenRouter provider error.
 
+## What Works — Tile Manager Sandbox Phase 5 (2026-12-17)
+
+- **Multi-tile stitching verified before the fix** — harbor-cell coverage `9/9` z13 tiles
+  (69,812 B, 1,810 features) and `25/25` z14 tiles (82,440 B, 1,929 features); GDAL PMTiles
+  `EXTENT=4096` / `BUFFER=80` measured from `ogrinfo --format PMTiles`; decoded geometry spans
+  `x[-80, 4176] y[-80, 4176]` (buffered edges, no hard clipping), and adjacent tile pairs share
+  buffered point features across both axes.
+- **Overlap defect found and fixed** — the archive tiled both cells in full (every layer total =
+  the two cells' sum) and carried 52 exact duplicate signatures in the harbor-footprint tiles
+  (coarser approach appended after, so drawn over the harbor cell; translucent `depare`
+  double-blended). `convert-enc.mjs` now reads each cell's `DSID_INTU` usage band from its `DSID`
+  layer via `ogrinfo` and clips a lower-band cell with `ogr2ogr -clipsrc` to the traced extent
+  difference of its higher-band cells (the hole shares the west edge, so the boundary is traced on
+  the extent grid into a valid single-ring WKT); partial/same-band overlap and overlapping holes
+  are refused with a reason. `LIGHTS` keeps `SECTR1`/`SECTR2` so the two sector records at one
+  position stay distinct after the whitelist.
+- **Rebuilt archive** (scratch, gitignored) — **650,910 bytes**, **1,642 features**, 8 layers
+  (depare 76 + 31 = 107, lndare 24, depcnt 75 + 49 = 124, lights 2, bcnsp 1, uwtroc 61, obstrn 2,
+  soundg 832 + 489 = 1,321); clip scan clean; id `f9ad96db76ef5473`, title preserved via
+  `--name "Santa Barbara Island (S-57 ENC)"`.
+- **Gate additions** (`validate-archive.mjs`, 15/15 checks pass; pre-fix archive failed only the
+  overlap check with 52 duplicates): adjacent-tile coverage at z13/z14, buffered geometry,
+  shared buffered point features across both seams (horizontal 92, vertical 67), zero duplicated
+  cell features over the harbor cell (34 tiles). `tools.mjs` now owns `cellExtent` (shared by the
+  archive gate, backdrop gate and converter) and `cellUsageBand`; `validate-backdrop.mjs`
+  imports `cellExtent` from `tools.mjs`.
+- **Rust tests** — new unit test `chart::tests::adjacent_tiles_are_served_independently` and new
+  opt-in ignored gate `chart::tests::sandbox_archive_serves_every_tile_over_the_harbour_cell`
+  (z13 9 tiles, z14 25 tiles through `ChartArchive::tile`).
+- **Live native check** — rebuilt archive installed in the local charts folder
+  (`chart-f9ad96db76ef5473.pmtiles`); `npm run tauri:dev` logged active archive
+  `f9ad96db76ef5473 "Santa Barbara Island (S-57 ENC)" (650910 bytes, z9-15)`, protocol registered,
+  map created, style built, first chart tile `z9/87/205` (1,283 bytes), backdrop `z4/2/6`
+  (267 bytes); 26 new log lines, **0** ERROR/WARN/map-error/failed/CSP/external URL lines; `db:
+  schema version 3`.
+- **Proposal only** — `tile-sandbox-eval/07-chart-archive-selection-proposal.md` compares region,
+  state/sector, catalog/cell-code and hybrid selection, records that the store currently retires
+  the previous archive on swap (selection needs retention first), and recommends a staged hybrid;
+  no selection UI and no `V004__chart_archives.sql` were implemented. Symbol/label finding recorded:
+  `depcnt-label` default point placement can anchor per tile-segment copy; `symbol-placement:
+  "line"` is the candidate follow-up after the visual check.
+
+## Verified Gates (2026-12-17, Tile Manager Sandbox Phase 5)
+
+- `check-tools.mjs` → 6/6, exit 0 · `validate-backdrop.mjs` → PASSED (11/11 checks).
+- `convert-enc.mjs --cells US5CA1LC,US4CA1ER --name "Santa Barbara Island (S-57 ENC)"` → 8 layers,
+  1,642 features, clip scan clean, archive 650,910 bytes; `validate-archive.mjs` → PASSED (15/15).
+- `npx tsc --noEmit` → exit 0 · `npm run check:tokens` → 90 declarations match ·
+  `npm run check:settings` → 6 sections agree · `npm run build` → 85 modules, built in 872 ms.
+- `cargo check --all-targets` → exit 0, zero warnings · `cargo test --lib` → **129 passed, 0
+  failed, 2 ignored** (was 128 passed, 1 ignored); `RP_CHART_ARCHIVE=… cargo test --lib
+  -- --ignored sandbox_archive` → 2 passed.
+- **Not run / not checked:** interactive visual pass (Rule 6) — z13/z14 tile-seam paint
+  (translucent fill overdraw risk), harbor-footprint single-cell rendering and scale transition,
+  `depcnt`/`soundg` labels at z14 (M2 glyph round-trip), live pan across tiles, DevTools network
+  panel, packaged binary with the adapter disabled; `npm run tauri build` not re-run (no app
+  runtime, CSP, resource or front-end change).
+- **Owed:** `ocr delegate` pass over the Phase 5 change and its follow-up fixes, then the
+  milestone checkpoint.
+

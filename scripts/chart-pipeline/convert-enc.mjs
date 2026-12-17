@@ -20,6 +20,16 @@
  *      creation option (a JSON map of source layer -> `{target_name, minzoom, maxzoom}`), because
  *      `-lco` applies to every layer of the run.
  *
+ * **Usage-band precedence (step 1):** an S-57 cell's `DSID_INTU` usage band orders charts by scale
+ * (1 overview … 4 approach, 5 harbour, 6 berthing).  Where a higher-band cell lies inside a
+ * lower-band cell's extent, the lower-band cell is clipped to exclude the higher-band footprint
+ * (`-clipsrc` with the traced extent difference): the harbour cell owns the overlap, and the
+ * approach cell contributes only what lies outside it.  Tiling both into the same layers drew every
+ * shared feature twice — a duplicated sounding, a translucent depth area blended twice, and the
+ * coarser cell over the finer because it was appended later.  `LIGHTS` keeps `SECTR1`/`SECTR2` so
+ * the two sector records of one light stay distinguishable after the attribute whitelist (and the
+ * archive gate's duplicate check has no false positive at that shared position).
+ *
  * The GDAL log is captured and scanned for the writer's clipping notices (`MAX_SIZE` /
  * `MAX_FEATURES` — "features will be written with reduced precision, or discarded"): a tile over
  * the 500 KB default is silently degraded, so it fails this pipeline instead of shipping thin data.
@@ -27,7 +37,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
-import { REPO_ROOT, findCellFile, gdalEnv, resolveGdal, run, scanClipNotices } from "./tools.mjs";
+import { REPO_ROOT, cellExtent, cellUsageBand, findCellFile, gdalEnv, resolveGdal, run, scanClipNotices } from "./tools.mjs";
 
 /** Layer whitelist.  Names are the S-57 object classes exactly as `ogrinfo` reports them. */
 const WHITELIST = [
@@ -36,7 +46,7 @@ const WHITELIST = [
   { layer: "DEPCNT", name: "depcnt", minzoom: 10, maxzoom: 15, attributes: ["VALDCO", "SCAMIN"] },
   { layer: "TSSBND", name: "tssbnd", minzoom: 10, maxzoom: 15, attributes: ["SCAMIN"] },
   { layer: "TSSLPT", name: "tsslpt", minzoom: 10, maxzoom: 15, attributes: ["SCAMIN"] },
-  { layer: "LIGHTS", name: "lights", minzoom: 11, maxzoom: 15, attributes: ["CATLIT", "COLOUR", "HEIGHT", "SCAMIN"] },
+  { layer: "LIGHTS", name: "lights", minzoom: 11, maxzoom: 15, attributes: ["CATLIT", "COLOUR", "HEIGHT", "SECTR1", "SECTR2", "SCAMIN"] },
   { layer: "BOYLAT", name: "boylat", minzoom: 11, maxzoom: 15, attributes: ["BOYSHP", "CATLAM", "COLOUR", "SCAMIN"] },
   { layer: "BOYSAW", name: "boysaw", minzoom: 11, maxzoom: 15, attributes: ["BOYSHP", "COLOUR", "SCAMIN"] },
   { layer: "BCNLAT", name: "bcnlat", minzoom: 11, maxzoom: 15, attributes: ["BCNSHP", "CATLAM", "COLOUR", "SCAMIN"] },
@@ -71,6 +81,181 @@ function ogr2ogr(gdal, args) {
   const result = run(gdal.ogr2ogr, args, { env: gdalEnv(gdal.root) });
   gdalLog.push({ args, status: result.status, text: `${result.stdout}${result.stderr}` });
   return result;
+}
+
+/** An axis-aligned extent `[w, s, e, n]` as a ring of `[x, y]` points (closing point implied). */
+function extentRing([w, s, e, n]) {
+  return [
+    [w, s],
+    [e, s],
+    [e, n],
+    [w, n],
+  ];
+}
+
+/** One ring as WKT. */
+function ringWkt(ring) {
+  const [first] = ring;
+  const points = [...ring, first].map(([x, y]) => `${x} ${y}`);
+  return `(${points.join(", ")})`;
+}
+
+/**
+ * WKT of the axis-aligned difference `outer` minus `holes`, traced on the grid of rectangle edges.
+ *
+ * A plain polygon-with-hole WKT is invalid when a hole shares an edge with the outer ring (the
+ * harbour cell shares the approach extent's west edge), and GDAL refuses an invalid `-clipsrc`
+ * geometry.  Tracing the boundary produces valid outer/hole rings for both the touching and the
+ * strictly-inside cases.
+ */
+function differenceWkt(outer, holes) {
+  const xs = [...new Set([outer[0], outer[2], ...holes.flatMap(([w, , e]) => [w, e])])].sort(
+    (a, b) => a - b,
+  );
+  const ys = [...new Set([outer[1], outer[3], ...holes.flatMap(([, s, , n]) => [s, n])])].sort(
+    (a, b) => a - b,
+  );
+  const centreIn = (rect, x, y) =>
+    x > rect[0] && x < rect[2] && y > rect[1] && y < rect[3];
+  // Grid cell (i, j) covers xs[i]..xs[i + 1] x ys[j]..ys[j + 1]; it is in the difference when its
+  // centre lies inside the outer extent and outside every hole.
+  const inRegion = (i, j) => {
+    if (i < 0 || j < 0 || i >= xs.length - 1 || j >= ys.length - 1) return false;
+    const x = (xs[i] + xs[i + 1]) / 2;
+    const y = (ys[j] + ys[j + 1]) / 2;
+    return centreIn(outer, x, y) && !holes.some((hole) => centreIn(hole, x, y));
+  };
+  const edges = new Map();
+  const addEdge = (x0, y0, x1, y1) => {
+    const key = `${x0},${y0}`;
+    const list = edges.get(key) ?? [];
+    list.push([x1, y1]);
+    edges.set(key, list);
+  };
+  for (let i = 0; i < xs.length - 1; i += 1) {
+    for (let j = 0; j < ys.length - 1; j += 1) {
+      if (!inRegion(i, j)) continue;
+      const x0 = xs[i];
+      const x1 = xs[i + 1];
+      const y0 = ys[j];
+      const y1 = ys[j + 1];
+      // Interior on the left of every directed edge: outer rings come out CCW, holes CW.
+      if (!inRegion(i, j - 1)) addEdge(x0, y0, x1, y0);
+      if (!inRegion(i + 1, j)) addEdge(x1, y0, x1, y1);
+      if (!inRegion(i, j + 1)) addEdge(x1, y1, x0, y1);
+      if (!inRegion(i - 1, j)) addEdge(x0, y1, x0, y0);
+    }
+  }
+  const loops = [];
+  while (edges.size > 0) {
+    const [sx, sy] = edges
+      .keys()
+      .next()
+      .value.split(",")
+      .map(Number);
+    const ring = [];
+    let [x, y] = [sx, sy];
+    for (let guard = 0; guard < 10_000; guard += 1) {
+      ring.push([x, y]);
+      const key = `${x},${y}`;
+      const nextList = edges.get(key);
+      if (!nextList?.length) {
+        edges.delete(key);
+        break;
+      }
+      const [nx, ny] = nextList.pop();
+      if (nextList.length === 0) edges.delete(key);
+      [x, y] = [nx, ny];
+      if (x === sx && y === sy) break;
+    }
+    if (ring.length >= 3) loops.push(ring);
+  }
+  const signedArea = (ring) => {
+    let sum = 0;
+    for (let i = 0; i < ring.length; i += 1) {
+      const [x0, y0] = ring[i];
+      const [x1, y1] = ring[(i + 1) % ring.length];
+      sum += x0 * y1 - x1 * y0;
+    }
+    return sum / 2;
+  };
+  const outers = loops.filter((ring) => signedArea(ring) > 0);
+  const holesRings = loops.filter((ring) => signedArea(ring) <= 0);
+  if (outers.length === 0) return null;
+  if (outers.length === 1) {
+    return `POLYGON(${ringWkt(outers[0])}${holesRings.map((ring) => `, ${ringWkt(ring)}`).join("")})`;
+  }
+  if (holesRings.length > 0) {
+    throw new Error("the extent difference produced several outer rings with holes");
+  }
+  return `MULTIPOLYGON(${outers.map((ring) => `(${ringWkt(ring)})`).join(", ")})`;
+}
+
+/** True when `inner` lies wholly inside `outer` (small tolerance for driver rounding). */
+function extentContains(outer, inner, eps = 1e-9) {
+  return (
+    inner[0] >= outer[0] - eps &&
+    inner[1] >= outer[1] - eps &&
+    inner[2] <= outer[2] + eps &&
+    inner[3] <= outer[3] + eps
+  );
+}
+
+/** True when two extents share a positive-area overlap. */
+function extentsOverlap(a, b, eps = 1e-9) {
+  return a[0] < b[2] - eps && a[2] > b[0] + eps && a[1] < b[3] - eps && a[3] > b[1] + eps;
+}
+
+/**
+ * The `-clipsrc` mask for one cell, or `null` when no higher-band cell overlaps it.
+ *
+ * S-57 usage bands order charts by scale (1 overview … 4 approach, 5 harbour, 6 berthing): where a
+ * higher-band cell lies inside a lower-band cell's extent, the higher band owns the overlap and the
+ * lower cell is clipped to exclude it.  Tiling both would draw every shared feature twice — a
+ * duplicated sounding, a translucent depth area blended twice, and the coarser cell over the finer
+ * because it is appended later.  Anything this shape cannot express as a polygon with holes (a
+ * partial overlap, or two higher cells that overlap each other) is refused with its reason.
+ */
+function precedenceMask(entry, cells) {
+  for (const other of cells) {
+    if (other === entry) continue;
+    if (other.band === entry.band && extentsOverlap(entry.extent, other.extent)) {
+      throw new Error(
+        `cells ${entry.cell} and ${other.cell} share usage band ${entry.band} and overlap — precedence is undefined`,
+      );
+    }
+  }
+  const holes = [];
+  for (const other of cells) {
+    if (other === entry || other.band <= entry.band) continue;
+    if (!extentsOverlap(entry.extent, other.extent)) continue;
+    if (!extentContains(entry.extent, other.extent)) {
+      throw new Error(
+        `cell ${entry.cell} only partially overlaps higher-band cell ${other.cell} — a polygon with a hole cannot express that cut`,
+      );
+    }
+    holes.push(other);
+  }
+  for (let i = 0; i < holes.length; i += 1) {
+    for (let j = i + 1; j < holes.length; j += 1) {
+      if (extentsOverlap(holes[i].extent, holes[j].extent)) {
+        throw new Error(
+          `higher-band cells ${holes[i].cell} and ${holes[j].cell} overlap each other inside ${entry.cell} — merge them or tile separately`,
+        );
+      }
+    }
+  }
+  if (holes.length === 0) return null;
+  const wkt = differenceWkt(
+    entry.extent,
+    holes.map((hole) => hole.extent),
+  );
+  if (!wkt) {
+    throw new Error(
+      `cell ${entry.cell} is wholly covered by ${holes.map((hole) => hole.cell).join(", ")} — nothing would remain to tile`,
+    );
+  }
+  return { wkt, excluded: holes.map((hole) => hole.cell) };
 }
 
 /** Field names and feature count of one layer, or null when the layer is not in the dataset. */
@@ -115,8 +300,9 @@ function main() {
   mkdirSync(dirname(outPath), { recursive: true });
 
   // ---- Pass 1: S-57 -> GeoPackage, per cell ----------------------------------------------
-  const cellGpkgs = [];
-  for (const cell of args.cells) {
+  // Read each cell's own extent and usage band first: overlap precedence depends on the bands, and
+  // the measurement comes from the cell's DSID layer rather than its file name.
+  const cellMeta = args.cells.map((cell) => {
     const source = findCellFile(args.scratch, cell);
     if (!source) {
       console.error(
@@ -125,11 +311,30 @@ function main() {
       );
       process.exit(1);
     }
+    return {
+      cell,
+      source,
+      extent: cellExtent(gdal, source),
+      band: cellUsageBand(gdal, source),
+    };
+  });
+
+  const cellGpkgs = [];
+  for (const entry of cellMeta) {
+    const { cell, source, band } = entry;
+    let mask = null;
+    try {
+      mask = precedenceMask(entry, cellMeta);
+    } catch (err) {
+      console.error(`cell ${cell}: ${err.message}`);
+      process.exit(1);
+    }
     const gpkg = join(stage, `${cell}.gpkg`);
     const result = ogr2ogr(gdal, [
       "-f", "GPKG",
       "-oo", "SPLIT_MULTIPOINT=ON",
       "-oo", "ADD_SOUNDG_DEPTH=ON",
+      ...(mask ? ["-clipsrc", mask.wkt] : []),
       gpkg,
       source,
     ]);
@@ -143,9 +348,13 @@ function main() {
     const updates = readdirSync(baseDir).filter(
       (name) => /^[A-Za-z0-9]+\.[0-9]{3}$/.test(name) && !name.toLowerCase().endsWith(".000"),
     );
+    const precedence = mask
+      ? `, usage band ${band} (clipped to exclude ${mask.excluded.join(", ")})`
+      : `, usage band ${band}`;
     console.log(
       `[s-57] ${cell}: ${relative(REPO_ROOT, source)}` +
-        (updates.length ? ` (+${updates.length} update file(s))` : " (no update files beside the cell)"),
+        (updates.length ? ` (+${updates.length} update file(s))` : " (no update files beside the cell)") +
+        precedence,
     );
     cellGpkgs.push({ cell, gpkg });
   }

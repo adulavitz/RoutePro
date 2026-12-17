@@ -1467,3 +1467,48 @@
 - **Owed:** interactive visual checks (Rule 6) — paint, zoom-out by hand, Return to chart, M1
   regression, no-archive backdrop, glyph round-trip at z14 (M2), packaged run with adapter off.
 
+## [2026-12-17] Tile Manager Sandbox — Phase 5 (multi-tile stitching verification & overlap precedence)
+
+- **Decision:** where S-57 ENC cells overlap, the **higher usage band owns the overlap**
+  (`DSID_INTU`, read from each cell's `DSID` layer via `ogrinfo`: harbor `US5CA1LC` = 5, approach
+  `US4CA1ER` = 4). `convert-enc.mjs` clips a lower-band cell with `ogr2ogr -clipsrc` to the extent
+  difference of higher-band cells inside it, instead of tiling both cells into the same layers.
+- **Rationale:** measured on the pre-fix archive — every layer total equalled the two cells' sum
+  (depare 138, lndare 35, depcnt 155, soundg 1,527, uwtroc 83, obstrn 4, lights 4, bcnsp 2) and 52
+  exact duplicate feature signatures sat in the harbor-footprint tiles; the approach cell (appended
+  second) drew coarser features over the harbor cell and translucent `depare` fills blended twice.
+  The mask WKT is traced on the extent grid (valid single-ring outline) because a polygon-with-hole
+  is invalid when the hole shares the outer edge (the harbor extent's west edge equals the approach
+  extent's west edge) and GDAL refuses it. Partial overlap, same-band overlap and overlapping higher
+  holes are refused with a named reason.
+- **Decision:** `LIGHTS` keeps `SECTR1`/`SECTR2` in the attribute whitelist. The harbor cell carries
+  two sector records of one light at the identical position; after the old four-field projection
+  they became identical duplicates and tripped the new gate's duplicate check. Keeping the sector
+  bounds preserves real chart data and keeps the check strict.
+- **Decision:** multi-tile stitching is measured in both layers — `validate-archive.mjs` decodes
+  every tile over the harbor cell at z13/z14 and checks coverage, buffered geometry past the tile
+  extent, shared buffered point features across both axes, and zero duplicated features in the
+  overlap (pre-fix archive failed only that last check: 52 duplicates); `chart.rs` adds a unit test
+  for independent adjacent tiles and an opt-in ignored real-archive gate over z13 (9 tiles) / z14
+  (25 tiles). `cellExtent` moved to `tools.mjs` and `cellUsageBand` was added, so the converter,
+  archive gate and backdrop gate share one measurement.
+- **Decision:** no blind style change for `depcnt-label`; the default point placement on clipped
+  contour line copies is recorded as a finding (`symbol-placement: "line"` is the candidate
+  follow-up), pending the native visual check.
+- **Decision:** the chart/archive selection mechanism is a **proposal only** (`07-chart-archive-
+  selection-proposal.md`): region, state/sector, catalog/cell-code and hybrid options compared;
+  recommendation is a staged hybrid catalog + map-outline selection. No selection UI and no
+  `V004__chart_archives.sql`. The proposal records the store prerequisite: `chart_store` currently
+  retires the previous archive on swap, so multi-archive selection needs retention first.
+- **Verification:** `check-tools` 6/6 · `validate-backdrop` 11/11 · rebuilt archive 650,910 bytes,
+  1,642 features, clip scan clean, `validate-archive` PASSED 15/15 · `tsc` 0 · `check:tokens` 90 ·
+  `check:settings` 6 · `npm run build` 85 modules (872 ms) · `cargo check --all-targets` exit 0 zero
+  warnings · `cargo test --lib` **129 passed, 0 failed, 2 ignored** · ignored sandbox gate **2
+  passed** · `npm run tauri:dev`: active archive `f9ad96db76ef5473` (650,910 bytes, z9-15), chart
+  tile `z9/87/205` (1,283 bytes), backdrop `z4/2/6` (267 bytes), 26 new log lines with zero
+  ERROR/WARN/map-error/failed/CSP/external URL lines, `db: schema version 3`.
+- **Owed:** `ocr delegate` pass over the Phase 5 change and its fixes; milestone checkpoint;
+  interactive visual checks (Rule 6) — tile-seam paint at z13/z14, overlap single-cell rendering
+  and harbor-boundary scale transition, labels/glyphs at z14 (M2), live pan across tiles, DevTools
+  network panel, packaged binary with adapter off; `npm run tauri build` not re-run.
+
