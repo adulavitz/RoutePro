@@ -6,6 +6,7 @@ backed by a command that was actually run; anything that was **not** run is name
 - Execution checklist: [`TODO.md`](./TODO.md)
 - Proposals and the judge verdict this plan executes: `01-proposal-a.md`, `02 proposal-b.md`,
   `04-judge-verdict.md`
+- Post-PoC delegate-mode review (findings, fixes, what remains owed): [`05-delegate-review.md`](./05-delegate-review.md)
 
 ## 1. What this sandbox is
 
@@ -50,10 +51,10 @@ rights. `scripts/chart-pipeline/tools.mjs` resolves GDAL from `PATH` **or** `.to
 Two cells from NOAA's free ENC catalogue, chosen as a **harbor + approach** pair whose extents
 overlap (the harbor cell sits entirely inside the approach cell — that overlap is the seam check):
 
-| Role | Cell | Title | Extent (WGS84) | S-57 file | `.000` bytes |
+| Role | Cell | Title | Extent (WGS84) | `.000` bytes | `.zip` bytes |
 | --- | --- | --- | --- | --- | --- |
-| Harbor (usage band 5) | `US5CA1LC` | North Pacific Ocean – Santa Barbara Island, CA | `(-119.100, 33.450) – (-119.025, 33.525)` | `.000` | 109,804 (zip) |
-| Approach (usage band 4) | `US4CA1ER` | North Pacific Ocean – Santa Barbara Island, CA | `(-119.100, 33.300) – (-118.800, 33.600)` | `.000` | 137,842 (zip) |
+| Harbor (usage band 5) | `US5CA1LC` | North Pacific Ocean – Santa Barbara Island, CA | `(-119.100, 33.450) – (-119.025, 33.525)` | 267,997 | 109,804 |
+| Approach (usage band 4) | `US4CA1ER` | North Pacific Ocean – Santa Barbara Island, CA | `(-119.100, 33.300) – (-118.800, 33.600)` | 286,345 | 137,842 |
 
 Both were downloaded from `https://charts.noaa.gov/ENCs/<CELL>.zip` and extracted under
 `tile-sandbox-eval/scratch/enc/<CELL>/`. Neither carries `.001`/`.002` update files (recorded from
@@ -205,10 +206,17 @@ substituted with an invented colour.
 Production (`src-tauri/tauri.conf.json`):
 
 ```
-default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';
 img-src 'self' asset: http://asset.localhost data: blob:; font-src 'self' data:;
 connect-src ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'self'
 ```
+
+`script-src` carries `'unsafe-inline'` for one measured reason: every page of the embedded Docusaurus
+bundle ships an inline `<script>` (`data-theme` initializer + the base-url banner — 2 in
+`dist/docs/index.html`, 1 in `404.html`), and Tauri 2 exposes only an app-level CSP (no per-window
+policy). Without it the documentation window paints for the wrong theme and logs CSP violations —
+found by the delegate review (`05-delegate-review.md` H1). Everything else stays strict: no `http(s)`
+origin, `object-src 'none'`, `base-uri 'self'`, IPC-only connectivity.
 
 Development: `scripts/dev-port.mjs::devCspFor(port)` builds the same policy plus `'unsafe-inline'`
 scripts (the React refresh preamble is inline) and the dev origin + HMR socket, and
@@ -269,6 +277,11 @@ swap while panning**, the DevTools network panel being empty, and the packaged b
 network adapter **disabled** (the packaged run above was with the adapter up; the code makes no
 outbound request — CSP has no `http(s)` origin and `transformRequest` logs any it sees — but "adapter
 down" is the strongest form of that proof and it is a human's to run).
+
+From the delegate review (`05-delegate-review.md`), two more operator checks: **zoom to z14** so the
+`depcnt-label` (z11) and `soundg-label` (z14) layers become visible and the glyph round-trip is
+exercised at all (M2 — no automated run reached a symbol layer), and **open the 📚 documentation
+window** in a packaged build to confirm it renders dark under the relaxed script policy (H1).
 
 ## 6. Offline contract
 

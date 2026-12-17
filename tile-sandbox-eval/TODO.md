@@ -111,6 +111,18 @@ RP_CHART_ARCHIVE=… cargo test --lib -- --ignored sandbox_archive → 1 passed
 tauri:dev log → active archive 3a94bee41069ec66 … served its first tile over IPC z9/87/205, 1279 byte(s)
 ```
 
+## Delegate Review — `ocr delegate` pass over `cd5c397..2f6b486` (2026-12-17)
+
+- [x] `ocr delegate preview --from cd5c397 --to 2f6b486` — 22 reviewable / 34 total files, `mode: range`, `merge_base: cd5c397`
+- [x] `ocr delegate rule` over the 22 files — 6 rule groups captured (default · package.json · JS/TS · Cargo.toml · Rust · json)
+- [x] Review performed by the host agent against those rule bodies + the sandbox constraints; report saved to `tile-sandbox-eval/05-delegate-review.md`
+- [x] **H1** (High) production CSP blocked the embedded docs window's inline scripts → `script-src 'self' 'unsafe-inline'` in `tauri.conf.json`, rationale recorded in the README §5
+- [x] **M1** (Medium) a theme toggle re-centred the map → `shownArchiveRef` gates `jumpTo`
+- [x] **M3** (Medium) a corrupt archived file blocked that archive permanently → existing file is validated and replaced; test `a_corrupt_archived_file_is_replaced_by_a_fresh_copy`
+- [x] **L1–L4, L8** (Low) fixed — README `.000` sizes, `archive_identity` prefix read, `findCellFile` moved to `tools.mjs`, redundant `.gitignore` globs removed, NOAA credit in the chart note
+- [x] Gates re-run after the fixes: `check-tools` 6/6 · `validate-archive` PASSED · `convert-enc` 759,777 bytes · `tsc` 0 · `check:tokens` OK · `check:settings` OK · `npm run build` 0 · `cargo check --all-targets` 0 · `cargo test --lib` **116 passed, 1 ignored** · ignored gate 1 passed
+- [ ] Owed to an operator (from the review): **zoom to z14** so a symbol layer requests glyphs (**M2** — the glyph round-trip is still unexercised live), and open the 📚 docs window in a packaged build to confirm it renders dark under the relaxed script policy (**H1**); `npm run tauri build` was not re-run after the CSP change
+
 ## Gate Log
 
 _Exact command output is appended per phase as it is run._

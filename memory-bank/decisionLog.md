@@ -1382,3 +1382,32 @@
   pan/zoom, a swap during panning, the DevTools network panel and the packaged run with the adapter
   disabled are interactive operator checks (Rule 6 forbids a browser harness).
 
+## [2026-12-17] Tile Manager Sandbox — delegate-mode review and the fixes it earned
+
+- **Decision:** run the post-PoC review as an Alibaba **delegate-mode** pass (`ocr delegate preview` /
+  `ocr delegate rule`, no LLM), with the host agent applying the resolved rule bodies to the diff.
+- **Rationale:** `ocr review` cannot run on this machine (no provider configured), and the delegate
+  commands still resolve the exact reviewable file set and rule groups — so the review is scoped by
+  the tool and judged by the agent, not improvised. Artifact: `tile-sandbox-eval/05-delegate-review.md`.
+- **Decision (H1):** packaged CSP `script-src` becomes `'self' 'unsafe-inline'`.
+- **Rationale:** the embedded Docusaurus pages carry inline scripts (`data-theme` bootstrap + the
+  base-url banner), and Tauri 2 has one app-level CSP — no per-window policy. The `'unsafe-inline'`
+  is recorded with its cause; `default-src 'self'`, `object-src 'none'`, `base-uri 'self'` and the
+  "no `http(s)` origin" rule are untouched. See `memory-bank/mistakes.md` §21.
+- **Decision (M1):** `ChartView` re-centres only when the archive id changes (`shownArchiveRef`), not
+  on a theme change.
+- **Rationale:** a theme toggle repaints the same tiles; resetting the view there throws away the
+  operator's pan.
+- **Decision (M3):** `activate` validates an existing `chart-<id>.pmtiles` before reusing it and
+  replaces it when it no longer opens, with `a_corrupt_archived_file_is_replaced_by_a_fresh_copy`.
+- **Rationale:** the archive id is content-derived, so a corrupt file under that name can only be
+  damage — failing on it forever turned one bad byte into a permanently un-installable archive.
+- **Decision (L1–L4, L8):** fix rather than accept — README `.000` figures, `archive_identity`
+  prefix read (`take(..).read_to_end`), one shared `findCellFile` in `tools.mjs`, no redundant
+  `.gitignore` globs, NOAA credit in the chart note.
+- **Accepted, recorded in the report:** L5 empty buffer without a bridge (offline preview), L6 orphan
+  sweep assumes one instance, L7 double style rebuild on a swap, L9 the `addProtocol` cast + no abort
+  handling, L10 the `db:` log prefix.
+- **Owed:** M2 — the glyph path is still unexercised live (no symbol layer below z11, opened at z9);
+  `npm run tauri build` not re-run after the CSP change; docs window not re-opened.
+

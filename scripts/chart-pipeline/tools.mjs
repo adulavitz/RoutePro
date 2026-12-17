@@ -9,7 +9,7 @@
  * differently is how one of them ends up running an older GDAL than the one that was verified.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -137,4 +137,27 @@ export function meetsGdalFloor(version) {
   const [major, minor] = version;
   if (major !== GDAL_FLOOR[0]) return major > GDAL_FLOOR[0];
   return minor >= GDAL_FLOOR[1];
+}
+
+/**
+ * Finds `<CELL>.000` anywhere under `<scratch>/enc/<CELL>/` — the cell's base file, wherever the
+ * archive was extracted.
+ *
+ * Shared by the converter and the validator: two copies of a directory walk are two places for the
+ * "which cell file did we actually read?" question to get different answers.
+ */
+export function findCellFile(scratch, cell) {
+  const root = join(scratch, "enc", cell);
+  const wanted = `${cell}.000`.toUpperCase();
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) stack.push(full);
+      else if (entry.name.toUpperCase() === wanted) return full;
+    }
+  }
+  return null;
 }

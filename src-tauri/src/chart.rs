@@ -349,20 +349,24 @@ fn fnv1a64(seed: u64, bytes: &[u8]) -> u64 {
 /// Two archives that differ in structure cannot share an id, which is what makes `archive_id` a
 /// cache key the renderer can trust across a swap.
 fn archive_identity(path: &Path, bytes: u64, title: &str) -> Result<String, String> {
-    let mut file = File::open(path).map_err(|err| {
+    let file = File::open(path).map_err(|err| {
         format!(
             "{} could not be opened for identification ({err})",
             path.display()
         )
     })?;
-    let mut prefix = vec![0u8; IDENTITY_PREFIX_BYTES];
-    let read = file.read(&mut prefix).map_err(|err| {
-        format!(
-            "{} could not be read for identification ({err})",
-            path.display()
-        )
-    })?;
-    prefix.truncate(read);
+    let mut prefix = Vec::with_capacity(IDENTITY_PREFIX_BYTES);
+    // `take(..).read_to_end(..)` rather than one `read`: a single `read` is allowed to return fewer
+    // bytes than asked for, and a short read would give the OLD hash — a different cache key for
+    // the same file on the next launch.
+    file.take(IDENTITY_PREFIX_BYTES as u64)
+        .read_to_end(&mut prefix)
+        .map_err(|err| {
+            format!(
+                "{} could not be read for identification ({err})",
+                path.display()
+            )
+        })?;
     let mut hash = fnv1a64(0xcbf2_9ce4_8422_2325, &bytes.to_le_bytes());
     hash = fnv1a64(hash, &prefix);
     hash = fnv1a64(hash, title.as_bytes());

@@ -1033,3 +1033,34 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   pan/zoom, a **swap while panning**, the DevTools network panel and the packaged run with the network
   adapter **disabled** remain operator checks (Rule 6 — no browser harness).
 
+## Delegate Review — `ocr delegate` pass over `cd5c397..2f6b486` (2026-12-17)
+
+- [x] **Scope resolved without an LLM:** `ocr delegate preview --from cd5c397 --to 2f6b486` → 22
+      reviewable / 34 total files (`mode: range`, `merge_base: cd5c397`); `ocr delegate rule` over
+      those files → 6 rule groups (default · package.json · JS/TS · Cargo.toml · Rust · json).
+      Full report: `tile-sandbox-eval/05-delegate-review.md`.
+- [x] **H1 (High, fixed):** the packaged CSP `script-src 'self'` blocked the embedded Docusaurus
+      pages' inline scripts (`dist/docs/index.html` has 2, `404.html` 1 — the `data-theme`
+      initializer and the base-url banner). Tauri 2 has only an app-level CSP, so the docs window
+      could not be given its own policy. `script-src 'self' 'unsafe-inline'` now; no `http(s)`
+      origin, `object-src 'none'`, `base-uri 'self'` unchanged.
+- [x] **M1 (Medium, fixed):** a theme toggle re-centred the map (`jumpTo` ran on every
+      `[status, theme]` change). `shownArchiveRef` now gates `jumpTo` on an archive change only.
+- [x] **M3 (Medium, fixed):** a corrupt `chart-<id>.pmtiles` made that archive un-activatable for
+      ever. `activate` now validates the existing file and replaces it when it fails; new test
+      `a_corrupt_archived_file_is_replaced_by_a_fresh_copy`.
+- [x] **L1–L4, L8 (Low, fixed):** README `.000` column (267,997 / 286,345 — the old figures were the
+      zips), `archive_identity` prefix read (`take(..).read_to_end`), `findCellFile` moved into
+      `scripts/chart-pipeline/tools.mjs`, redundant `.gitignore` scratch globs removed, NOAA credit
+      added to the chart note.
+- [x] **L5–L7, L9, L10 and the nits: accepted and recorded** in the review report (offline-preview
+      empty buffer, single-instance orphan sweep, double style rebuild, the `addProtocol` cast,
+      the `db:` log prefix).
+- [x] **Gate re-run after the fixes:** `check-tools` 6/6 · `validate-archive` PASSED · `convert-enc`
+      759,777 bytes (identical) · `tsc` 0 · `check:tokens` OK · `check:settings` OK · `npm run build`
+      exit 0 · `cargo check --all-targets` exit 0 · `cargo test --lib` **116 passed, 1 ignored** ·
+      `RP_CHART_ARCHIVE=… --ignored sandbox_archive` 1 passed.
+- [ ] **Owed — M2:** the glyph round-trip is still unexercised live (the app opens at z9, symbol
+      layers start at z11/z14); an operator has to zoom to z14. `npm run tauri build` was not re-run
+      after the CSP change, and the docs window has not been opened since.
+

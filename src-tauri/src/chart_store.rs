@@ -339,8 +339,9 @@ impl ChartStore {
         // 4. Move it to its versioned, immutable name (a rename inside one volume is atomic).
         let file_name = format!("{ARCHIVE_PREFIX}{}{ARCHIVE_SUFFIX}", incoming.archive_id);
         let final_path = self.root.join(&file_name);
-        if final_path.exists() {
-            // The same content is already archived (a swap back to a previous archive).
+        let already_archived = final_path.exists() && ChartArchive::open(&final_path).is_ok();
+        if already_archived {
+            // The same, readable content is already archived (a swap back to a previous archive).
             if let Err(err) = fs::remove_file(&staged) {
                 log::warn!(
                     "chart: the duplicate copy {} could not be removed ({err})",
@@ -348,6 +349,21 @@ impl ChartStore {
                 );
             }
         } else {
+            if final_path.exists() {
+                // A file sits under this name but no longer opens — tampered, or a backup restored
+                // half-way.  Reusing it would fail this activation and every later one, so the
+                // freshly verified copy replaces it.
+                log::warn!(
+                    "chart: {} exists but does not open — replacing it with the staged copy",
+                    final_path.display()
+                );
+                if let Err(err) = fs::remove_file(&final_path) {
+                    log::warn!(
+                        "chart: the unreadable archive {} could not be removed ({err})",
+                        final_path.display()
+                    );
+                }
+            }
             fs::rename(&staged, &final_path).map_err(|err| {
                 format!(
                     "the copy could not be moved into {} ({err})",
@@ -692,6 +708,33 @@ mod tests {
             Some(archive_id),
             "a BOM must not hide the active archive"
         );
+    }
+
+    #[test]
+    fn a_corrupt_archived_file_is_replaced_by_a_fresh_copy() {
+        let scratch = Scratch::new("repair");
+        let source = source_archive(&scratch, "picked.pmtiles", CENTRE_TILE);
+        let root = scratch.join("charts");
+
+        let archive_id = {
+            let store = ChartStore::open(root.clone());
+            store.activate(&source).expect("activation").archive_id
+        };
+
+        // Something overwrote the archived copy — a hand edit, or a half-restored backup.
+        let archived = root.join(format!("chart-{archive_id}.pmtiles"));
+        fs::write(&archived, b"not a chart archive any more").expect("corrupt the archive");
+
+        let reopened = ChartStore::open(root);
+        assert!(
+            reopened.status().active.is_none(),
+            "the corrupt file cannot be opened, so nothing is active"
+        );
+
+        // Activating the same source again must repair the file rather than fail on it.
+        let repaired = reopened.activate(&source).expect("activation repairs the archive");
+        assert_eq!(repaired.archive_id, archive_id);
+        assert_eq!(found_bytes(tile(&reopened, 1, 1, 1).expect("tile")), CENTRE_TILE);
     }
 
     #[test]

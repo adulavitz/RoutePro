@@ -27,7 +27,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
-import { REPO_ROOT, gdalEnv, resolveGdal, run } from "./tools.mjs";
+import { REPO_ROOT, findCellFile, gdalEnv, resolveGdal, run } from "./tools.mjs";
 
 /** Layer whitelist.  Names are the S-57 object classes exactly as `ogrinfo` reports them. */
 const WHITELIST = [
@@ -63,23 +63,6 @@ function parseArgs(argv) {
     else throw new Error(`unknown argument: ${key}`);
   }
   return args;
-}
-
-/** Finds `<CELL>.000` anywhere under `<scratch>/enc/<CELL>/`. */
-function findCellFile(scratch, cell) {
-  const root = join(scratch, "enc", cell);
-  const wanted = `${cell}.000`.toUpperCase();
-  const stack = [root];
-  while (stack.length > 0) {
-    const dir = stack.pop();
-    if (!existsSync(dir)) continue;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) stack.push(full);
-      else if (entry.name.toUpperCase() === wanted) return full;
-    }
-  }
-  return null;
 }
 
 /** Runs ogr2ogr, capturing both streams; every call's output joins the clip-warning scan. */

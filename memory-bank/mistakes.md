@@ -282,3 +282,20 @@ Three failures, each silent or misleading, hit while building
   `a_pointer_with_a_utf8_bom_still_loads` covers it. The pointer is a file an operator may restore by
   hand, so a BOM is tolerated rather than diagnosed.
 - **Detected:** 2026-12-17, tile sandbox Phase 3, while proving the tile path end to end.
+
+## 21. A Dev CSP With `'unsafe-inline'` Hides a Production CSP That Breaks Another Window
+
+- **Pitfall:** the packaged CSP shipped as `script-src 'self'`; the dev policy (`.dev/` overlay)
+  carried `'unsafe-inline'` for the Vite React-refresh preamble. The embedded Docusaurus pages carry
+  their own inline `<script>` (the `data-theme` initializer + the base-url banner — 2 in
+  `dist/docs/index.html`, 1 in `404.html`), so the **docs window** only broke in a packaged build,
+  and only visually (wrong theme) plus console CSP violations. Tauri 2 exposes one app-level CSP —
+  there is no per-window policy to scope it to the app bundles.
+- **Why it hides:** the dev policy is a different string from the shipped one, so the surface that
+  breaks is invisible where the work happens, and a packaged smoke test that opens one window proves
+  nothing about the others.
+- **Fix:** `script-src 'self' 'unsafe-inline'` in `tauri.conf.json` with the measured reason written
+  down (README §5 + `05-delegate-review.md` H1); `default-src 'self'`, `object-src 'none'`,
+  `base-uri 'self'` and "no `http(s)` origin" unchanged. Rule of thumb: **whenever `devCsp` and `csp`
+  differ, every window is a test target for the packaged policy.**
+- **Detected:** 2026-12-17, `ocr delegate` review of the sandbox range.

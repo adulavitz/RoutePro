@@ -51,6 +51,8 @@ export interface ChartViewProps {
 export function ChartView({ theme }: ChartViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  /** Which archive the map is currently showing — so a theme change does not re-centre it. */
+  const shownArchiveRef = useRef<string | null>(null);
   const [status, setStatus] = useState<ChartStatus>(EMPTY_CHART_STATUS);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -120,17 +122,25 @@ export function ChartView({ theme }: ChartViewProps) {
   const active: ChartArchiveInfo | null = status.active;
 
   // Rebuild the style on a theme change or an archive swap (the URL carries the archive id).
+  // Only an archive change moves the view: a theme toggle repaints the same tiles, and re-centring
+  // there would throw away wherever the operator had panned to.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     applyTheme(theme);
     const current = status.active;
+    const archiveId = current?.archive_id ?? null;
+    const archiveChanged = archiveId !== shownArchiveRef.current;
+    shownArchiveRef.current = archiveId;
     if (current) {
       map.setStyle(buildChartStyle(current));
-      map.jumpTo({
-        center: [current.center_longitude, current.center_latitude],
-        zoom: Math.max(current.min_zoom, current.center_zoom),
-      });
+      if (archiveChanged) {
+        map.jumpTo({
+          center: [current.center_longitude, current.center_latitude],
+          zoom: Math.max(current.min_zoom, current.center_zoom),
+        });
+        logInfo(`[chart] view centred on archive ${current.archive_id}`);
+      }
       logInfo(`[chart] style built for archive ${current.archive_id}`);
     } else {
       map.setStyle(blankChartStyle());
@@ -214,8 +224,8 @@ export function ChartView({ theme }: ChartViewProps) {
 
       {active && (
         <p className="chart-view__note">
-          Soundings in metres on SOUNDG.DEPTH · {datumNote(active)} · {active.vector_layers.length}{" "}
-          layer(s) · tiles from the local archive, no network
+          Chart data: NOAA ENC (S-57) · soundings in metres on SOUNDG.DEPTH · {datumNote(active)} ·{" "}
+          {active.vector_layers.length} layer(s) · tiles from the local archive, no network
         </p>
       )}
     </div>

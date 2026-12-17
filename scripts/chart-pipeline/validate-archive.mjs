@@ -23,12 +23,11 @@
  * stream), so the gate runs with the toolchain `check-tools.mjs` already verified.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
-import { REPO_ROOT, gdalEnv, resolveGdal, resolvePmtiles, run } from "./tools.mjs";
+import { REPO_ROOT, findCellFile, gdalEnv, resolveGdal, resolvePmtiles, run } from "./tools.mjs";
 
 /* ------------------------------------------------------------------ protobuf -- */
 
@@ -212,22 +211,6 @@ function metresBetween(aLon, aLat, bLon, bLat) {
   const dLambda = ((bLon - aLon) * Math.PI) / 180;
   const h = Math.sin(dPhi / 2) ** 2 + Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLambda / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
-}
-
-function findCellFile(scratch, cell) {
-  const root = join(scratch, "enc", cell);
-  const wanted = `${cell}.000`.toUpperCase();
-  const stack = [root];
-  while (stack.length > 0) {
-    const dir = stack.pop();
-    if (!existsSync(dir)) continue;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) stack.push(full);
-      else if (entry.name.toUpperCase() === wanted) return full;
-    }
-  }
-  return null;
 }
 
 function parseArgs(argv) {
