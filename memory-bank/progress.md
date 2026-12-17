@@ -1222,5 +1222,11 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   z14+ sounding labels and glyph round-trip (M2), hazard/navaid hierarchy over contours, active
   coverage outline vs backdrop land, packaged binary with adapter off; `npm run tauri build` not
   re-run (front-end style only).
-- **Owed:** `ocr delegate` pass over the Phase 6 change and its fixes, then the checkpoint commit.
+- **Delegate review (`09-style-delegate-review.md`):** `ocr delegate preview --commit 0ef88a8`
+  → 1 reviewable / 5 total files (`src/chartStyle.ts`); 1 rule group (JS/TS); `ocr review` failed
+  with the recorded OpenRouter provider error. One Low finding fixed: **S1** the non-obvious token
+  rationale (`--border` as land fill because `--surface-raised` nearly matches the light sea; one
+  depth hue so opacity steps stay monotonic) now sits in the module header. Gates re-run green
+  (`tsc` 0, `check:tokens` 90, `check:settings` 6, `npm run build` 85 modules in 705 ms, built JS
+  asset hash unchanged); the `tauri:dev` smoke result stands.
 

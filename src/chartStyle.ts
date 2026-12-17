@@ -7,7 +7,10 @@
  *   • **No colour of its own.**  Every paint value is read from `src/styles/theme.css` through
  *     `getComputedStyle`, so the chart follows the light/dark theme like the rest of the window and
  *     there is no second palette to drift.  A token that is missing is logged and painted
- *     `transparent` — an honest blank, never an invented colour.
+ *     `transparent` — an honest blank, never an invented colour.  Two token choices are deliberate:
+ *     land uses the neutral `--border` token (`--surface-raised` is almost the light-theme sea), and
+ *     depth bands stay on one hue (`--accent-bright`) so opacity steps fall monotonically in both
+ *     themes.
  *
  *   • **No URL that leaves the process.**  Tiles come from `routepro-tile://{archive_id}/{z}/{x}/{y}`
  *     (the archive id is the cache key, so a swap changes the URL) and glyphs from

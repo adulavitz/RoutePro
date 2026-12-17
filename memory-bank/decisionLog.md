@@ -1570,3 +1570,22 @@
   hierarchy, coverage outline vs backdrop land, packaged binary; `npm run tauri build` not re-run;
   `ocr delegate` pass over this phase and its fixes.
 
+## [2026-12-17] Tile Manager Sandbox — Phase 6 delegate review and its fix
+
+- **Decision:** run the Phase 6 close-out review as an `ocr delegate` pass over commit `0ef88a8`
+  (1 reviewable / 5 total file: `src/chartStyle.ts`; 1 rule group: JS/TS); `ocr review` failed with
+  the recorded unconfigured OpenRouter provider error, saved in
+  `tile-sandbox-eval/09-style-delegate-review.md`.
+- **Finding fixed:** **S1** (Low, maintainability) — the module header now records why land uses
+  `--border` (light `--surface-raised` is almost the sea colour) and why `depare` stays on one hue
+  (monotonic opacity steps in both themes).
+- **Accepted, recorded in the report:** `--border` as a land fill, numeric opacity/stroke stops,
+  repeated token reads in the two builders, regular-weight 11px labels (single embedded glyph PBF),
+  unchanged `depcnt-label` point placement for this pass, `lights` `text` ring, active outline
+  `accent` at 2px.
+- **Verification:** comment-only fix; `tsc` 0 · `check:tokens` 90 · `check:settings` 6 ·
+  `npm run build` 85 modules in 705 ms with the built JS asset hash unchanged
+  (`index-B3slMz7s.js` 1,377.97 kB; CSS 102.23 kB), so the Phase 6 `tauri:dev` smoke result stands.
+- **Owed:** interactive visual checks unchanged from the Phase 6 entry; no `V004`, mode UI or
+  Rust/protocol/archive change.
+
