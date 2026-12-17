@@ -235,7 +235,6 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
 
   const present = new Set(archive.vector_layers);
   const filtered = layers.filter((layer) => {
-    if (layer.type === "background") return false;
     const sourceLayer = "source-layer" in layer ? layer["source-layer"] : undefined;
     return present.has(String(sourceLayer ?? ""));
   });

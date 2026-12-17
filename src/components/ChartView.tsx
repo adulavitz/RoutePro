@@ -206,12 +206,13 @@ export function ChartView({ theme }: ChartViewProps) {
       const next = coverageStateFor(map, archive);
       setCoverageState((previous) => (previous === next ? previous : next));
     };
+    // MapLibre's `move` fires during panning AND zooming (and on a `jumpTo`/`fitBounds`), so it is
+    // the single event the coverage state needs; subscribing to `zoom` as well would run the
+    // derivation twice per zoom frame.
     map.on("move", update);
-    map.on("zoom", update);
     update();
     return () => {
       map.off("move", update);
-      map.off("zoom", update);
     };
   }, [status.active]);
 

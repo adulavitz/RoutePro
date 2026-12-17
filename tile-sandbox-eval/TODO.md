@@ -127,7 +127,8 @@ tauri:dev log → active archive 3a94bee41069ec66 … served its first tile over
 - [x] `src/chartProtocol.ts` and `src/chart.ts` unchanged — the backdrop rides the existing `routepro-tile://{archive_id}/{z}/{x}/{y}` protocol
 - [x] `V004__chart_archives.sql` not created; `MIGRATIONS` untouched; DB schema remains version 3
 - [x] Packaged check (`npm run tauri build`) — Finished 2 bundles: MSI 6,017,024 B, NSIS 4,357,494 B, exe 10,555,904 B; `src-tauri/target/release/resources/backdrop/land-110m.pmtiles` (97,571 B) sits beside the exe; a packaged binary run logged `chart backdrop: ready — 1b9892eaf8d0e014 "land-110m" (97571 bytes, z0-4)`, `dashboard window booted — http://tauri.localhost/`, backdrop served `z4/2/6` and the chart archive served `z9/86/205`
-- [ ] Phase 4 close-out: `ocr delegate` pass runs after the checkpoint commit (same pattern as the Phase 3 pass); operator-owed visual checks listed in README §8
+- [x] Phase 4 close-out: `ocr delegate` pass over `96c6ee3..6615bd0` — 14 reviewable / 20 total files, 4 rule groups (JS/TS · default · Rust · JSON); report `tile-sandbox-eval/06-backdrop-delegate-review.md`; L1 (redundant `zoom` listener) and L2 (dead background filter branch) fixed in the follow-up commit; `ocr review` failed with the same OpenRouter provider error and is recorded verbatim in the report
+- [ ] Operator-owed (Rule 6, from README §8): visual paint, zoom-out by hand, Return to chart, theme toggle out of coverage (M1), no-archive backdrop, glyph check at z14 (M2), packaged binary with the adapter off
 
 **Phase 4 gate log (exact):**
 ```text

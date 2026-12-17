@@ -1113,6 +1113,10 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   booted — http://tauri.localhost/`, backdrop `z4/2/6` and chart archive `z9/86/205` served.
 - **Not run / not checked:** the interactive visual pass (Rule 6) — paint, zoom-out by hand, Return
   to chart, theme toggle out of coverage (M1 regression), no-archive backdrop, glyph check at z14
-  (still owed from M2), packaged binary with the network adapter disabled; `ocr delegate` pass runs
-  after the checkpoint commit.
+  (still owed from M2), packaged binary with the network adapter disabled.
+- **Delegate review (`06-backdrop-delegate-review.md`):** `ocr delegate preview` over
+  `96c6ee3..6615bd0` → 14 reviewable / 20 total files; 4 rule groups; two Low findings fixed
+  (redundant `zoom` listener on `ChartView`; dead background-filter branch in `chartStyle.ts`);
+  `tsc` / `check:tokens` / `check:settings` / `npm run build` (85 modules) re-run green;
+  `ocr review` failed with the recorded OpenRouter provider error.
 

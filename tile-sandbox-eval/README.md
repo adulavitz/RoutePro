@@ -352,9 +352,10 @@ removes it cleanly — no migration was ever written.
 - Layer order: sea background → `backdrop-land` (backdrop source, source layer `land`) → chart
   layers → `chart-coverage-outline` / `chart-coverage-outline-active` (GeoJSON polygons from each
   archive's header bounds — the same numbers as the chart source's `bounds`).
-- `ChartView` derives `CoverageState` (`in` / `below-scale` / `outside`) from `move`/`zoom` events,
-  rendering only on a state change; it shows a warning `Badge`, an inline `Toast` and an explicit
-  **Return to chart** `Button` (`fitBounds`, click-only — the M1 theme-toggle rule is untouched).
+- `ChartView` derives `CoverageState` (`in` / `below-scale` / `outside`) from the live map's `move`
+  events (panning and zooming both fire it), rendering only on a state change; it shows a warning
+  `Badge`, an inline `Toast` and an explicit **Return to chart** `Button` (`fitBounds`, click-only —
+  the M1 theme-toggle rule is untouched).
 - MapLibre's own source `minzoom`/`maxzoom`/`bounds` clipping means zooming out past coverage stops
   chart tile requests; the backdrop (source z0–4, over-zoomed by MapLibre) stays painted.
 

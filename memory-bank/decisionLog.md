@@ -1431,9 +1431,9 @@
   Directory iteration was rejected: `PmTilesReader::entries()` is behind the `iter` feature and
   pulls async crates into this sync binary.
 - **Decision:** `ChartView` derives `CoverageState` (`in` / `below-scale` / `outside`) from live
-  `move`/`zoom` events, re-rendering only on a change; the fallback notice is a `Badge` + inline
-  `Toast` and return-to-chart is a click-only `Button` (`fitBounds`), so the M1 theme-toggle rule
-  holds.
+  `move` events (pan + zoom), re-rendering only on a change; the fallback notice is a `Badge` +
+  inline `Toast` and return-to-chart is a click-only `Button` (`fitBounds`), so the M1 theme-toggle
+  rule holds.
 - **Decision:** `V004__chart_archives.sql` is still not created — the gate-scoped `active.json`
   exception continues; when V004 lands, `installed_coverage` only changes its row source, not the
   DTO, the status shape or the front end.
@@ -1446,4 +1446,24 @@
 - **Owed:** interactive visual checks (Rule 6) — paint, zoom-out by hand, Return to chart, theme
   toggle out of coverage (M1), no-archive backdrop, packaged binary with adapter down; the
   `ocr delegate` pass runs after the checkpoint commit.
+
+## [2026-12-17] Tile Manager Sandbox — Phase 4 delegate review and its fixes
+
+- **Decision:** run the Phase 4 close-out review as an `ocr delegate` pass over `96c6ee3..6615bd0`
+  (14 reviewable / 20 total files, 4 rule groups: JS/TS · default · Rust · JSON); `ocr review` still
+  fails with the unconfigured OpenRouter provider and is recorded verbatim. Report:
+  `tile-sandbox-eval/06-backdrop-delegate-review.md`.
+- **Findings fixed:** **L1** — `ChartView` subscribed to `move` and `zoom`; MapLibre's `move` already
+  fires during zooming (and after `jumpTo`/`fitBounds`), so one listener remains. **L2** — a dead
+  `background` filter branch left in `chartStyle.ts` was removed (`"source-layer" in layer` narrows
+  the union on its own).
+- **Accepted, recorded in the report:** per-status `installed_coverage` opens (small N, off the UI
+  thread), the double `snapshot()` in a tile read (an `Arc` clone, no I/O), the backdrop painting
+  beneath chart layers, axis-aligned coverage rectangles (no archive crosses ±180°), `reason_text()`
+  cloning one short sentence.
+- **Verification:** `tsc` 0 · `check:tokens` 90 · `check:settings` 6 · `npm run build` 85 modules;
+  Rust, pipeline scripts and configuration unchanged, so the Phase 4 commit's gates stand
+  (`cargo test --lib` 128, `validate-backdrop` 11/11, `npm run tauri build` 2 bundles + packaged run).
+- **Owed:** interactive visual checks (Rule 6) — paint, zoom-out by hand, Return to chart, M1
+  regression, no-archive backdrop, glyph round-trip at z14 (M2), packaged run with adapter off.
 
