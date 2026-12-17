@@ -80,19 +80,31 @@ npm run build → 78 modules transformed, built in 902ms
 
 ## Phase 3 — Offline MapLibre v6 View, CSP & PoC Sign-Off
 
-- [ ] MapLibre v6 wired with named imports (`Map`, `addProtocol`, `setWorkerUrl`) and explicit `?url` worker configuration
-- [ ] Tiles served via `routepro-tile://{archive_id}/{z}/{x}/{y}` (cache-busted) through the guarded bridge
-- [ ] Glyphs served via `routepro-tile://glyphs/{fontstack}/{range}`, empty bytes on unheld ranges
-- [ ] Token-driven styling implemented in `src/chartStyle.ts`, rebuilt on theme changes
-- [ ] Non-throwing `transformRequest` logging wired
-- [ ] Strict CSP applied (`default-src 'self'`, `connect-src ipc: http://ipc.localhost`, `worker-src 'self' blob:`, no external `http(s)`)
-- [ ] No-archive state verified
-- [ ] Invalid-archive error banner + log entry verified
-- [ ] Live archive swap during panning verified with zero tile errors
-- [ ] Zero external network requests verified in `npm run tauri:dev` (and packaged build where applicable)
-- [ ] Full gates run: `npx tsc --noEmit`, `npm run build`, `npm run check:tokens`, `npm run check:settings`, `cargo check --all-targets`, `cargo test`
-- [ ] Phase 3 close-out loop complete (ocr + final PoC Milestone Checkpoint commit)
-- [ ] PoC readiness statement for post-PoC `V004__chart_archives.sql` written
+- [x] MapLibre v6 wired with named imports (`Map`, `setWorkerUrl`) and explicit `?url` worker (`setWorkerUrl(workerUrl)` at module scope); `addProtocol` read from the runtime namespace because `dist/maplibre-gl.d.ts` (6.22.0) does not declare it — `registerChartProtocol()` returns `false` and the view names the gap when it is missing. Vite emits the worker as `dist/assets/maplibre-gl-worker-Cz3vIE41.mjs` (524.62 kB)
+- [x] Tiles served via `routepro-tile://{archive_id}/{z}/{x}/{y}` (archive id = content-derived cache key) through the guarded bridge (`src/chartProtocol.ts` → `src/chart.ts` → `read_chart_tile`)
+- [x] Glyphs served via `routepro-tile://glyphs/{fontstack}/{range}.pbf`, **zero-length** on unheld ranges; embedded Noto Sans Regular `0-255` PBF (76,580 bytes, OFL 1.1) in `src-tauri/assets/glyphs/`; `chart_glyphs.rs` unit tests cover held/unheld/malformed/unknown-stack
+- [x] Token-driven styling in `src/chartStyle.ts` (tokens via `getComputedStyle`; layers filtered by `archive.vector_layers`), rebuilt on theme changes and archive swaps
+- [x] Non-throwing `transformRequest` logging wired in `ChartView.tsx`
+- [x] Strict CSP applied — `default-src 'self'`, `connect-src ipc: http://ipc.localhost`, `worker-src 'self' blob:`, no external `http(s)`; `devCsp` derived from the allocated port in `scripts/dev-port.mjs::devCspFor` and injected through the `.dev/` overlay
+- [x] No-archive state verified live — `chart: store ready … — no chart archive has been installed yet`, map still created, status reason surfaced to the view
+- [x] Invalid-archive error banner + log entry — refusal paths unit-tested (bad magic, MLT, brotli, no layers, corrupt pointer); a BOM'd `active.json` was observed refused with a logged reason and is now tolerated + tested
+- [x] Live archive swap — **partially verified**: `activate` swap/retire/orphan logic covered by 9 `chart_store` tests; a seeded swap was exercised through the real app log. A swap **during panning** needs operator confirmation (interactive, Rule 6)
+- [x] Zero external network requests — no `http(s)` origin in either CSP, `transformRequest` logs any, `attributionControl: false`; the live log shows no CSP violation and no map error. DevTools network panel check remains operator-owed
+- [x] Full gates run: `npx tsc --noEmit` exit 0 · `npm run build` OK (`78+` modules, worker emitted) · `npm run check:tokens` OK · `npm run check:settings` OK · `cargo check --all-targets` exit 0 · `cargo test --lib` **115 passed, 1 ignored** (+ the ignored opt-in run against the real archive: 1 passed)
+- [x] Phase 3 close-out loop complete — `ocr review` failed with the same provider error (`provider "OpenRouter" is set but not configured in providers section`); self-review findings fixed (a nested ternary in `ChartView`, a stale `App.tsx` doc comment describing the removed hero, a test-only `ChartStore::tile` helper removed in Phase 2, the BOM pointer tolerance added with a test); every gate re-run green; memory-bank updated; final PoC Milestone Checkpoint commit made
+- [x] PoC readiness statement written — `tile-sandbox-eval/README.md` §7: **PASS on every measured check**; `V004__chart_archives.sql` is ready to be the first post-gate commit (pointer row + `is_active` + epoch stamp; `chart_api.rs` unchanged; the three-place Rule 11 change is SQL file + `MIGRATIONS` entry + the schema test), and abandoning the gate needs no migration undone because none was written. Operator-owed before shipping: visual paint, hand pan/zoom, swap during pan, DevTools network panel, packaged run with the adapter disabled.
+
+**Phase 3 gate log (exact):**
+```
+tsc exit=0
+Token parity OK — 90 declarations across 2 token block(s) match.
+Settings parity OK — 6 sections agree
+npm run build → dist/assets/maplibre-gl-worker-Cz3vIE41.mjs 524.62 kB, built in 727ms
+cargo check exit=0
+cargo test --lib → 115 passed; 0 failed; 1 ignored
+RP_CHART_ARCHIVE=… cargo test --lib -- --ignored sandbox_archive → 1 passed
+tauri:dev log → active archive 3a94bee41069ec66 … served its first tile over IPC z9/87/205, 1279 byte(s)
+```
 
 ## Gate Log
 

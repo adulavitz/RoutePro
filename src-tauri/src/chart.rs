@@ -668,5 +668,38 @@ pub(crate) mod tests {
         assert_eq!(lon_lat_to_tile(-118.95, 33.45, 13), (1389, 3287));
         assert_eq!(lon_lat_to_tile(-180.0, 85.0, 0), (0, 0));
     }
+
+    /// Opt-in gate against the real sandbox archive (never a committed fixture: the archive is
+    /// rebuilt from the NOAA cells by `scripts/chart-pipeline/convert-enc.mjs`).
+    ///
+    /// `RP_CHART_ARCHIVE=<path> cargo test --lib -- --ignored sandbox_archive`
+    #[test]
+    #[ignore = "needs RP_CHART_ARCHIVE to point at a real .pmtiles archive"]
+    fn sandbox_archive_opens_and_serves_a_real_tile() {
+        let path = std::env::var("RP_CHART_ARCHIVE").expect("RP_CHART_ARCHIVE must be set");
+        let archive = ChartArchive::open(Path::new(&path)).expect("the sandbox archive opens");
+        let info = archive.info();
+
+        assert_eq!(info.tile_type, "mvt");
+        assert_eq!(info.archive_tile_compression, "gzip");
+        assert!(info.clustered);
+        assert_eq!(info.min_zoom, 9);
+        assert_eq!(info.max_zoom, 15);
+        assert!(info.has_soundings, "the tiled whitelist carries soundg.DEPTH");
+        assert_eq!(info.archive_id.len(), 16);
+
+        // The centre tile at z13 was decoded by `validate-archive.mjs` to 33 features.
+        let (x, y) = lon_lat_to_tile(info.center_longitude, info.center_latitude, 13);
+        match archive.tile(13, x, y).expect("centre tile read") {
+            TileLookup::Found(bytes) => {
+                assert!(!bytes.is_empty(), "the centre tile has bytes");
+                assert!(
+                    !bytes.starts_with(&GZIP_MAGIC),
+                    "identity decompression on the real archive"
+                );
+            }
+            TileLookup::Missing => panic!("the sandbox archive has a tile at its centre"),
+        }
+    }
 }
 

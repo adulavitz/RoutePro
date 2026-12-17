@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { AppStatusBar } from "./components/AppStatusBar";
+import { ChartView } from "./components/ChartView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MainHeader } from "./components/MainHeader";
 import type { SettingsTab } from "./components/settings";
-import { Badge, Button, Card, Toast, ToastRegion, useToasts } from "./components/ui";
+import { Toast, ToastRegion, useToasts } from "./components/ui";
 import { openDocsWindow } from "./docsWindow";
 import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
 import { DEFAULT_MODE } from "./modes";
@@ -22,9 +23,9 @@ const SETTINGS_EVENT = "settings:changed";
  * writes straight through `apply_settings`.  A `settings:changed` broadcast keeps this window's
  * state and theme from drifting away from the independent window's saves.
  *
- * Rule 7: the view is composed exclusively from Watermelon UI components — `Card` for the hero
- * panel, `Badge` for the stack chips, `Button` for the primary action and `Toast` /
- * `ToastRegion` for every notice — and `src/App.css` supplies layout classes only.
+ * Rule 7: the workspace is the Tile Manager chart surface (`ChartView`, composed from the
+ * Watermelon UI set — `Badge`, `Button`, `Toast`), and `src/App.css` supplies layout classes only.
+ * The dashboard's own notices use `Toast` / `ToastRegion`.
  */
 function Dashboard() {
   const { postIdle } = useStatusActions();
@@ -173,26 +174,8 @@ function Dashboard() {
         )}
 
         <main className="workspace">
-          <Card className="hero" padding="lg">
-            <span className="hero__mark" aria-hidden="true">
-              ⚓
-            </span>
-            <h2 className="ui-section-title ui-section-title--hero">Engineering Playbook Ready</h2>
-            <div className="hero__badges ui-cluster ui-cluster--wrap ui-cluster--center">
-              <Badge variant="info">Tauri v2</Badge>
-              <Badge variant="info">React 19</Badge>
-              <Badge variant="neutral">TypeScript</Badge>
-              <Badge variant="success">Watermelon UI</Badge>
-            </div>
-            <p className="hero__copy">
-              Your Tauri v2 master template is initialized with strict guardrails, automated Cline
-              agent rules, a guarded IPC bridge, a labelled error boundary, a curated UI component
-              set, and a tabbed Settings surface hosted in its own independent native window.
-            </p>
-            <Button variant="primary" radius="lg" onClick={() => openSettings("appearance")}>
-              Open Application Settings
-            </Button>
-          </Card>
+          {/* The Tile Manager sandbox surface: the offline chart over the active PMTiles archive. */}
+          <ChartView theme={theme} />
         </main>
 
         {/* The persistent footer: environment flags, the live status and the active mode. */}

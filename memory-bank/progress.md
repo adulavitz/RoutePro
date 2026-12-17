@@ -983,3 +983,53 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   TypeScript were self-reviewed against the delegated rule set. `npm run tauri:dev` not run — no
   surface mounts the chart yet (Phase 3).
 
+## What Works — Tile Manager Sandbox Phase 3 (2026-12-17)
+
+- [x] **MapLibre v6 wired as the package actually is** (`maplibre-gl@6.22.0`): named `Map` and
+      `setWorkerUrl`, worker handed over from `maplibre-gl/dist/maplibre-gl-worker.mjs?url` at module
+      scope (Vite emits `dist/assets/maplibre-gl-worker-Cz3vIE41.mjs`, 524.62 kB); `addProtocol` read
+      off the runtime namespace because `dist/maplibre-gl.d.ts` does not declare it;
+      `ChartStyle = Exclude<NonNullable<MapOptions["style"]>, string>` because `StyleSpecification` is
+      unexported. `maplibre-gl.css` is imported as the dependency's own stylesheet.
+- [x] **`routepro-tile://` protocol over IPC** (`src/chartProtocol.ts`): tiles at
+      `routepro-tile://{archive_id}/{z}/{x}/{y}` (archive id = cache key), glyph ranges at
+      `routepro-tile://glyphs/{fontstack}/{range}.pbf`; a tile error is thrown so MapLibre raises it, a
+      missing tile is a zero-length buffer, and a glyph range this build does not hold is zero-length
+      too.
+- [x] **Glyphs embedded** — `src-tauri/src/chart_glyphs.rs` + `read_chart_glyphs`, Noto Sans Regular
+      U+0000–U+00FF (76,580 bytes, SIL OFL 1.1) in `src-tauri/assets/glyphs/`; 4 unit tests cover the
+      held range, an unheld range, malformed ranges and an unknown font stack.
+- [x] **Token-driven style** (`src/chartStyle.ts`): tokens via `getComputedStyle`, layers filtered by
+      `archive.vector_layers`, rebuilt on theme change and archive swap; a missing token is logged and
+      painted `transparent`.
+- [x] **`ChartView.tsx`** replaces the template hero card in `App.tsx`: install/swap via the existing
+      `pickFile`, archive facts as `Badge`s, the datum stated only when recorded, the protocol gap and
+      every map error as `Toast`s; `chart-view__*` layout classes added to `App.css` and named in
+      `.cline/rules/ui-standards.md` §1.
+- [x] **Strict CSP** in `tauri.conf.json` (no `http(s)` origin; `connect-src ipc:
+      http://ipc.localhost`; `worker-src 'self' blob:`), with the dev policy built from the allocated
+      port by `scripts/dev-port.mjs::devCspFor` and injected through the `.dev/` overlay.
+- [x] **Live proof, dev and packaged** — `npm run tauri:dev` and the built
+      `target/release/tauri-master-template.exe` (10,534,400 bytes, MSI + NSIS bundles produced) both
+      logged: protocol registered → `MapLibre map created` → `style built for archive
+      3a94bee41069ec66` → `served its first tile over IPC — z9/87/205, 1279 byte(s)`, with no map error
+      and no CSP violation. The packaged run is from `http://tauri.localhost/`, which is where the v6
+      worker-URL failure would appear.
+- [x] **`active.json` BOM finding fixed** (mistakes §20): a pointer written with a UTF-8 BOM was
+      refused with an invisible reason; `load_active` now trims it, with a test.
+
+## Verified Gates (2026-12-17, tile sandbox Phase 3)
+
+- `npx tsc --noEmit` → exit 0 · `npm run check:tokens` → OK (90 declarations) ·
+  `npm run check:settings` → OK (6 sections) · `npm run build` → exit 0 (`built in 609ms`;
+  worker asset emitted).
+- `cargo check --all-targets` → exit 0, zero warnings · `cargo test --lib` → **115 passed, 0 failed,
+  1 ignored** · `RP_CHART_ARCHIVE=… cargo test --lib -- --ignored sandbox_archive` → **1 passed**
+  against the real 759,777-byte archive.
+- `npm run tauri build` → **exit 0**, `target/release/tauri-master-template.exe` 10,534,400 bytes,
+  MSI + NSIS bundles in `src-tauri/target/release/bundle/`.
+- **Not run — owed:** `ocr review` (same provider error:
+  `provider "OpenRouter" is set but not configured in providers section`); the visual paint, hand
+  pan/zoom, a **swap while panning**, the DevTools network panel and the packaged run with the network
+  adapter **disabled** remain operator checks (Rule 6 — no browser harness).
+

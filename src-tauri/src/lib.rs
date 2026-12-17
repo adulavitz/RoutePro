@@ -6,6 +6,7 @@
 
 mod chart;
 mod chart_api;
+mod chart_glyphs;
 mod chart_store;
 mod db;
 mod diagnostics;
@@ -353,6 +354,7 @@ pub fn run() {
             chart_api::get_chart_status,
             chart_api::activate_chart_archive,
             chart_api::read_chart_tile,
+            chart_api::read_chart_glyphs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

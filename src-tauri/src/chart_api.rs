@@ -112,9 +112,23 @@ pub async fn read_chart_tile(
         .map_err(|err| format!("the tile read task failed ({err})"))??;
 
     match lookup {
-        TileLookup::Found(bytes) => Ok(Response::new(bytes)),
+        TileLookup::Found(bytes) => {
+            store.note_tile_served(&active_id, z, x, y, bytes.len());
+            Ok(Response::new(bytes))
+        }
         TileLookup::Missing => Ok(Response::new(Vec::new())),
     }
+}
+
+/// Answers a glyph range for the embedded font stack (see `chart_glyphs.rs`).
+///
+/// Not `async`: it reads an embedded byte slice and touches neither disk nor the event loop, so
+/// there is nothing to move off the responding thread.  A range this build does not hold is an
+/// **empty** body (MapLibre renders blank glyphs); a malformed range or an unknown font stack is an
+/// `Err`, because those mean the style is wrong.
+#[tauri::command]
+pub fn read_chart_glyphs(fontstack: String, range: String) -> Result<Response, String> {
+    crate::chart_glyphs::glyphs(&fontstack, &range).map(Response::new)
 }
 
 /// The charts directory root inside the local data directory — one helper so `lib.rs` and a test

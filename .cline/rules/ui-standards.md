@@ -14,7 +14,8 @@ when it looks right.
   view. If a control genuinely does not exist, **add a variant to the component set first**, then
   use it — never fork the styling into the view.
 - Views may add **layout-only** classes from `src/App.css` (`app__*`, `workspace`, `hero__*`,
-  `settings-window__*`, `settings-modal__*`, `about__*`, `crash-screen__*`, `splash__*`, and — for
+  `settings-window__*`, `settings-modal__*`, `about__*`, `crash-screen__*`, `splash__*`,
+  `chart-view__*` (the Tile Manager chart surface: the map's own box and its facts bar), and — for
   the opt-in surfaces in §4d — `app-shell__*`, `nav-rail__*`, `context-drawer__*`, `context-grip`,
   `avatar__*`). Those classes carry flex/grid geometry and reference tokens; they carry no visual
   identity of their own.

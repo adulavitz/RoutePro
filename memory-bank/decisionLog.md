@@ -1347,3 +1347,38 @@
 - **Owed / skipped:** `ocr review` still unavailable; `npm run tauri:dev` not run (no surface mounts
   the chart yet).
 
+## [2026-12-17] Tile Manager Sandbox — Phase 3 (offline MapLibre v6 view, CSP, sign-off)
+
+- **Decision:** `setWorkerUrl(workerUrl)` from `maplibre-gl/dist/maplibre-gl-worker.mjs?url` at module
+  scope, and `addProtocol` read off the module namespace rather than imported by name.
+- **Rationale (measured against the installed 6.22.0):** the runtime bundle exports `addProtocol`
+  (`Ln as addProtocol`) but `dist/maplibre-gl.d.ts` does not declare it outside
+  `WorkerGlobalScopeInterface`, so a named import does not compile; `StyleSpecification` is likewise
+  unexported, so the style is typed as `Exclude<NonNullable<MapOptions["style"]>, string>`. Vite emits
+  the worker as `dist/assets/maplibre-gl-worker-Cz3vIE41.mjs`, which is the `?url` form the v6
+  migration guide requires and the 6.13 fix covers.
+- **Decision:** the tile URL carries `archive_id` (`routepro-tile://{archive_id}/{z}/{x}/{y}`), the
+  glyph URL is `routepro-tile://glyphs/{fontstack}/{range}.pbf`, and both are served by ONE protocol
+  handler over IPC.
+- **Rationale:** MapLibre caches per URL, so the content-derived id is the cache key a swap needs; a
+  second custom URI scheme would be another thing to authorise and to get wrong.
+- **Decision:** a glyph range this build does not hold answers **zero-length**, not an error; an
+  unknown font stack or a malformed range is refused.
+- **Rationale:** one uncommon character in a name must not become a tile-error storm with an amber
+  banner; a bad range means the style is wrong, which is worth failing loudly.
+- **Decision:** glyphs are embedded (`Noto Sans Regular` U+0000–U+00FF, 76,580 bytes, SIL OFL 1.1,
+  fetched at setup time and committed) — no fontnik build step, no runtime file or network.
+- **Decision:** CSP in `tauri.conf.json` for the packaged build; the dev policy is built by
+  `scripts/dev-port.mjs::devCspFor(port)` and injected through the `.dev/` overlay, never literal in
+  the tracked config (Rule 9).
+- **Measured (live, `npm run tauri:dev`):** `protocol routepro-tile:// registered` → `MapLibre map
+  created` → `style built for archive 3a94bee41069ec66` → `served its first tile over IPC — z9/87/205,
+  1279 byte(s)`, with no map error and no CSP violation in the log. `cargo test --lib` 115 passed
+  (1 ignored); the ignored gate passed against the real archive via `RP_CHART_ARCHIVE`.
+- **Decision:** the dashboard's template hero card is replaced by `ChartView`; `chart-view__*` layout
+  classes added to `App.css` and named in `.cline/rules/ui-standards.md` §1; `maplibre-gl.css` is
+  imported as a dependency's own stylesheet (all rules scoped to `.maplibregl-*`).
+- **Owed / skipped:** `ocr review` still unavailable (no configured provider); the visual paint, hand
+  pan/zoom, a swap during panning, the DevTools network panel and the packaged run with the adapter
+  disabled are interactive operator checks (Rule 6 forbids a browser harness).
+

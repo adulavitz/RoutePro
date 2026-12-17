@@ -96,6 +96,29 @@ export async function readChartTile(
 }
 
 /**
+ * Reads one glyph range for the embedded font stack.
+ *
+ * Resolves an `ArrayBuffer` — the zero-length buffer is the honest answer for a range this build
+ * does not hold (MapLibre renders a blank glyph); a malformed range or an unknown font stack
+ * rejects, because those mean the style is wrong rather than the data.
+ */
+export async function readChartGlyphs(
+  fontstack: string,
+  range: string,
+): Promise<ArrayBuffer> {
+  const { value, failure } = await safeInvokeDetailed<ArrayBuffer | null>(
+    "read_chart_glyphs",
+    { fontstack, range },
+    null,
+  );
+  if (failure) {
+    logError(`[chart] read_chart_glyphs ${fontstack}/${range} failed: ${failure}`);
+    throw new Error(failure);
+  }
+  return value ?? new ArrayBuffer(0);
+}
+
+/**
  * Subscribes to `chart:changed`, so a window showing one archive learns about a swap made in another.
  *
  * Same contract as `safeListen`: outside the Tauri main frame the handler never fires and a no-op

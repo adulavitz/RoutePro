@@ -87,6 +87,9 @@ pub struct ChartStore {
     /// A stale-archive tile request is expected exactly once per swap (a tile already in flight);
     /// logging each one would turn one swap into a log storm, so only the first is recorded.
     stale_logged: AtomicBool,
+    /// One line the first time an archive answers a tile over IPC — the proof, in the log file,
+    /// that the protocol reached Rust and the reader produced bytes.  Reset on every swap.
+    tile_served_logged: AtomicBool,
 }
 
 impl ChartStore {
@@ -107,6 +110,7 @@ impl ChartStore {
             root,
             active: RwLock::new(None),
             stale_logged: AtomicBool::new(false),
+            tile_served_logged: AtomicBool::new(false),
         };
         store.load_active();
         store
@@ -175,6 +179,20 @@ impl ChartStore {
             .count()
     }
 
+    /// Records the first tile an archive serves over IPC and returns `true` for it.
+    ///
+    /// One line per swap, at INFO: the evidence in the log file that the protocol reached Rust, the
+    /// reader produced bytes, and the archive is really being drawn.
+    pub fn note_tile_served(&self, archive_id: &str, z: u8, x: u32, y: u32, bytes: usize) -> bool {
+        let first = !self.tile_served_logged.swap(true, Ordering::SeqCst);
+        if first {
+            log::info!(
+                "chart: {archive_id} served its first tile over IPC — z{z}/{x}/{y}, {bytes} byte(s)"
+            );
+        }
+        first
+    }
+
     /// The sentence shown when there is no active archive, for a caller that already knows the
     /// archive is gone.
     ///
@@ -188,7 +206,7 @@ impl ChartStore {
     fn no_archive_reason(&self) -> String {
         let pointer = self.root.join(ACTIVE_FILE_NAME);
         match fs::read_to_string(&pointer) {
-            Ok(raw) => match serde_json::from_str::<ActiveChart>(&raw) {
+            Ok(raw) => match serde_json::from_str::<ActiveChart>(raw.trim_start_matches('\u{feff}')) {
                 Ok(record) => format!(
                     "the active archive {} ({}) could not be opened",
                     record.file_name, record.archive_id
@@ -206,6 +224,10 @@ impl ChartStore {
     }
 
     /// Loads the pointer and opens the archive it names, recording every non-nominal outcome.
+    ///
+    /// A leading UTF-8 BOM is trimmed: the pointer is a file an operator may inspect or restore by
+    /// hand, and a Windows editor that writes a BOM turns a valid pointer into `serde_json`'s
+    /// "expected value at line 1 column 1" — a sentence that shows none of the problem.
     fn load_active(&self) {
         let pointer = self.root.join(ACTIVE_FILE_NAME);
         let raw = match fs::read_to_string(&pointer) {
@@ -219,7 +241,7 @@ impl ChartStore {
                 return;
             }
         };
-        let record = match serde_json::from_str::<ActiveChart>(&raw) {
+        let record = match serde_json::from_str::<ActiveChart>(raw.trim_start_matches('\u{feff}')) {
             Ok(record) => record,
             Err(err) => {
                 log::error!(
@@ -371,6 +393,7 @@ impl ChartStore {
             }
         };
         self.stale_logged.store(false, Ordering::SeqCst);
+        self.tile_served_logged.store(false, Ordering::SeqCst);
 
         // 8. Retire the previous archive (best effort — an open handle may refuse the rename, and
         //    the orphan sweep on the next start removes whatever is left).
@@ -645,6 +668,29 @@ mod tests {
         assert!(
             in_flight.exists(),
             "a fresh .part copy is a copy in progress, not an abandoned one"
+        );
+    }
+
+    #[test]
+    fn a_pointer_with_a_utf8_bom_still_loads() {
+        let scratch = Scratch::new("bom");
+        let source = source_archive(&scratch, "picked.pmtiles", CENTRE_TILE);
+        let root = scratch.join("charts");
+        let archive_id = {
+            let store = ChartStore::open(root.clone());
+            store.activate(&source).expect("activation").archive_id
+        };
+
+        // Re-write the pointer the way a Windows editor would: a UTF-8 BOM in front of the JSON.
+        let pointer = root.join(ACTIVE_FILE_NAME);
+        let json = fs::read_to_string(&pointer).expect("pointer");
+        fs::write(&pointer, format!("\u{feff}{json}")).expect("bom'd pointer");
+
+        let reopened = ChartStore::open(root);
+        assert_eq!(
+            reopened.status().active.map(|info| info.archive_id),
+            Some(archive_id),
+            "a BOM must not hide the active archive"
         );
     }
 

@@ -712,3 +712,45 @@
   gap: var(--space-1);
 }
 
+/* Tile Manager sandbox: the chart surface.  Layout only — no colour, radius or shadow of its own
+   beyond the tokens the map style and the component set already use. */
+.chart-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.chart-view__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.chart-view__facts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.chart-view__map {
+  position: relative;
+  inline-size: 100%;
+  block-size: clamp(320px, 60vh, 720px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-sunken);
+}
+
+.chart-view__note {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+

@@ -157,9 +157,145 @@ Seam: `US5CA1LC` `[-119.1, 33.45, -119.025, 33.525]` lies entirely inside `US4CA
 
 **Gate verdict: PASS** (verify, header, metadata, decode, 5/5 soundings, seam, clip scan).
 
-## 5. Offline contract
+## 5. Phase 3 — offline view, CSP and sign-off
+
+### Wiring (maplibre-gl 6.22.0, measured against the installed package)
+
+| Concern | What the package actually offers | What the view does |
+| --- | --- | --- |
+| Map constructor | named export `Map` (`Map$1 as Map`) | `import { Map as MapLibreMap } from "maplibre-gl"` |
+| Worker | `dist/maplibre-gl-worker.mjs` (524,620 bytes) | `import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url"` + `setWorkerUrl(workerUrl)` **at module scope, before any map exists** |
+| Protocol | `addProtocol` is exported by `dist/maplibre-gl.mjs` but **not declared** in `dist/maplibre-gl.d.ts` (the only `addProtocol` there belongs to `WorkerGlobalScopeInterface`) | read off the module namespace with the exported `AddProtocolAction` type; `registerChartProtocol()` returns `false` and the view says so if the runtime ever stops exporting it |
+| Style type | `StyleSpecification` exists but is not exported; `MapOptions["style"]` is | `type ChartStyle = Exclude<NonNullable<MapOptions["style"]>, string>` |
+| Stylesheet | `dist/maplibre-gl.css` (71 KB, every rule scoped to `.maplibregl-*`) | imported once in `ChartView.tsx` — a dependency's own stylesheet, not a second design system |
+
+Vite emits the worker as a real asset (`dist/assets/maplibre-gl-worker-Cz3vIE41.mjs`, 524.62 kB), so
+it resolves identically in `tauri dev` and under the packaged asset protocol — which is the failure
+mode the v6 migration guide warns about ("the worker fails to load, the map never renders").
+
+### URL contract
+
+```
+routepro-tile://{archive_id}/{z}/{x}/{y}            → read_chart_tile(archiveId, z, x, y) → Response
+routepro-tile://glyphs/{fontstack}/{range}.pbf      → read_chart_glyphs(fontstack, range) → Response
+```
+
+* The `archive_id` in the tile URL is the **cache key**: `archive_id` is derived from the archive's own
+  bytes, so a swap changes the URL and MapLibre cannot serve tiles from the previous archive.
+* Glyphs are `include_bytes!`-embedded (`src-tauri/assets/glyphs/noto-sans-regular-0-255.pbf`,
+  **76,580 bytes**, Noto Sans Regular U+0000–U+00FF, SIL Open Font License 1.1, fetched at setup time
+  from `demotiles.maplibre.org/font/Noto%20Sans%20Regular/0-255.pbf`). Runtime is offline; the file is
+  committed so a fork needs no network. One stack is allowlisted; a range this build does not hold is
+  a **zero-length** answer (MapLibre renders a blank glyph) rather than an error - one uncommon
+  character in an `OBJNAM` must not become a tile-error storm.
+* `transformRequest` **logs** any `http(s)` URL and returns it unchanged; it never throws. CSP is what
+  blocks such a request.
+
+### Style (`src/chartStyle.ts`)
+
+Built from `theme.css` tokens read through `getComputedStyle` (no colour literal in the style), and
+rebuilt on a theme change or an archive swap. Layers: background, `depare` (a `step` on `DRVAL1`),
+`lndare`, `depcnt` (+ `VALDCO` labels), `uwtroc`, `obstrn`, `bcnsp`, `lights`, `soundg` (+ `DEPTH`
+labels). Every layer is filtered against `archive.vector_layers`, so a harbour-only archive produces no
+"source layer not found" warnings. A missing token is logged and painted `transparent`, never
+substituted with an invented colour.
+
+### CSP
+
+Production (`src-tauri/tauri.conf.json`):
+
+```
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+img-src 'self' asset: http://asset.localhost data: blob:; font-src 'self' data:;
+connect-src ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'self'
+```
+
+Development: `scripts/dev-port.mjs::devCspFor(port)` builds the same policy plus `'unsafe-inline'`
+scripts (the React refresh preamble is inline) and the dev origin + HMR socket, and
+`writeDevConfig` puts it in the `.dev/` overlay as `app.security.devCsp` — the port is still
+allocated once and injected, never written into the tracked config (Rule 9). There is **no `http(s)`
+origin** in either policy.
+
+### Runtime evidence (native window, `npm run tauri:dev`)
+
+The log file the Help pane prints (`%LOCALAPPDATA%\com.adula.tauri-master-template\logs\tauri-master-template.log`):
+
+```
+chart: charts directory …\charts
+chart: 3a94bee41069ec66 answered a centre tile at z9 (86/205), 65980 bytes
+chart: active archive 3a94bee41069ec66 "Santa Barbara Island (S-57 ENC)" (759777 bytes, z9-15)
+chart: store ready at …\charts — an archive is active
+dashboard window booted — http://localhost:1420/
+[chart] protocol routepro-tile:// registered
+[chart] MapLibre map created
+[chart] get_chart_status completed
+[chart] style built for archive 3a94bee41069ec66
+chart: 3a94bee41069ec66 served its first tile over IPC — z9/87/205, 1279 byte(s)
+```
+
+That is the whole path proven live: **MapLibre → `routepro-tile://` handler → guarded IPC →
+`read_chart_tile` → PMTiles reader → bytes back**, with **no** `[chart] map error` line and no CSP
+violation in the log. A start with no pointer at all logged
+`chart: store ready … — no chart archive has been installed yet` and still created the map (the
+no-archive state). A pointer carrying a UTF-8 BOM was refused with
+`active.json is not a valid pointer (expected value at line 1 column 1)` — the reason surfaced in
+the status; that finding is now handled (the BOM is trimmed) and covered by a unit test.
+
+`RP_CHART_ARCHIVE=… cargo test --lib -- --ignored sandbox_archive` (opt-in, never a committed
+fixture) opens the real archive through `ChartArchive` and reads its centre tile.
+
+### Packaged build (`npm run tauri build`)
+
+Produced `src-tauri/target/release/tauri-master-template.exe` (10,534,400 bytes) plus the MSI and NSIS
+bundles. Run directly, its log reads:
+
+```
+dashboard window booted — http://tauri.localhost/
+[chart] protocol routepro-tile:// registered
+[chart] MapLibre map created
+[chart] style built for archive 3a94bee41069ec66
+chart: 3a94bee41069ec66 served its first tile over IPC — z9/87/205, 1279 byte(s)
+```
+
+That is the packaged asset protocol (`http://tauri.localhost/`), which is where a v6 worker-URL
+mistake would show up as "the map never renders": the worker asset resolved, the map was created, the
+style was built and a tile was served — with no CSP violation and no map error in the log.
+
+### Not verified here (owed to an operator)
+
+`npm run tauri:dev` is interactive and Rule 6 forbids a browser harness, so these remain an operator
+check: the visual paint (land, depth bands, contour and sounding labels), pan/zoom by hand, a **live
+swap while panning**, the DevTools network panel being empty, and the packaged binary run with the
+network adapter **disabled** (the packaged run above was with the adapter up; the code makes no
+outbound request — CSP has no `http(s)` origin and `transformRequest` logs any it sees — but "adapter
+down" is the strongest form of that proof and it is a human's to run).
+
+## 6. Offline contract
+
 
 - No runtime network: tiles and glyphs are served from the archive and from a committed glyph range
   over the guarded bridge (`src/chart.ts` → `src/ipc.ts`), never from a URL.
 - All file handling is Rust (`src-tauri/`); the front end receives records and bytes over IPC.
 - CSP allows no `http(s)` origin; `transformRequest` logs (never throws) if one is ever attempted.
+
+## 7. PoC verdict and post-PoC readiness
+
+**Gate verdict: PASS on every measured check.** The archive is produced by a scripted, re-runnable
+pipeline, its soundings match the source S-57 cells exactly, the Rust reader validates and refuses by
+named rule, the swap is atomic and covered by tests, and the native window loads MapLibre v6 and
+serves a real tile from the archive over IPC with a strict CSP and no network.
+
+Owed to an operator (interactive, Rule 6 — no browser harness): the visual paint, hand pan/zoom, a
+swap while panning, the DevTools network panel, and the packaged binary with the adapter disabled.
+
+**Ready for `V004__chart_archives.sql`?** Yes, with one condition stated up front: the gate was
+executed against a *single* two-cell archive and a handful of interactively unverified surfaces. The
+migration itself is small and well-defined — the pointer state in `active.json`
+(`archive_id`, `file_name`, `installed_epoch_secs`) becomes a row in a `chart_archives` table with
+`is_active` and the same epoch-seconds stamp; `chart_store.rs` reads and writes that row instead of
+the JSON pointer, and `chart_api.rs` does not change at all (the DTOs already carry no path). The
+three-place change Rule 11 requires is: the SQL file, its `MIGRATIONS` registry entry, and the
+`migrations_create_the_whole_schema` test. If the gate is instead abandoned, deleting
+`tile-sandbox-eval/scratch/`, `src-tauri/src/chart*.rs`, `src/chart*.ts*` and the glyph asset
+removes it cleanly — no migration was ever written.
+

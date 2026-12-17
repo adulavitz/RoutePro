@@ -125,19 +125,47 @@ export function devUrlFor(port, host = "localhost") {
 }
 
 /**
- * Writes the Tauri configuration overlay that pins `build.devUrl` to `port`, and
- * returns the file path.
+ * The development Content-Security-Policy, derived from the allocated port (Rule 9).
  *
- * `tauri dev --config <file>` merges this object onto `tauri.conf.json`, so the
- * runtime is pointed at the port that was proven free a moment ago without a single
- * port literal entering the tracked configuration.  The file lives in `.dev/`
- * (gitignored) rather than `src-tauri/` on purpose: Tauri watches its own directory,
- * and a generated file appearing under it is a needless restart risk.
+ * It is the production policy plus exactly what the dev server needs and nothing more:
+ * `'unsafe-inline'` scripts (the React refresh preamble is injected inline), the dev origin and its
+ * HMR socket in `connect-src`.  Everything else — no external `http(s)` origin, `worker-src 'self'
+ * blob:` for the MapLibre worker, `ipc:` / `http://ipc.localhost` for Tauri's bridge — is the same
+ * as the shipped policy, so a CSP violation in development is a real one.
+ */
+export function devCspFor(port) {
+  const origin = `http://localhost:${port}`;
+  const socket = `ws://localhost:${port}`;
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' asset: http://asset.localhost data: blob:",
+    "font-src 'self' data:",
+    `connect-src ipc: http://ipc.localhost ${origin} ${socket}`,
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+  ].join("; ");
+}
+
+/**
+ * Writes the Tauri configuration overlay that pins `build.devUrl` to `port` and sets the
+ * development CSP, and returns the file path.
+ *
+ * `tauri dev --config <file>` merges this object onto `tauri.conf.json`, so the runtime is pointed at
+ * the port that was proven free a moment ago without a single port literal entering the tracked
+ * configuration.  The file lives in `.dev/` (gitignored) rather than `src-tauri/` on purpose: Tauri
+ * watches its own directory, and a generated file appearing under it is a needless restart risk.
  */
 export function writeDevConfig(repoRoot, port) {
   const directory = path.join(repoRoot, ".dev");
   fs.mkdirSync(directory, { recursive: true });
   const file = path.join(directory, "tauri-dev-config.json");
-  fs.writeFileSync(file, `${JSON.stringify({ build: { devUrl: devUrlFor(port) } }, null, 2)}\n`);
+  const overlay = {
+    build: { devUrl: devUrlFor(port) },
+    app: { security: { devCsp: devCspFor(port) } },
+  };
+  fs.writeFileSync(file, `${JSON.stringify(overlay, null, 2)}\n`);
   return file;
 }

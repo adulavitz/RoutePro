@@ -271,3 +271,14 @@ Three failures, each silent or misleading, hit while building
   the features in a second pass (`scripts/chart-pipeline/validate-archive.mjs`).
 - **Detected:** 2026-12-17, tile sandbox Phase 1 (the sounding cross-check reported 0/0 samples
   while the tile reported 19 `soundg` features).
+
+## 20. A UTF-8 BOM Makes a Hand-Restored `active.json` Unreadable With an Invisible Reason
+
+- **Pitfall:** seeding `charts/active.json` from Windows PowerShell 5.1 (`Set-Content -Encoding utf8`,
+  which writes a BOM) produced `active.json is not a valid pointer (expected value at line 1 column
+  1)` and the app opened with **no** archive. The file looks perfectly valid in any editor, and the
+  error names no cause.
+- **Fix:** `chart_store::load_active` trims a leading `\u{feff}` before `serde_json::from_str`, and
+  `a_pointer_with_a_utf8_bom_still_loads` covers it. The pointer is a file an operator may restore by
+  hand, so a BOM is tolerated rather than diagnosed.
+- **Detected:** 2026-12-17, tile sandbox Phase 3, while proving the tile path end to end.
