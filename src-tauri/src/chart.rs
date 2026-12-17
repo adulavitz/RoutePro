@@ -1,0 +1,672 @@
+// src-tauri/src/chart.rs
+// Pure PMTiles archive reader — no Tauri, no filesystem policy, no UI.
+//
+// This module answers exactly two questions: *is this file a chart archive this build can serve?*
+// and *what are the bytes of tile z/x/y?*  Where the archive lives, when it is swapped, and how a
+// tile reaches the webview belong to `chart_store.rs` / `chart_api.rs`; keeping them out of here is
+// what lets the whole validation matrix be tested against a synthesized archive with `cargo test`.
+//
+// Four decisions are load-bearing:
+//
+//   * **Validate at open, not per tile.**  An archive that opens has passed magic, version, tile
+//     type, compression, bounds, zoom range, metadata and a real centre-tile read.  A tile request
+//     then either finds bytes or finds nothing — it never re-negotiates the format.
+//
+//   * **Refusals name the reason.**  Brotli/zstd tiles (the `brotli`/`zstd` crate features are off)
+//     and MapLibre's MLT tile type (`0x06`) are refused at open with a sentence, because the
+//     alternative is a blank map with no explanation (Rule 8).
+//
+//   * **`Missing` is not an error.**  A valid archive simply has no entry for most coordinates; that
+//     is an empty ocean, and MapLibre renders a zero-length tile silently.  Only a *failure* is an
+//     `Err`.
+//
+//   * **Identity decompression is asserted.**  MapLibre's protocol handler expects an uncompressed
+//     PBF; the reader calls the crate's `get_tile_decompressed` and then refuses a result that still
+//     carries the gzip magic — a silent regression there would surface as "no vector tiles load".
+//
+// The archive identity (`archive_id`) is derived from the archive's own bytes and length, so a swap
+// to a different archive is guaranteed a different id — which is what makes the tile URL a cache key.
+
+use std::fs::File;
+use std::io::Read as _;
+use std::path::Path;
+
+use pmtiles::{Compression, PmTilesReader, TileCoord, TileType};
+use serde::Serialize;
+
+/// Gzip's first two bytes.  A tile delivered to MapLibre must never start with them.
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+/// Bytes of the archive hashed into `archive_id`.  The header and the root directory live in the
+/// first few kilobytes, so 64 KiB distinguishes any two archives that differ in structure, and the
+/// file length is hashed alongside it.
+const IDENTITY_PREFIX_BYTES: usize = 64 * 1024;
+
+/// Highest zoom a PMTiles v3 archive may address.
+const MAX_SUPPORTED_ZOOM: u8 = 22;
+
+/// Geographic extent of an archive, as the header records it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ChartBounds {
+    pub min_longitude: f64,
+    pub min_latitude: f64,
+    pub max_longitude: f64,
+    pub max_latitude: f64,
+}
+
+/// The answer to one tile request.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TileLookup {
+    /// Uncompressed MVT bytes for this coordinate.
+    Found(Vec<u8>),
+    /// The archive is valid and has no entry for this coordinate — an empty tile, not a failure.
+    Missing,
+}
+
+/// Everything the front end may know about an open archive.
+///
+/// Mirrored field for field in `src/types.ts` (Rule 11).  There is no path here on purpose: the
+/// webview names an archive by `archive_id`, never by a filesystem location, and Rust resolves the
+/// file itself.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ChartArchiveInfo {
+    /// Content-derived identity (see the module header) — the cache key in the tile URL.
+    pub archive_id: String,
+    /// The archive's file name only (no directory), for a human-readable record.
+    pub file_name: String,
+    /// Size on disk, measured.
+    pub bytes: u64,
+    /// Tileset name from the metadata (`name`, falling back to `description`).
+    pub title: String,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub bounds: ChartBounds,
+    pub center_longitude: f64,
+    pub center_latitude: f64,
+    pub center_zoom: u8,
+    /// Always `"mvt"` today — an archive of any other tile type is refused at open.
+    pub tile_type: String,
+    /// Compression the archive actually stores tiles with (`"gzip"` or `"none"`), read from the
+    /// header rather than assumed.
+    pub archive_tile_compression: String,
+    /// Content type derived from `tile_type` (`TileType::Mvt.content_type()`), not hardcoded.
+    pub content_type: String,
+    /// Encoding the tiles are DELIVERED in: always `"identity"`, because the reader decompresses.
+    pub content_encoding: String,
+    /// Whether the archive is clustered (a swap-friendly layout, and a precondition of
+    /// `pmtiles extract`).
+    pub clustered: bool,
+    /// Vector layer names from the metadata, in the archive's own order.
+    pub vector_layers: Vec<String>,
+    /// True when the archive carries a `soundg` layer with a `DEPTH` field — a measured fact about
+    /// what the style may reference.
+    pub has_soundings: bool,
+    /// Datums are only claimed when the archive's metadata records them; otherwise they stay empty
+    /// rather than guessing (Rule 8).  The NOAA S-57 cells behind this sandbox carry no
+    /// `M_SDAT`/`M_VDAT` at all.
+    pub sounding_datum: String,
+    pub vertical_datum: String,
+    /// Addressed tile count from the header, when the writer recorded it.
+    pub addressed_tiles: Option<u64>,
+}
+
+/// An archive that has been opened and validated.
+pub struct ChartArchive {
+    reader: PmTilesReader<File>,
+    info: ChartArchiveInfo,
+}
+
+impl ChartArchive {
+    /// Opens and validates an archive, or refuses with a reason a human can act on.
+    ///
+    /// The archive is read through the crate's synchronous `File` backend (positioned reads, no
+    /// async runtime — `pmtiles`' default features are off), so this never touches tokio.
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let reader = PmTilesReader::new_with_path(path).map_err(describe_open_error)?;
+        let header = reader.get_header();
+
+        if header.spec_version() != 3 {
+            return Err(format!(
+                "unsupported PMTiles spec version {} — this build reads v3 only",
+                header.spec_version()
+            ));
+        }
+        if header.tile_type != TileType::Mvt {
+            return Err(format!(
+                "tile type \"{}\" is not supported — this build serves Mapbox Vector Tiles (MVT) only",
+                header.tile_type.content_type()
+            ));
+        }
+        match header.tile_compression {
+            Compression::None | Compression::Gzip => {}
+            other => {
+                return Err(format!(
+                    "tiles are stored with {other:?} compression, which this build cannot \
+                     decompress (it supports none and gzip) — re-tile the archive with gzip or no \
+                     compression"
+                ));
+            }
+        }
+        let bounds = ChartBounds {
+            min_longitude: header.min_longitude,
+            min_latitude: header.min_latitude,
+            max_longitude: header.max_longitude,
+            max_latitude: header.max_latitude,
+        };
+        if !bounds_sane(&bounds) {
+            return Err(format!(
+                "the archive header declares impossible bounds ({}, {}) - ({}, {})",
+                bounds.min_longitude,
+                bounds.min_latitude,
+                bounds.max_longitude,
+                bounds.max_latitude
+            ));
+        }
+        if header.min_zoom > header.max_zoom || header.max_zoom > MAX_SUPPORTED_ZOOM {
+            return Err(format!(
+                "the archive declares zoom range {}-{}, which is not a valid range up to \
+                 {MAX_SUPPORTED_ZOOM}",
+                header.min_zoom, header.max_zoom
+            ));
+        }
+
+        let metadata = parse_metadata(&reader.get_metadata().map_err(|err| {
+            format!("the archive metadata could not be read ({err}) — the archive is incomplete")
+        })?)?;
+        if metadata.vector_layers.is_empty() {
+            return Err(
+                "the archive metadata lists no vector layers — there is nothing for a style to \
+                 reference"
+                    .to_string(),
+            );
+        }
+
+        let bytes = std::fs::metadata(path)
+            .map_err(|err| format!("{} could not be measured ({err})", path.display()))?
+            .len();
+        let archive_id = archive_identity(path, bytes, &metadata.title)?;
+
+        let info = ChartArchiveInfo {
+            archive_id,
+            file_name: path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            bytes,
+            title: metadata.title,
+            min_zoom: header.min_zoom,
+            max_zoom: header.max_zoom,
+            bounds,
+            center_longitude: header.center_longitude,
+            center_latitude: header.center_latitude,
+            center_zoom: header.center_zoom,
+            tile_type: "mvt".to_string(),
+            archive_tile_compression: match header.tile_compression {
+                Compression::Gzip => "gzip",
+                Compression::None => "none",
+                _ => "unknown",
+            }
+            .to_string(),
+            content_type: header.tile_type.content_type().to_string(),
+            content_encoding: "identity".to_string(),
+            clustered: header.clustered(),
+            vector_layers: metadata.vector_layers,
+            has_soundings: metadata.has_soundings,
+            sounding_datum: metadata.sounding_datum,
+            vertical_datum: metadata.vertical_datum,
+            addressed_tiles: header.n_addressed_tiles().map(|count| count.get()),
+        };
+
+        let archive = Self { reader, info };
+        archive.probe_centre()?;
+        Ok(archive)
+    }
+
+    /// The validated record for this archive.
+    pub fn info(&self) -> &ChartArchiveInfo {
+        &self.info
+    }
+
+    /// Uncompressed tile bytes for `z/x/y`, or `Missing` when the archive has no such entry.
+    ///
+    /// A coordinate outside the archive's own zoom range is `Err`, not `Missing`: MapLibre should
+    /// never ask, and a request that does means the style and the archive disagree about the range.
+    pub fn tile(&self, z: u8, x: u32, y: u32) -> Result<TileLookup, String> {
+        if z < self.info.min_zoom || z > self.info.max_zoom {
+            return Err(format!(
+                "zoom {z} is outside this archive's range {}-{}",
+                self.info.min_zoom, self.info.max_zoom
+            ));
+        }
+        let coord = TileCoord::new(z, x, y)
+            .map_err(|err| format!("tile coordinate {z}/{x}/{y} is not addressable ({err})"))?;
+        match self.reader.get_tile_decompressed(coord) {
+            Ok(Some(bytes)) => {
+                let tile = bytes.to_vec();
+                if tile.starts_with(&GZIP_MAGIC) {
+                    return Err(format!(
+                        "tile {z}/{x}/{y} came back still gzip-compressed — refusing to hand a \
+                         compressed payload to the renderer"
+                    ));
+                }
+                Ok(TileLookup::Found(tile))
+            }
+            Ok(None) => Ok(TileLookup::Missing),
+            Err(err) => Err(format!("tile {z}/{x}/{y} could not be read ({err})")),
+        }
+    }
+
+    /// Reads and decompresses one tile at the archive's declared centre.
+    ///
+    /// This is the open-time proof that the archive answers at all: a header can be valid while the
+    /// directory or the tile data is truncated, and that archive would otherwise fail later as a
+    /// blank map.  The centre tile can legitimately be empty in a sparse archive, so the declared
+    /// centre zoom, the minimum and the maximum zoom are all tried before refusing.
+    fn probe_centre(&self) -> Result<(), String> {
+        let mut last_error: Option<String> = None;
+        for zoom in [self.info.center_zoom, self.info.min_zoom, self.info.max_zoom] {
+            if zoom < self.info.min_zoom || zoom > self.info.max_zoom {
+                continue;
+            }
+            let (x, y) = lon_lat_to_tile(self.info.center_longitude, self.info.center_latitude, zoom);
+            match self.tile(zoom, x, y) {
+                Ok(TileLookup::Found(tile)) => {
+                    log::debug!(
+                        "chart: {} answered a centre tile at z{zoom} ({x}/{y}), {} bytes",
+                        self.info.archive_id,
+                        tile.len()
+                    );
+                    return Ok(());
+                }
+                Ok(TileLookup::Missing) => continue,
+                Err(err) => last_error = Some(err),
+            }
+        }
+        Err(match last_error {
+            Some(err) => format!("the archive centre could not be read ({err})"),
+            None => "the archive answered no tile at its own centre — it looks truncated or empty"
+                .to_string(),
+        })
+    }
+}
+
+/// Turns an open failure into a sentence that says what is wrong with the file.
+fn describe_open_error(err: pmtiles::PmtError) -> String {
+    use pmtiles::PmtError;
+    match err {
+        PmtError::InvalidMagicNumber => {
+            "this is not a PMTiles archive (no PMTiles magic number in its header)".to_string()
+        }
+        PmtError::UnsupportedPmTilesVersion => {
+            "this file declares a PMTiles version this build does not read (v3 only)".to_string()
+        }
+        PmtError::Reading(io) => format!("the archive could not be read ({io})"),
+        other => format!("the archive is not usable ({other})"),
+    }
+}
+
+/// A header's bounds must be an ordered, in-range box.
+fn bounds_sane(bounds: &ChartBounds) -> bool {
+    let in_lon = |value: f64| value.is_finite() && (-180.0..=180.0).contains(&value);
+    let in_lat = |value: f64| value.is_finite() && (-85.051_129..=85.051_129).contains(&value);
+    in_lon(bounds.min_longitude)
+        && in_lon(bounds.max_longitude)
+        && in_lat(bounds.min_latitude)
+        && in_lat(bounds.max_latitude)
+        && bounds.min_longitude < bounds.max_longitude
+        && bounds.min_latitude < bounds.max_latitude
+}
+
+/// Web-Mercator tile coordinate for a longitude/latitude at `zoom` — the inverse of what the
+/// renderer does, so the open-time probe asks for the tile the map will ask for first.
+fn lon_lat_to_tile(longitude: f64, latitude: f64, zoom: u8) -> (u32, u32) {
+    let n = 2f64.powi(i32::from(zoom));
+    let x = (((longitude + 180.0) / 360.0) * n).floor();
+    let lat_radians = latitude.to_radians();
+    let y = ((1.0 - (lat_radians.tan() + 1.0 / lat_radians.cos()).ln() / std::f64::consts::PI)
+        / 2.0
+        * n)
+        .floor();
+    let max = (n as u32).saturating_sub(1);
+    (
+        x.clamp(0.0, f64::from(max)) as u32,
+        y.clamp(0.0, f64::from(max)) as u32,
+    )
+}
+
+/// FNV-1a (64-bit) — a content identity with no dependency and no platform variance.
+fn fnv1a64(seed: u64, bytes: &[u8]) -> u64 {
+    let mut hash = seed;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x1000_0000_01b3);
+    }
+    hash
+}
+
+/// Content-derived identity: length + the first 64 KiB + the title.
+///
+/// Two archives that differ in structure cannot share an id, which is what makes `archive_id` a
+/// cache key the renderer can trust across a swap.
+fn archive_identity(path: &Path, bytes: u64, title: &str) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|err| {
+        format!(
+            "{} could not be opened for identification ({err})",
+            path.display()
+        )
+    })?;
+    let mut prefix = vec![0u8; IDENTITY_PREFIX_BYTES];
+    let read = file.read(&mut prefix).map_err(|err| {
+        format!(
+            "{} could not be read for identification ({err})",
+            path.display()
+        )
+    })?;
+    prefix.truncate(read);
+    let mut hash = fnv1a64(0xcbf2_9ce4_8422_2325, &bytes.to_le_bytes());
+    hash = fnv1a64(hash, &prefix);
+    hash = fnv1a64(hash, title.as_bytes());
+    Ok(format!("{hash:016x}"))
+}
+
+/// Metadata facts the reader and the style both rely on.
+#[derive(Debug, Default)]
+struct ChartMetadata {
+    title: String,
+    vector_layers: Vec<String>,
+    has_soundings: bool,
+    sounding_datum: String,
+    vertical_datum: String,
+}
+
+/// Parses the archive's JSON metadata, refusing anything without a layer list.
+fn parse_metadata(raw: &str) -> Result<ChartMetadata, String> {
+    let value: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|err| format!("the archive metadata is not valid JSON ({err})"))?;
+    let layers = value
+        .get("vector_layers")
+        .and_then(|layers| layers.as_array())
+        .ok_or_else(|| "the archive metadata has no vector_layers array".to_string())?;
+
+    let mut names = Vec::with_capacity(layers.len());
+    let mut has_soundings = false;
+    for layer in layers {
+        let Some(name) = layer.get("id").and_then(|id| id.as_str()) else {
+            continue;
+        };
+        names.push(name.to_string());
+        if name == "soundg" && layer.get("fields").and_then(|f| f.get("DEPTH")).is_some() {
+            has_soundings = true;
+        }
+    }
+
+    let text = |key: &str| -> String {
+        value
+            .get(key)
+            .and_then(|entry| entry.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    let title = {
+        let name = text("name");
+        let description = text("description");
+        if !name.is_empty() {
+            name
+        } else if !description.is_empty() {
+            description
+        } else {
+            "chart archive".to_string()
+        }
+    };
+
+    Ok(ChartMetadata {
+        title,
+        vector_layers: names,
+        has_soundings,
+        sounding_datum: text("sounding_datum"),
+        vertical_datum: text("vertical_datum"),
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::fs::{self, File};
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use pmtiles::PmTilesWriter;
+
+    /// Metadata with two layers, one of them carrying `DEPTH` on `soundg`.
+    pub(crate) const METADATA: &str = r#"{"name":"Test chart","vector_layers":[
+        {"id":"depare","fields":{"DRVAL1":"Number"}},
+        {"id":"soundg","fields":{"DEPTH":"Number"}}]}"#;
+
+    pub(crate) const CENTRE_TILE: &[u8] = b"MVT-CENTRE-TILE-BYTES";
+    pub(crate) const WRAPPED_TILE: &[u8] = b"MVT-WRAPPED-TILE-BYTES";
+    const LEAF_TILE: &[u8] = b"MVT-LEAF-TILE-BYTES";
+
+    /// A unique scratch directory for one test, removed when it ends (same shape as `db.rs`).
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(label: &str) -> Self {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0);
+            let path = std::env::temp_dir().join(format!("tmt-chart-{label}-{unique}"));
+            fs::create_dir_all(&path).expect("scratch directory");
+            Self(path)
+        }
+
+        fn join(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Writes a real PMTiles archive through the crate's `write` feature.
+    ///
+    /// A hand-assembled fixture would be the class of test data that silently stops being a valid
+    /// archive; the writer is the same implementation that produced the sandbox archive.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn write_fixture(
+        path: &Path,
+        tile_type: TileType,
+        metadata: &str,
+        tiles: &[(u8, u32, u32, &[u8])],
+        precompressed: Option<Compression>,
+    ) {
+        let writer = PmTilesWriter::new(tile_type)
+            .min_zoom(0)
+            .max_zoom(2)
+            .bounds(-1.0, -1.0, 1.0, 1.0)
+            .center(0.0, 0.0)
+            .center_zoom(1)
+            .metadata(metadata);
+        let writer = match precompressed {
+            Some(compression) => writer.precompressed(compression),
+            None => writer,
+        };
+        let mut stream = writer
+            .create(File::create(path).expect("fixture file"))
+            .expect("writer");
+        for (z, x, y, bytes) in tiles {
+            stream
+                .add_tile(TileCoord::new(*z, *x, *y).expect("coordinate"), bytes)
+                .expect("tile added");
+        }
+        stream.finalize().expect("archive finalized");
+    }
+
+    /// The standard fixture: z0-2, centre (0,0) at z1 — whose tile is `1/1/1`.
+    fn standard_archive(scratch: &Scratch) -> PathBuf {
+        let path = scratch.join("standard.pmtiles");
+        write_fixture(
+            &path,
+            TileType::Mvt,
+            METADATA,
+            &[
+                (1, 1, 1, CENTRE_TILE),
+                (1, 0, 0, WRAPPED_TILE),
+                (2, 2, 2, LEAF_TILE),
+            ],
+            None,
+        );
+        path
+    }
+
+    /// Opens a path that must be refused.  (`ChartArchive` is not `Debug` — it owns a live file
+    /// backend — so this is the refusal assert, not `expect_err`.)
+    fn refusal(path: &Path) -> String {
+        match ChartArchive::open(path) {
+            Ok(_) => panic!("{} should have been refused", path.display()),
+            Err(err) => err,
+        }
+    }
+
+    #[test]
+    fn opens_and_reads_the_header_and_metadata() {
+        let scratch = Scratch::new("header");
+        let path = standard_archive(&scratch);
+        let archive = ChartArchive::open(&path).expect("archive opens");
+        let info = archive.info();
+
+        assert_eq!(info.min_zoom, 0);
+        assert_eq!(info.max_zoom, 2);
+        assert_eq!(info.tile_type, "mvt");
+        assert_eq!(info.archive_tile_compression, "gzip");
+        assert_eq!(info.content_encoding, "identity");
+        assert_eq!(info.content_type, "application/vnd.mapbox-vector-tile");
+        assert_eq!(info.title, "Test chart");
+        assert_eq!(info.vector_layers, vec!["depare".to_string(), "soundg".to_string()]);
+        assert!(info.has_soundings, "soundg.DEPTH makes the archive soundings-bearing");
+        assert_eq!(info.file_name, "standard.pmtiles");
+        assert_eq!(info.archive_id.len(), 16);
+        assert!(info.bytes > 0);
+        // The fixture's metadata records no datum, and the reader must not invent one.
+        assert!(info.sounding_datum.is_empty());
+        assert!(info.vertical_datum.is_empty());
+    }
+
+    #[test]
+    fn found_tile_is_delivered_uncompressed() {
+        let scratch = Scratch::new("found");
+        let path = standard_archive(&scratch);
+        let archive = ChartArchive::open(&path).expect("archive opens");
+
+        let tile = archive.tile(1, 1, 1).expect("tile read");
+        match tile {
+            TileLookup::Found(bytes) => {
+                assert_eq!(bytes, CENTRE_TILE, "bytes survive the round trip through the writer");
+                assert!(
+                    !bytes.starts_with(&GZIP_MAGIC),
+                    "identity decompression: the delivered tile must not still be gzipped"
+                );
+            }
+            TileLookup::Missing => panic!("the fixture has a tile at 1/1/1"),
+        }
+    }
+
+    #[test]
+    fn absent_coordinate_is_missing_not_an_error() {
+        let scratch = Scratch::new("missing");
+        let path = standard_archive(&scratch);
+        let archive = ChartArchive::open(&path).expect("archive opens");
+
+        assert_eq!(
+            archive.tile(1, 0, 1).expect("missing is not an error"),
+            TileLookup::Missing
+        );
+    }
+
+    #[test]
+    fn zoom_outside_the_archive_range_is_refused() {
+        let scratch = Scratch::new("zoom");
+        let path = standard_archive(&scratch);
+        let archive = ChartArchive::open(&path).expect("archive opens");
+
+        let err = archive.tile(3, 0, 0).expect_err("z3 is outside 0-2");
+        assert!(err.contains("outside this archive's range"), "{err}");
+    }
+
+    #[test]
+    fn refuses_a_file_that_is_not_a_pmtiles_archive() {
+        let scratch = Scratch::new("magic");
+        let path = scratch.join("not-an-archive.pmtiles");
+        fs::write(&path, b"not an archive at all").expect("scratch file");
+
+        let err = refusal(&path);
+        assert!(err.contains("not a PMTiles archive"), "{err}");
+    }
+
+    #[test]
+    fn refuses_an_mlt_archive_with_a_reason() {
+        let scratch = Scratch::new("mlt");
+        let path = scratch.join("mlt.pmtiles");
+        write_fixture(&path, TileType::Mlt, METADATA, &[(1, 1, 1, CENTRE_TILE)], None);
+
+        let err = refusal(&path);
+        assert!(err.contains("not supported"), "{err}");
+        assert!(err.contains("MVT"), "the refusal names what IS supported: {err}");
+    }
+
+    #[test]
+    fn refuses_an_archive_whose_tiles_use_unsupported_compression() {
+        let scratch = Scratch::new("brotli");
+        let path = scratch.join("brotli.pmtiles");
+        write_fixture(
+            &path,
+            TileType::Mvt,
+            METADATA,
+            &[(1, 1, 1, CENTRE_TILE)],
+            Some(Compression::Brotli),
+        );
+
+        let err = refusal(&path);
+        assert!(err.contains("Brotli"), "the refusal names the compression: {err}");
+    }
+
+    #[test]
+    fn refuses_an_archive_with_no_vector_layers() {
+        let scratch = Scratch::new("layers");
+        let path = scratch.join("no-layers.pmtiles");
+        write_fixture(&path, TileType::Mvt, "{}", &[(1, 1, 1, CENTRE_TILE)], None);
+
+        let err = refusal(&path);
+        assert!(err.contains("no vector_layers"), "{err}");
+    }
+
+    #[test]
+    fn identity_changes_when_the_archive_content_changes() {
+        let scratch = Scratch::new("identity");
+        let first = scratch.join("first.pmtiles");
+        let second = scratch.join("second.pmtiles");
+        write_fixture(&first, TileType::Mvt, METADATA, &[(1, 1, 1, CENTRE_TILE)], None);
+        write_fixture(&second, TileType::Mvt, METADATA, &[(1, 1, 1, WRAPPED_TILE)], None);
+
+        let first_id = ChartArchive::open(&first).expect("opens").info().archive_id.clone();
+        let second_id = ChartArchive::open(&second).expect("opens").info().archive_id.clone();
+        assert_ne!(first_id, second_id, "a swap to different content must change the cache key");
+
+        // The same file opened twice keeps its identity — it is derived from content, not time.
+        let again = ChartArchive::open(&first).expect("opens").info().archive_id.clone();
+        assert_eq!(first_id, again);
+    }
+
+    #[test]
+    fn tile_coordinates_match_web_mercator() {
+        // Cross-checked against the JavaScript gate: the centre of the sandbox archive,
+        // (-118.95, 33.45), is tile 1389/3287 at z13 (validated by `validate-archive.mjs`).
+        assert_eq!(lon_lat_to_tile(-118.95, 33.45, 13), (1389, 3287));
+        assert_eq!(lon_lat_to_tile(-180.0, 85.0, 0), (0, 0));
+    }
+}
+

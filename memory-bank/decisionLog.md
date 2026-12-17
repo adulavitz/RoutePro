@@ -1320,3 +1320,30 @@
 - **Owed / skipped:** `ocr review` still unavailable (same provider error as Phase 0); the new
   script was self-reviewed against the delegated rule set and the gate re-run green.
 
+## [2026-12-17] Tile Manager Sandbox — Phase 2 (Rust reader, atomic swap, unit tests)
+
+- **Decision:** split the backend three ways — `chart.rs` (format, pure), `chart_store.rs` (the
+  swap and the pointer, testable over a temp directory), `chart_api.rs` (three Tauri commands).
+- **Rationale:** the validation matrix and the swap invariants are the risky parts, and both are
+  reachable from `cargo test` only if they do not depend on Tauri state. The command layer then has
+  almost nothing left to get wrong.
+- **Decision:** the archive identity is **content-derived** (FNV-1a over file length + first 64 KiB +
+  title), not a timestamp.
+- **Rationale:** the tile URL is `routepro-tile://{archive_id}/{z}/{x}/{y}` and that is the cache key
+  — a swap must produce a different URL for different content, and the same URL for the same content.
+- **Decision:** `Missing` is answered as a zero-length `Response`; a failure (no archive, corrupt
+  read, out-of-range zoom) is an error; a tile naming a **stale** `archive_id` is answered as an
+  empty tile with one log line per swap.
+- **Rationale:** MapLibre renders an empty ArrayBuffer silently but raises a tile error on a
+  rejection; a tile that was in flight during a swap is expected, not a fault, and throwing would turn
+  one swap into an error storm.
+- **Decision:** the store reuses `db::sweep_staging`, `db::write_durably` and `db::flush_to_disk`
+  (the `#[allow(dead_code)]` guards removed), with `.staging/` and `.obsolete/` as the two swept
+  directories.
+- **Rationale:** the durable-write pair was written for exactly this compensable-write order and
+  already documents the Windows `FlushFileBuffers` trap; a second copy would have re-learned it.
+- **Measured:** `cargo test --lib` 110 passed (92 before), `cargo check --all-targets` zero
+  warnings, `npx tsc --noEmit` exit 0, `npm run build` 78 modules.
+- **Owed / skipped:** `ocr review` still unavailable; `npm run tauri:dev` not run (no surface mounts
+  the chart yet).
+

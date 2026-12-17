@@ -171,4 +171,67 @@ export interface ReportOutcome {
   orientation: string;
 }
 
+/* ------------------------------------------------------------------ charts -- */
+/* Mirrors of `src-tauri/src/chart.rs` and `src-tauri/src/chart_store.rs`, snake_case field for
+   field (Rule 11).  The archive is named by `archive_id` — never by a path: Rust resolves the file,
+   and the id is derived from the archive's own bytes so a swap changes the tile URL with it. */
+
+/** Geographic extent of an archive — `ChartBounds` in `src-tauri/src/chart.rs`. */
+export interface ChartBounds {
+  min_longitude: number;
+  min_latitude: number;
+  max_longitude: number;
+  max_latitude: number;
+}
+
+/** Everything the front end may know about the open archive — `ChartArchiveInfo`. */
+export interface ChartArchiveInfo {
+  /** Content-derived identity; also the cache key in the tile URL. */
+  archive_id: string;
+  /** File name only — no directory ever crosses the bridge. */
+  file_name: string;
+  bytes: number;
+  title: string;
+  min_zoom: number;
+  max_zoom: number;
+  bounds: ChartBounds;
+  center_longitude: number;
+  center_latitude: number;
+  center_zoom: number;
+  tile_type: string;
+  /** Compression the archive stores tiles with, as read from its header. */
+  archive_tile_compression: string;
+  content_type: string;
+  /** Always `"identity"`: the reader decompresses before the bytes cross the bridge. */
+  content_encoding: string;
+  clustered: boolean;
+  vector_layers: string[];
+  has_soundings: boolean;
+  /** Empty when the archive's metadata records no datum — never a guessed one. */
+  sounding_datum: string;
+  vertical_datum: string;
+  addressed_tiles: number | null;
+}
+
+/** The archive status — `ChartStatus` in `src-tauri/src/chart_store.rs`. */
+export interface ChartStatus {
+  active: ChartArchiveInfo | null;
+  /** Why there is no active archive, when there is none. */
+  reason: string | null;
+  charts_directory: string;
+  archives_on_disk: number;
+}
+
+/**
+ * The state before the backend has answered (and the state when there is no bridge at all): no
+ * archive, reason stated — never an empty success.
+ */
+export const EMPTY_CHART_STATUS: ChartStatus = {
+  active: null,
+  reason: "The chart status has not been read yet.",
+  charts_directory: "",
+  archives_on_disk: 0,
+};
+
+
 

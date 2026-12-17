@@ -1,0 +1,110 @@
+/**
+ * chart.ts — the guarded bridge to the chart archive (Rules 1 and 2).
+ *
+ * The archive format lives in Rust (`src-tauri/src/chart.rs`), the swap in `chart_store.rs`, and the
+ * commands in `chart_api.rs`.  This module is the only place a view reaches them, and it keeps three
+ * contracts:
+ *
+ *   • **Nothing here reads a file.**  The archive is named by `archive_id`; the one path that crosses
+ *     the bridge is the one the native file picker (`pickFile`) handed the caller, on its way INTO
+ *     `activateChartArchive`.
+ *
+ *   • **Tile bytes are bytes.**  `readChartTile` resolves an `ArrayBuffer` — the zero-length buffer is
+ *     how "this archive has no tile here" arrives, and a real failure THROWS, because MapLibre's
+ *     protocol handler turns a rejection into a tile error the view can show while a zero-length
+ *     answer renders an empty ocean silently.
+ *
+ *   • **Nothing throws except a tile read.**  `getChartStatus` and `activateChartArchive` answer
+ *     `{ ok, reason }`, matching every other guarded door in this application.
+ */
+import { isTauriRuntime, safeInvokeDetailed, safeListen, type DetailedInvoke } from "./ipc";
+import { logDebug, logError, logInfo } from "./logging";
+import type { Attempt, ChartArchiveInfo, ChartStatus } from "./types";
+
+/** Rust's broadcast after a successful activation (`src-tauri/src/chart_api.rs`). */
+export const CHART_EVENT = "chart:changed";
+
+/** Every call needs the native backend; there is no front-end fallback. */
+const OFFLINE_REASON = "The Tauri backend is not connected, so chart archives are unavailable.";
+
+/** The result of an activation: the archive that became active, or why it did not. */
+export interface ChartActivation extends Attempt {
+  info?: ChartArchiveInfo;
+}
+
+/**
+ * The current archive status — the active archive, or the measured reason there is none.
+ *
+ * The failure string is returned alongside the value (rather than folded into a thrown error) so the
+ * caller can show an amber banner without a `try`/`catch` around its first render.
+ */
+export async function getChartStatus(): Promise<DetailedInvoke<ChartStatus | null>> {
+  if (!isTauriRuntime()) {
+    return { value: null, failure: OFFLINE_REASON };
+  }
+  const result = await safeInvokeDetailed<ChartStatus | null>("get_chart_status", {}, null);
+  if (result.failure) logError(`[chart] get_chart_status failed: ${result.failure}`);
+  else logDebug("[chart] get_chart_status completed");
+  return result;
+}
+
+/**
+ * Installs the `.pmtiles` file at `path` as the active archive.
+ *
+ * `path` is what `pickFile({ extensions: ["pmtiles"] })` returned; Rust re-validates it (an
+ * absolute path, a real archive) and answers with the record it actually installed.
+ */
+export async function activateChartArchive(path: string): Promise<ChartActivation> {
+  if (!isTauriRuntime()) return { ok: false, reason: OFFLINE_REASON };
+  const { value, failure } = await safeInvokeDetailed<ChartArchiveInfo | null>(
+    "activate_chart_archive",
+    { path },
+    null,
+  );
+  if (failure) {
+    logError(`[chart] activate_chart_archive failed: ${failure}`);
+    return { ok: false, reason: failure };
+  }
+  logInfo(`[chart] activated ${value?.archive_id ?? "(unknown)"} from ${value?.file_name ?? "?"}`);
+  return { ok: true, info: value ?? undefined };
+}
+
+/**
+ * Reads one tile from the active archive.
+ *
+ * Resolves the tile's uncompressed MVT bytes, or a zero-length buffer when the archive holds no tile
+ * at this coordinate (or when `archiveId` is an archive a swap has already replaced).  A genuine
+ * failure — no archive installed, a corrupt read — **rejects**, so the protocol handler that calls
+ * this can raise a MapLibre tile error instead of silently painting an empty sea.
+ */
+export async function readChartTile(
+  archiveId: string,
+  z: number,
+  x: number,
+  y: number,
+): Promise<ArrayBuffer> {
+  const { value, failure } = await safeInvokeDetailed<ArrayBuffer | null>(
+    "read_chart_tile",
+    { archiveId, z, x, y },
+    null,
+  );
+  if (failure) {
+    logError(`[chart] read_chart_tile ${archiveId}/${z}/${x}/${y} failed: ${failure}`);
+    throw new Error(failure);
+  }
+  return value ?? new ArrayBuffer(0);
+}
+
+/**
+ * Subscribes to `chart:changed`, so a window showing one archive learns about a swap made in another.
+ *
+ * Same contract as `safeListen`: outside the Tauri main frame the handler never fires and a no-op
+ * unlisten is returned.
+ */
+export async function onChartChanged(handler: (status: ChartStatus) => void): Promise<() => void> {
+  return safeListen<ChartStatus>(
+    CHART_EVENT,
+    (event) => handler(event.payload),
+    (message) => logError(`[chart] chart:changed subscription failed: ${message}`),
+  );
+}

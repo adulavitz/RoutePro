@@ -4,6 +4,9 @@
 // Rule 1: all persistence and system work lives here; the front end reaches it only through the
 // guarded IPC bridge (`src/ipc.ts`).  Rule 3: every stored timestamp is i64 epoch seconds.
 
+mod chart;
+mod chart_api;
+mod chart_store;
 mod db;
 mod diagnostics;
 mod docs_window;
@@ -267,6 +270,21 @@ pub fn run() {
             app.manage(Mutex::new(registry));
             app.manage(db);
 
+            // Chart archives (Tile Manager sandbox): the store owns the charts directory, the
+            // `active.json` pointer and the active snapshot.  Opened after the database because it
+            // is independent of it — the pointer lives in JSON for the duration of the PoC (the
+            // gate-scoped Rule 11 exception recorded in `memory-bank/decisionLog.md`).
+            let chart_store = Arc::new(chart_api::open_store(&local_data_dir));
+            log::info!(
+                "chart: store ready at {} — {}",
+                chart_store.root().display(),
+                match &chart_store.status().reason {
+                    Some(reason) => reason.clone(),
+                    None => "an archive is active".to_string(),
+                }
+            );
+            app.manage(chart_store);
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -329,6 +347,12 @@ pub fn run() {
             diagnostics::get_log_info,
             diagnostics::open_log_directory,
             diagnostics::open_diagnostics_mail,
+            // Chart archives (src/chart_api.rs, Tile Manager sandbox): the active archive's status,
+            // activation of a picked `.pmtiles` file, and raw tile bytes for MapLibre's protocol
+            // handler.  Tiles travel as `tauri::ipc::Response`, never as JSON.
+            chart_api::get_chart_status,
+            chart_api::activate_chart_archive,
+            chart_api::read_chart_tile,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

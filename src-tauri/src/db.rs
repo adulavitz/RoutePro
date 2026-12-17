@@ -202,11 +202,8 @@ impl Db {
 /// `FlushFileBuffers` on one (`ERROR_ACCESS_DENIED`), so the form that reads as obviously correct —
 /// `File::open(path)?.sync_all()` — fails on the platform this application ships on first.
 ///
-/// `#[allow(dead_code)]`: this is the durable-write pair Rule 11's compensable-write order needs,
-/// and it ships ahead of its first caller (a file-import pipeline) rather than being reinvented,
-/// subtly differently, when that caller lands.  A function called only from this file's own tests
-/// does NOT satisfy the lint, so the attribute stays until a real call site exists — remove it then.
-#[allow(dead_code)]
+/// Shared with `chart_store.rs`, whose swap stages a copy, flushes it and only then renames it into
+/// place.
 pub(crate) fn flush_to_disk(path: &Path) -> std::io::Result<()> {
     fs::OpenOptions::new()
         .write(true)
@@ -218,7 +215,6 @@ pub(crate) fn flush_to_disk(path: &Path) -> std::io::Result<()> {
 ///
 /// The handle stays WRITE-OPEN throughout, which is the whole point: durably creating a staging file
 /// and re-opening it read-only to sync would fail exactly as `flush_to_disk` documents.
-#[allow(dead_code)]
 pub(crate) fn write_durably(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = fs::File::create(path)?;
     file.write_all(bytes)?;

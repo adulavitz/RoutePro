@@ -948,3 +948,38 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   gate re-run green after each). `cargo check`/`npm run build`/`tauri:dev` not re-run (no Rust or
   front-end source changed in this phase).
 
+## What Works — Tile Manager Sandbox Phase 2 (2026-12-17)
+
+- [x] **`src-tauri/src/chart.rs`** — pure PMTiles reader (no Tauri, no filesystem policy). Open-time
+      validation covers magic, v3, `tile_type == Mvt`, compression ∈ {none, gzip}, bounds
+      sanity, zoom range ≤ 22, `vector_layers` non-empty, and a real centre-tile read+decompress.
+      Refusals name the reason: brotli/zstd tiles, MLT (`TileType::Mlt`), an archive with no layers,
+      a file that is not a PMTiles archive. `tile(z,x,y) -> TileLookup::{Found, Missing}` with
+      identity decompression asserted (a payload still starting `1f 8b` is refused).
+      `archive_id` is content-derived (FNV-1a over length + first 64 KiB + title) so a swap changes
+      the cache key.
+- [x] **`src-tauri/src/chart_store.rs`** — `<app_local_data>/charts/` with `active.json`,
+      versioned `chart-<archive_id>.pmtiles`, `.staging` and `.obsolete` swept by the existing
+      `db::sweep_staging`, durable copies through `db::write_durably`/`db::flush_to_disk` (both
+      `#[allow(dead_code)]` attributes removed — real callers now), `RwLock<Option<Arc<ChartArchive>>>`
+      snapshot-before-I/O, orphan sweep once an archive opens, a partial copy removed on failure.
+- [x] **`src-tauri/src/chart_api.rs`** — `get_chart_status`, `activate_chart_archive` (path validated
+      by `file_ops::absolute_path`, fed by the existing `pickFile`), `read_chart_tile` →
+      `tauri::ipc::Response`, `chart:changed` broadcast, heavy work in `spawn_blocking`. No
+      capability change (`capabilities/default.json` untouched).
+- [x] **Front end mirrors and door** — `src/types.ts` (`ChartBounds`, `ChartArchiveInfo`,
+      `ChartStatus`, `EMPTY_CHART_STATUS`) and `src/chart.ts` (`getChartStatus`,
+      `activateChartArchive`, `readChartTile` which throws on failure so a tile error can be raised,
+      `onChartChanged`).
+
+## Verified Gates (2026-12-17, tile sandbox Phase 2)
+
+- `cargo test --lib` → **110 passed, 0 failed** (was 92): 10 `chart::tests` + 8 `chart_store::tests`.
+- `cargo check --all-targets` → exit 0, zero warnings.
+- `npx tsc --noEmit` → exit 0 · `npm run check:settings` → OK (6 sections) ·
+  `npm run build` → exit 0, 78 modules, `dist/assets/index-CVgMBdJF.js` 278.57 kB.
+- **Not run — owed:** `ocr review` (same provider error:
+  `provider "OpenRouter" is set but not configured in providers section`); the new Rust and
+  TypeScript were self-reviewed against the delegated rule set. `npm run tauri:dev` not run — no
+  surface mounts the chart yet (Phase 3).
+

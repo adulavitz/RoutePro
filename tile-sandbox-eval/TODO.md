@@ -60,14 +60,23 @@ Archive data gate PASSED — tile-sandbox-eval\scratch\pmtiles\santa-barbara.pmt
 
 ## Phase 2 — Pure Rust Reader, Atomic Swap & Unit Tests
 
-- [ ] `src-tauri/src/chart.rs` implemented (pure validation, explicit refusals, `Found`/`Missing`, identity decompression)
-- [ ] `src-tauri/src/chart_store.rs` implemented (versioned archives, `active.json` atomic replacement, `.part`/`.obsolete` sweep)
-- [ ] `src-tauri/src/chart_api.rs` implemented (`RwLock<Option<Arc<ChartArchive>>>` snapshot-before-I/O, `tauri::ipc::Response` binary delivery, `pick_file` reuse)
-- [ ] DTO mirrors added to `src/types.ts`
-- [ ] Guarded bridge helpers added to `src/chart.ts`
-- [ ] `cargo test --lib` unit tests added (header parsing, `Found`/`Missing`, identity decompression, refusal cases, temp-dir swap/cleanup invariants)
-- [ ] Gates run: `cargo check --all-targets`, `cargo test`, `npx tsc --noEmit`, `npm run build`, `npm run check:settings`
-- [ ] Phase 2 close-out loop complete (ocr + Milestone Checkpoint commit)
+- [x] `src-tauri/src/chart.rs` implemented — pure (no Tauri, no file policy): open-time validation of magic/version/`tile_type`/compression/bounds/zoom range/`vector_layers`, explicit refusals (brotli/zstd, MLT `0x06`, no layers, bad magic), centre-tile probe at open, `TileLookup::{Found(Vec<u8>), Missing}`, identity decompression asserted (a tile still starting `1f 8b` is refused), content-derived `archive_id` (FNV-1a over length + first 64 KiB + title)
+- [x] `src-tauri/src/chart_store.rs` implemented — `<app_local_data>/charts/` with `active.json` (`.part` + rename), versioned `chart-<archive_id>.pmtiles`, `.staging` / `.obsolete` via `db::sweep_staging` (reused), `db::flush_to_disk` / `db::write_durably` (reused, `#[allow(dead_code)]` removed), `RwLock<Option<Arc<ChartArchive>>>` snapshot-before-I/O, orphan sweep once an archive opens, every branch logged
+- [x] `src-tauri/src/chart_api.rs` implemented — `get_chart_status`, `activate_chart_archive` (validated by `file_ops::absolute_path`, fed by the existing `pickFile`), `read_chart_tile` → `tauri::ipc::Response` (Missing ⇒ zero-length; stale `archive_id` ⇒ zero-length + one log line; no archive/failure ⇒ `Err`), `chart:changed` broadcast, work in `spawn_blocking`; registered in `lib.rs` with **no capability change**
+- [x] DTO mirrors in `src/types.ts` (`ChartBounds`, `ChartArchiveInfo`, `ChartStatus`, `EMPTY_CHART_STATUS`)
+- [x] Guarded bridge helpers in `src/chart.ts` (`getChartStatus`, `activateChartArchive`, `readChartTile`, `onChartChanged`) over `safeInvokeDetailed` / `safeListen`
+- [x] `cargo test --lib`: **110 passed, 0 failed** (was 92) — 10 in `chart::tests` (header + metadata, Found/Missing, identity decompression, zoom-range refusal, bad magic, MLT refusal, brotli refusal, no-layers refusal, identity changes with content, tile-coordinate cross-check) and 8 in `chart_store::tests` (fresh store reason, activation + pointer, swap + retire, idempotent re-activate, refused archive leaves the active one, reopen loads pointer, sweep keeps live `.part`, orphan removal)
+- [x] Gates run: `cargo check --all-targets` exit 0 (zero warnings) · `cargo test --lib` 110 passed · `npx tsc --noEmit` exit 0 · `npm run build` OK (`78 modules`, `dist/assets/index-CVgMBdJF.js` 278.57 kB) · `npm run check:settings` OK
+- [x] Phase 2 close-out loop complete — `ocr review` failed with the same provider error (`provider "OpenRouter" is set but not configured in providers section`); the new Rust/TypeScript was self-reviewed (findings fixed: a `ChartStore::tile` helper that was test-only and therefore a dead-code warning, an unused `TileLookup` import, a needless full-status recomputation per failed tile request → `unavailable_reason()`, and a partial `.part` copy now removed on a failed copy) with every gate re-run green after the last change; memory-bank updated; Milestone Checkpoint commit made
+
+**Phase 2 gate log (exact):**
+```
+cargo check exit=0                                   (zero warnings)
+test result: ok. 110 passed; 0 failed; 0 ignored     (was 92)
+tsc exit=0
+Settings parity OK — 6 sections agree
+npm run build → 78 modules transformed, built in 902ms
+```
 
 ## Phase 3 — Offline MapLibre v6 View, CSP & PoC Sign-Off
 
