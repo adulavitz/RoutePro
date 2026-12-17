@@ -37,17 +37,26 @@ pmtiles v0.28.1 → bytes, fast_hilbert, flate2, integer-encoding, thiserror   (
 
 ## Phase 1 — S-57 ENC → `.pmtiles` Archive & Data Gate
 
-- [ ] Sample ENC cell metadata inspected via `ogrinfo` (`DSID`, `M_SDAT`/`M_VDAT`, depth units, available layers)
-- [ ] `scripts/chart-pipeline/convert-enc.mjs` run for the harbor + approach cells
-- [ ] `pmtiles verify` exit 0
-- [ ] `pmtiles show --header-json` checked: `tile_type=1`, compression as read ∈ {none, gzip}, `clustered=1`, bounds inside the cells
-- [ ] `pmtiles show --metadata` checked: expected vector layers present, `soundg.fields ∋ DEPTH`
-- [ ] Mid-zoom tile decoded: non-zero features
-- [ ] 5 numeric `SOUNDG` `DEPTH` values cross-checked against `ogrinfo`
-- [ ] Zero `MAX_SIZE` / `MAX_FEATURES` warnings in the GDAL conversion log
-- [ ] Cell-seam alignment checked; archive and tile sizes recorded
-- [ ] Results logged in `tile-sandbox-eval/README.md` and `TODO.md`
-- [ ] Phase 1 close-out loop complete (ocr + Milestone Checkpoint commit)
+- [x] Sample ENC cell metadata inspected via `ogrinfo` — `US5CA1LC`: `DSID_INTU=5` (harbour), `EDTN=1`, `UPDN=0`, `ISDT=20260122`, `STED=3.1`, `PRED=2.0`, `AGEN=550` · `US4CA1ER`: `DSID_INTU=4` (approach), `ISDT=20260701` · meta layers in both: `M_COVR, M_NPUB, M_NSYS, M_QUAL` — **no `M_SDAT`/`M_VDAT`**; depth unit is metres (S-57 encoding), corroborated by `SOUNDG.DEPTH` 1.8–253.1 m and `DEPARE.DRVAL1` 0–182.8 m in the harbor cell
+- [x] `scripts/chart-pipeline/convert-enc.mjs` run for the pair — exit 0, 8 layers, 1,948 features, 6 layers absent and named, archive **759,777 bytes**
+- [x] `pmtiles verify` exit 0 — `Completed verify in 585.5µs`
+- [x] `pmtiles show --header-json` — `tile_type=mvt`, `tile_compression=gzip` (as read; ∈ {none, gzip}), `minzoom 9`/`maxzoom 15`, bounds `[-119.1, 33.3, -118.8, 33.6]`; `pmtiles show` additionally reports **`clustered: true`**, spec version 3, addressed tiles 1334 / entries 1266 / contents 1120
+- [x] `pmtiles show --metadata` — 8 vector layers (`bcnsp, depare, depcnt, lights, lndare, obstrn, soundg, uwtroc`) with staggered zooms (depare/lndare 9, depcnt 10, navaids/hazards 11, soundg 13 → 15); `soundg.fields = {SCAMIN, DEPTH}`
+- [x] Mid-zoom tile decoded (`validate-archive.mjs`, MVT decoder dependency-free): `z13/1389/3287` → 33 features — `depare:6 depcnt:8 soundg:19`
+- [x] 5 numeric `SOUNDG` `DEPTH` values cross-checked against `ogrinfo` on the **source S-57 cells** — 5/5 matched, depths exact (399.4 / 562.6 / 741.8 / 844.8 / 1012.2), positions within 0.4–0.6 m
+- [x] Zero `MAX_SIZE`/`MAX_FEATURES` warnings — clip scan clean across every GDAL call; tile sizes at centre: z9 25,592 B · z11 7,255 B · z13 1,613 B · z15 301 B
+- [x] Cell-seam alignment checked — `US5CA1LC [-119.1,33.45,-119.025,33.525]` inside `US4CA1ER [-119.1,33.3,-118.8,33.6]`; archive bounds = union; archive and tile sizes recorded
+- [x] Results logged in `tile-sandbox-eval/README.md` (§3, §4 "Phase 1 data-gate results") and here
+- [x] Phase 1 close-out loop complete — `ocr review` failed with the same provider error as Phase 0 (`provider "OpenRouter" is set but not configured in providers section`); the new `validate-archive.mjs` was self-reviewed against the delegated rule set (findings fixed: `require()` inside ESM, one-pass MVT decode reading an empty key/value table, five unused imports) and the gate re-run green; memory-bank updated; Milestone Checkpoint commit made
+
+**Phase 1 gate log (exact):**
+```
+Archive data gate PASSED — tile-sandbox-eval\scratch\pmtiles\santa-barbara.pmtiles   (exit 0)
+[ OK ] pmtiles verify / header tile_type = mvt / header tile_compression supported
+[ OK ] archive bounds inside the source cells / seam: US5CA1LC lies inside US4CA1ER
+[ OK ] vector_layers present (8) / soundg carries DEPTH / per-layer zoom staggering applied
+[ OK ] tile z13/1389/3287 decodes with features (33) / 5 SOUNDG DEPTH values match (5/5)
+```
 
 ## Phase 2 — Pure Rust Reader, Atomic Swap & Unit Tests
 

@@ -93,7 +93,69 @@ Three GDAL traps were hit and fixed while building the script — each is record
 
 ### Phase 1 data-gate results
 
-Recorded in the Phase 1 section of `TODO.md` once run.
+Cell metadata read through `ogrinfo` (not assumed):
+
+| Cell | `DSID_INTU` | `DSID_EDTN`/`UPDN` | `DSID_ISDT` | `DSID_STED` | `DSID_PRED` | `DSID_AGEN` | Meta layers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `US5CA1LC` | **5** (harbour) | 1 / 0 | 20260122 | 3.1 | 2.0 | 550 (NOAA) | `M_COVR`, `M_NPUB`, `M_NSYS`, `M_QUAL` |
+| `US4CA1ER` | **4** (approach) | 1 / 0 | 20260701 | 3.1 | 2.0 | 550 (NOAA) | `M_COVR`, `M_NPUB`, `M_NSYS`, `M_QUAL` |
+
+- `DSID_INTU` **5 = harbour** on the band-5 cell and **4 = approach** on the band-4 cell: the pairing
+  is confirmed from the cells' own records, not from their names. `UPDN = 0` on both, consistent
+  with the absence of `.001`/`.002` files.
+- **Neither cell carries `M_SDAT` or `M_VDAT`** (the sounding/vertical datum meta objects). The
+  sounding datum is therefore *not* recoverable from these cells; what is measured is the unit —
+  S-57 encodes depths in **metres**, corroborated by the data itself: `SOUNDG.DEPTH` in the harbor
+  cell spans 1.8–253.1 m (832 points) and `DEPARE.DRVAL1` spans 0–182.8 m.
+- `M_QUAL` (zone of confidence) is present in both cells but is outside the tile whitelist.
+
+Archive (measured):
+
+```
+pmtiles verify                     exit 0 — "Completed verify in 585.5µs"
+pmtiles show                       spec version 3 · tile type mvt · bounds (-119.1,33.3)-(-118.8,33.6)
+                                   min zoom 9 · max zoom 15 · clustered: true
+                                   addressed tiles 1334 · tile entries 1266 · tile contents 1120
+                                   internal compression gzip · tile compression gzip
+pmtiles show --metadata            vector_layers: bcnsp z11-15, depare z9-15, depcnt z10-15,
+                                   lights z11-15, lndare z9-15, obstrn z11-15, soundg z13-15,
+                                   uwtroc z11-15; soundg fields: SCAMIN, DEPTH
+archive size                       759,777 bytes
+```
+
+Tile sizes at the archive centre (`pmtiles tile <z> <x> <y>`, decoded PBF bytes) — two orders of
+magnitude below the 500 KB `MAX_SIZE`, and **zero** clipping notices in the whole GDAL log:
+
+| Zoom | Tile | Bytes |
+| --- | --- | --- |
+| 9 | `86/205` | 25,592 |
+| 11 | `347/821` | 7,255 |
+| 13 | `1389/3287` | 1,613 |
+| 15 | `5556/13149` | 301 |
+
+Tile decode and sounding cross-check (`validate-archive.mjs`, exit 0). The tile is decoded with a
+dependency-free MVT reader and every sampled sounding is compared with the **source S-57 cell** (not
+the pipeline's own GeoPackage), position and depth:
+
+```
+tile z13/1389/3287 → 33 features — depare:6  depcnt:8  soundg:19
+sounding (-118.956431, 33.465584) DEPTH=399.4  ← source 399.4 m at 0.6 m
+sounding (-118.950090, 33.463105) DEPTH=562.6  ← source 562.6 m at 0.5 m
+sounding (-118.947011, 33.445838) DEPTH=741.8  ← source 741.8 m at 0.4 m
+sounding (-118.942097, 33.453679) DEPTH=844.8  ← source 844.8 m at 0.5 m
+sounding (-118.936776, 33.431826) DEPTH=1012.2 ← source 1012.2 m at 0.4 m
+5/5 sampled soundings matched within 0.05 m and 50 m of a source point
+Archive data gate PASSED
+```
+
+The 0.4–0.6 m positional difference is MVT extent quantisation at z13 (4096 units over the tile),
+not a data error; the depth values are **exact**.
+
+Seam: `US5CA1LC` `[-119.1, 33.45, -119.025, 33.525]` lies entirely inside `US4CA1ER`
+`[-119.1, 33.3, -118.8, 33.6]`, and the archive bounds equal the union of the two cells
+(`[-119.1, 33.3, -118.8, 33.6]`), so the overlap region is tiled from both cells with no gap.
+
+**Gate verdict: PASS** (verify, header, metadata, decode, 5/5 soundings, seam, clip scan).
 
 ## 5. Offline contract
 

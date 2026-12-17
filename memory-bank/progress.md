@@ -909,3 +909,42 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   an empty `-select` list in `convert-enc.mjs`). `npm run build`, `npm run tauri:dev` and
   `npm run tauri build` were not run in this phase (no front-end or Rust source changed).
 
+## What Works — Tile Manager Sandbox Phase 1 (2026-12-17)
+
+- [x] **S-57 → PMTiles data gate PASSED.** `US5CA1LC` (harbour, `DSID_INTU=5`) + `US4CA1ER`
+      (approach, `DSID_INTU=4`) tiled into `scratch/pmtiles/santa-barbara.pmtiles` — **759,777
+      bytes**, 8 layers, 1,948 stage features, 6 whitelisted classes absent and named.
+- [x] **Cell provenance measured, not assumed.** `DSID` read with `ogrinfo`: editions 1/0,
+      `ISDT` 20260122 / 20260701, `STED` 3.1, `PRED` 2.0, `AGEN` 550 (NOAA). Neither cell carries
+      `M_SDAT`/`M_VDAT` (only `M_COVR`, `M_NPUB`, `M_NSYS`, `M_QUAL`), so the sounding datum is not
+      recoverable from these cells; depths are metres by S-57 encoding, corroborated by
+      `SOUNDG.DEPTH` 1.8–253.1 m and `DEPARE.DRVAL1` 0–182.8 m.
+- [x] **`scripts/chart-pipeline/validate-archive.mjs`** — the data gate: `pmtiles verify`, header
+      (`tile_type` mvt, compression ∈ {none, gzip}, bounds inside the cells), metadata
+      (`vector_layers`, `soundg.fields ∋ DEPTH`, zoom staggering), a dependency-free MVT decoder over
+      a decoded mid-zoom tile, five soundings compared against the **source S-57 cells** by position
+      and depth, and the cell-seam containment check.
+- [x] **Sounding fidelity proven exactly:** 5/5 sampled soundings at z13 matched the source cells
+      (DEPTH 399.4 / 562.6 / 741.8 / 844.8 / 1012.2 m, exact), positions within 0.4–0.6 m (MVT
+      extent quantisation).
+- [x] **No clipping:** zero `MAX_SIZE`/`MAX_FEATURES` notices in the GDAL log; centre tile sizes
+      25,592 B (z9) → 301 B (z15), two orders of magnitude below the 500 KB ceiling.
+
+## Verified Gates (2026-12-17, tile sandbox Phase 1)
+
+- `node scripts/chart-pipeline/check-tools.mjs` → **6/6, exit 0**.
+- `node scripts/chart-pipeline/convert-enc.mjs --cells US5CA1LC,US4CA1ER …` → **exit 0**,
+  archive 759,777 bytes, clip scan clean.
+- `node scripts/chart-pipeline/validate-archive.mjs --archive … --cells US5CA1LC,US4CA1ER` →
+  **exit 0**, `Archive data gate PASSED` (verify · header · bounds · seam · metadata · decode ·
+  5/5 soundings).
+- `pmtiles show` → spec v3, `clustered: true`, addressed tiles 1334 / entries 1266 / contents 1120,
+  internal + tile compression gzip.
+- `npx tsc --noEmit` → exit 0 · `npm run check:settings` → OK (6 sections).
+- **Not run — owed:** `ocr review` again failed with
+  `provider "OpenRouter" is set but not configured in providers section` (same as Phase 0); the new
+  script was self-reviewed against the delegated rule set (findings: `require()` inside an ESM module,
+  a one-pass MVT decode that read an empty key/value table, and five unused imports — all fixed, the
+  gate re-run green after each). `cargo check`/`npm run build`/`tauri:dev` not re-run (no Rust or
+  front-end source changed in this phase).
+

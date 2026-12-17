@@ -1296,3 +1296,27 @@
   `ocr delegate preview` / `ocr delegate rule` (reviewable file set + the resolved JS/TS rule set),
   against which the phase diff was self-reviewed.
 
+## [2026-12-17] Tile Manager Sandbox — Phase 1 (data gate PASSED)
+
+- **Decision:** the data gate is an executable script (`scripts/chart-pipeline/validate-archive.mjs`),
+  not a checklist: `pmtiles verify`, header, metadata, a decoded mid-zoom tile, five soundings
+  compared with the **source S-57 cells**, and the cell-seam containment check all run together and
+  fail together.
+- **Rationale:** a tiler that drops every sounding still writes a valid PMTiles file, so the archive
+  itself reports success. Comparing against the pipeline's own GeoPackage would only prove the
+  pipeline agrees with itself, which is why the cross-check reads the original `.000` through
+  `ogrinfo`.
+- **Decision:** the MVT decoder inside the gate is hand-written (protobuf varints + the geometry
+  command stream) rather than a dependency.
+- **Rationale:** it needs no package to install and no network, so the gate runs on the toolchain
+  `check-tools.mjs` already verified. One trap found while writing it is recorded in
+  `memory-bank/mistakes.md` §19 (an MVT layer lists `features` before its `keys`/`values` tables).
+- **Measured:** archive 759,777 bytes · 8 layers · `clustered: true` · gzip tiles · centre tile sizes
+  25,592 B (z9) → 301 B (z15) · zero `MAX_SIZE`/`MAX_FEATURES` notices · 5/5 soundings exact against
+  the source cells (positions within 0.4–0.6 m) · `US5CA1LC` lies inside `US4CA1ER`.
+- **Measured (provenance):** `DSID_INTU` 5 (harbour) on `US5CA1LC`, 4 (approach) on `US4CA1ER`;
+  neither cell carries `M_SDAT`/`M_VDAT`, so the sounding datum cannot be reported from these cells —
+  the DTO will say "not recorded in the cell", never a guessed datum (Rule 8).
+- **Owed / skipped:** `ocr review` still unavailable (same provider error as Phase 0); the new
+  script was self-reviewed against the delegated rule set and the gate re-run green.
+

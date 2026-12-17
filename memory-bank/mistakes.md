@@ -259,3 +259,15 @@ Three failures, each silent or misleading, hit while building
   `GDAL_DATA` / `GDAL_DRIVER_PATH` / `PROJ_LIB` from its layout (mirrors the distribution's
   `SDKShell.bat`; the apps sit in `bin/gdal/apps`, not `bin`).
 - **Detected:** 2026-12-17, tile sandbox Phase 0.
+
+## 19. MVT Layer Messages Put `features` Before the `keys`/`values` Tables
+
+- **Pitfall:** decoding a Mapbox Vector Tile in a single pass over the layer message produced
+  `{}` for every feature's properties. In the MVT protobuf, field 2 (`features`) precedes fields 3
+  (`keys`) and 4 (`values`), so tags decoded inline index an empty table — and the tile still
+  "decodes" with the right feature counts, which is what makes it look like the data has no
+  attributes.
+- **Fix:** collect `keys`, `values`, `extent`, `name` first, buffer the feature blobs, and decode
+  the features in a second pass (`scripts/chart-pipeline/validate-archive.mjs`).
+- **Detected:** 2026-12-17, tile sandbox Phase 1 (the sounding cross-check reported 0/0 samples
+  while the tile reported 19 `soundg` features).
