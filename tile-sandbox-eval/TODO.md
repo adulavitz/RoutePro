@@ -6,6 +6,11 @@ justified it. Nothing is checked from assumption.
 
 ## Per-Phase Close-Out Loop (run at the end of every completed phase)
 
+> **Status: executed at the end of Phases 0, 1, 2 and 3.** The four steps below are the definition of
+> the loop; each phase's own *"Phase N close-out loop complete"* row records what actually happened,
+> including that `ocr review` could not run (no configured LLM provider) and which self-review
+> findings were fixed.
+
 - [ ] `tile-sandbox-eval/TODO.md` updated: completed items `[x]`, exact gate output or blocker recorded
 - [ ] Phase verification gates run green (exact commands for that phase)
 - [ ] Alibaba Open Code Review (`ocr review --audience agent -b "..."`) run; findings triaged; valid high/medium issues fixed and affected gates re-run (or `ocr` failure recorded verbatim)
