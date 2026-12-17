@@ -83,16 +83,6 @@ function ogr2ogr(gdal, args) {
   return result;
 }
 
-/** An axis-aligned extent `[w, s, e, n]` as a ring of `[x, y]` points (closing point implied). */
-function extentRing([w, s, e, n]) {
-  return [
-    [w, s],
-    [e, s],
-    [e, n],
-    [w, n],
-  ];
-}
-
 /** One ring as WKT. */
 function ringWkt(ring) {
   const [first] = ring;
@@ -168,7 +158,12 @@ function differenceWkt(outer, holes) {
       [x, y] = [nx, ny];
       if (x === sx && y === sy) break;
     }
-    if (ring.length >= 3) loops.push(ring);
+    if (ring.length >= 3) {
+      if (x !== ring[0][0] || y !== ring[0][1]) {
+        throw new Error("the extent difference boundary did not close");
+      }
+      loops.push(ring);
+    }
   }
   const signedArea = (ring) => {
     let sum = 0;

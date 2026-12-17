@@ -1512,3 +1512,27 @@
   and harbor-boundary scale transition, labels/glyphs at z14 (M2), live pan across tiles, DevTools
   network panel, packaged binary with adapter off; `npm run tauri build` not re-run.
 
+## [2026-12-17] Tile Manager Sandbox — Phase 5 delegate review and its fixes
+
+- **Decision:** run the Phase 5 close-out review as an `ocr delegate` pass over commit `520e636`
+  (5 reviewable / 11 total files; 2 rule groups: JS/TS · Rust); `ocr review` failed with the same
+  unconfigured OpenRouter provider error and is recorded verbatim in
+  `tile-sandbox-eval/08-stitching-delegate-review.md`.
+- **Findings fixed:** **D1** (Dead Code) `extentRing` was left unused in `convert-enc.mjs` after
+  `differenceWkt` replaced the polygon-with-hole WKT — removed. **D2** (Error Handling) the
+  `differenceWkt` ring trace could push an unclosed ring when the trace hit its guard or a missing
+  edge — it now throws `the extent difference boundary did not close`.
+- **Accepted, recorded in the report:** axis-aligned rectangle difference with named refusals for
+  partial/same-band/overlapping-hole cases, 34 extra gate tile reads, `LIGHTS` whitelist gain of
+  `SECTR1`/`SECTR2`, exact duplicate signatures with no tolerance, text-parsed `DSID_INTU`, the
+  hardcoded harbor extent in the opt-in ignored sandbox test, `expect`/`panic` in test code only,
+  and the local charts pointer seeded for the live dev check.
+- **Verification:** converter re-run after fixes produced a byte-identical archive (SHA-256
+  `E9646A44A7CD6E856A74DEA3EC4870E87BF75932809200E709C5607CB06ABF8F`, 650,910 bytes);
+  `validate-archive` PASSED 15/15; `check-tools` 6/6; `validate-backdrop` 11/11; `tsc` 0;
+  `check:tokens` 90; `check:settings` 6; `npm run build` 85 modules (659 ms); `cargo check
+  --all-targets` exit 0 zero warnings; `cargo test --lib` 129 passed, 0 failed, 2 ignored; ignored
+  sandbox gate 2 passed.
+- **Owed:** interactive visual checks unchanged from the Phase 5 entry; no `V004` and no selection
+  UI added.
+

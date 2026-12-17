@@ -1177,6 +1177,12 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `depcnt`/`soundg` labels at z14 (M2 glyph round-trip), live pan across tiles, DevTools network
   panel, packaged binary with the adapter disabled; `npm run tauri build` not re-run (no app
   runtime, CSP, resource or front-end change).
-- **Owed:** `ocr delegate` pass over the Phase 5 change and its follow-up fixes, then the
-  milestone checkpoint.
+- **Delegate review (`08-stitching-delegate-review.md`):** `ocr delegate preview --commit 520e636`
+  → 5 reviewable / 11 total files; 2 rule groups (JS/TS · Rust); `ocr review` failed with the
+  recorded OpenRouter provider error. Two Low findings fixed: **D1** dead `extentRing` helper removed
+  from `convert-enc.mjs`; **D2** `differenceWkt` now throws when a traced ring does not close. The
+  converter re-run with the fixes produced a byte-identical archive (SHA-256 `E9646A44…ABF8F`) and
+  `validate-archive` stayed PASSED 15/15; the full suite was re-run green (`tsc` 0, `check:tokens`
+  90, `check:settings` 6, `npm run build` 85 modules, `cargo check --all-targets` 0 warnings,
+  `cargo test --lib` 129 passed / 2 ignored, ignored gate 2 passed).
 

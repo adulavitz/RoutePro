@@ -6,7 +6,7 @@ justified it. Nothing is checked from assumption.
 
 ## Per-Phase Close-Out Loop (run at the end of every completed phase)
 
-> **Status: executed at the end of Phases 0, 1, 2 and 3.** The four steps below are the definition of
+> **Status: executed at the end of Phases 0–5.** The four steps below are the definition of
 > the loop; each phase's own *"Phase N close-out loop complete"* row records what actually happened,
 > including that `ocr review` could not run (no configured LLM provider) and which self-review
 > findings were fixed.
@@ -172,8 +172,8 @@ packaged run → dashboard window booted — http://tauri.localhost/ · backdrop
 - [x] `src-tauri/src/chart.rs` — new unit test `adjacent_tiles_are_served_independently`; new opt-in ignored gate `sandbox_archive_serves_every_tile_over_the_harbour_cell` (z13 9 tiles, z14 25 tiles, all `Found` non-empty); both ignored sandbox tests pass with `RP_CHART_ARCHIVE`
 - [x] Live native check: rebuilt archive installed into the local charts folder (pointer `chart-f9ad96db76ef5473.pmtiles`); `npm run tauri:dev` logged `active archive f9ad96db76ef5473 "Santa Barbara Island (S-57 ENC)" (650910 bytes, z9-15)`, protocol registered, map created, style built, chart first tile `z9/87/205` (1,283 bytes), backdrop `z4/2/6` (267 bytes); **0** ERROR/WARN/map-error/failed/CSP/external URL lines across 26 new log lines; `db: schema version 3`
 - [x] Evidence and proposal docs: `tile-sandbox-eval/README.md` §9; `tile-sandbox-eval/07-chart-archive-selection-proposal.md` (options by region, state/sector, catalog/cell code, staged hybrid recommendation; self-critique; **no selection UI or V004 implemented**); memory-bank `progress.md` / `decisionLog.md` / `mistakes.md` updated
-- [ ] `ocr delegate preview` + `ocr delegate rule` + host review over this Phase 5 change, report `tile-sandbox-eval/08-stitching-delegate-review.md`, findings fixed and gates re-run
-- [ ] Milestone Checkpoint commit(s) with evidence body, staged-file inspection and `git cat-file commit HEAD` verified
+- [x] `ocr delegate preview` + `ocr delegate rule` + host review over this Phase 5 change, report `tile-sandbox-eval/08-stitching-delegate-review.md`, findings fixed and gates re-run — 5 reviewable / 11 total files (`convert-enc.mjs`, `tools.mjs`, `validate-archive.mjs`, `validate-backdrop.mjs`, `chart.rs`), 2 rule groups (JS/TS · Rust); **D1** dead `extentRing` helper removed, **D2** `differenceWkt` now refuses an unclosed traced ring; gates re-run green (archive re-check byte-identical SHA-256)
+- [x] Milestone Checkpoint: Phase 5 work commit plus delegate-review follow-up commit, evidence bodies, staged-file inspection, `git cat-file commit HEAD` verified (0 CR bytes); hashes reported to the user, not stored
 - [ ] Operator-owed (Rule 6, README §9): visual seam check across z13/z14 tile boundaries (translucent `depare`/`depcnt` overdraw risk, `lndare` edges), harbor-footprint overlap single-cell rendering and the scale transition at the harbor boundary, `depcnt`/`soundg` labels at z14 (glyph M2), live panning across tiles, DevTools network panel empty, packaged binary with the adapter disabled
 - [ ] Not run: `npm run tauri build` (no app runtime/bundle-CSP/resource change — scripts and tests only; the packaged check remains the Phase 4 result)
 
