@@ -601,6 +601,57 @@
   width: 720px;
 }
 
+/* --- drawer variants: side, placement and width --- */
+/* `--left` mirrors the panel's hairline; the default (right) shape keeps the rules above. The
+   side class is always emitted, so a left-docked overlay also knows which edge to anchor to. */
+.context-drawer--left {
+  border-left: 0;
+  border-right: 1px solid var(--border);
+}
+
+/* Overlay placement: floats inside the nearest positioned ancestor (the chart's map frame), so
+   opening the panel never resizes the MapLibre canvas beneath it. The outer corners follow the
+   map frame's rounding; the inner edge stays square so the panel reads as cut into the chart. */
+.context-drawer--overlay {
+  position: absolute;
+  inset-block: 0;
+}
+
+.context-drawer--overlay.context-drawer--left {
+  inset-inline-start: 0;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+}
+
+.context-drawer--overlay.context-drawer--right {
+  inset-inline-end: 0;
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+}
+
+/* Open widths for the setup drawer. Like `--max`, every width is gated on `--open` by the
+   component, so a closed panel can never hold a column open. 56 / 224 px mirror the nav rail's
+   structural geometry; 320 px is the section reading width. */
+.context-drawer--open.context-drawer--w-rail {
+  width: 56px;
+}
+
+.context-drawer--open.context-drawer--w-rail-expanded {
+  width: 224px;
+}
+
+.context-drawer--open.context-drawer--w-section {
+  width: 320px;
+}
+
+.context-drawer--w-rail .context-drawer__head,
+.context-drawer--w-rail-expanded .context-drawer__head {
+  padding: var(--space-2);
+  align-items: center;
+}
+
+.context-drawer--w-rail .context-drawer__body {
+  padding: var(--space-2);
+}
+
 .context-drawer__head {
   display: flex;
   align-items: flex-start;
@@ -653,6 +704,56 @@
   content: "";
   position: absolute;
   inset: 0 -8px 0 -12px;
+}
+
+/* Left-edge mirror for a drawer docked to the left (`side="left"`). The tab keeps the same
+   12 px visible width and 24 px+ hit target, rounded on the edge that faces the map. */
+.ui-btn.context-grip--left {
+  right: auto;
+  left: 0;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
+}
+
+.ui-btn.context-grip--left::after {
+  inset: 0 -12px 0 -8px;
+}
+
+/* The edge tab is a live control on hover and keyboard focus; the focus outline itself is the
+   global `:focus-visible` rule in theme.css, so only the border colour is added here. */
+.ui-btn.context-grip:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.ui-btn.context-grip:focus-visible {
+  border-color: var(--accent-bright);
+}
+
+/* The setup drawer's handle is also a pointer-drag target: `touch-action: none` keeps a drag
+   from turning into a scroll, and the label stays unselectable while the pointer is captured. */
+.setup-drawer__handle {
+  touch-action: none;
+  user-select: none;
+}
+
+/* --- setup drawer content (SetupDrawer.tsx) --- */
+.setup-drawer__rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  inline-size: 100%;
+}
+
+.context-drawer--w-rail .setup-drawer__rail-head {
+  justify-content: center;
+}
+
+.context-drawer--w-rail .setup-drawer__entry {
+  padding-inline: 0;
+}
+
+.setup-drawer__label {
+  white-space: nowrap;
 }
 
 /* The slide is a width transition; a reader who asked for less motion gets the states without it. */

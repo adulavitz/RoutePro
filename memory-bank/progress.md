@@ -1408,3 +1408,57 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Scope:** one new `--chart-*` token (+ docs mirror + palette role); no `src-tauri/`, migration,
   capability, dependency or UI primitive change.
 
+## What Works — Left Floating Setup Drawer (2026-12-18, Phase 9)
+
+- **One drawer vocabulary, extended.** `ContextDrawer` gained `side` (`left` mirrors the hairline
+  and the grip tab), `placement` (`flow` default; `overlay` floats inside the positioned parent),
+  `width` (`panel` 420/720 · `rail` 56 · `rail-expanded` 224 · `section` 320, all gated on `--open`),
+  `header` override, `onBack` / `backLabel` leading chevron and `showMaximize`.
+- **`SetupDrawer.tsx` (new) mounted on the chart surface.** `ChartView` renders it inside
+  `.chart-view__map-frame` as a sibling of the MapLibre container — an overlay that never resizes
+  the canvas. Three states `closed → rail (icons | expanded) → section` via a pure reducer;
+  `returnRailMode` preserves whichever rail state opened the section, so the top chevron returns
+  there. `ChartDisplay` stays local to `ChartView`.
+- **Pointer-capture handle.** Left-edge `<button>` (12 × 72 px tab, 24 px+ hit area, rounded toward
+  the map) with `setPointerCapture`; movement under the 8 px threshold is a click (`closed ↔ rail`),
+  a longer drag opens right / closes left, and a suppress flag stops the browser's follow-up click
+  from toggling twice. Hover raises `--border-strong`, `:focus-visible` adds `--accent-bright` over
+  the global outline, tooltip = native `title`.
+- **Esc ladder & focus restoration.** The Escape listener exists only while open and claims Escape
+  alone (`section → rail → closed`, skips `defaultPrevented`); closing from inside the panel returns
+  focus to the handle, opening a section focuses the back chevron, stepping back focuses the rail
+  entry the section came from.
+- **Six honest stub sections.** Display, Depths, Text & Symbols, Charts, Vessel Setup and WRT
+  Settings render one `ui-hint` sentence each — no fake controls, no data access (Rule 8).
+- **Gate/records.** `ui-standards.md` §1/§4d and `MASTER_GUARDRAILS.md` Rule 7 updated; delegate
+  review `tile-sandbox-eval/12-setup-drawer-delegate-review.md` (nested ternaries fixed).
+
+## Verified Gates (2026-12-18, Left Floating Setup Drawer / Phase 9)
+
+- `npx tsc --noEmit` → exit 0 · `npm run check:tokens` → **133 declarations across 4 token blocks
+  (unchanged)** · `npm run check:palette` → OK (3 schemes, 13 scheme roles + 4 fixed tokens, 3
+  dimmer presets, 1.04 tier floor) · `npm run check:settings` → 6 sections agree ·
+  `npm run check:telemetry` → OK unchanged · CSS structure check: `theme.css`, `ui.css`, `App.css`
+  brace-balanced, no unexpected nesting outside keyframes · bundle audit: all 10 new selectors
+  emitted, 20 new rules carry no raw colour, no mis-scoped `.ui-` selectors, shipped JS carries the
+  handle/back/stub strings.
+- `npm run build` → exit 0: settings parity 6; docs `[SUCCESS]`, 40 files / 0.88 MB; **89 modules**
+  (was 87), 588 ms; `index-CQAYLiEe.css` **107.77 kB** (+1.96 kB), `index-D597bM5d.js`
+  **1,395.70 kB** (+7.39 kB).
+- Native smoke (`npm run tauri:dev`, fresh controlled session after stopping the operator's live dev
+  tree — mistakes §24): **26 new log lines** (1,165 → 1,191) — settings loaded, dev server reachable
+  at `localhost:1420`, db schema v3, archive `f9ad96db76ef5473` active, `dashboard window booted`,
+  `[chart] MapLibre map created`, `view centred` once, `style built … (day)`, chart tile
+  `z9/87/205` (1,283 B), backdrop `z4/2/6` (267 B); **0** ERROR/WARN/map-error/failed/CSP/external
+  lines. Dev tree stopped afterwards.
+- Delegate review: `ocr delegate preview` → 4 reviewable / 4 total (+526/−29); `ocr delegate rule`
+  → 2 groups (CSS / TS); `ocr review --audience agent` failed with the recorded OpenRouter config
+  error. One host finding fixed (two nested ternaries → if/else chain + `drawerWidthFor`); gates
+  re-run green after the fix.
+- **Owed (Rule 6 — no input automation here):** operator visual/interaction pass — handle click vs
+  drag, hover/focus states, tooltip, rail icons ↔ expanded, section open/back/close, Esc ladder,
+  focus restoration, Day/Dusk/Night legibility, and overlap of the open overlay with the
+  bottom-left scale bar / centered HUD capsule at narrow widths; packaged `npm run tauri build`
+  not re-run (no Rust change).
+- **Scope:** no `src-tauri/`, migration, capability, `AppSettings`, dependency or token change.
+

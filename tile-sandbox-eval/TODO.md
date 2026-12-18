@@ -295,6 +295,30 @@ npm run build                 → 87 modules transformed, built in 586 ms; index
 tauri:dev log                 → 26 new lines; 0 ERROR/WARN/map-error/failed/CSP/external
 ```
 
+## Phase 9 — Left floating setup drawer (2026-12-18)
+
+- [x] **`ContextDrawer` variants (one drawer vocabulary):** `side` (`left` mirrors hairline + grip tab), `placement` (`flow` default / `overlay` floating in the positioned parent), `width` (`panel` 420/720 · `rail` 56 · `rail-expanded` 224 · `section` 320, all gated on `open`), `onBack` / `backLabel` leading chevron, `showMaximize`, `header` override (`null` hides)
+- [x] **`SetupDrawer.tsx` (new):** 3-state reducer `closed → rail (icons | expanded) → section` with `returnRailMode`; left-edge `<button>` handle with `setPointerCapture` and 8 px click/drag threshold (+ suppressed follow-up click); hover `--border-strong`, `:focus-visible` `--accent-bright`, native `title` tooltip; `Esc` ladder `section → rail → closed` (listener only while open, skips `defaultPrevented`); focus restoration to handle / back chevron / rail entry; six honest stub sections (Display, Depths, Text & Symbols, Charts, Vessel Setup, WRT Settings)
+- [x] **Mounted on the chart surface:** `ChartView` renders `<SetupDrawer />` inside `.chart-view__map-frame` as a sibling of the MapLibre container (overlay never resizes the canvas); `ChartDisplay` stays local to `ChartView`
+- [x] **CSS (tokens only, flat rules):** `.context-drawer--left`, `--overlay` (+ anchored left/right radius), `--w-rail` / `--w-rail-expanded` / `--w-section`, rail head/body padding, `.context-grip--left` mirror + hover/focus borders, `.setup-drawer__handle` (`touch-action: none`), `setup-drawer__rail-head` / `__entry` / `__label`
+- [x] **Rules/docs:** `ui-standards.md` §1 class list + §4d table (`ContextDrawer` variants, `SetupDrawer` row, mounted-by-`ChartView` exception); `MASTER_GUARDRAILS.md` Rule 7 bullet (`setup-drawer__*`, `context-grip*`, SetupDrawer mounted exception); `memory-bank/` + this page
+- [x] Gates: `npx tsc --noEmit` exit 0 · `npm run check:tokens` 133/4 (unchanged) · `npm run check:palette` OK (13 scheme roles + 4 fixed) · `npm run check:settings` 6 · `npm run check:telemetry` OK · CSS structure clean · bundle audit: 10 new selectors + 20 new rules, no raw colour, no mis-scoped `.ui-` selectors · `npm run build` exit 0, **89 modules** (was 87), 588 ms (`index-CQAYLiEe.css` 107.77 kB; `index-D597bM5d.js` 1,395.70 kB; docs 40 files / 0.88 MB)
+- [x] Native smoke (`npm run tauri:dev`, fresh controlled session after stopping the operator's live dev tree — mistakes §24): 26 new log lines (1,165 → 1,191) — `dashboard window booted`, `[chart] MapLibre map created`, `view centred` once, `style built for archive f9ad96db76ef5473 (day)`, chart `z9/87/205` (1,283 B), backdrop `z4/2/6` (267 B); **0** ERROR/WARN/map-error/failed/CSP/external. Tree stopped afterwards
+- [x] Delegate review: `ocr delegate preview` → 4 reviewable / 4 total (+526/−29); `ocr delegate rule` → 2 groups (CSS / TS); `ocr review --audience agent` failed with the recorded OpenRouter config error; report `tile-sandbox-eval/12-setup-drawer-delegate-review.md`; **P1** nested ternaries fixed (if/else header row + `drawerWidthFor` helper); gates re-run green
+- [ ] Operator-owed (Rule 6 — no input automation here): visual/interaction pass — handle click vs drag threshold, hover/focus/tooltip, rail icons ↔ expanded, section open/back/close, Esc ladder, focus restoration, Day/Dusk/Night legibility, overlap of the open overlay with the bottom-left scale bar / centered HUD capsule at narrow widths
+- [ ] Not run: `npm run tauri build`; no `src-tauri/`, migration, capability, `AppSettings`, dependency or token change; `ChartDisplay` stays local to `ChartView`
+
+**Phase 9 gate log (exact):**
+```text
+npx tsc --noEmit              → exit 0
+npm run check:tokens          → Token parity OK — 133 declarations across 4 token block(s) match
+npm run check:palette         → Chart palette OK — 3 schemes, 13 scheme roles + 4 fixed tokens, 3 dimmer presets, 1.04 tier floor
+npm run check:settings        → Settings parity OK — 6 sections agree across tabs.ts, settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance)
+npm run check:telemetry       → Chart telemetry OK — lat 33°17.4′N · lon 118°16.2′W · zoom 09.0 · scale 1:970,000; HUD centered + pointer-events:none + tabular-nums + ch slots + --chart-hud-surface chrome; nautical ScaleControl styled from the same tokens; Badge reserved for warnings.
+npm run build                 → 89 modules transformed, built in 588 ms; index-CQAYLiEe.css 107.77 kB; index-D597bM5d.js 1,395.70 kB; docs 40 files / 0.88 MB
+tauri:dev log                 → 26 new lines (1,165 → 1,191); 0 ERROR/WARN/map-error/failed/CSP/external
+```
+
 ## Gate Log
 
 _Exact command output is appended per phase as it is run._

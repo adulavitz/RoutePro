@@ -17,7 +17,8 @@ when it looks right.
   `settings-window__*`, `settings-modal__*`, `about__*`, `crash-screen__*`, `splash__*`,
   `chart-view__*` (the Tile Manager chart surface: the map frame, its facts bar and its telemetry
   rows), `chart-hud*` (the floating cursor capsule), and — for the opt-in surfaces in §4d —
-  `app-shell__*`, `nav-rail__*`, `context-drawer__*`, `context-grip`, `avatar__*`). Those classes
+  `app-shell__*`, `nav-rail__*`, `context-drawer__*` (incl. the `--left` / `--overlay` / width
+  variants), `context-grip*`, `setup-drawer__*`, `avatar__*`). Those classes
   carry flex/grid geometry and reference tokens; they carry no visual identity of their own.
 
 ## 2. No Ad-Hoc Styling
@@ -135,9 +136,10 @@ it would put five concerns back in one component and fail the parity gate's rout
 
 ## 4d. Opt-in surfaces (mounted by nobody)
 
-The surfaces below ship **unmounted**, so the dashboard's default startup stays a centred workspace
-card with no rail and no panel. They exist because the shape is where the defects live, and
-re-deriving it per fork is how two shells end up disagreeing. They live in `src/components/`
+The surfaces below ship **unmounted** — with one exception: `SetupDrawer` is mounted by the chart
+surface (`ChartView`), so the dashboard's default startup still stays a centred workspace card with
+no rail and no panel. They exist because the shape is where the defects live, and re-deriving it per
+fork is how two shells end up disagreeing. They live in `src/components/`
 (**not** the `ui/` barrel — a shell is a layout, not a primitive), compose the approved set, and are
 styled from the `App.css` classes named in §1.
 
@@ -145,7 +147,8 @@ styled from the `App.css` classes named in §1.
 | --- | --- | --- | --- |
 | `AppShell` | `AppShell.tsx` | the three-slot flex row (`rail` / `main` / `aside`), and the `position: relative` the drawer's edge grip anchors to | the view |
 | `NavRail` | `NavRail.tsx` | collapsible sidebar: 56 px icon column, expansion as an **overlay** that never reflows the canvas, `aria-current` for the active location, collapse-on-select | `entries` / `secondary` / `footer` (`ReactNode`) |
-| `ContextDrawer` | `ContextDrawer.tsx` | right-side slide-over: in flow at width 0, `visibility: hidden` while closed, the edge grip as a **sibling**, maximise/restore | `open` + `onOpenChange` + a `ReactNode` body |
+| `ContextDrawer` | `ContextDrawer.tsx` | slide-over panel: `side` (`left` / `right`), `placement` (`flow` — in flow at width 0, the main column gives the width up — or `overlay` floating inside the positioned parent), `width` (`panel` 420/720 · `rail` 56 · `rail-expanded` 224 · `section` 320), `visibility: hidden` while closed, the edge grip as a **sibling**, optional back chevron, custom `header`, maximise/restore | `open` + `onOpenChange` + `title` + a `ReactNode` body (+ `side` / `placement` / `width` / `header` / `onBack`) |
+| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → section` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `section → rail → closed`, focus restoration, and six honest stub sections (Display, Depths, Text & Symbols, Charts, Vessel Setup, WRT Settings) | no props; `ChartDisplay` stays local to `ChartView` until a section is wired |
 | `FormModal` | `FormModal.tsx` | the create/edit dialog shape: a real `<form>`, ghost-Cancel / primary-Submit footer, `busy`, **one** danger `Toast`, and it stays open on refusal | `onSubmit` + `busy` + `failure` |
 | `AuthForm` | `AuthForm.tsx` | identifier + secret, one primary action, the secret cleared on submit whichever way the attempt went | `onSubmit` — verification stays behind the bridge |
 | `ProfileAvatar` | `ProfileAvatar.tsx` | the initials-or-picture disc (`contain`, never `cover`) | `avatar` + `fallbackName` |

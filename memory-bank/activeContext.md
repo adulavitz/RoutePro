@@ -1,6 +1,18 @@
 # Active Context
 
 ## Current Focus
+- **Left floating setup drawer — Phase 9 (2026-12-18).** `ContextDrawer` gained `side` /
+  `placement` / `width` / `header` / `onBack` variants (one drawer vocabulary, right-flow default
+  untouched), and new `SetupDrawer.tsx` composes it on the chart surface: mounted in `ChartView`
+  inside `.chart-view__map-frame` as a sibling of the MapLibre container. Three states `closed → rail
+  (icons | expanded) → section` (pure reducer, `returnRailMode` preserved), a pointer-captured
+  left-edge handle with an 8 px click/drag threshold, `Esc` stepped back one level (listener only
+  while open), focus restoration to handle / back chevron / rail entry, and six honest stub
+  sections (Display, Depths, Text & Symbols, Charts, Vessel Setup, WRT Settings). Evidence: `tsc` 0;
+  `check:tokens` 133/4; `check:palette` OK (13 scheme roles + 4 fixed); `check:settings` 6;
+  `check:telemetry` OK; `npm run build` **89 modules** (CSS 107.77 kB, JS 1,395.70 kB); `tauri:dev`
+  smoke 26 new lines, 0 ERROR/WARN; `ocr delegate` report
+  `tile-sandbox-eval/12-setup-drawer-delegate-review.md` (one nested-ternary finding fixed).
 - **HUD layout & nautical scale bar — Phase 8.1 (2026-12-18).** The cursor capsule is centered along
   the bottom of `.chart-view__map-frame` with slots **Zoom | Lat | Lon | Scale**, its ground is the
   new scheme-varying `--chart-hud-surface` token (day `#ffffff`, dusk `#0f1b21`, night `#0e1519` —
@@ -146,6 +158,14 @@
   really on.
 
 ## Recent Changes
+- **Left floating setup drawer — Phase 9 (2026-12-18).** `ContextDrawer.tsx` variants (`side`,
+  `placement`, `width`, `header`, `onBack`, `showMaximize`); new `SetupDrawer.tsx` (3-state reducer,
+  pointer-capture handle with 8 px threshold, Esc ladder, focus restoration, six stub sections);
+  `ChartView.tsx` mounts it in `.chart-view__map-frame`; `App.css` adds `context-drawer--left` /
+  `--overlay` / `--w-rail` / `--w-rail-expanded` / `--w-section`, `context-grip--left`, hover /
+  focus-visible states and `setup-drawer__*` layout classes (tokens only, structural widths
+  documented); `ui-standards.md` §1/§4d + `MASTER_GUARDRAILS.md` Rule 7 updated; records in
+  `decisionLog.md` / `progress.md` and `tile-sandbox-eval/TODO.md`.
 - **HUD layout & nautical scale bar — Phase 8.1 (2026-12-18).** `theme.css` + docs mirror gained
   `--chart-hud-surface` (3 scheme values); `chartPalette.ts` registry + `CHROME_ROLES`;
   `ChartView.tsx` mounts `ScaleControl({ unit: "nautical" })` at `bottom-left` and reorders the HUD

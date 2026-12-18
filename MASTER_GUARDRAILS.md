@@ -91,11 +91,13 @@
   sequence of `Combobox` fields until the set grows one deliberately.
 - **Opt-in shell skeletons and gates are not part of this inventory.** `AppShell`, `NavRail`,
   `ContextDrawer`, `FormModal`, `AuthForm`, `ProfileAvatar`, `ProfileMenu`, `UnitConverterModal`,
-  `SplashScreen` and `ProfileLoginModal` live in `src/components/` — beside `SlideDownDrawer` and
-  `AppStatusBar` — ship **unmounted**, and compose the set above: a shell surface is a layout, not a
-  primitive. Their `App.css` classes (`app-shell__*`, `nav-rail__*`, `context-drawer__*`,
-  `context-grip`, `avatar__*`, `splash__*`) are layout and reference tokens only, and none of them
-  adds an icon dependency, a capability scope or a new token.
+  `SplashScreen`, `ProfileLoginModal` and `SetupDrawer` live in `src/components/` — beside
+  `SlideDownDrawer` and `AppStatusBar` — compose the set above, and (except `SetupDrawer`, which the
+  chart surface mounts as a sibling of the MapLibre container inside `.chart-view__map-frame`) ship
+  **unmounted**: a shell surface is a layout, not a primitive. Their `App.css` classes
+  (`app-shell__*`, `nav-rail__*`, `context-drawer__*`, `context-grip*`, `setup-drawer__*`,
+  `avatar__*`, `splash__*`) are layout and reference tokens only, and none of them adds an icon
+  dependency, a capability scope or a new token.
   `UnitConverterModal` carries one further contract: it computes nothing. Every answer comes from
   `convert_unit` and is rendered as the `display` string Rust formatted, so the dialog cannot drift
   from `cargo test --lib`; its custom-unit form is an inline `aria-expanded` disclosure, never a

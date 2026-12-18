@@ -66,6 +66,7 @@ import { pickFile } from "../fileOps";
 import { logError, logInfo } from "../logging";
 import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartStatus } from "../types";
 import { Badge, Button, RadioGroup, Toast, type RadioOption } from "./ui";
+import { SetupDrawer } from "./SetupDrawer";
 
 // v6: the worker is a module file, so the bundler's `?url` asset has to be handed over explicitly.
 setWorkerUrl(workerUrl);
@@ -573,6 +574,10 @@ export function ChartView() {
             </span>
           </span>
         </div>
+
+        {/* The left floating setup drawer (`ui-standards.md` §4d): a sibling of the MapLibre
+            container, anchored to this frame so it overlays the map and never resizes the canvas. */}
+        <SetupDrawer />
       </div>
 
       {active && (

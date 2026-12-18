@@ -1752,3 +1752,56 @@
 - **Scope:** one new `--chart-*` token (+ docs mirror + role entry); no `src-tauri/`, migration,
   capability, dependency or UI primitive change.
 
+## [2026-12-18] Tile Manager Sandbox — Phase 9: Left floating setup drawer
+
+- **Decision (one drawer vocabulary, not a second drawer):** `ContextDrawer` gained presentational
+  variants — `side` (`left` mirrors the hairline and the grip tab), `placement` (`flow` in-flow flex
+  child, the default; `overlay` positions absolutely inside the nearest positioned ancestor),
+  `width` (`panel` 420/720, `rail` 56, `rail-expanded` 224, `section` 320 — every width gated on
+  `--open` like `--max`, so a closed panel never holds a column), `onBack` / `backLabel` (leading
+  chevron in the default header), `showMaximize`, and `header` (`null` hides the row, a node
+  replaces it). `SetupDrawer.tsx` (new) composes it for the chart: the 3-state machine, edge handle,
+  Esc ladder and stubs live there; the panel markup, ARIA contract and CSS geometry stay in the one
+  drawer. Mounted in `ChartView` inside `.chart-view__map-frame` as a sibling of the MapLibre
+  container, so it overlays the chart and never resizes the canvas; `ChartDisplay` stays local to
+  `ChartView`.
+- **Decision (three states):** `closed` → `rail` (`icons` | `expanded`) → `section`, a pure reducer
+  in `SetupDrawer.tsx`. Entering a section stores `returnRailMode = railMode`; the top chevron (and
+  Escape from a section) returns to rail in `returnRailMode`. Closing clears the section and keeps
+  the rail mode; reopening from closed restores the last rail mode.
+- **Decision (pointer-capture handle):** the left-edge `<button>` (the §4d grip mirror — 12 × 72 px,
+  24 px+ hit target, rounded toward the map) captures the pointer on `pointerdown`, treats movement
+  under the **8 px** threshold as a click (`closed ↔ rail`), and on release beyond it opens right
+  (`closed → rail expanded`; `rail/icons → expanded`) or closes left. A drag sets a suppress flag
+  so the browser's follow-up `click` cannot toggle twice; keyboard Enter/Space uses the same click
+  path. `touch-action: none; user-select: none` on the handle. Hover raises the border to
+  `--border-strong`; `:focus-visible` adds `--accent-bright` on top of the global outline; the
+  tooltip is the native `title` ("Open chart setup" / "Close chart setup").
+- **Decision (Escape + focus):** the window `keydown` listener exists only while the drawer is open
+  and reacts to Escape alone (`!event.defaultPrevented`), so a closed drawer and MapLibre's arrow /
+  +/− pan-zoom keys are untouched. Escape steps back one level (`section → rail → closed`). Closing
+  while focus is inside `#setup-drawer` returns focus to the handle; opening a section focuses its
+  first control (the back chevron); stepping back focuses the rail entry the section came from.
+  Focus targets are stable ids + `event.currentTarget` (`Button` has no `forwardRef`), never a ref
+  prop, and no DOM query runs during render.
+- **Decision (sections are honest stubs):** Display, Depths, Text & Symbols, Charts, Vessel Setup
+  and WRT Settings render a heading + one honest `ui-hint` sentence — no fake switches, inputs or
+  data access (Rule 8); `ChartDisplay` remains in `ChartView` until a section is wired.
+- **Scope:** no `src-tauri/`, migration, capability, `AppSettings`, dependency or token change
+  (`check:tokens` stays 133/4); `check:palette` 13 scheme roles + 4 fixed; `check:settings` 6;
+  `check:telemetry` unchanged; the mounted drawer raises the bundle from 87 to **89 modules**.
+- **Verification:** `tsc` 0 · `check:tokens` 133/4 · `check:palette` OK · `check:settings` 6 ·
+  `check:telemetry` OK · CSS structure clean; bundle audit: all 10 new selectors emitted, 20 new
+  rules with no raw colour, no mis-scoped `.ui-` selectors · `npm run build` 89 modules, 588 ms
+  (`index-CQAYLiEe.css` 107.77 kB; `index-D597bM5d.js` 1,395.70 kB; docs 40 files / 0.88 MB) ·
+  `tauri:dev` smoke (fresh controlled session after stopping the operator's live dev tree): 26 new
+  log lines, 0 ERROR/WARN/map-error/failed/CSP/external · `ocr delegate preview` 4 reviewable /
+  4 total (+526/−29), `ocr delegate rule` 2 groups (CSS / TS), `ocr review --audience agent` failed
+  with the recorded OpenRouter config error; report
+  `tile-sandbox-eval/12-setup-drawer-delegate-review.md` (one host finding fixed: two nested
+  ternaries replaced by an if/else chain and a `drawerWidthFor` helper).
+- **Owed:** operator visual/interaction pass (Rule 6) — handle click vs drag, hover/focus, tooltip,
+  rail icons ↔ expanded, section open/back/close, Esc ladder, focus restoration, Day/Dusk/Night
+  legibility, and overlap of the open overlay with the bottom-left scale bar / centered HUD capsule
+  at narrow widths; packaged `npm run tauri build` not re-run.
+
