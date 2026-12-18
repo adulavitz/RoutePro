@@ -1230,3 +1230,62 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   (`tsc` 0, `check:tokens` 90, `check:settings` 6, `npm run build` 85 modules in 705 ms, built JS
   asset hash unchanged); the `tauri:dev` smoke result stands.
 
+## What Works — Tile Manager Sandbox Phase 7 (2026-12-18)
+
+- **S-52 Day / Dusk / Night palette, token-owned (Route A).** `src/styles/theme.css` gained 16
+  `--chart-*` tokens — the day scheme in `:root`, dusk and night in `[data-chart-scheme="dusk"]`
+  and `[data-chart-scheme="night"]` — mirrored identically into `docs-site/src/css/tokens.css`
+  (`check:tokens` 90 → **130 declarations across 4 token blocks**). The 12 scheme values are quoted
+  from tile57's `colortables.json` (generated from the S-101 `colorProfile.xml`); the night rim is
+  `CHWHT` `#364147` (a measured 2.00:1 on the black sea) where `CSTLN` night was 1.50:1.
+- **`src/chartPalette.ts` (new, pure — no DOM, no MapLibre, no colour literal):** `ColorScheme`,
+  `CHART_TOKEN_ROLES` (role → `--chart-*`), `ChartPalette`, `ChartDisplay` + `DEFAULT_CHART_DISPLAY`
+  (day, Full), `BRIGHTNESS_PRESETS` (Full / 80% / 60%), `brightnessRange` / `clampBrightness` /
+  `withScheme` (night's dimmer is the no-op `{1,1}`), `dim`, `ensureContrast`, `resolvePalette`,
+  `haloFor`, `contrastRatio`, `relativeLuminance`.
+- **The dimmer is brilliance only, with measured floors.** At Full `resolvePalette` returns the
+  scheme table untouched; below it the sea and the chart roles are multiplied and held to
+  `min(floor, the contrast the table already measures)` — text 7, rim/landEdge 2, hazard/navaid/
+  light 1.5, land 1.15, contour 1.25, depth tiers 1.04 and shallow ≥ mid ≥ deep. The ink is never
+  multiplied and its halo is the end that contrasts more with it. No saturation shift on chart
+  symbology — S-52 colours are specified values (`tile57/src/style/mariner.zig`).
+- **`depare` is now the opaque S-52 tier step** (`DRVAL1` → `DEPVS` / `DEPMS` / `DEPMD` / `DEPDW`,
+  the deepest tier = the sea's own value). Opaque fills end the doubled-alpha band on buffered
+  adjacent-tile edges the old translucent ramp left, and stop the night tiers vanishing into a
+  black sea.
+- **Paint-only scheme/dimmer path.** `src/chartStyle.ts` gained `applyChartScheme`,
+  `readChartPalette` and `applyStylePaint` (`setPaintProperty` per layer, guarded by
+  `map.getLayer`); `buildChartStyle(chart, backdrop, coverage, palette)` takes the resolved palette.
+  `ChartView.tsx` keeps `setStyle` strictly in the `[status, scheme]` effect, and a second effect
+  applies the dimmer (and any scheme the rebuild already covered) as paint-only updates, coalesced
+  to one `requestAnimationFrame` and deferred through `map.once("idle", …)` while `!isStyleLoaded()`.
+- **Chart scheme decoupled from the UI theme.** `ChartView` takes no props; a light/dark toggle no
+  longer rebuilds the chart style or touches the map, and the `applyTheme` ordering workaround is
+  gone from the chart path. `shownArchiveRef` / `jumpTo` are unchanged — M1 still holds.
+- **Controls (Rule 7, no new primitive):** two `RadioGroup`s on the chart surface — Day / Dusk /
+  Night, and Full / 80% / 60% (disabled at night with an honest note). `ui-standards.md` §4 moved
+  `RadioGroup` out of the unmounted list.
+- **New gate:** `scripts/check-chart-palette.mjs` (`npm run check:palette`) reads `theme.css` and
+  checks table completeness / parsing / leftovers, Full-is-identity, depth-tier ordering, text
+  ≥ 4.5:1, every dimmer preset and the floor, night's no-op range, preset clamping and the halo
+  polarity. The CSS block parser was extracted to `scripts/css-blocks.mjs` and
+  `check-token-parity.mjs` now imports it (one parser, two gates).
+
+## Verified Gates (2026-12-18, Tile Manager Sandbox Phase 7)
+
+- `npx tsc --noEmit` → exit 0 · `npm run check:tokens` → 130 declarations across 4 blocks ·
+  `npm run check:settings` → 6 sections agree · `npm run check:palette` → OK, 3 schemes
+  (day text 17.04:1 · rim 5.71 · hazard 2.84 · navaid 1.13; dusk 16.72 / 5.02 / 3.00 / 5.81;
+  night 10.23 / 2.00 / 1.25 / 1.59) · `npm run build` → 86 modules, built in 2.04 s
+  (`index-B578iWY1.js` 1,383.08 kB; CSS 102.23 → 103.30 kB), docs bundle 40 files 0.88 MB.
+- Native smoke (`npm run tauri:dev`): `[chart] MapLibre map created`, `protocol routepro-tile://
+  registered`, `style built for archive f9ad96db76ef5473 (day)`, `view centred on archive
+  f9ad96db76ef5473` once, tile `z9/87/205` (1,283 B), backdrop `z4/2/6` (267 B); 26 new log lines
+  with **0** ERROR/WARN/map-error/failed/CSP/external lines.
+- **Owed (Rule 6 — no input automation here):** click through Day → Dusk → Night and the dimmer
+  presets for one `[chart] palette applied scheme=… brightness=…` line per change and no repeated
+  `view centred` line; visual pass (Day/Dusk/Night side-by-side at z9/z13/z14, hazard and navaid
+  rim legibility at night, dimmer minimum on each scheme); packaged `npm run tauri build`.
+- **Scope:** no `src-tauri/`, `V004`, `capabilities/default.json`, `chartProtocol.ts`, `chart.ts`
+  or `AppSettings` change; no new dependency, capability or primitive.
+

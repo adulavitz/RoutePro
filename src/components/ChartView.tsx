@@ -18,10 +18,13 @@
  *     notice; a missing tile is NOT an error (the handler answers an empty buffer), so the banner
  *     means a real failure rather than an empty stretch of ocean.
  *
- *   • **The theme is applied before the tokens are read.**  React runs child effects before the
- *     parent's, so `App`'s `applyTheme` effect has not run when this component first rebuilds the
- *     style; `applyTheme(theme)` is idempotent, so calling it here first guarantees the paint reads
- *     the palette that is actually on screen.
+ *   • **The scheme is applied before the palette is read.**  `applyChartScheme` sets
+ *     `data-chart-scheme` on <html> and `readChartPalette()` resolves the `--chart-*` tokens right
+ *     after it, so the paint reads the scheme that is actually on screen — the chart is a display
+ *     scheme, independent of the window theme.  Scheme and brightness changes reach the live map
+ *     through `applyStylePaint` (`setPaintProperty` only): `setStyle` is reserved for an archive
+ *     change, and calling it here would rebuild the style and re-lay out every symbol on the
+ *     first switch.
  */
 import { Map as MapLibreMap, setWorkerUrl, type MapOptions } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
@@ -32,16 +35,51 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 
 import { activateChartArchive, getChartStatus, onChartChanged } from "../chart";
+import {
+  BRIGHTNESS_PRESETS,
+  DEFAULT_CHART_DISPLAY,
+  resolvePalette,
+  withScheme,
+  type BrightnessPreset,
+  type ChartDisplay,
+  type ColorScheme,
+} from "../chartPalette";
 import { logExternalRequest, registerChartProtocol } from "../chartProtocol";
-import { buildChartStyle } from "../chartStyle";
+import {
+  applyChartScheme,
+  applyStylePaint,
+  buildChartStyle,
+  readChartPalette,
+} from "../chartStyle";
 import { pickFile } from "../fileOps";
 import { logError, logInfo } from "../logging";
-import { applyTheme } from "../theme";
-import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartStatus, type Theme } from "../types";
-import { Badge, Button, Toast } from "./ui";
+import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartStatus } from "../types";
+import { Badge, Button, RadioGroup, Toast, type RadioOption } from "./ui";
 
 // v6: the worker is a module file, so the bundler's `?url` asset has to be handed over explicitly.
 setWorkerUrl(workerUrl);
+
+/** The S-52 display schemes the style supports — mirrors tile57's `Scheme`. */
+const SCHEME_OPTIONS: ReadonlyArray<RadioOption<ColorScheme>> = [
+  { value: "day", label: "Day" },
+  { value: "dusk", label: "Dusk" },
+  { value: "night", label: "Night" },
+];
+
+/** The dimmer presets (the curated set has no slider; Rule 7). */
+const BRIGHTNESS_OPTIONS: ReadonlyArray<RadioOption<BrightnessPreset>> = BRIGHTNESS_PRESETS.map(
+  ({ value, label }) => ({ value, label }),
+);
+
+/** Which preset a clamped brightness corresponds to — the control's `value` must match one. */
+function brightnessPreset(brightness: number): BrightnessPreset {
+  return BRIGHTNESS_PRESETS.find((option) => Number(option.value) === brightness)?.value ?? "1";
+}
+
+/** The identity of one built paint state — an archive swap or a scheme change resets it. */
+function paintKey(archiveId: string | null, display: ChartDisplay): string {
+  return `${archiveId ?? "none"}|${display.scheme}|${display.brightness}`;
+}
 
 /** Which part of the fallback the view is in — derived from the live map, never a mode flag. */
 type CoverageState = "in" | "below-scale" | "outside";
@@ -81,23 +119,33 @@ function coverageNotice(archive: ChartArchiveInfo, state: CoverageState): string
   return "Chart detail is in view.";
 }
 
-/** The map's accessible name, including the fallback state when there is one. */
-function chartAriaLabel(archive: ChartArchiveInfo | null, state: CoverageState): string {
+/** The map's accessible name, including the scheme and the fallback state when there is one. */
+function chartAriaLabel(
+  archive: ChartArchiveInfo | null,
+  state: CoverageState,
+  scheme: ColorScheme,
+): string {
   if (!archive) return "Depth chart (no archive installed)";
-  if (state === "in") return `Depth chart: ${archive.title}`;
-  return `Depth chart: ${archive.title} — ${coverageNotice(archive, state)} Showing the offline land backdrop.`;
+  if (state === "in") return `Depth chart: ${archive.title} — ${scheme} palette`;
+  return `Depth chart: ${archive.title} — ${coverageNotice(archive, state)} Showing the offline land backdrop. ${scheme} palette.`;
 }
 
-export interface ChartViewProps {
-  /** The live theme — the style is rebuilt from the tokens whenever it changes. */
-  theme: Theme;
-}
-
-export function ChartView({ theme }: ChartViewProps) {
+/**
+ * The chart surface.  It takes no props: its display scheme and dimmer are the chart's own state
+ * (the S-52 Day / Dusk / Night choice is a chart setting, not a window preference), so a light or
+ * dark toggle in the header never rebuilds the style or touches the map.
+ */
+export function ChartView() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  /** Which archive the map is currently showing — so a theme change does not re-centre it. */
+  /** Which archive the map is currently showing — so a repaint never re-centres it. */
   const shownArchiveRef = useRef<string | null>(null);
+  /** The paint state the live map already carries — what the paint-only effect compares against. */
+  const appliedRef = useRef<string | null>(null);
+  const [display, setDisplay] = useState<ChartDisplay>(DEFAULT_CHART_DISPLAY);
+  /** The style effect reads the current dimmer without re-running `setStyle` when it moves. */
+  const displayRef = useRef<ChartDisplay>(display);
+  displayRef.current = display;
   const [status, setStatus] = useState<ChartStatus>(EMPTY_CHART_STATUS);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -131,9 +179,10 @@ export function ChartView({ theme }: ChartViewProps) {
       setProtocolReady(false);
       return;
     }
+    applyChartScheme(displayRef.current.scheme);
     const options: MapOptions = {
       container,
-      style: buildChartStyle(null, null, []),
+      style: buildChartStyle(null, null, [], resolvePalette(readChartPalette(), displayRef.current)),
       center: [0, 0],
       zoom: 1,
       attributionControl: false,
@@ -167,18 +216,23 @@ export function ChartView({ theme }: ChartViewProps) {
 
   const active: ChartArchiveInfo | null = status.active;
 
-  // Rebuild the style on a theme change or an archive swap (the URL carries the archive id).
-  // Only an archive change moves the view: a theme toggle repaints the same tiles, and re-centring
-  // there would throw away wherever the operator had panned to (M1).
+  // Rebuild the full style when the archive changes or the S-52 scheme does (the URL carries the
+  // archive id; the scheme selects the palette).  Only an archive change moves the view (M1): a
+  // scheme change repaints the same tiles, and re-centring would throw away wherever the operator
+  // had panned to.  The dimmer never enters this effect — it is paint-only, below.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    applyTheme(theme);
+    const scheme = display.scheme;
+    const currentDisplay: ChartDisplay = { scheme, brightness: displayRef.current.brightness };
+    applyChartScheme(scheme);
+    const palette = resolvePalette(readChartPalette(), currentDisplay);
     const current = status.active;
     const archiveId = current?.archive_id ?? null;
     const archiveChanged = archiveId !== shownArchiveRef.current;
     shownArchiveRef.current = archiveId;
-    map.setStyle(buildChartStyle(current, status.backdrop, status.coverage));
+    map.setStyle(buildChartStyle(current, status.backdrop, status.coverage, palette));
+    appliedRef.current = paintKey(archiveId, currentDisplay);
     if (current) {
       if (archiveChanged) {
         map.jumpTo({
@@ -187,9 +241,48 @@ export function ChartView({ theme }: ChartViewProps) {
         });
         logInfo(`[chart] view centred on archive ${current.archive_id}`);
       }
-      logInfo(`[chart] style built for archive ${current.archive_id}`);
+      logInfo(`[chart] style built for archive ${current.archive_id} (${scheme})`);
     }
-  }, [status, theme]);
+  }, [status, display.scheme]);
+
+  // The dimmer arrives here as a paint-only update: `applyStylePaint` pushes the colours onto the
+  // layers that already exist, so the tiles, the glyph atlas and the camera are untouched.  It is
+  // coalesced to one frame and deferred while the style is loading — mutating mid-load re-enters
+  // MapLibre's run loop.  A scheme change was already built above, so its key matches and this
+  // effect does nothing until the dimmer actually moves.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const key = paintKey(status.active?.archive_id ?? null, display);
+    if (appliedRef.current === key) return;
+    let cancelled = false;
+    let frame = 0;
+    const run = () => {
+      if (cancelled) return;
+      const palette = resolvePalette(readChartPalette(), displayRef.current);
+      applyStylePaint(
+        map,
+        buildChartStyle(status.active, status.backdrop, status.coverage, palette),
+      );
+      appliedRef.current = key;
+      logInfo(
+        `[chart] palette applied scheme=${displayRef.current.scheme} brightness=${displayRef.current.brightness}`,
+      );
+    };
+    frame = requestAnimationFrame(() => {
+      if (cancelled) return;
+      if (!map.isStyleLoaded()) {
+        map.once("idle", run);
+        return;
+      }
+      run();
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      map.off("idle", run);
+    };
+  }, [display, status]);
 
   // Coverage state: recomputed on every move/zoom, but only a CHANGE re-renders — a pan does not
   // cause a render per frame.  Subscribed here (not inside the map-creation effect) so an archive
@@ -300,6 +393,34 @@ export function ChartView({ theme }: ChartViewProps) {
         </div>
       </div>
 
+      {/* The S-52 display scheme and its dimmer: chart settings, so they live on the chart surface
+          and are composed from the curated `RadioGroup` (Rule 7 — no slider primitive exists, and
+          three presets answer the wheelhouse case without adding one). */}
+      <div className="chart-view__controls">
+        <RadioGroup<ColorScheme>
+          name="chart-scheme"
+          label="Chart colour scheme"
+          value={display.scheme}
+          options={SCHEME_OPTIONS}
+          onChange={(scheme) => setDisplay((previous) => withScheme(scheme, previous.brightness))}
+        />
+        <RadioGroup<BrightnessPreset>
+          name="chart-brightness"
+          label="Chart brightness"
+          value={brightnessPreset(display.brightness)}
+          options={BRIGHTNESS_OPTIONS}
+          disabled={display.scheme === "night"}
+          onChange={(preset) =>
+            setDisplay((previous) => withScheme(previous.scheme, Number(preset)))
+          }
+        />
+      </div>
+      {display.scheme === "night" ? (
+        <p className="chart-view__note">
+          Night is already the dimmest S-52 palette — the dimmer is off.
+        </p>
+      ) : null}
+
       {!protocolReady && (
         <Toast variant="danger" title="Chart protocol unavailable">
           maplibre-gl does not expose addProtocol at runtime, so the routepro-tile:// protocol could
@@ -331,13 +452,15 @@ export function ChartView({ theme }: ChartViewProps) {
         className="chart-view__map"
         ref={containerRef}
         role="application"
-        aria-label={chartAriaLabel(active, coverageState)}
+        aria-label={chartAriaLabel(active, coverageState, display.scheme)}
       />
 
       {active && (
         <p className="chart-view__note">
           Chart data: NOAA ENC (S-57) · soundings in metres on SOUNDG.DEPTH · {datumNote(active)} ·{" "}
-          {active.vector_layers.length} layer(s) · tiles from the local archive, no network
+          {active.vector_layers.length} layer(s) · palette {display.scheme}
+          {display.brightness < 1 ? ` at ${Math.round(display.brightness * 100)}%` : ""} · tiles
+          from the local archive, no network
         </p>
       )}
     </div>

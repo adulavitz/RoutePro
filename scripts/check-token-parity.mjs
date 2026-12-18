@@ -15,68 +15,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseBlocks } from "./css-blocks.mjs";
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = path.join(REPO_ROOT, "src", "styles", "theme.css");
 const MIRROR = path.join(REPO_ROOT, "docs-site", "src", "css", "tokens.css");
-
-/** Selector keys are compared with quotes and whitespace removed. */
-function normalizeSelector(selector) {
-  return selector.replace(/["'\s]/g, "");
-}
-
-/** Strips every `/* … *\/` comment so inline annotations cannot affect values. */
-function stripComments(css) {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "");
-}
-
-/** Index of the `}` matching the `{` at `open`, or -1 when unbalanced. */
-function matchingBrace(text, open) {
-  let depth = 0;
-  for (let i = open; i < text.length; i += 1) {
-    if (text[i] === "{") depth += 1;
-    else if (text[i] === "}") {
-      depth -= 1;
-      if (depth === 0) return i;
-    }
-  }
-  return -1;
-}
-
-/** `--name: value;` declarations of one block body, keyed by name. */
-function parseDeclarations(body) {
-  const declarations = new Map();
-  for (const chunk of body.split(";")) {
-    const declaration = chunk.trim();
-    if (!declaration || !declaration.startsWith("--")) continue;
-    const colon = declaration.indexOf(":");
-    if (colon === -1) {
-      throw new Error(`malformed declaration: ${declaration}`);
-    }
-    const name = declaration.slice(0, colon).trim();
-    const value = declaration.slice(colon + 1).trim().replace(/\s+/g, " ");
-    declarations.set(name, value);
-  }
-  return declarations;
-}
-
-/** Every top-level `selector { … }` block of a stylesheet. */
-function parseBlocks(css, label) {
-  const text = stripComments(css);
-  const blocks = new Map();
-  let cursor = 0;
-  while (cursor < text.length) {
-    const open = text.indexOf("{", cursor);
-    if (open === -1) break;
-    const selector = normalizeSelector(text.slice(cursor, open).trim());
-    const close = matchingBrace(text, open);
-    if (close === -1) {
-      throw new Error(`${label}: unbalanced braces after selector "${selector}"`);
-    }
-    blocks.set(selector, parseDeclarations(text.slice(open + 1, close)));
-    cursor = close + 1;
-  }
-  return blocks;
-}
 
 /** Equality check that reports each difference instead of just failing. */
 function diffBlock(name, source, mirror, problems) {

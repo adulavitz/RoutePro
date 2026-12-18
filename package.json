@@ -12,6 +12,7 @@
     "docs:install": "npm --prefix docs-site install",
     "check:tokens": "node scripts/check-token-parity.mjs",
     "check:settings": "node scripts/check-settings-parity.mjs",
+    "check:palette": "node scripts/check-chart-palette.mjs",
     "tauri:dev": "node scripts/tauri-dev.mjs",
     "tauri": "tauri"
   },

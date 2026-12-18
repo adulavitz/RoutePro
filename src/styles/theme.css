@@ -108,6 +108,30 @@
   /* The "active" dot's pulse period: long enough to read as breathing rather than blinking, and
      the only motion in the bar (a `prefers-reduced-motion` block stops it). */
   --statusbar-pulse-timing: 1.4s ease-in-out;
+
+  /* --- Chart palette — S-52 / S-101, Day (the default scheme) ------------- */
+  /* Chart colours are a *display scheme*, not the UI theme: `chartStyle.ts` reads these three
+     blocks via `--chart-*` and the light/dark toggle never touches them. The values are quoted
+     from tile57's `colortables.json` (generated from the IHO S-101 `colorProfile.xml`) — see
+     memory-bank/decisionLog.md, `[2026-12-18] Phase 7`. `--chart-text` is the legibility layer:
+     S-52's own day black on the light day sea, and the bright neutrals chartplotter uses for
+     dusk/night because S-52's dusk/night inks are near-black on a near-black sea. */
+  --chart-sea: #c9edff; /* DEPDW — deep water, and the sea background */
+  --chart-water: #61b7ff; /* DEPVS — very shallow */
+  --chart-water-mid: #82caff; /* DEPMS — shallow */
+  --chart-water-deep: #a7d9fb; /* DEPMD — medium */
+  --chart-land: #bfbe8f; /* LANDA */
+  --chart-land-edge: #4c5b63; /* CSTLN */
+  --chart-contour: #768c97; /* DEPCN */
+  --chart-rim: #4c5b63; /* the ring a hazard / navaid / light dot keeps */
+  --chart-hazard: #ea5471; /* CHRED */
+  --chart-navaid: #e1e139; /* CHYLW */
+  --chart-light: #0080ff; /* MARBL */
+  --chart-text: #000000; /* CHBLK */
+  --chart-halo-light: rgba(255, 255, 255, 0.9); /* halo under dark ink */
+  --chart-halo-dark: rgba(0, 0, 0, 0.85); /* halo under light ink */
+  --chart-outline-idle: #475569; /* coverage outline, an installed archive */
+  --chart-outline-active: #0284c7; /* coverage outline, the active archive */
 }
 
 
@@ -159,6 +183,50 @@
   --shadow-inset-accent: inset 3px 0 0 var(--accent);
   --statusbar-height: 28px;
   --statusbar-pulse-timing: 1.4s ease-in-out;
+}
+
+/* ============================================================================
+   Chart display schemes — S-52 / S-101 Dusk and Night.
+   ----------------------------------------------------------------------------
+   Set as `data-chart-scheme` on <html> by `applyChartScheme` (chartStyle.ts).
+   Only the chart's own stack reads them, and the attribute is independent of
+   `data-theme`: a mariner picks Day / Dusk / Night for the chart, not the
+   window chrome. Day is the `:root` block above; these override the 12
+   scheme-dependent roles. `--chart-halo-*` and `--chart-outline-*` are
+   scheme-independent and are not repeated here.
+
+   The night depth shades are the S-52 table's own near-blacks, and the night
+   rim is CHWHT (#364147) rather than CSTLN (#252d31): the rim is what keeps a
+   hazard dot visible on a black sea (2.00:1 against it, versus 1.50:1).
+   ============================================================================ */
+[data-chart-scheme="dusk"] {
+  --chart-sea: #000000;
+  --chart-water: #1e4165;
+  --chart-water-mid: #1d3246;
+  --chart-water-deep: #0f1b21;
+  --chart-land: #40402e;
+  --chart-land-edge: #6b7f89;
+  --chart-contour: #4c5b63;
+  --chart-rim: #6b7f89;
+  --chart-hazard: #9b3549;
+  --chart-navaid: #8b8b1f;
+  --chart-light: #0077f3;
+  --chart-text: #dde7ec;
+}
+
+[data-chart-scheme="night"] {
+  --chart-sea: #000000;
+  --chart-water: #071727;
+  --chart-water-mid: #050e16;
+  --chart-water-deep: #03070a;
+  --chart-land: #17160e;
+  --chart-land-edge: #252d31;
+  --chart-contour: #181e21;
+  --chart-rim: #364147;
+  --chart-hazard: #390e16;
+  --chart-navaid: #323206;
+  --chart-light: #002655;
+  --chart-text: #aab7bf;
 }
 
 /* ============================================================================

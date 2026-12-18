@@ -106,6 +106,24 @@
   --shadow-inset-accent: inset 3px 0 0 var(--accent);
   --statusbar-height: 28px;
   --statusbar-pulse-timing: 1.4s ease-in-out;
+
+  /* --- Chart palette — S-52 / S-101, Day (the default scheme) ------------- */
+  --chart-sea: #c9edff;
+  --chart-water: #61b7ff;
+  --chart-water-mid: #82caff;
+  --chart-water-deep: #a7d9fb;
+  --chart-land: #bfbe8f;
+  --chart-land-edge: #4c5b63;
+  --chart-contour: #768c97;
+  --chart-rim: #4c5b63;
+  --chart-hazard: #ea5471;
+  --chart-navaid: #e1e139;
+  --chart-light: #0080ff;
+  --chart-text: #000000;
+  --chart-halo-light: rgba(255, 255, 255, 0.9);
+  --chart-halo-dark: rgba(0, 0, 0, 0.85);
+  --chart-outline-idle: #475569;
+  --chart-outline-active: #0284c7;
 }
 
 /* ============================================================================
@@ -153,4 +171,39 @@
   --shadow-inset-accent: inset 3px 0 0 var(--accent);
   --statusbar-height: 28px;
   --statusbar-pulse-timing: 1.4s ease-in-out;
+}
+
+/* ============================================================================
+   Chart display schemes — S-52 / S-101 Dusk and Night (mirrors theme.css).
+   Day is the `:root` block above; these override the 12 scheme-dependent
+   `--chart-*` roles.
+   ============================================================================ */
+[data-chart-scheme="dusk"] {
+  --chart-sea: #000000;
+  --chart-water: #1e4165;
+  --chart-water-mid: #1d3246;
+  --chart-water-deep: #0f1b21;
+  --chart-land: #40402e;
+  --chart-land-edge: #6b7f89;
+  --chart-contour: #4c5b63;
+  --chart-rim: #6b7f89;
+  --chart-hazard: #9b3549;
+  --chart-navaid: #8b8b1f;
+  --chart-light: #0077f3;
+  --chart-text: #dde7ec;
+}
+
+[data-chart-scheme="night"] {
+  --chart-sea: #000000;
+  --chart-water: #071727;
+  --chart-water-mid: #050e16;
+  --chart-water-deep: #03070a;
+  --chart-land: #17160e;
+  --chart-land-edge: #252d31;
+  --chart-contour: #181e21;
+  --chart-rim: #364147;
+  --chart-hazard: #390e16;
+  --chart-navaid: #323206;
+  --chart-light: #002655;
+  --chart-text: #aab7bf;
 }

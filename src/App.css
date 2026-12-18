@@ -744,6 +744,15 @@
   flex-wrap: wrap;
 }
 
+/* The chart's own controls — the S-52 display scheme and its dimmer.  Layout only: the controls
+   themselves are the curated `RadioGroup`. */
+.chart-view__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
 .chart-view__map {
   position: relative;
   inline-size: 100%;

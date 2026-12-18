@@ -1,16 +1,17 @@
 /**
  * chartStyle.ts — the MapLibre style for a chart archive, its low-zoom backdrop and the coverage
- * outlines, built from the design tokens.
+ * outlines, built from the S-52 / S-101 display-scheme palette.
  *
  * Four rules the style obeys, all of them consequences of Rule 7 and Rule 6:
  *
- *   • **No colour of its own.**  Every paint value is read from `src/styles/theme.css` through
- *     `getComputedStyle`, so the chart follows the light/dark theme like the rest of the window and
- *     there is no second palette to drift.  A token that is missing is logged and painted
- *     `transparent` — an honest blank, never an invented colour.  Two token choices are deliberate:
- *     land uses the neutral `--border` token (`--surface-raised` is almost the light-theme sea), and
- *     depth bands stay on one hue (`--accent-bright`) so opacity steps fall monotonically in both
- *     themes.
+ *   • **No colour of its own.**  Every paint value is a `--chart-*` token read from
+ *     `src/styles/theme.css` through `getComputedStyle` — the day scheme in `:root`, dusk and night
+ *     under `[data-chart-scheme]` (set by `applyChartScheme`).  The chart is a *display scheme*,
+ *     not the UI theme: a light/dark toggle never rebuilds this style, and `--chart-*` carries no
+ *     second palette to drift.  A token that is missing is logged and painted `transparent` — an
+ *     honest blank, never an invented colour.  The values are quoted from tile57's
+ *     `colortables.json`; the rationale and provenance are in the module header of
+ *     `./chartPalette.ts` and in `memory-bank/decisionLog.md`.
  *
  *   • **No URL that leaves the process.**  Tiles come from `routepro-tile://{archive_id}/{z}/{x}/{y}`
  *     (the archive id is the cache key, so a swap changes the URL) and glyphs from
@@ -27,8 +28,15 @@
  *     chart source to its `minzoom`/`maxzoom`/`bounds`, so zooming out past coverage simply stops
  *     requesting chart tiles and leaves the backdrop visible — no blank void and no tile error.
  */
-import type { MapOptions } from "maplibre-gl";
+import type { Map as MapLibreMap, MapOptions } from "maplibre-gl";
 
+import {
+  CHART_TOKEN_ROLES,
+  haloFor,
+  type ChartColorRole,
+  type ChartPalette,
+  type ColorScheme,
+} from "./chartPalette";
 import { logWarn } from "./logging";
 import type { ChartArchiveInfo, ChartBounds, ChartCoverage } from "./types";
 
@@ -54,6 +62,28 @@ function token(name: string): string {
   logWarn(`[chartStyle] design token ${name} is not defined — painting it transparent`);
   return "transparent";
 }
+
+/**
+ * Picks the S-52 display scheme the `--chart-*` tokens resolve in (`theme.css` keys the dusk and
+ * night blocks on this attribute).  The attribute is chart-namespaced: it never disturbs a UI
+ * token, and `applyTheme` never touches it.
+ */
+export function applyChartScheme(scheme: ColorScheme): void {
+  document.documentElement.dataset.chartScheme = scheme;
+}
+
+/**
+ * The active scheme's palette — every role read once through `token(...)`, so a missing
+ * declaration is logged and painted `transparent` exactly as any other token is.
+ */
+export function readChartPalette(): ChartPalette {
+  const palette = {} as ChartPalette;
+  for (const role of Object.keys(CHART_TOKEN_ROLES) as ChartColorRole[]) {
+    palette[role] = token(CHART_TOKEN_ROLES[role]);
+  }
+  return palette;
+}
+
 
 /** The protocol URL for one archive id — chart archive and backdrop share the shape. */
 function archiveTiles(archive: ChartArchiveInfo): string[] {
@@ -110,33 +140,38 @@ export function coverageFeatureCollection(coverage: ChartCoverage[]): GeoJsonSou
  * `archive.archive_id` appears in the tile URL on purpose: MapLibre caches by URL, so a swap to a
  * different archive must produce a different URL or the old tiles would survive the swap.
  */
-function chartSourceAndLayers(archive: ChartArchiveInfo): {
+function chartSourceAndLayers(
+  archive: ChartArchiveInfo,
+  palette: ChartPalette,
+): {
   source: ChartStyle["sources"];
   layers: ChartStyle["layers"];
 } {
-  const sea = token("--surface-canvas");
-  const land = token("--border");
-  const landEdge = token("--border-strong");
-  const contour = token("--text-dim");
-  const accent = token("--accent");
-  const accentBright = token("--accent-bright");
-  const text = token("--text");
-  const danger = token("--danger");
-  const warning = token("--warning");
+  const halo = haloFor(palette);
 
   const layers: ChartStyle["layers"] = [
     {
-      // Depth areas: five DRVAL1 tiers on one hue, so luminance falls monotonically from shallow
-      // to deep in both themes (measured shallow-vs-deep contrast 1.78 dark / 1.49 light).  The
-      // opacity ceiling is 0.32 with a gentle tail so the doubled-alpha band on buffered
-      // adjacent-tile edges stays softer than the former 0.34 step.
+      // Depth areas: the S-52 opaque tiers, stepped on DRVAL1 shallowest-first.  The deepest tier
+      // is DEPDW — the sea background's own value, because S-52 defines deep water as the
+      // background colour.  Opaque fills also end the doubled-alpha band the old translucent ramp
+      // left on buffered adjacent-tile edges, and they are what makes dusk/night legible: a
+      // near-black night tier at 0.06 opacity over a black sea is simply nothing.
       id: "depare",
       type: "fill",
       source: "chart",
       "source-layer": "depare",
       paint: {
-        "fill-color": accentBright,
-        "fill-opacity": ["step", ["get", "DRVAL1"], 0.32, 5, 0.24, 10, 0.16, 30, 0.10, 100, 0.06],
+        "fill-color": [
+          "step",
+          ["get", "DRVAL1"],
+          palette.water,
+          5,
+          palette.waterMid,
+          10,
+          palette.waterDeep,
+          30,
+          palette.sea,
+        ],
       },
     },
     {
@@ -144,7 +179,7 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       type: "fill",
       source: "chart",
       "source-layer": "lndare",
-      paint: { "fill-color": land, "fill-outline-color": landEdge },
+      paint: { "fill-color": palette.land, "fill-outline-color": palette.landEdge },
     },
     {
       id: "depcnt",
@@ -152,7 +187,7 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       source: "chart",
       "source-layer": "depcnt",
       paint: {
-        "line-color": contour,
+        "line-color": palette.contour,
         "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 1],
         "line-opacity": 0.7,
         "line-dasharray": [3, 2],
@@ -169,7 +204,7 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
         "text-font": [CHART_FONT_STACK],
         "text-size": 11,
       },
-      paint: { "text-color": text, "text-halo-color": sea, "text-halo-width": 1.5 },
+      paint: { "text-color": palette.text, "text-halo-color": halo, "text-halo-width": 1.5 },
     },
     {
       id: "uwtroc",
@@ -177,10 +212,10 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       source: "chart",
       "source-layer": "uwtroc",
       paint: {
-        "circle-color": danger,
+        "circle-color": palette.hazard,
         "circle-radius": 2.6,
         "circle-opacity": 0.95,
-        "circle-stroke-color": sea,
+        "circle-stroke-color": palette.rim,
         "circle-stroke-width": 0.8,
       },
     },
@@ -190,10 +225,10 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       source: "chart",
       "source-layer": "obstrn",
       paint: {
-        "circle-color": danger,
+        "circle-color": palette.hazard,
         "circle-radius": 2.8,
         "circle-opacity": 0.95,
-        "circle-stroke-color": sea,
+        "circle-stroke-color": palette.rim,
         "circle-stroke-width": 0.8,
       },
     },
@@ -203,23 +238,24 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       source: "chart",
       "source-layer": "bcnsp",
       paint: {
-        "circle-color": warning,
+        "circle-color": palette.navaid,
         "circle-radius": 3,
-        "circle-stroke-color": sea,
+        "circle-stroke-color": palette.rim,
         "circle-stroke-width": 1,
       },
     },
     {
-      // Lights keep the operational accent fill and take the primary ink as their ring, so the
-      // rim stays distinct in both themes (in the light theme accent and accent-bright coincide).
+      // Every dot carries the scheme's rim, not the sea: on the night table the sea is black and
+      // the S-52 fills are near-black too, so the ring is what keeps the mark visible (a 2.0:1
+      // floor against the sea — see `chartPalette.ts`).
       id: "lights",
       type: "circle",
       source: "chart",
       "source-layer": "lights",
       paint: {
-        "circle-color": accent,
+        "circle-color": palette.light,
         "circle-radius": 3.2,
-        "circle-stroke-color": text,
+        "circle-stroke-color": palette.rim,
         "circle-stroke-width": 1,
       },
     },
@@ -230,7 +266,7 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
       source: "chart",
       "source-layer": "soundg",
       paint: {
-        "circle-color": accentBright,
+        "circle-color": palette.water,
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 1.2, 15, 2],
         "circle-opacity": 0.9,
       },
@@ -248,7 +284,7 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
         "text-anchor": "top",
         "text-offset": [0, 0.5],
       },
-      paint: { "text-color": text, "text-halo-color": sea, "text-halo-width": 1.5 },
+      paint: { "text-color": palette.text, "text-halo-color": halo, "text-halo-width": 1.5 },
     },
   ];
 
@@ -279,25 +315,22 @@ function chartSourceAndLayers(archive: ChartArchiveInfo): {
  *
  * `chart` is `null` when no archive is installed (the backdrop and outlines still render), and
  * `backdrop` is `null` when the shipped resource failed to load (the chart still renders).
+ * `palette` is the scheme's resolved colours (`resolvePalette(readChartPalette(), display)`).
  */
 export function buildChartStyle(
   chart: ChartArchiveInfo | null,
   backdrop: ChartArchiveInfo | null,
   coverage: ChartCoverage[],
+  palette: ChartPalette,
 ): ChartStyle {
-  const sea = token("--surface-canvas");
-  const land = token("--border");
-  const landEdge = token("--border-strong");
-  const outlineActive = token("--accent");
-
   const sources: ChartStyle["sources"] = {};
   const layers: ChartStyle["layers"] = [
-    { id: "background", type: "background", paint: { "background-color": sea } },
+    { id: "background", type: "background", paint: { "background-color": palette.sea } },
   ];
 
-  // The backdrop sits directly above the sea and below every chart layer.  It uses the same
-  // neutral land token at lower opacity with a softer outline than chart LNDARE, so it reads as
-  // context without competing with the active coverage outline.  Its own vector_layers gate keeps a
+  // The backdrop sits directly above the sea and below every chart layer.  It uses the scheme's
+  // land colour at lower opacity with a softer outline than chart LNDARE, so it reads as context
+  // without competing with the active coverage outline.  Its own vector_layers gate keeps a
   // backdrop build without `land` from asking for a source layer it does not carry.
   if (backdrop && backdrop.vector_layers.includes("land")) {
     sources.backdrop = {
@@ -312,12 +345,16 @@ export function buildChartStyle(
       type: "fill",
       source: "backdrop",
       "source-layer": "land",
-      paint: { "fill-color": land, "fill-opacity": 0.42, "fill-outline-color": land },
+      paint: {
+        "fill-color": palette.land,
+        "fill-opacity": 0.42,
+        "fill-outline-color": palette.land,
+      },
     });
   }
 
   if (chart) {
-    const built = chartSourceAndLayers(chart);
+    const built = chartSourceAndLayers(chart, palette);
     Object.assign(sources, built.source);
     layers.push(...built.layers);
   }
@@ -336,7 +373,7 @@ export function buildChartStyle(
         source: "chart-coverage",
         filter: ["==", ["get", "is_active"], false],
         paint: {
-          "line-color": landEdge,
+          "line-color": palette.outlineIdle,
           "line-width": 1.2,
           "line-opacity": 0.9,
           "line-dasharray": [6, 4],
@@ -344,15 +381,32 @@ export function buildChartStyle(
       },
       {
         // Active archive extent: solid operational blue (distinct from the cyan sounding/water
-        // family and from backdrop land in both themes) and wide enough to read clearly.
+        // family and from backdrop land in every scheme) and wide enough to read clearly.
         id: "chart-coverage-outline-active",
         type: "line",
         source: "chart-coverage",
         filter: ["==", ["get", "is_active"], true],
-        paint: { "line-color": outlineActive, "line-width": 2 },
+        paint: { "line-color": palette.outlineActive, "line-width": 2 },
       },
     );
   }
 
   return { version: 8, glyphs: CHART_GLYPHS_URL, sources, layers };
+}
+
+/**
+ * Applies a freshly built style to the live map as paint-only updates: every layer's paint
+ * properties are pushed through `setPaintProperty`, so the sources, the tiles, the glyph atlas
+ * and the camera are untouched.  This is the scheme/dimmer path — `setStyle` here is what makes
+ * the first scheme switch stall (the style is rebuilt and the symbol layers re-lay out).
+ */
+export function applyStylePaint(map: MapLibreMap, style: ChartStyle): void {
+  for (const layer of style.layers) {
+    if (!map.getLayer(layer.id)) continue; // the archive does not carry that source-layer
+    const paint = ("paint" in layer ? layer.paint : undefined) as Record<string, unknown> | undefined;
+    if (!paint) continue;
+    for (const [property, value] of Object.entries(paint)) {
+      map.setPaintProperty(layer.id, property as never, value as never);
+    }
+  }
 }

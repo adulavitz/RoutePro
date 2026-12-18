@@ -99,12 +99,12 @@ ambiguous.
 
 **Currently unmounted in this template:** `Modal` (Settings is a genuine native window, Rule 6, so
 there is no in-DOM dialog to host — `ProfileLoginModal` is the approved host when a fork needs one),
-`RadioGroup` (the theme picker uses the Switch 10 control; the group remains the approved choice for
-2–4 option sets), and `Checkbox` / `Combobox` / `Popover` / `Progress` / `Spinner` (no mounted
+and `Checkbox` / `Combobox` / `Popover` / `Progress` / `Spinner` (no mounted
 surface asks for them yet — they ship typed, exported, styled and documented, exactly as `Modal`
 does). `Textarea` left this list when Settings → Vessel gave it its first mount (the record's notes
-field). Unmounted is not "provisional": the same commit that gives one a mount moves its row into
-the table above and removes it from this sentence.
+field), and `RadioGroup` left it when the chart surface gained the S-52 Day / Dusk / Night scheme
+and its dimmer presets. Unmounted is not "provisional": the same commit that gives one a mount moves
+its row into the table above and removes it from this sentence.
 
 ## 4b. Vocabulary that is internal, or deliberately absent
 

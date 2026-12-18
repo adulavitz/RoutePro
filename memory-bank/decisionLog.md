@@ -1589,3 +1589,54 @@
 - **Owed:** interactive visual checks unchanged from the Phase 6 entry; no `V004`, mode UI or
   Rust/protocol/archive change.
 
+## [2026-12-18] Tile Manager Sandbox — Phase 7: S-52 Day / Dusk / Night palette and night-vision dimmer
+
+- **Decision (storage, Route A):** the chart palette lives in `src/styles/theme.css` as `--chart-*`
+  — the day scheme in `:root`, dusk/night in `[data-chart-scheme="dusk"|"night"]` — mirrored into
+  `docs-site/src/css/tokens.css`, so Rule 7's "one file owns the raw values" stays intact and
+  `src/chartPalette.ts` holds no colour literal (types, clamping and the dimmer maths only).
+- **Provenance (the IHO question, recorded):** the twelve scheme values are quoted from
+  `beetlebugorg/tile57` `bindings/js/assets/colortables.json`, which tile57 generates from the S-101
+  Portrayal Catalogue's `ColorProfiles/colorProfile.xml` (`tile57/docs/docs/zig/style.md`). The
+  catalogue is © IHO and declares no licence — chartplotter's README states both projects
+  redistribute the compiled result as "an accepted position". Only a 12-role subset is quoted, as
+  standard colour definitions. Two values are ours, measured, not quoted: the night rim is `CHWHT`
+  `#364147` (2.00:1 on the black sea where `CSTLN` `#252d31` is 1.50:1), and `--chart-text` at
+  dusk/night uses chartplotter's bright neutrals (`#dde7ec` / `#aab7bf`, `s52-style.mjs`
+  `textColor`) because S-52's own dusk/night inks are near-black on a near-black sea.
+- **Decision (decouple):** the chart is a *display scheme*, not the UI theme. `ChartView` takes no
+  props; `[status, scheme]` owns `setStyle`; a light/dark toggle no longer rebuilds the chart style
+  and the `applyTheme` ordering workaround is gone from the chart path. Default `day` — both donors
+  default to day (`chart-canvas.mjs` `this._active = "day"`, `mariner.zig` `scheme = .day`).
+- **Decision (depare):** opaque S-52 tiers stepped on `DRVAL1` (`DEPVS` < 5, `DEPMS` < 10, `DEPMD`
+  < 30, `DEPDW` ≥ 30 — the sea's own colour) replace the single-hue 0.32→0.06 opacity ramp. The
+  ramp is unreadable once the dusk/night sea is `#000`, and the opaque fills also remove the
+  doubled-alpha band on buffered adjacent-tile edges.
+- **Decision (dimmer):** brilliance only (`dim`, gamma space, `k ∈ [0.35, 1]`, the arithmetic
+  `filter: brightness(k)` applies); no saturation shift on chart symbology — S-52 colours are
+  specified values (`tile57/src/style/mariner.zig` "not a host-side alpha"). Floors are a ceiling on
+  dimming: `min(floor, the contrast the table already measures)` — text 7, rim/landEdge 2,
+  hazard/navaid/light 1.5, land 1.15, contour 1.25, depth tiers 1.04 (shallow ≥ mid ≥ deep). The
+  ink is never multiplied and its halo is the end that contrasts more with it. Night's range is
+  `{1,1}` with the control disabled and an honest note (the night table already sits at 1.04–1.6:1
+  on black). The precedent for brightness+saturation is chartplotter's `osmRasterPaint`, which
+  applies it to the raster underlay only.
+- **Decision (controls):** two `RadioGroup`s on the chart surface — Day/Dusk/Night and Full/80%/60%
+  (Rule 7; no `Slider` primitive added). `ui-standards.md` §4 now lists `RadioGroup` as mounted.
+- **Decision (paint-only):** scheme and dimmer changes never call `setStyle` — `applyStylePaint`
+  pushes `setPaintProperty` per layer (guarded by `map.getLayer`), rAF-coalesced and deferred while
+  `!isStyleLoaded()` (chartplotter's `setScheme` / `_engineRestyle` pattern). `setStyle` stays in
+  the `[status, scheme]` effect; `shownArchiveRef` / `jumpTo` unchanged (M1 holds).
+- **Verification:** `tsc` 0 · `check:tokens` 130 across 4 blocks · `check:settings` 6 ·
+  `check:palette` OK (day/dusk/night text 17.04/16.72/10.23:1, rim 5.71/5.02/2.00:1, hazard
+  2.84/3.00/1.25:1) · `npm run build` 86 modules, CSS 103.30 kB · `npm run tauri:dev` smoke 26 new
+  lines, `style built for archive f9ad96db76ef5473 (day)`, `view centred` once, 0 ERROR/WARN/
+  map-error/CSP/external. The new gate caught two real bugs before the commit: the ink restore loop
+  overwrote the re-contrasted text, and a 0.5-luminance halo threshold put a light halo under the
+  night ink (now decided by contrast).
+- **Owed:** the interactive cycle (Day → Dusk → Night, dimmer presets) to see `[chart] palette
+  applied` per change; visual pass at z9/z13/z14 (hazard/navaid rim at night, dimmer minimum);
+  packaged `npm run tauri build`; `ocr delegate` pass over this phase.
+- **Scope:** no `src-tauri/`, `V004`, `capabilities/default.json`, `chartProtocol.ts`, `chart.ts` or
+  `AppSettings` change; no new dependency, capability or primitive.
+

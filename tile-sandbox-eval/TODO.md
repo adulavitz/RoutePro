@@ -219,6 +219,30 @@ tauri:dev log → style built for archive f9ad96db76ef5473; chart z9/87/205 1,28
 tauri:dev log → 26 new lines, 0 ERROR/WARN/map-error/failed/CSP/external URL; db: schema version 3
 ```
 
+## Phase 7 — S-52 Day / Dusk / Night palette + night-vision dimmer (2026-12-18)
+
+- [x] **Route A palette:** 16 `--chart-*` tokens in `src/styles/theme.css` (day in `:root`, dusk and night in `[data-chart-scheme="dusk"]` / `[data-chart-scheme="night"]`), mirrored identically into `docs-site/src/css/tokens.css`; `npm run check:tokens` 90 → **130 declarations across 4 token blocks**. 12 values quoted from tile57's `colortables.json` (S-101 `colorProfile.xml`); provenance recorded in `memory-bank/decisionLog.md` (IHO catalogue licence position) and two measured own values: night rim `CHWHT` `#364147` (2.00:1 on black), dusk/night text neutrals (`#dde7ec` / `#aab7bf`, chartplotter `textColor`)
+- [x] **`src/chartPalette.ts` (new, pure — no DOM, no MapLibre, no colour literal):** `ColorScheme`, `CHART_TOKEN_ROLES`, `ChartPalette`, `ChartDisplay` / `DEFAULT_CHART_DISPLAY`, `BRIGHTNESS_PRESETS` (Full/80%/60%), `brightnessRange` / `clampBrightness` / `withScheme` (night = `{1,1}`), `dim`, `ensureContrast`, `resolvePalette` with measured floors (text 7, rim/landEdge 2, hazard/navaid/light 1.5, land 1.15, contour 1.25, tiers 1.04 shallow ≥ mid ≥ deep), `haloFor`, `contrastRatio`
+- [x] **`src/chartStyle.ts`:** `applyChartScheme` / `readChartPalette`, palette-parameterised `buildChartStyle(chart, backdrop, coverage, palette)`, **opaque S-52 `depare` tiers** (`DRVAL1` → DEPVS / DEPMS / DEPMD / DEPDW = the sea), `applyStylePaint` (`setPaintProperty` only, `map.getLayer` guard)
+- [x] **`ChartView.tsx`:** local `ChartDisplay` (no props, `applyTheme` gone from the chart path), `[status, scheme]` owns `setStyle`, rAF-coalesced / `isStyleLoaded()`-deferred paint-only effect, `shownArchiveRef` / `jumpTo` untouched (M1), two `RadioGroup`s + night note + scheme in the aria-label and facts note
+- [x] **Gate:** `scripts/check-chart-palette.mjs` (`npm run check:palette`) and the shared `scripts/css-blocks.mjs` that `check-token-parity.mjs` now imports (one parser, two gates). The new gate caught two real bugs before the commit (ink restore overwriting the re-contrasted text; a 0.5-luminance halo threshold under the night ink)
+- [x] Gates: `npx tsc --noEmit` exit 0 · `npm run check:tokens` 130 across 4 blocks · `npm run check:settings` 6 sections agree · `npm run check:palette` OK · `npm run build` exit 0, 86 modules, built in 2.04 s (`index-B578iWY1.js` 1,383.08 kB; CSS 103.30 kB)
+- [x] Native smoke (`npm run tauri:dev`): `style built for archive f9ad96db76ef5473 (day)`, `view centred on archive f9ad96db76ef5473` once, chart tile `z9/87/205` (1,283 bytes), backdrop `z4/2/6` (267 bytes), 26 new log lines with **0** ERROR/WARN/map-error/failed/CSP/external URL lines
+- [x] Evidence docs: `memory-bank/progress.md` / `decisionLog.md`; this page
+- [ ] Operator-owed (Rule 6 — no input automation in this session): click Day → Dusk → Night and the dimmer presets for one `[chart] palette applied scheme=… brightness=…` line per change and no repeated `view centred` line; visual pass Day/Dusk/Night side-by-side at `z9`/`z13`/`z14`, hazard/navaid rim legibility at night, dimmer minimum on each scheme
+- [ ] Not run: `npm run tauri build` (packaged pass); no `src-tauri/`, `V004`, `capabilities/default.json`, `chartProtocol.ts`, `chart.ts` or `AppSettings` change; no new dependency or primitive
+
+**Phase 7 gate log (exact):**
+```text
+npx tsc --noEmit              → exit 0
+npm run check:tokens          → Token parity OK — 130 declarations across 4 token block(s) match
+npm run check:settings        → Settings parity OK — 6 sections agree
+npm run check:palette         → Chart palette OK — 3 schemes, 12 scheme roles + 4 fixed tokens, 3 dimmer presets, 1.04 tier floor
+npm run build                 → 86 modules transformed, built in 2.04s; index-B578iWY1.js 1,383.08 kB; CSS 103.30 kB
+tauri:dev log → style built for archive f9ad96db76ef5473 (day); chart z9/87/205 1,283 B; backdrop z4/2/6 267 B
+tauri:dev log → 26 new lines, 0 ERROR/WARN/map-error/failed/CSP/external
+```
+
 ## Gate Log
 
 _Exact command output is appended per phase as it is run._

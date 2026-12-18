@@ -174,8 +174,9 @@ function Dashboard() {
         )}
 
         <main className="workspace">
-          {/* The Tile Manager sandbox surface: the offline chart over the active PMTiles archive. */}
-          <ChartView theme={theme} />
+          {/* The Tile Manager sandbox surface: the offline chart over the active PMTiles archive.
+              The chart owns its S-52 display scheme, so the header theme toggle never reaches it. */}
+          <ChartView />
         </main>
 
         {/* The persistent footer: environment flags, the live status and the active mode. */}
