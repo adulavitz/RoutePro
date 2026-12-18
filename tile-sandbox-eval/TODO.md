@@ -505,6 +505,28 @@ cargo test --lib              → 157 passed; 0 failed; 2 ignored
 tauri:dev log                 → 27 new lines (2,129 → 2,156): db applied V004__chart_archives.sql (schema version 4), V005__chart_catalog.sql (schema version 5), schema version 5; chart migrated chart-f9ad96db76ef5473.pmtiles into chart_archives; active archive f9ad96db76ef5473; style built (day); chart z9/87/205 1,283 B; backdrop z4/2/6 267 B; 0 ERROR/WARN; tree stopped
 ```
 
+## Symbol-pack demand audit — Gulf of America (LA/TX coastal/offshore) (2026-12-18)
+
+- [x] **Eight NOAA ENC cells staged** for the LA/TX audit (public domain, `https://charts.noaa.gov/ENCs/<CELL>.zip`, gitignored under `tile-sandbox-eval/scratch/enc/`): `US5MSYBA` (Mississippi River – New Orleans, band 5), `US5HOUCH` (Houston Ship Channel, 5), `US5CRPBB` (Corpus Christi Ship Channel, 5), `US4TX1MK` (Approaches to Galveston Bay, 4), `US4TX1MM` (Sabine Bank to Heald Bank, 4), `US3LA1BC` (Mississippi Canyon, 3), `US3LA1CD` (Approaches to Mississippi River, 3), `US3TX1DC` (Galveston Bay to Freeport, 3) — 8 cells, **7,723 features, 82 S-57 layers**
+- [x] **Audit script** `scripts/chart-pipeline/audit-symbol-demand.mjs` — GDAL 3.12.1 S-57 (`ogrinfo -so -al` per cell; 35 symbol-bearing classes dumped per cell as GeoJSONSeq and parsed in Node); layer/feature histogram, attribute histograms (`BOYSHP×CATLAM×COLOUR`, `CATLIT`, `CATWRK×WATLEV`, `CATOBS`, `CATOFP`, `CATPIP×STATUS`, `CATSPM`, `CATACH`, `CATREA`, `CATMOR`, …), demand mapping with **0 unmapped** features; `--cells/--zoom/--date/--scratch/--manifest/--report`
+- [x] **Demand-mapped manifest** `src/assets/symbols/symbol-manifest.json` (`routepro-gulf-symbols` **v1**, schema_version 1, reference_zoom 14) — **81 candidates: 52 core icons** (tier 1: 30, tier 2: 22 — inside the 30–60 target), **24 pruned_zero_hit**, **5 pruned_out_of_region**; every row has `symbol_id`, `tier`, `pivot` (`[0.5, 0.5]`), `tile_hit_count`, `status` plus label/family/feature_count/s57; `tile_hit_count` = distinct z14 Web-Mercator tiles whose cell intersects a mapped feature's bounding box (point = its tile)
+- [x] **Measured demand highlights** — `pipeline_active` 3,493 tiles / 665 feat · `safety_fairway` 2,416 / 51 · `pipeline_disused` 2,010 / 805 · `restricted_area` 971 / 7 · `anchorage_area` 418 / 16 · `obstruction_generic` 280 / 381 · `platform_production` 131 / 154 · `wreck_dangerous` 91 / 114 · `obstruction_wellhead` 65 / 66 · `obstruction_fish_haven` 57 / 30 · `platform_generic` 55 / 69; lateral marks 119 (54 buoys + 65 beacons — pillar/stake/pile/conical/can only); lights 213 (green 72, red 60, white 59, yellow 22); platforms 223; wrecks 186; obstructions 548
+- [x] **Pruned with evidence** — cardinal buoyage (`BOYCAR`, `BCNCAR`) zero; ice/polar (`BOYICE`, `ICEARE`, `SEAICE`, `ICEBRG`, `OBSTRN CATOBS=8`) zero → `pruned_out_of_region`; zero-hit in-family rows kept as `pruned_zero_hit` (preferred-channel-to-port buoy/beacon, generic lateral fallbacks, safe-water/isolated-danger beacons, wreck without CATWRK, tanker anchorage, rig/FPSO, drying rock, other-colour light, diffuser/crib/ground-tackle, mooring generic, etc.)
+- [x] **Gate** `npm run check:symbols` (`scripts/check-symbol-manifest.mjs`) — required fields, unique snake_case ids, pivot bounds, status ⇔ hit/tier consistency, counts block agreement, core count 30–60
+- [x] **Evidence** — `tile-sandbox-eval/17-symbol-demand-audit.md` (method, headline results, full layer/feature/attribute/core/pruned tables) + gitignored `tile-sandbox-eval/scratch/symbol-audit/audit-report.json`; `tile-sandbox-eval/README.md` §11; root `README.md`
+- [ ] Not done (named): sprites not drawn, no converter whitelist change (`OFSPLF`, `PIPSOL`/`PIPARE`/`PIPOHD`, `FAIRWY`, `ACHARE`, `BOYSAW`, `BOYISD`, `BCNSPP`, `MORFAC`, …), no `chartStyle.ts` sprite wiring
+
+**Symbol audit gate log (exact):**
+```text
+node scripts/chart-pipeline/audit-symbol-demand.mjs --date 2026-12-18
+  → Symbol demand audit — 8 cells, 7723 features, 82 S-57 layers
+  → symbols: 81 candidates — core 52 (tier 1 30, tier 2 22), pruned_zero_hit 24, pruned_out_of_region 5
+  → manifest: src\assets\symbols\symbol-manifest.json
+  → report:   tile-sandbox-eval\scratch\symbol-audit\audit-report.json
+npm run check:symbols
+  → Symbol manifest OK — pack routepro-gulf-symbols v1, 81 candidates: core 52 (tier 1 30, tier 2 22), pruned_zero_hit 24, pruned_out_of_region 5; 8 sample cell(s), z14 tile hits.
+```
+
 ## Roadmap Backlog — queued after Phase 12 (captured 2026-12-18; Phase 13 delivered below)
 
 > Captured from the Phase 12 review discussion. Phases 0–12 stay as written; these items are

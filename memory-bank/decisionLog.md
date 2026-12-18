@@ -2075,3 +2075,44 @@
   (2,129 → 2,156)**: V004/V005 applied (schema 5), legacy `active.json` migrated, active archive
   loaded, tiles served, 0 ERROR/WARN; tree stopped.
 
+## [2026-12-18] Symbol-Pack Demand Audit — Gulf of America (LA/TX)
+
+- **Decision (measure before drawing):** before any sprite is authored, measure the chart's real
+  symbol demand.  Eight public-domain NOAA ENC cells were staged (gitignored under
+  `tile-sandbox-eval/scratch/enc/`): `US5MSYBA`, `US5HOUCH`, `US5CRPBB` (harbour, band 5),
+  `US4TX1MK`, `US4TX1MM` (approach, band 4), `US3LA1BC`, `US3LA1CD`, `US3TX1DC` (coastal/offshore,
+  band 3).  New `scripts/chart-pipeline/audit-symbol-demand.mjs` reads them with GDAL 3.12.1
+  (`ogrinfo -so -al` per cell; 35 symbol-bearing S-57 classes dumped as GeoJSONSeq and parsed in
+  Node): **8 cells · 7,723 features · 82 S-57 layers**.
+- **Decision (manifest contract):** `src/assets/symbols/symbol-manifest.json` — `schema_version: 1`,
+  `pack_id: routepro-gulf-symbols`, `pack_version: 1`, `reference_zoom: 14`, sample-cell provenance
+  (cell, usage band, extent, feature/layer counts), and one row per candidate with the required
+  fields `symbol_id`, `tier`, `pivot`, `tile_hit_count`, `status` plus `label`, `family`,
+  `feature_count`, `s57`.  Tier 1 = primary navigation/safety, tier 2 = secondary operational,
+  tier 3 = reserve (pruned).  Pivot is `[0.5, 0.5]` (normalized centre anchor).  `tile_hit_count`
+  is the distinct z14 Web-Mercator tiles whose cell intersects a mapped feature's bounding box
+  (point features count their single tile), deduplicated across cells — the method is written into
+  the manifest (`tile_hit_method`).  Every feature in a symbol-bearing layer maps to exactly one
+  candidate; unmapped ⇒ audit exits 1 (this run: **0 unmapped**).
+- **Decision (pruning):** `status` is `core` when `tile_hit_count > 0`, else `pruned_zero_hit` or
+  `pruned_out_of_region` for ice/polar candidates.  Pruned rows stay in the manifest so a re-audit
+  can flip them; the full IHO catalogue is not imported.  Result: **81 candidates → 52 core icons**
+  (tier 1: 30, tier 2: 22 — inside the 30–60 target), 24 `pruned_zero_hit`, 5 `pruned_out_of_region`.
+  Cardinal buoyage (`BOYCAR`, `BCNCAR`) and ice/polar (`BOYICE`, `ICEARE`, `SEAICE`, `ICEBRG`,
+  `OBSTRN CATOBS=8`) measured zero; zero-hit in-family variants (preferred-channel-to-port
+  buoy/beacon, generic lateral fallbacks, safe-water/isolated-danger beacons, wreck without CATWRK,
+  tanker anchorage, rig/FPSO, drying rock, other-colour light, diffuser/crib/ground-tackle, mooring
+  generic) are recorded as pruned.  Highest demand by z14 tiles: `pipeline_active` 3,493 / 665,
+  `safety_fairway` 2,416 / 51, `pipeline_disused` 2,010 / 805, `restricted_area` 971 / 7,
+  `anchorage_area` 418 / 16, `obstruction_generic` 280 / 381, `platform_production` 131 / 154,
+  `wreck_dangerous` 91 / 114, `obstruction_wellhead` 65 / 66.  NOAA uses undocumented CATSPM codes
+  53/55/56 (private lighted buoys, aquaculture marks, artificial reef); mapped to
+  `special_mark_general` and kept raw in the attribute histogram.
+- **Decision (gate):** `npm run check:symbols` (`scripts/check-symbol-manifest.mjs`) validates the
+  manifest shape, unique snake_case ids, pivot bounds, status ⇔ hit/tier consistency, the `counts`
+  block, and the 30–60 core-icon target.
+- **Evidence:** `tile-sandbox-eval/17-symbol-demand-audit.md`; `tile-sandbox-eval/README.md` §11;
+  gitignored `tile-sandbox-eval/scratch/symbol-audit/audit-report.json` (full per-cell/attribute
+  histograms).  No Tauri, Rust, UI or style code changed — sprite drawing, converter whitelist
+  extension and `chartStyle.ts` sprite wiring are named next steps.
+

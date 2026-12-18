@@ -1,0 +1,1256 @@
+{
+  "schema_version": 1,
+  "pack_id": "routepro-gulf-symbols",
+  "pack_version": 1,
+  "region": "Gulf of America — Louisiana / Texas coastal and offshore",
+  "reference_zoom": 14,
+  "audit_date": "2026-12-18",
+  "tile_hit_method": "distinct z14 Web Mercator tiles whose cell intersects a mapped feature's bounding box; a point feature counts its single tile",
+  "sample_cells": [
+    {
+      "cell": "US5MSYBA",
+      "usage_band": 5,
+      "extent": [
+        -90.3,
+        29.925,
+        -90.225,
+        30
+      ],
+      "features": 579,
+      "layers": 42
+    },
+    {
+      "cell": "US5HOUCH",
+      "usage_band": 5,
+      "extent": [
+        -94.95,
+        29.55,
+        -94.875,
+        29.625
+      ],
+      "features": 478,
+      "layers": 39
+    },
+    {
+      "cell": "US5CRPBB",
+      "usage_band": 5,
+      "extent": [
+        -97.5,
+        27.75,
+        -97.425,
+        27.825
+      ],
+      "features": 613,
+      "layers": 43
+    },
+    {
+      "cell": "US4TX1MK",
+      "usage_band": 4,
+      "extent": [
+        -94.8,
+        29.1,
+        -94.5,
+        29.4
+      ],
+      "features": 1259,
+      "layers": 66
+    },
+    {
+      "cell": "US4TX1MM",
+      "usage_band": 4,
+      "extent": [
+        -94.2,
+        29.1,
+        -93.9,
+        29.4
+      ],
+      "features": 244,
+      "layers": 19
+    },
+    {
+      "cell": "US3LA1BC",
+      "usage_band": 3,
+      "extent": [
+        -91.2,
+        27.6,
+        -90,
+        28.8
+      ],
+      "features": 1783,
+      "layers": 29
+    },
+    {
+      "cell": "US3LA1CD",
+      "usage_band": 3,
+      "extent": [
+        -90,
+        28.8,
+        -88.8,
+        30
+      ],
+      "features": 2207,
+      "layers": 56
+    },
+    {
+      "cell": "US3TX1DC",
+      "usage_band": 3,
+      "extent": [
+        -96,
+        28.8,
+        -94.8,
+        30
+      ],
+      "features": 560,
+      "layers": 40
+    }
+  ],
+  "tiers": {
+    "1": "primary navigation & safety marks",
+    "2": "secondary operational marks",
+    "3": "reserve — pruned (zero hit or out of region)"
+  },
+  "counts": {
+    "total": 81,
+    "core": 52,
+    "core_tier_1": 30,
+    "core_tier_2": 22,
+    "pruned_zero_hit": 24,
+    "pruned_out_of_region": 5
+  },
+  "symbols": [
+    {
+      "symbol_id": "buoy_lat_port_can",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 2,
+      "status": "core",
+      "label": "Lateral buoy, port hand — green can",
+      "family": "lateral-buoy",
+      "feature_count": 3,
+      "s57": "BOYLAT CATLAM=1 BOYSHP=2 (Region B: green)"
+    },
+    {
+      "symbol_id": "buoy_lat_port_pillar",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 18,
+      "status": "core",
+      "label": "Lateral buoy, port hand — green pillar",
+      "family": "lateral-buoy",
+      "feature_count": 20,
+      "s57": "BOYLAT CATLAM=1 BOYSHP=4 (Region B: green)"
+    },
+    {
+      "symbol_id": "buoy_lat_port_generic",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Lateral buoy, port hand — other shape",
+      "family": "lateral-buoy",
+      "feature_count": 0,
+      "s57": "BOYLAT CATLAM=1 (unmatched shape)"
+    },
+    {
+      "symbol_id": "buoy_lat_starboard_conical",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 3,
+      "status": "core",
+      "label": "Lateral buoy, starboard hand — red conical",
+      "family": "lateral-buoy",
+      "feature_count": 4,
+      "s57": "BOYLAT CATLAM=2 BOYSHP=1 (Region B: red)"
+    },
+    {
+      "symbol_id": "buoy_lat_starboard_pillar",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 24,
+      "status": "core",
+      "label": "Lateral buoy, starboard hand — red pillar",
+      "family": "lateral-buoy",
+      "feature_count": 26,
+      "s57": "BOYLAT CATLAM=2 BOYSHP=4 (Region B: red)"
+    },
+    {
+      "symbol_id": "buoy_lat_starboard_generic",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Lateral buoy, starboard hand — other shape",
+      "family": "lateral-buoy",
+      "feature_count": 0,
+      "s57": "BOYLAT CATLAM=2 (unmatched shape)"
+    },
+    {
+      "symbol_id": "buoy_pref_channel_starboard",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 1,
+      "status": "core",
+      "label": "Preferred-channel buoy — to starboard",
+      "family": "lateral-buoy",
+      "feature_count": 1,
+      "s57": "BOYLAT CATLAM=3"
+    },
+    {
+      "symbol_id": "buoy_pref_channel_port",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Preferred-channel buoy — to port",
+      "family": "lateral-buoy",
+      "feature_count": 0,
+      "s57": "BOYLAT CATLAM=4"
+    },
+    {
+      "symbol_id": "buoy_lateral_unspecified",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Lateral buoy — unspecified category",
+      "family": "lateral-buoy",
+      "feature_count": 0,
+      "s57": "BOYLAT without CATLAM"
+    },
+    {
+      "symbol_id": "beacon_lat_port_stake",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 17,
+      "status": "core",
+      "label": "Lateral beacon, port hand — green stake/post",
+      "family": "lateral-beacon",
+      "feature_count": 22,
+      "s57": "BCNLAT CATLAM=1 BCNSHP=1 (Region B: green)"
+    },
+    {
+      "symbol_id": "beacon_lat_port_pile",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 1,
+      "status": "core",
+      "label": "Lateral beacon, port hand — green pile",
+      "family": "lateral-beacon",
+      "feature_count": 1,
+      "s57": "BCNLAT CATLAM=1 BCNSHP=5 (Region B: green)"
+    },
+    {
+      "symbol_id": "beacon_lat_port_generic",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Lateral beacon, port hand — other shape",
+      "family": "lateral-beacon",
+      "feature_count": 0,
+      "s57": "BCNLAT CATLAM=1 (unmatched shape)"
+    },
+    {
+      "symbol_id": "beacon_lat_starboard_stake",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 24,
+      "status": "core",
+      "label": "Lateral beacon, starboard hand — red stake/post",
+      "family": "lateral-beacon",
+      "feature_count": 38,
+      "s57": "BCNLAT CATLAM=2 BCNSHP=1 (Region B: red)"
+    },
+    {
+      "symbol_id": "beacon_lat_starboard_pile",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 3,
+      "status": "core",
+      "label": "Lateral beacon, starboard hand — red pile",
+      "family": "lateral-beacon",
+      "feature_count": 3,
+      "s57": "BCNLAT CATLAM=2 BCNSHP=5 (Region B: red)"
+    },
+    {
+      "symbol_id": "beacon_lat_starboard_lattice",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 1,
+      "status": "core",
+      "label": "Lateral beacon, starboard hand — red lattice",
+      "family": "lateral-beacon",
+      "feature_count": 1,
+      "s57": "BCNLAT CATLAM=2 BCNSHP=4 (Region B: red)"
+    },
+    {
+      "symbol_id": "beacon_lat_starboard_generic",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Lateral beacon, starboard hand — other shape",
+      "family": "lateral-beacon",
+      "feature_count": 0,
+      "s57": "BCNLAT CATLAM=2 (unmatched shape)"
+    },
+    {
+      "symbol_id": "beacon_pref_channel_starboard",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Preferred-channel beacon — to starboard",
+      "family": "lateral-beacon",
+      "feature_count": 0,
+      "s57": "BCNLAT CATLAM=3"
+    },
+    {
+      "symbol_id": "beacon_pref_channel_port",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Preferred-channel beacon — to port",
+      "family": "lateral-beacon",
+      "feature_count": 0,
+      "s57": "BCNLAT CATLAM=4"
+    },
+    {
+      "symbol_id": "beacon_lateral_unspecified",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Lateral beacon — unspecified category",
+      "family": "lateral-beacon",
+      "feature_count": 0,
+      "s57": "BCNLAT without CATLAM"
+    },
+    {
+      "symbol_id": "buoy_safe_water",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 3,
+      "status": "core",
+      "label": "Safe-water buoy",
+      "family": "safe-water",
+      "feature_count": 3,
+      "s57": "BOYSAW"
+    },
+    {
+      "symbol_id": "beacon_safe_water",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Safe-water beacon",
+      "family": "safe-water",
+      "feature_count": 0,
+      "s57": "BCNSAW"
+    },
+    {
+      "symbol_id": "buoy_isolated_danger",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 1,
+      "status": "core",
+      "label": "Isolated-danger buoy",
+      "family": "isolated-danger",
+      "feature_count": 1,
+      "s57": "BOYISD"
+    },
+    {
+      "symbol_id": "beacon_isolated_danger",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Isolated-danger beacon",
+      "family": "isolated-danger",
+      "feature_count": 0,
+      "s57": "BCNISD"
+    },
+    {
+      "symbol_id": "buoy_cardinal",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Cardinal buoy",
+      "family": "cardinal",
+      "feature_count": 0,
+      "s57": "BOYCAR"
+    },
+    {
+      "symbol_id": "beacon_cardinal",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Cardinal beacon",
+      "family": "cardinal",
+      "feature_count": 0,
+      "s57": "BCNCAR"
+    },
+    {
+      "symbol_id": "light_white",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 41,
+      "status": "core",
+      "label": "Light — white",
+      "family": "light",
+      "feature_count": 59,
+      "s57": "LIGHTS COLOUR=1"
+    },
+    {
+      "symbol_id": "light_red",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 48,
+      "status": "core",
+      "label": "Light — red",
+      "family": "light",
+      "feature_count": 60,
+      "s57": "LIGHTS COLOUR=3"
+    },
+    {
+      "symbol_id": "light_green",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 41,
+      "status": "core",
+      "label": "Light — green",
+      "family": "light",
+      "feature_count": 72,
+      "s57": "LIGHTS COLOUR=4"
+    },
+    {
+      "symbol_id": "light_yellow",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 18,
+      "status": "core",
+      "label": "Light — yellow",
+      "family": "light",
+      "feature_count": 22,
+      "s57": "LIGHTS COLOUR=6"
+    },
+    {
+      "symbol_id": "light_other",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Light — other colour",
+      "family": "light",
+      "feature_count": 0,
+      "s57": "LIGHTS other COLOUR"
+    },
+    {
+      "symbol_id": "wreck_dangerous",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 91,
+      "status": "core",
+      "label": "Wreck — dangerous",
+      "family": "wreck",
+      "feature_count": 114,
+      "s57": "WRECKS CATWRK=2"
+    },
+    {
+      "symbol_id": "wreck_non_dangerous",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 35,
+      "status": "core",
+      "label": "Wreck — non-dangerous",
+      "family": "wreck",
+      "feature_count": 35,
+      "s57": "WRECKS CATWRK=1"
+    },
+    {
+      "symbol_id": "wreck_hull_showing",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 26,
+      "status": "core",
+      "label": "Wreck — hull/superstructure showing",
+      "family": "wreck",
+      "feature_count": 27,
+      "s57": "WRECKS CATWRK=5"
+    },
+    {
+      "symbol_id": "wreck_mast_showing",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 6,
+      "status": "core",
+      "label": "Wreck — mast(s) showing",
+      "family": "wreck",
+      "feature_count": 8,
+      "s57": "WRECKS CATWRK=4"
+    },
+    {
+      "symbol_id": "wreck_distributed_remains",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 2,
+      "status": "core",
+      "label": "Wreck — distributed remains",
+      "family": "wreck",
+      "feature_count": 2,
+      "s57": "WRECKS CATWRK=3"
+    },
+    {
+      "symbol_id": "wreck_unspecified",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Wreck — unspecified category",
+      "family": "wreck",
+      "feature_count": 0,
+      "s57": "WRECKS without CATWRK"
+    },
+    {
+      "symbol_id": "obstruction_wellhead",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 65,
+      "status": "core",
+      "label": "Obstruction — wellhead",
+      "family": "obstruction",
+      "feature_count": 66,
+      "s57": "OBSTRN CATOBS=2"
+    },
+    {
+      "symbol_id": "obstruction_snag",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 37,
+      "status": "core",
+      "label": "Obstruction — snag / stump",
+      "family": "obstruction",
+      "feature_count": 58,
+      "s57": "OBSTRN CATOBS=1"
+    },
+    {
+      "symbol_id": "obstruction_fish_haven",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 57,
+      "status": "core",
+      "label": "Obstruction — fish haven",
+      "family": "obstruction",
+      "feature_count": 30,
+      "s57": "OBSTRN CATOBS=5"
+    },
+    {
+      "symbol_id": "obstruction_foul_area",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 33,
+      "status": "core",
+      "label": "Obstruction — foul area / foul ground",
+      "family": "obstruction",
+      "feature_count": 13,
+      "s57": "OBSTRN CATOBS=6 or 7"
+    },
+    {
+      "symbol_id": "obstruction_generic",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 280,
+      "status": "core",
+      "label": "Obstruction — unspecified",
+      "family": "obstruction",
+      "feature_count": 381,
+      "s57": "OBSTRN without CATOBS"
+    },
+    {
+      "symbol_id": "obstruction_diffuser",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Obstruction — diffuser",
+      "family": "obstruction",
+      "feature_count": 0,
+      "s57": "OBSTRN CATOBS=3"
+    },
+    {
+      "symbol_id": "obstruction_crib",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Obstruction — crib",
+      "family": "obstruction",
+      "feature_count": 0,
+      "s57": "OBSTRN CATOBS=4"
+    },
+    {
+      "symbol_id": "obstruction_ice_boom",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_out_of_region",
+      "label": "Obstruction — ice boom",
+      "family": "obstruction",
+      "feature_count": 0,
+      "s57": "OBSTRN CATOBS=8"
+    },
+    {
+      "symbol_id": "obstruction_ground_tackle",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Obstruction — ground tackle",
+      "family": "obstruction",
+      "feature_count": 0,
+      "s57": "OBSTRN CATOBS=9"
+    },
+    {
+      "symbol_id": "platform_production",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 131,
+      "status": "core",
+      "label": "Offshore platform — production platform",
+      "family": "platform",
+      "feature_count": 154,
+      "s57": "OFSPLF CATOFP=2"
+    },
+    {
+      "symbol_id": "platform_generic",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 55,
+      "status": "core",
+      "label": "Offshore platform — unspecified",
+      "family": "platform",
+      "feature_count": 69,
+      "s57": "OFSPLF without CATOFP"
+    },
+    {
+      "symbol_id": "platform_rig",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Offshore platform — oil derrick / rig",
+      "family": "platform",
+      "feature_count": 0,
+      "s57": "OFSPLF CATOFP=1"
+    },
+    {
+      "symbol_id": "platform_fpso",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Offshore platform — FPSO",
+      "family": "platform",
+      "feature_count": 0,
+      "s57": "OFSPLF CATOFP=8"
+    },
+    {
+      "symbol_id": "pipeline_active",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 3493,
+      "status": "core",
+      "label": "Pipeline — submarine / on land (in use)",
+      "family": "pipeline",
+      "feature_count": 665,
+      "s57": "PIPSOL without STATUS=4"
+    },
+    {
+      "symbol_id": "pipeline_disused",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 2010,
+      "status": "core",
+      "label": "Pipeline — submarine / on land (disused)",
+      "family": "pipeline",
+      "feature_count": 805,
+      "s57": "PIPSOL STATUS=4"
+    },
+    {
+      "symbol_id": "pipeline_area",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 7,
+      "status": "core",
+      "label": "Pipeline area",
+      "family": "pipeline",
+      "feature_count": 6,
+      "s57": "PIPARE"
+    },
+    {
+      "symbol_id": "pipeline_overhead",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 4,
+      "status": "core",
+      "label": "Pipeline — overhead",
+      "family": "pipeline",
+      "feature_count": 9,
+      "s57": "PIPOHD"
+    },
+    {
+      "symbol_id": "safety_fairway",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 2416,
+      "status": "core",
+      "label": "Safety fairway",
+      "family": "fairway",
+      "feature_count": 51,
+      "s57": "FAIRWY"
+    },
+    {
+      "symbol_id": "anchorage_area",
+      "tier": 1,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 418,
+      "status": "core",
+      "label": "Anchorage area",
+      "family": "anchorage",
+      "feature_count": 16,
+      "s57": "ACHARE (not tanker)"
+    },
+    {
+      "symbol_id": "anchorage_tanker",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Anchorage area — tanker",
+      "family": "anchorage",
+      "feature_count": 0,
+      "s57": "ACHARE CATACH=3"
+    },
+    {
+      "symbol_id": "tss_lane",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 55,
+      "status": "core",
+      "label": "Traffic separation lane / zone",
+      "family": "tss",
+      "feature_count": 3,
+      "s57": "TSSLPT or TSEZNE"
+    },
+    {
+      "symbol_id": "tss_boundary",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 54,
+      "status": "core",
+      "label": "Traffic separation scheme boundary",
+      "family": "tss",
+      "feature_count": 2,
+      "s57": "TSSBND"
+    },
+    {
+      "symbol_id": "special_mark_leading",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 19,
+      "status": "core",
+      "label": "Special mark — leading mark",
+      "family": "special-mark",
+      "feature_count": 30,
+      "s57": "BOYSPP/BCNSPP CATSPM=16"
+    },
+    {
+      "symbol_id": "special_mark_anchorage",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 7,
+      "status": "core",
+      "label": "Special mark — anchorage mark",
+      "family": "special-mark",
+      "feature_count": 8,
+      "s57": "BOYSPP/BCNSPP CATSPM=40"
+    },
+    {
+      "symbol_id": "special_mark_pipeline",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 2,
+      "status": "core",
+      "label": "Special mark — pipeline mark",
+      "family": "special-mark",
+      "feature_count": 2,
+      "s57": "BOYSPP/BCNSPP CATSPM=39"
+    },
+    {
+      "symbol_id": "special_mark_general",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 50,
+      "status": "core",
+      "label": "Special mark — general / warning / other",
+      "family": "special-mark",
+      "feature_count": 61,
+      "s57": "BOYSPP/BCNSPP other CATSPM"
+    },
+    {
+      "symbol_id": "rock_awash",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 1,
+      "status": "core",
+      "label": "Underwater rock — awash",
+      "family": "rock",
+      "feature_count": 1,
+      "s57": "UWTROC WATLEV=5"
+    },
+    {
+      "symbol_id": "rock_submerged",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 2,
+      "status": "core",
+      "label": "Underwater rock — submerged",
+      "family": "rock",
+      "feature_count": 2,
+      "s57": "UWTROC WATLEV=3"
+    },
+    {
+      "symbol_id": "rock_drying",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Underwater rock — drying / covers and uncovers",
+      "family": "rock",
+      "feature_count": 0,
+      "s57": "UWTROC other WATLEV"
+    },
+    {
+      "symbol_id": "pilot_boarding",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 32,
+      "status": "core",
+      "label": "Pilot boarding place",
+      "family": "pilot",
+      "feature_count": 56,
+      "s57": "PILPNT"
+    },
+    {
+      "symbol_id": "mooring_dolphin",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 15,
+      "status": "core",
+      "label": "Mooring / warping — dolphin",
+      "family": "mooring",
+      "feature_count": 86,
+      "s57": "MORFAC CATMOR=1"
+    },
+    {
+      "symbol_id": "mooring_buoy",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 10,
+      "status": "core",
+      "label": "Mooring / warping — mooring buoy",
+      "family": "mooring",
+      "feature_count": 29,
+      "s57": "MORFAC CATMOR=7"
+    },
+    {
+      "symbol_id": "mooring_post",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 2,
+      "status": "core",
+      "label": "Mooring / warping — post or pile",
+      "family": "mooring",
+      "feature_count": 10,
+      "s57": "MORFAC CATMOR=5"
+    },
+    {
+      "symbol_id": "mooring_generic",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Mooring / warping — other",
+      "family": "mooring",
+      "feature_count": 0,
+      "s57": "MORFAC other CATMOR"
+    },
+    {
+      "symbol_id": "daymark",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 44,
+      "status": "core",
+      "label": "Daymark",
+      "family": "mark",
+      "feature_count": 90,
+      "s57": "DAYMAR"
+    },
+    {
+      "symbol_id": "topmark",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 4,
+      "status": "core",
+      "label": "Topmark",
+      "family": "mark",
+      "feature_count": 4,
+      "s57": "TOPMAR"
+    },
+    {
+      "symbol_id": "racon",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 4,
+      "status": "core",
+      "label": "Radar transponder beacon (RACON)",
+      "family": "signal",
+      "feature_count": 4,
+      "s57": "RTPBCN"
+    },
+    {
+      "symbol_id": "fog_signal",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 5,
+      "status": "core",
+      "label": "Fog signal",
+      "family": "signal",
+      "feature_count": 5,
+      "s57": "FOGSIG"
+    },
+    {
+      "symbol_id": "safety_zone",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 55,
+      "status": "core",
+      "label": "Offshore safety zone",
+      "family": "area",
+      "feature_count": 7,
+      "s57": "RESARE CATREA=1"
+    },
+    {
+      "symbol_id": "restricted_area",
+      "tier": 2,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 971,
+      "status": "core",
+      "label": "Restricted area",
+      "family": "area",
+      "feature_count": 7,
+      "s57": "RESARE other CATREA"
+    },
+    {
+      "symbol_id": "buoy_ice",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_out_of_region",
+      "label": "Ice buoy",
+      "family": "ice",
+      "feature_count": 0,
+      "s57": "BOYICE or BOYLAT BOYSHP=8"
+    },
+    {
+      "symbol_id": "buoy_installation",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_zero_hit",
+      "label": "Installation buoy",
+      "family": "special-mark",
+      "feature_count": 0,
+      "s57": "BOYINB"
+    },
+    {
+      "symbol_id": "ice_area",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_out_of_region",
+      "label": "Ice area",
+      "family": "ice",
+      "feature_count": 0,
+      "s57": "ICEARE"
+    },
+    {
+      "symbol_id": "sea_ice",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_out_of_region",
+      "label": "Sea ice",
+      "family": "ice",
+      "feature_count": 0,
+      "s57": "SEAICE"
+    },
+    {
+      "symbol_id": "iceberg",
+      "tier": 3,
+      "pivot": [
+        0.5,
+        0.5
+      ],
+      "tile_hit_count": 0,
+      "status": "pruned_out_of_region",
+      "label": "Iceberg area",
+      "family": "ice",
+      "feature_count": 0,
+      "s57": "ICEBRG"
+    }
+  ]
+}

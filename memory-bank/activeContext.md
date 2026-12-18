@@ -1,6 +1,15 @@
 # Active Context
 
 ## Current Focus
+- **Symbol-pack demand audit — Gulf of America (LA/TX) (2026-12-18).** Eight NOAA ENC cells staged
+  (harbour/approach/coastal; LA + TX; gitignored scratch); `scripts/chart-pipeline/audit-symbol-demand.mjs`
+  measured the layer/feature/attribute histogram — **8 cells, 7,723 features, 82 S-57 layers**, 0
+  unmapped — and wrote `src/assets/symbols/symbol-manifest.json` (`routepro-gulf-symbols` v1):
+  **81 candidates — 52 core icons** (tier 1: 30, tier 2: 22), 24 `pruned_zero_hit`, 5
+  `pruned_out_of_region` (cardinal buoyage and ice/polar classes measured zero); `tile_hit_count` =
+  distinct z14 tiles intersecting a mapped feature bbox; `pivot` `[0.5, 0.5]`. Gate `npm run
+  check:symbols` OK; report `tile-sandbox-eval/17-symbol-demand-audit.md`; README §11 + TODO + root
+  README updated. Not done: sprites, converter whitelist extension, `chartStyle.ts` sprite wiring.
 - **Phase 13 — Light-Mode Grip Contrast + Catalog-First Chart Management v1 (2026-12-18).** 13A:
   `.ui-btn.context-grip` strengthened from tokens only (`--surface-card`, `--border-strong`,
   `--shadow-raised`; hover `--accent`; no `[data-theme]` branch; Day-sea border 1.20 → 2.08:1);

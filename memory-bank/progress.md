@@ -1715,3 +1715,20 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Deferred (named):** remote manifest `url` fetch (reserved schema value, refused); uninstall /
   remove installed archive; text-search filter; cell-code field.
 
+## Symbol-pack demand audit — Gulf of America (LA/TX) (2026-12-18)
+
+- **Audit:** `scripts/chart-pipeline/audit-symbol-demand.mjs` over 8 staged NOAA ENC cells
+  (`US5MSYBA`, `US5HOUCH`, `US5CRPBB`, `US4TX1MK`, `US4TX1MM`, `US3LA1BC`, `US3LA1CD`, `US3TX1DC`)
+  — **7,723 features, 82 S-57 layers**; layer/feature histogram + attribute histograms for 35
+  symbol-bearing classes; 0 unmapped features.
+- **Manifest:** `src/assets/symbols/symbol-manifest.json` (`routepro-gulf-symbols` v1,
+  schema_version 1, z14 tile hits) — **81 candidates: 52 core icons** (tier 1: 30, tier 2: 22),
+  24 `pruned_zero_hit`, 5 `pruned_out_of_region` (ice/polar; cardinal buoyage measured zero).
+  Required fields `symbol_id`, `tier`, `pivot`, `tile_hit_count`, `status` + label/family/
+  feature_count/s57.
+- **Gate:** `npm run check:symbols` (`scripts/check-symbol-manifest.mjs`) — OK.
+- **Evidence:** `tile-sandbox-eval/17-symbol-demand-audit.md`, `tile-sandbox-eval/README.md` §11,
+  gitignored `tile-sandbox-eval/scratch/symbol-audit/audit-report.json`.
+- **Not done (named):** sprites not drawn; no converter whitelist change; no `chartStyle.ts` sprite
+  wiring.
+

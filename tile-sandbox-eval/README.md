@@ -522,4 +522,34 @@ approach boundary; the `z13–14` tile-seam overdraw check on `depare`/`depcnt`;
 readability and glyph round-trip (M2); hazard/navaid hierarchy over contours; active coverage
 outline against backdrop land; `npm run tauri build` not re-run (front-end style only).
 
+## 11. Symbol-pack demand audit — Gulf of America (LA/TX) (2026-12-18)
+
+Before any sprite is drawn, the chart's symbol demand was measured over representative NOAA ENC
+cells for Louisiana and Texas coastal/offshore waters:
+
+- **Sample cells** (public domain, downloaded from `https://charts.noaa.gov/ENCs/<CELL>.zip`,
+  gitignored under `tile-sandbox-eval/scratch/enc/`): `US5MSYBA` (Mississippi River – New Orleans),
+  `US5HOUCH` (Houston Ship Channel), `US5CRPBB` (Corpus Christi Ship Channel) — harbour band 5;
+  `US4TX1MK` (Approaches to Galveston Bay), `US4TX1MM` (Sabine Bank to Heald Bank) — approach band 4;
+  `US3LA1BC` (Mississippi Canyon), `US3LA1CD` (Approaches to Mississippi River), `US3TX1DC`
+  (Galveston Bay to Freeport) — coastal/offshore band 3.
+- **Audit:** `node scripts/chart-pipeline/audit-symbol-demand.mjs --date 2026-12-18` — GDAL 3.12.1
+  S-57 reader, `ogrinfo -so -al` per cell plus GeoJSONSeq dumps of the 35 symbol-bearing classes.
+  Measured: **8 cells · 7,723 features · 82 S-57 layers**.
+- **Result:** 81 candidate symbols → **52 core icons** (tier 1: 30, tier 2: 22; inside the 30–60
+  target), **24 pruned zero-hit** and **5 pruned out-of-region** (ice/polar classes; cardinal buoyage
+  measured zero). Highest demand by z14 tiles: `pipeline_active` 3,493 / 665 features,
+  `safety_fairway` 2,416 / 51, `pipeline_disused` 2,010 / 805, `restricted_area` 971 / 7,
+  `anchorage_area` 418 / 16, `obstruction_generic` 280 / 381, `platform_production` 131 / 154,
+  `wreck_dangerous` 91 / 114, `obstruction_wellhead` 65 / 66.
+- **Manifest:** `src/assets/symbols/symbol-manifest.json` (`routepro-gulf-symbols` v1) — every row
+  carries `symbol_id`, `tier`, `pivot` (`[0.5, 0.5]`), `tile_hit_count`, `status` (`core`,
+  `pruned_zero_hit`, `pruned_out_of_region`) plus label, family, feature count and S-57 mapping.
+  `tile_hit_count` = distinct z14 Web-Mercator tiles whose cell intersects a mapped feature's
+  bounding box (point features count their single tile).
+- **Gate:** `npm run check:symbols` (`scripts/check-symbol-manifest.mjs`).
+- **Evidence:** `tile-sandbox-eval/17-symbol-demand-audit.md`; full histograms in the gitignored
+  `tile-sandbox-eval/scratch/symbol-audit/audit-report.json`.
+- **Not done here (named):** no sprites drawn, no converter whitelist or `chartStyle.ts` change yet.
+
 

@@ -41,6 +41,7 @@ approved inventory and the pre-flight checklist.
 | `npm run build` | Docs bundle → `tsc` → Vite. |
 | `npm run docs:build` / `docs:install` | Build the embedded documentation / install its toolchain (`docs-site/node_modules`). |
 | `npm run check:tokens` | Fails if `docs-site/src/css/tokens.css` has drifted from `src/styles/theme.css`. |
+| `npm run check:symbols` | Fails if `src/assets/symbols/symbol-manifest.json` drifts from its contract (unique ids, status/hit/tier consistency, 30–60 core icons). |
 
 `npm run tauri dev` still works for the simple case, but it uses `tauri.conf.json`'s dormant
 `devUrl`; `npm run tauri:dev` is the one that cannot collide with a lingering dev server
@@ -145,6 +146,15 @@ inventory** in SQLite and drives everything from a local manifest — no remote 
   `underlay-raster`, `chart-base`, `overlay-radar`, `overlay-vectors` so satellite imagery,
   bathymetry or radar joins without a layout rewrite.
 - **Gate:** `npm run check:catalog`.
+
+## Symbol-pack demand audit (Gulf of America — LA/TX)
+
+`src/assets/symbols/symbol-manifest.json` (`routepro-gulf-symbols` v1) locks the measured symbol
+demand before any sprite is drawn: 52 core icons (tier 1: 30, tier 2: 22) plus 29 documented prunes
+(24 zero-hit, 5 out-of-region ice/polar), measured over eight LA/TX NOAA ENC cells (harbour,
+approach, coastal/offshore) by `scripts/chart-pipeline/audit-symbol-demand.mjs`. Every row carries
+`symbol_id`, `tier`, `pivot`, `tile_hit_count` and `status`; `npm run check:symbols` keeps the
+manifest honest. Full report: `tile-sandbox-eval/17-symbol-demand-audit.md`.
 
 ## Recommended IDE Setup
 

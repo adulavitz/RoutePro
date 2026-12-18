@@ -14,6 +14,7 @@
     "check:settings": "node scripts/check-settings-parity.mjs",
     "check:palette": "node scripts/check-chart-palette.mjs",
     "check:catalog": "node scripts/check-chart-catalog.mjs",
+    "check:symbols": "node scripts/check-symbol-manifest.mjs",
     "check:telemetry": "node scripts/check-chart-telemetry.mjs",
     "tauri:dev": "node scripts/tauri-dev.mjs",
     "tauri": "tauri"
