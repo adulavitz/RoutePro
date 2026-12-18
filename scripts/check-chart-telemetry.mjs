@@ -11,11 +11,13 @@
  *   2. **Zero-reflow chrome.** Every live numeric readout sets `font-variant-numeric: tabular-nums`
  *      and a fixed `ch` slot; the HUD is `pointer-events: none`, centered along the bottom edge,
  *      and reads scheme-safe `--chart-*` tokens only (no hex/rgb literal) — the dedicated
- *      `--chart-hud-surface` ground, `--chart-text` ink and `--chart-rim` hairline.  MapLibre's
- *      nautical `ScaleControl` is the same chrome, scoped under `.chart-view__map`.
+ *      `--chart-hud-surface` ground, `--chart-text` ink and `--chart-rim` hairline.  The adaptive
+ *      nautical ruler is the same chrome (`.chart-scale*`), measured against the HUD capsule.
  *   3. **Telemetry is not alert chrome.** `Badge` stays reserved for warning/fault/actionable
  *      states: `ChartView`'s read-only archive facts render as plain text, not pills, and the
  *      status bar's mode readout is plain telemetry text.
+ *   4. **The ruler's maths.** The 1-2-5 × 10ⁿ nautical bar fits the measured span, answers `null`
+ *      when no readable bar fits, and the view measures with a `ResizeObserver` on the map frame.
  *
  * Run directly: `npm run check:telemetry`.  The TS module is imported through Node's type
  * stripping, exactly as `check-chart-palette.mjs` does.
@@ -26,18 +28,31 @@ import { fileURLToPath } from "node:url";
 
 import { stripComments } from "./css-blocks.mjs";
 import {
+  CHART_SCALE_MAX_SPAN_RATIO,
+  CHART_SCALE_MIN_WIDTH_PX,
+  CHART_SCALE_SEGMENTS,
+  METRES_PER_NAUTICAL_MILE,
   TELEMETRY_PLACEHOLDER,
   formatLatitude,
   formatLongitude,
+  formatNauticalMiles,
   formatScale,
   formatZoom,
   metresPerPixel,
+  nauticalMilesPerPixel,
+  nauticalScaleBar,
   scaleDenominator,
 } from "../src/chartTelemetry.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APP_CSS = path.join(REPO_ROOT, "src", "App.css");
 const CHART_VIEW = path.join(REPO_ROOT, "src", "components", "ChartView.tsx");
+const DISPLAY_SECTION = path.join(
+  REPO_ROOT,
+  "src",
+  "components",
+  "SetupDisplaySection.tsx",
+);
 const STATUS_BAR = path.join(REPO_ROOT, "src", "components", "AppStatusBar.tsx");
 
 const problems = [];
@@ -176,6 +191,86 @@ for (const [lat, zoom] of [
   }
 }
 
+/* nautical ruler helpers ------------------------------------------------------ */
+
+if (METRES_PER_NAUTICAL_MILE !== 1852) {
+  fail("METRES_PER_NAUTICAL_MILE must be the international nautical mile (1852 m)");
+}
+if (!(CHART_SCALE_MAX_SPAN_RATIO > 0 && CHART_SCALE_MAX_SPAN_RATIO <= 0.5)) {
+  fail("CHART_SCALE_MAX_SPAN_RATIO must cap the ruler to a share of the map frame");
+}
+if (!(CHART_SCALE_MIN_WIDTH_PX > 0)) {
+  fail("CHART_SCALE_MIN_WIDTH_PX must be a positive readable width");
+}
+if (!(Number.isInteger(CHART_SCALE_SEGMENTS) && CHART_SCALE_SEGMENTS >= 2)) {
+  fail("CHART_SCALE_SEGMENTS must be at least 2 (alternating segments)");
+}
+for (const zoom of [0, 5, 9, 14]) {
+  const expected = metresPerPixel(0, zoom) / METRES_PER_NAUTICAL_MILE;
+  if (!near(nauticalMilesPerPixel(0, zoom), expected)) {
+    fail(`nauticalMilesPerPixel(0, ${zoom}) must be metresPerPixel / 1852`);
+  }
+}
+for (const [lat, zoom] of [
+  [86, 5],
+  [Number.NaN, 5],
+  [0, Number.NaN],
+]) {
+  if (!Number.isNaN(nauticalMilesPerPixel(lat, zoom))) {
+    fail(`nauticalMilesPerPixel(${lat}, ${zoom}) must be NaN outside the projection`);
+  }
+}
+if (formatNauticalMiles(2) !== "2 nm") {
+  fail(`formatNauticalMiles(2) → "${formatNauticalMiles(2)}" must be "2 nm"`);
+}
+if (formatNauticalMiles(0.5) !== "0.5 nm") {
+  fail(`formatNauticalMiles(0.5) → "${formatNauticalMiles(0.5)}" must be "0.5 nm"`);
+}
+for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+  if (formatNauticalMiles(bad) !== PLACEHOLDER) {
+    fail(`formatNauticalMiles(${bad}) must answer the placeholder`);
+  }
+}
+
+/** True when a distance is exactly 1/2/5 × 10ⁿ — the steps a scale bar may land on. */
+function isNiceNautical(value) {
+  const exponent = Math.floor(Math.log10(value) + 1e-9);
+  const mantissa = value / 10 ** exponent;
+  return [1, 2, 5].some((step) => Math.abs(mantissa - step) < 1e-9);
+}
+
+for (const zoom of [2, 5, 8, 11, 14]) {
+  const maxWidthPx = 120;
+  const bar = nauticalScaleBar(33.3, zoom, maxWidthPx);
+  if (bar === null) {
+    fail(`nauticalScaleBar(33.3, ${zoom}, ${maxWidthPx}) must return a bar`);
+    continue;
+  }
+  if (!isNiceNautical(bar.nauticalMiles)) {
+    fail(`nauticalScaleBar(...) chose ${bar.nauticalMiles} nm, not a 1-2-5 step`);
+  }
+  if (!(bar.widthPx > 0 && bar.widthPx <= maxWidthPx)) {
+    fail(`nauticalScaleBar(...) width ${bar.widthPx}px is outside (0, ${maxWidthPx}]`);
+  }
+  if (!near(bar.widthPx, bar.nauticalMiles / nauticalMilesPerPixel(33.3, zoom), 1e-9)) {
+    fail("nauticalScaleBar(...) width must equal distance / nauticalMilesPerPixel");
+  }
+  if (bar.label !== formatNauticalMiles(bar.nauticalMiles)) {
+    fail(`nauticalScaleBar(...) label "${bar.label}" must match formatNauticalMiles`);
+  }
+}
+for (const [lat, zoom, maxWidthPx] of [
+  [86, 5, 120],
+  [Number.NaN, 5, 120],
+  [33.3, Number.NaN, 120],
+  [33.3, 9, CHART_SCALE_MIN_WIDTH_PX - 1],
+  [33.3, 9, 0],
+]) {
+  if (nauticalScaleBar(lat, zoom, maxWidthPx) !== null) {
+    fail(`nauticalScaleBar(${lat}, ${zoom}, ${maxWidthPx}) must be null`);
+  }
+}
+
 /* 2 — zero-reflow and scheme-safe chrome in App.css --------------------------- */
 
 const css = stripComments(read(APP_CSS));
@@ -222,14 +317,26 @@ for (const slot of ["lat", "lon", "zoom", "scale"]) {
   }
 }
 expectDecl(".chart-hud__divider", "background: var(--chart-rim);");
-const SCALE_RULE = ".chart-view__map .maplibregl-ctrl.maplibregl-ctrl-scale";
-expectDecl(SCALE_RULE, "background-color: var(--chart-hud-surface);");
-expectDecl(SCALE_RULE, "color: var(--chart-text);");
-expectDecl(SCALE_RULE, "border-color: var(--chart-rim);");
-expectDecl(SCALE_RULE, "pointer-events: none;");
-const scaleBody = ruleBody(SCALE_RULE);
+expectDecl(".chart-scale", "pointer-events: none;");
+expectDecl(".chart-scale", "inset-block-end: var(--space-3);");
+expectDecl(".chart-scale", "inset-inline-start: var(--space-3);");
+expectDecl(".chart-scale", "background: var(--chart-hud-surface);");
+expectDecl(".chart-scale", "color: var(--chart-text);");
+expectDecl(".chart-scale", "border: 1px solid var(--chart-rim);");
+const scaleBody = ruleBody(".chart-scale");
 if (scaleBody !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(scaleBody)) {
-  fail(`${SCALE_RULE} must read --chart-* tokens only — a raw colour literal breaks the scheme contract`);
+  fail(".chart-scale must read --chart-* tokens only — a raw colour literal breaks the scheme contract");
+}
+expectDecl('.chart-scale[data-empty="true"]', "visibility: hidden;");
+expectDecl(".chart-scale__label", "font-variant-numeric: tabular-nums;");
+expectDecl(".chart-scale__seg", "border-inline-end: 1px solid var(--chart-rim);");
+expectDecl(".chart-scale__seg", "background: var(--chart-hud-surface);");
+expectDecl(".chart-scale__seg:nth-child(even)", "background: var(--chart-rim);");
+for (const selector of [".chart-scale__seg", ".chart-scale__seg:nth-child(even)"]) {
+  const segBody = ruleBody(selector);
+  if (segBody !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(segBody)) {
+    fail(`${selector} must read --chart-* tokens only`);
+  }
 }
 expectDecl(".chart-view__map-frame", "position: relative;");
 expectDecl(".chart-view__divider", "background: var(--border);");
@@ -288,11 +395,51 @@ if (hudStart !== -1) {
     fail("ChartView.tsx HUD slots must read Zoom | Lat | Lon | Scale (cursor pair centred)");
   }
 }
-if (!/new ScaleControl\(\{\s*unit:\s*"nautical"/.test(chartView)) {
-  fail('ChartView.tsx must mount MapLibre\'s ScaleControl with unit: "nautical"');
+if (/ScaleControl/.test(chartView)) {
+  fail("ChartView.tsx must not use MapLibre's ScaleControl — the adaptive ruler is the chart's own");
 }
-if (!/addControl\([^;]*"bottom-left"\)/.test(chartView)) {
-  fail('ChartView.tsx must mount the scale bar at "bottom-left"');
+if (!chartView.includes('className="chart-scale"')) {
+  fail("ChartView.tsx is missing the adaptive chart-scale ruler");
+}
+if (!/<div className="chart-scale"[^>]*aria-hidden="true"/.test(chartView)) {
+  fail("the chart-scale ruler must be aria-hidden (a passive scale is never announced)");
+}
+const scaleSegments = (chartView.match(/className="chart-scale__seg"/g) ?? []).length;
+if (scaleSegments !== CHART_SCALE_SEGMENTS) {
+  fail(
+    `ChartView.tsx must render ${CHART_SCALE_SEGMENTS} chart-scale__seg segments (found ${scaleSegments})`,
+  );
+}
+if (!/new ResizeObserver\(/.test(chartView)) {
+  fail("ChartView.tsx must measure the ruler's available span with a ResizeObserver");
+}
+if (!/\.observe\([^)]*frame/i.test(chartView)) {
+  fail("the ResizeObserver must observe the .chart-view__map-frame element");
+}
+if (!/<SetupDrawer\s+display=\{display\}\s+onDisplayChange=\{setDisplay\}/.test(chartView)) {
+  fail("ChartView.tsx must pass display/onDisplayChange to SetupDrawer");
+}
+if (/chart-view__controls/.test(chartView)) {
+  fail("ChartView.tsx must not render the old chart-view__controls row");
+}
+if (!/altKey/.test(chartView) || !/shiftKey/.test(chartView) || !/KeyB/.test(chartView)) {
+  fail("ChartView.tsx must wire the Alt+Shift+B full-brightness bailout");
+}
+
+const displaySection = read(DISPLAY_SECTION);
+for (const label of ['"Day"', '"Dusk"', '"Night"']) {
+  if (!displaySection.includes(label)) {
+    fail(`SetupDisplaySection.tsx must offer the ${label} scheme`);
+  }
+}
+if (!displaySection.includes("Alt+Shift+B")) {
+  fail("SetupDisplaySection.tsx must document the Alt+Shift+B bailout shortcut");
+}
+if (!displaySection.includes("Slider")) {
+  fail("SetupDisplaySection.tsx must render the brightness Slider");
+}
+if (!displaySection.includes("BRIGHTNESS_PERCENT_MIN")) {
+  fail("the brightness slider must use the shared BRIGHTNESS_PERCENT_MIN floor");
 }
 
 const statusBar = read(STATUS_BAR);
@@ -313,9 +460,10 @@ if (problems.length > 0) {
 
 console.log(
   `Chart telemetry OK — lat ${formatLatitude(33.2908)} · lon ${formatLongitude(-118.2704)} · ` +
-    `zoom ${formatZoom(9)} · scale ${formatScale(33.3, 9)}; ` +
+    `zoom ${formatZoom(9)} · scale ${formatScale(33.3, 9)} · ` +
+    `ruler ${nauticalScaleBar(33.3, 9, 120)?.label ?? PLACEHOLDER}; ` +
     "HUD centered + pointer-events:none + tabular-nums + ch slots + --chart-hud-surface chrome; " +
-    "nautical ScaleControl styled from the same tokens; Badge reserved for warnings.",
+    "adaptive ResizeObserver nautical ruler; Badge reserved for warnings.",
 );
 
 

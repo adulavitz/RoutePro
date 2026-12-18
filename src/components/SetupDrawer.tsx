@@ -1,6 +1,14 @@
-import { useEffect, useReducer, useRef, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useReducer,
+  useRef,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 
+import type { ChartDisplay } from "../chartPalette";
 import { ContextDrawer, type DrawerWidth } from "./ContextDrawer";
+import { SetupDisplaySection } from "./SetupDisplaySection";
 import { Button } from "./ui";
 
 /**
@@ -21,9 +29,11 @@ import { Button } from "./ui";
  * inside the panel, opening a section focuses its back chevron, and stepping back lands on the
  * rail entry the section came from.
  *
- * **Honest stubs.**  Six sections exist as placeholders — no fake controls and no data of its own
- * (Rules 1/2/11).  The chart's `ChartDisplay` state stays local to `ChartView` until a section is
- * actually wired.
+ * **Wired Display + honest stubs.**  The Display section renders the chart's real controls
+ * (`SetupDisplaySection`: Day / Dusk / Night plus the brightness slider and the `Alt+Shift+B`
+ * bailout note); its `ChartDisplay` state is still owned by `ChartView` and handed down as props.
+ * The five remaining sections are placeholders — no fake controls and no data of its own
+ * (Rules 1/2/11).
  */
 
 /** The setup sections, in rail order. */
@@ -33,7 +43,8 @@ interface SetupSection {
   id: SetupSectionId;
   label: string;
   glyph: string;
-  stub: string;
+  /** Honest placeholder for a section that is not wired yet; absent for Display. */
+  stub?: string;
 }
 
 const SETUP_SECTIONS: ReadonlyArray<SetupSection> = [
@@ -41,7 +52,6 @@ const SETUP_SECTIONS: ReadonlyArray<SetupSection> = [
     id: "display",
     label: "Display",
     glyph: "◐",
-    stub: "Display settings are not wired yet. The chart surface still owns the Day / Dusk / Night scheme and its dimmer controls.",
   },
   {
     id: "depths",
@@ -142,7 +152,14 @@ function drawerWidthFor(level: SetupLevel, railMode: RailMode): DrawerWidth {
   return railMode === "expanded" ? "rail-expanded" : "rail";
 }
 
-export function SetupDrawer() {
+export interface SetupDrawerProps {
+  /** The chart's live display state — owned by `ChartView` so brightness stays paint-only. */
+  display: ChartDisplay;
+  /** Applies the next display state; `ChartView` clamps through `withScheme`. */
+  onDisplayChange: (next: ChartDisplay) => void;
+}
+
+export function SetupDrawer({ display, onDisplayChange }: SetupDrawerProps) {
   const [state, dispatch] = useReducer(setupReducer, INITIAL_SETUP_STATE);
   const dragRef = useRef<{ pointerId: number; startX: number; dragged: boolean } | null>(null);
   const suppressClickRef = useRef(false);
@@ -233,6 +250,35 @@ export function SetupDrawer() {
 
   const handleLabel = open ? "Close chart setup" : "Open chart setup";
 
+  let body: ReactNode;
+  if (activeSection === null) {
+    body = (
+      <div className="ui-stack ui-stack--tight" role="group" aria-label="Setup sections">
+        {SETUP_SECTIONS.map((entry) => (
+          <Button
+            key={entry.id}
+            variant="ghost"
+            size="sm"
+            block
+            align={expanded ? "start" : "center"}
+            className="setup-drawer__entry"
+            icon={<span className="setup-drawer__glyph" aria-hidden="true">{entry.glyph}</span>}
+            aria-label={entry.label}
+            title={entry.label}
+            data-setup-section={entry.id}
+            onClick={() => dispatch({ type: "OPEN_SECTION", id: entry.id })}
+          >
+            {expanded ? <span className="setup-drawer__label">{entry.label}</span> : null}
+          </Button>
+        ))}
+      </div>
+    );
+  } else if (activeSection.id === "display") {
+    body = <SetupDisplaySection display={display} onDisplayChange={onDisplayChange} />;
+  } else {
+    body = <p className="ui-hint">{activeSection.stub}</p>;
+  }
+
   const railHeader = (
     <div className="setup-drawer__rail-head">
       <Button
@@ -293,29 +339,7 @@ export function SetupDrawer() {
         backLabel="Back to setup rail"
         showMaximize={false}
       >
-        {activeSection ? (
-          <p className="ui-hint">{activeSection.stub}</p>
-        ) : (
-          <div className="ui-stack ui-stack--tight" role="group" aria-label="Setup sections">
-            {SETUP_SECTIONS.map((entry) => (
-              <Button
-                key={entry.id}
-                variant="ghost"
-                size="sm"
-                block
-                align={expanded ? "start" : "center"}
-                className="setup-drawer__entry"
-                icon={<span aria-hidden="true">{entry.glyph}</span>}
-                aria-label={entry.label}
-                title={entry.label}
-                data-setup-section={entry.id}
-                onClick={() => dispatch({ type: "OPEN_SECTION", id: entry.id })}
-              >
-                {expanded ? <span className="setup-drawer__label">{entry.label}</span> : null}
-              </Button>
-            ))}
-          </div>
-        )}
+        {body}
       </ContextDrawer>
     </>
   );

@@ -752,7 +752,20 @@
   padding-inline: 0;
 }
 
+/* The rail's glyphs and menu labels read at a glance without outgrowing the 56 px icon column:
+   40 px rows fit inside the rail body's `--space-2` padding, and the glyph steps up from the
+   small button's 11 px to the 15 px type token. */
+.setup-drawer__entry {
+  min-block-size: 40px;
+}
+
+.setup-drawer__glyph {
+  font-size: var(--text-lg);
+  line-height: 1;
+}
+
 .setup-drawer__label {
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 
@@ -907,15 +920,6 @@
   flex-wrap: wrap;
 }
 
-/* The chart's own controls — the S-52 display scheme and its dimmer.  Layout only: the controls
-   themselves are the curated `RadioGroup`. */
-.chart-view__controls {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
 .chart-view__map-frame {
   position: relative;
 }
@@ -998,25 +1002,60 @@
   inline-size: 13ch;
 }
 
-/* MapLibre's nautical `ScaleControl` (ChartView.tsx) shares the HUD chrome: the same scheme
-   surface, ink and hairline, and the same bottom inset so its bracket lines up with the capsule.
-   The three-class selector outranks MapLibre's own `.maplibregl-ctrl-bottom-left .maplibregl-ctrl`
-   margin rule (0,2,0) regardless of which stylesheet the bundler emits last.  Width is written
-   inline by the control (the bar length IS the scale), so it is deliberately not set here; the
-   read-only ruler is pointer-transparent like the HUD. */
-.chart-view__map .maplibregl-ctrl.maplibregl-ctrl-scale {
-  margin: 0 0 var(--space-3) var(--space-3);
-  padding: 0 var(--space-1);
-  border-color: var(--chart-rim);
-  border-style: solid;
-  border-width: 0 1px 1px;
-  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
-  background-color: var(--chart-hud-surface);
+/* The adaptive nautical ruler (`ChartView.tsx`): a sibling of the MapLibre container at the
+   bottom-left of the frame.  Its width is written inline by the view (the bar length IS the
+   scale) after measuring the span between the left edge and the centered HUD capsule, so it
+   shares the HUD chrome — `--chart-hud-surface` ground, `--chart-text` ink, `--chart-rim`
+   hairline and alternating segments — and stays pointer-transparent and aria-hidden. */
+.chart-scale {
+  position: absolute;
+  inset-block-end: var(--space-3);
+  inset-inline-start: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--chart-rim);
+  border-radius: var(--radius-sm);
+  background: var(--chart-hud-surface);
   color: var(--chart-text);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: var(--leading-body);
   pointer-events: none;
+  user-select: none;
+}
+
+/* Hidden rather than a fabricated stub when no readable bar fits the measured span. */
+.chart-scale[data-empty="true"] {
+  visibility: hidden;
+}
+
+.chart-scale__label {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chart-scale__bar {
+  display: flex;
+  block-size: 8px;
+  overflow: hidden;
+  border: 1px solid var(--chart-rim);
+  border-radius: var(--radius-sm);
+}
+
+.chart-scale__seg {
+  flex: 1 1 0;
+  border-inline-end: 1px solid var(--chart-rim);
+  background: var(--chart-hud-surface);
+}
+
+.chart-scale__seg:last-child {
+  border-inline-end: 0;
+}
+
+.chart-scale__seg:nth-child(even) {
+  background: var(--chart-rim);
 }
 
 .chart-view__note {

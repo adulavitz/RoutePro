@@ -10,7 +10,7 @@
  * (which also tabulates where each control is mounted), and all of them must be
  * updated in the same change.
  *
- * The set: `Button`, `Input`, `Textarea`, `Combobox`, `Switch` / `SwitchControl`,
+ * The set: `Button`, `Input`, `Textarea`, `Slider`, `Combobox`, `Switch` / `SwitchControl`,
  * `Toggle` / `ToggleList`, `RadioGroup`, `Checkbox` (+ its `boxed` tile),
  * `Card` / `CardHeader` / `CardBody` / `CardFooter`, `Badge` (+ its `glow` halo),
  * `Modal` (+ `inert` for stacked dialogs), `Popover` (the anchored disclosure),
@@ -29,6 +29,7 @@ export { cx, type ClassValue } from "./cx";
 export { Button, type ButtonAlign, type ButtonProps, type ButtonRadius, type ButtonSize, type ButtonVariant } from "./Button";
 export { Input, type InputProps, type InputSize } from "./Input";
 export { Textarea, type TextareaProps } from "./Textarea";
+export { Slider, type SliderProps } from "./Slider";
 export {
   Switch,
   SwitchControl,

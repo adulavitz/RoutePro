@@ -423,3 +423,22 @@
   Windows notifications, and a downstream project's first real view. (The Rust file-handling helper
   structure is **done** — Phase E above; the embedded documentation subsystem is **done** — Phase D;
   dynamic port binding is **done** — Phase F.)
+
+## Immediate next steps (after Phase 10 — 2026-12-18)
+
+- **Phase 10 is complete and committed** (`feat(chart): wire Display setup section and adaptive
+  scale ruler`): Display section (Day/Dusk/Night + 35–100% brightness `Slider`, Night no-op note,
+  `Alt+Shift+B` bailout), new `Slider` UI primitive, adaptive `ResizeObserver` nautical ruler with
+  four alternating tick segments replacing `ScaleControl`, both chart gates updated, rules/memory/
+  TODO/report updated. Gates green: `tsc` 0 · `check:tokens` 133/4 · `check:palette` OK ·
+  `check:settings` 6 · `check:telemetry` OK · `npm run build` 91 modules · `tauri:dev` smoke 26 new
+  lines / 0 bad · `ocr delegate` 11/14 files (P1 slider geometry fixed).
+- **Next phase (deferred from Phase 10):** full-bleed canvas extents — let the chart map surface
+  run edge-to-edge and overlay the top facts/actions bar and note (they are still in normal flow
+  above/below `.chart-view__map-frame` per this phase's scope). Verify against the adaptive ruler's
+  frame measurement and the HUD/narrow-width caps.
+- **Operator-owed (Rule 6):** visual/interaction pass for the Display section, the 35% slider floor
+  and Night disable note, the `Alt+Shift+B` bailout with the map focused (must not recentre),
+  rail glyph/label legibility at 56 / 224 px, ruler tracking zoom/pan and hiding in narrow frames,
+  Day/Dusk/Night re-theming. Packaged `npm run tauri build` not re-run in Phase 10.
+

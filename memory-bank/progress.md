@@ -1462,3 +1462,81 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   not re-run (no Rust change).
 - **Scope:** no `src-tauri/`, migration, capability, `AppSettings`, dependency or token change.
 
+
+## What Works — Display Setup Section & Adaptive Scale Ruler (2026-12-18, Phase 10)
+
+- **Display section wired.** New `src/components/SetupDisplaySection.tsx` renders the Day / Dusk /
+  Night `RadioGroup` and the brightness `Slider`; `SetupDrawer` now takes `display` +
+  `onDisplayChange` props from `ChartView`, which keeps `ChartDisplay` state, the scheme-owned
+  `setStyle` and the paint-only rAF dimmer untouched (M1 preserved). The old on-screen
+  `.chart-view__controls` row and its Night note are gone; the top facts/actions bar and the data
+  note stay in normal flow (full-bleed canvas extents are the next phase).
+- **Brightness slider with a safe floor.** `BRIGHTNESS_PRESETS` / `BrightnessPreset` removed;
+  `chartPalette.ts` exports `BRIGHTNESS_STEP` (0.05) plus `BRIGHTNESS_PERCENT_MIN/MAX/STEP`
+  (35 / 100 / 5) derived from `BRIGHTNESS_MIN` / `BRIGHTNESS_MAX`. The slider is 35–100% in 5%
+  steps; `withScheme` is the single clamp, so the chart never dims to black. Night is the no-op
+  `{1,1}` range: the slider is disabled at 100% with the note "Night is already the dimmest S-52
+  palette — brightness is held at 100%."
+- **New `Slider` UI primitive (Rule 7 §5).** `src/components/ui/Slider.tsx` — native
+  `<input type="range">` inside the shared `ui-field` / `FieldHeader` chrome, fixed `tabular-nums`
+  readout (`4ch`, `aria-hidden`), `aria-valuetext`, `ui-slider*` styles in `ui.css` (tokens only;
+  track 6 px border-box so the 16 px thumb sits centred at `margin-block-start: -5px`), exported
+  from the barrel. Inventories updated in `MASTER_GUARDRAILS.md` Rule 7, `tauri-standards.md`
+  Rule 7, `ui-standards.md` §4 (+ mounted-from-the-start note) and `decisionLog.md`.
+- **Full-brightness bailout (`Alt+Shift+B`).** `ChartView` window `keydown` ignores
+  `defaultPrevented` / repeats, requires `altKey && shiftKey && !ctrlKey && !metaKey` and
+  `event.code === "KeyB"`, records `[chart] brightness bailout — restored 100% from N%` and sets
+  `withScheme(scheme, BRIGHTNESS_MAX)`. Only `display` changes, so the paint-only effect applies it;
+  no `setStyle`, no `jumpTo`, no MapLibre pan/zoom key collision. Documented in the Display hint.
+- **Rail legibility.** `.setup-drawer__entry` min-block-size 40 px, `.setup-drawer__glyph`
+  `var(--text-lg)`, `.setup-drawer__label` `var(--text-sm)` — 56 px icon column intact.
+- **Adaptive nautical ruler (replaces `ScaleControl`).** `chartTelemetry.ts` gained
+  `METRES_PER_NAUTICAL_MILE` (1852), `nauticalMilesPerPixel`, `formatNauticalMiles`,
+  `nauticalScaleBar` (1-2-5 × 10ⁿ, `null` when unstateable or under `CHART_SCALE_MIN_WIDTH_PX`
+  48), `CHART_SCALE_MAX_SPAN_RATIO` (0.4) and `CHART_SCALE_SEGMENTS` (4). `ChartView` renders
+  `.chart-scale` as a sibling of the MapLibre container (`aria-hidden`, label + 4
+  `.chart-scale__seg` spans), measures the span between its left edge and the centered `.chart-hud`
+  capsule with a `ResizeObserver` on `.chart-view__map-frame` (plus `move` for pan/zoom), caps at
+  40% of the frame, writes `style.inlineSize` + label text imperatively in an rAF, and hides via
+  `data-empty`. `App.css` `.chart-scale*` uses `--chart-hud-surface` / `--chart-text` /
+  `--chart-rim` only, `pointer-events: none`, alternating `:nth-child(even)` rim segments with rim
+  tick dividers; the old `.maplibregl-ctrl-scale` override was removed.
+- **Gates updated.** `check-chart-palette.mjs` checks the 35–100% step-5 grid and reports
+  `35–100% dimmer (step 5%)`; `check-chart-telemetry.mjs` checks the nautical helpers,
+  `.chart-scale*` CSS, no `ScaleControl`, `ResizeObserver`, 4 segments, `aria-hidden`,
+  `SetupDrawer` props, no `chart-view__controls`, bailout wiring and `Alt+Shift+B` in
+  `SetupDisplaySection`.
+- **Rules/docs:** `ui-standards.md` §1/§4/§4d/§7.3/§7.4, `MASTER_GUARDRAILS.md` Rule 7,
+  `tauri-standards.md` Rule 7, `tile-sandbox-eval/TODO.md` Phase 10,
+  `tile-sandbox-eval/13-display-scale-delegate-review.md`.
+- **Owed (Rule 6 — no input automation here):** visual/interaction pass — slider floor at 35%
+  (never black), Night disabled slider + note, `Alt+Shift+B` with the map focused (no recentre),
+  rail glyph/label legibility, ruler tracking zoom/pan, hiding in narrow frames, Day/Dusk/Night
+  re-theming, no overlap with the centered HUD capsule; packaged `npm run tauri build` not re-run.
+- **Scope:** no `src-tauri/`, migration, capability, `AppSettings`, dependency or token change
+  (`check:tokens` stays 133/4); `ChartDisplay` stays in `ChartView`.
+
+
+## Verified Gates (2026-12-18, Display Setup Section & Adaptive Scale Ruler / Phase 10)
+
+- `npx tsc --noEmit` → exit 0 · `npm run check:tokens` → 133 declarations across 4 token blocks
+  (unchanged) · `npm run check:palette` → OK (3 schemes, 13 scheme roles + 4 fixed tokens,
+  **35–100% dimmer (step 5%)**, 1.04 tier floor) · `npm run check:settings` → 6 sections agree ·
+  `npm run check:telemetry` → OK (ruler 10 nm, adaptive ResizeObserver) · CSS brace depth 0 for
+  `theme.css` / `ui.css` / `App.css` · bundle audit: all new `.chart-scale*` / `.ui-slider*` /
+  `.setup-drawer__glyph` selectors emitted, `.chart-view__controls` and the maplibre scale override
+  gone, no raw colour in the new blocks, no mis-scoped `.ui-` selectors, JS carries `Alt+Shift+B`.
+- `npm run build` → exit 0: settings parity 6; docs `[SUCCESS]`, 40 files / 0.88 MB; **91 modules**
+  (was 89), 638 ms; `index-Cn01TGTf.css` **109.87 kB** (+2.10 kB), `index-CkcX5I4C.js`
+  **1,396.88 kB** (+1.18 kB).
+- Native smoke (`npm run tauri:dev`, fresh controlled session after stopping the operator's live dev
+  tree — mistakes §24): **26 new log lines** (1,385 → 1,411) — `dashboard window booted —
+  http://localhost:1420/`, `[chart] MapLibre map created`, `view centred on archive
+  f9ad96db76ef5473` once, `style built … (day)`, backdrop `z4/2/6` (267 B), chart `z9/87/205`
+  (1,283 B); **0** ERROR/WARN/map-error/failed/CSP/external. Controlled tree stopped afterwards.
+- Delegate review: `ocr delegate preview` → 11 reviewable / 14 total (+774/−174); `ocr delegate rule`
+  → 2 groups (JS/TS · CSS/default); `ocr review --audience agent` failed with the recorded
+  OpenRouter config error. Host finding **P1** fixed (slider track 6 px so the thumb offset is
+  centred under `border-box`) with gates re-run green; report
+  `tile-sandbox-eval/13-display-scale-delegate-review.md`.
+

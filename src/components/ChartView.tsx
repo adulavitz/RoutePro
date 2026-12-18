@@ -11,9 +11,12 @@
  *   • **The protocol is registered before the first tile request** (`chartProtocol.ts`), over IPC —
  *     no custom URI scheme, no sockets, no `http(s)`.
  *
- *   • **The scale bar is MapLibre's own `ScaleControl`.**  Mounted once at `bottom-left` with
- *     `unit: "nautical"` (the v6 `ScaleControlOptions.unit`), so the ruler speaks nautical miles;
- *     it is styled from the HUD tokens in `App.css` and removed with the map by `map.remove()`.
+ *   • **The nautical ruler is the chart's own.**  A sibling of the MapLibre container at the
+ *     bottom-left of the frame, drawn with tick segments and a 1-2-5 × 10ⁿ nautical length chosen
+ *     from `nauticalScaleBar` (`chartTelemetry.ts`).  Its `ResizeObserver` measures the span
+ *     between the frame's left edge and the centered HUD capsule (capped to a share of the frame),
+ *     and the bar length is written imperatively in the same rAF discipline as the HUD — the bar
+ *     length IS the scale.
  *
  *   • **WebGL2 is required.**  v6 throws `GPUInitializationError` when WebGL2 is unavailable (a VM,
  *     a blocked GPU); that is caught here and shown as a sentence instead of a blank canvas.
@@ -30,7 +33,7 @@
  *     change, and calling it here would rebuild the style and re-lay out every symbol on the
  *     first switch.
  */
-import { Map as MapLibreMap, ScaleControl, setWorkerUrl, type MapOptions } from "maplibre-gl";
+import { Map as MapLibreMap, setWorkerUrl, type MapOptions } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 // MapLibre's own stylesheet: the canvas and its controls are laid out by it, and it scopes every
 // rule to `.maplibregl-*`.  A dependency's stylesheet is not a second design system (Rule 7) —
@@ -40,21 +43,22 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { activateChartArchive, getChartStatus, onChartChanged } from "../chart";
 import {
-  BRIGHTNESS_PRESETS,
+  BRIGHTNESS_MAX,
   DEFAULT_CHART_DISPLAY,
   resolvePalette,
   withScheme,
-  type BrightnessPreset,
   type ChartDisplay,
   type ColorScheme,
 } from "../chartPalette";
 import { logExternalRequest, registerChartProtocol } from "../chartProtocol";
 import {
+  CHART_SCALE_MAX_SPAN_RATIO,
   TELEMETRY_PLACEHOLDER,
   formatLatitude,
   formatLongitude,
   formatScale,
   formatZoom,
+  nauticalScaleBar,
 } from "../chartTelemetry";
 import {
   applyChartScheme,
@@ -65,27 +69,17 @@ import {
 import { pickFile } from "../fileOps";
 import { logError, logInfo } from "../logging";
 import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartStatus } from "../types";
-import { Badge, Button, RadioGroup, Toast, type RadioOption } from "./ui";
+import { Badge, Button, Toast } from "./ui";
 import { SetupDrawer } from "./SetupDrawer";
 
 // v6: the worker is a module file, so the bundler's `?url` asset has to be handed over explicitly.
 setWorkerUrl(workerUrl);
 
-/** The S-52 display schemes the style supports — mirrors tile57's `Scheme`. */
-const SCHEME_OPTIONS: ReadonlyArray<RadioOption<ColorScheme>> = [
-  { value: "day", label: "Day" },
-  { value: "dusk", label: "Dusk" },
-  { value: "night", label: "Night" },
-];
-
-/** The dimmer presets (the curated set has no slider; Rule 7). */
-const BRIGHTNESS_OPTIONS: ReadonlyArray<RadioOption<BrightnessPreset>> = BRIGHTNESS_PRESETS.map(
-  ({ value, label }) => ({ value, label }),
-);
-
-/** Which preset a clamped brightness corresponds to — the control's `value` must match one. */
-function brightnessPreset(brightness: number): BrightnessPreset {
-  return BRIGHTNESS_PRESETS.find((option) => Number(option.value) === brightness)?.value ?? "1";
+/** One CSS length custom property in pixels; `0` when it is missing (never an invented literal). */
+function cssPx(element: Element, property: string): number {
+  const raw = getComputedStyle(element).getPropertyValue(property);
+  const value = Number.parseFloat(raw);
+  return Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
 /** The identity of one built paint state — an archive swap or a scheme change resets it. */
@@ -150,6 +144,12 @@ function chartAriaLabel(
 export function ChartView() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  /** The map frame the adaptive ruler measures, and the HUD capsule it must clear. */
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const hudRef = useRef<HTMLDivElement | null>(null);
+  const scaleRef = useRef<HTMLDivElement | null>(null);
+  const scaleBarRef = useRef<HTMLSpanElement | null>(null);
+  const scaleLabelRef = useRef<HTMLSpanElement | null>(null);
   /** The HUD's four fixed slots — written directly in an rAF, never through React state. */
   const hudLatRef = useRef<HTMLSpanElement | null>(null);
   const hudLonRef = useRef<HTMLSpanElement | null>(null);
@@ -169,6 +169,26 @@ export function ChartView() {
   useLayoutEffect(() => {
     displayRef.current = display;
   }, [display]);
+
+  // Full-brightness bailout (`Alt+Shift+B`): a dimmed chart must never be a dead end.  The chord
+  // avoids MapLibre's arrow / +/− pan-zoom keys, ignores repeats, and only moves `display` — the
+  // paint-only effect applies it, so the camera and the style are untouched (M1).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) return;
+      if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
+      if (event.code !== "KeyB") return;
+      const current = displayRef.current;
+      if (current.brightness >= BRIGHTNESS_MAX) return;
+      event.preventDefault();
+      logInfo(
+        `[chart] brightness bailout — restored 100% from ${Math.round(current.brightness * 100)}%`,
+      );
+      setDisplay(withScheme(current.scheme, BRIGHTNESS_MAX));
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   const [status, setStatus] = useState<ChartStatus>(EMPTY_CHART_STATUS);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -225,11 +245,6 @@ export function ChartView() {
       return;
     }
     mapRef.current = map;
-    // The nautical distance ruler (MapLibre's own control): mounted once, removed with the map.
-    // `unit: "nautical"` is the v6 option (`ScaleControlOptions.unit`); `maxWidth` keeps its
-    // 100 px default.  Its DOM sits inside the MapLibre container and is styled from the HUD
-    // tokens in `App.css`, so it follows Day / Dusk / Night with no React state of its own.
-    map.addControl(new ScaleControl({ unit: "nautical" }), "bottom-left");
     map.on("error", (event) => {
       const message = event.error instanceof Error ? event.error.message : "unknown map error";
       logError(`[chart] map error: ${message}`);
@@ -273,10 +288,56 @@ export function ChartView() {
     map.on("move", scheduleHud);
     flushHud();
 
+    // The adaptive nautical ruler: a sibling of the map container that measures the span between
+    // the frame's left edge and the centered HUD capsule, capped to a share of the frame.  The
+    // bar length IS the scale, so it is written imperatively in the same rAF discipline as the
+    // HUD — never React state, never an inline style prop on a React element.  A ResizeObserver
+    // keeps it honest when the frame or the capsule changes width; `move` covers pan and zoom.
+    let scaleFrame = 0;
+    const flushScale = () => {
+      scaleFrame = 0;
+      const frameElement = frameRef.current;
+      const ruler = scaleRef.current;
+      const barElement = scaleBarRef.current;
+      const labelElement = scaleLabelRef.current;
+      if (!frameElement || !ruler || !barElement || !labelElement) return;
+      const frameRect = frameElement.getBoundingClientRect();
+      const rulerRect = ruler.getBoundingClientRect();
+      const hudRect = hudRef.current?.getBoundingClientRect() ?? null;
+      const gap = cssPx(frameElement, "--space-3");
+      const available =
+        hudRect !== null
+          ? Math.max(0, hudRect.left - gap - rulerRect.left)
+          : frameRect.width * CHART_SCALE_MAX_SPAN_RATIO;
+      const maxWidth = Math.min(available, frameRect.width * CHART_SCALE_MAX_SPAN_RATIO);
+      const bar = nauticalScaleBar(map.getCenter().lat, map.getZoom(), maxWidth);
+      if (bar === null) {
+        ruler.dataset.empty = "true";
+        return;
+      }
+      delete ruler.dataset.empty;
+      barElement.style.inlineSize = `${bar.widthPx}px`;
+      labelElement.textContent = bar.label;
+    };
+    const scheduleScale = () => {
+      if (scaleFrame === 0) scaleFrame = requestAnimationFrame(flushScale);
+    };
+    map.on("move", scheduleScale);
+    let resizeObserver: ResizeObserver | null = null;
+    const observedFrame = frameRef.current;
+    if (observedFrame) {
+      resizeObserver = new ResizeObserver(scheduleScale);
+      resizeObserver.observe(observedFrame);
+    }
+    flushScale();
+
     logInfo("[chart] MapLibre map created");
     return () => {
       cancelAnimationFrame(hudFrame);
+      cancelAnimationFrame(scaleFrame);
+      resizeObserver?.disconnect();
       map.off("move", scheduleHud);
+      map.off("move", scheduleScale);
       map.remove();
       mapRef.current = null;
     };
@@ -477,34 +538,6 @@ export function ChartView() {
         </div>
       </div>
 
-      {/* The S-52 display scheme and its dimmer: chart settings, so they live on the chart surface
-          and are composed from the curated `RadioGroup` (Rule 7 — no slider primitive exists, and
-          three presets answer the wheelhouse case without adding one). */}
-      <div className="chart-view__controls">
-        <RadioGroup<ColorScheme>
-          name="chart-scheme"
-          label="Chart colour scheme"
-          value={display.scheme}
-          options={SCHEME_OPTIONS}
-          onChange={(scheme) => setDisplay((previous) => withScheme(scheme, previous.brightness))}
-        />
-        <RadioGroup<BrightnessPreset>
-          name="chart-brightness"
-          label="Chart brightness"
-          value={brightnessPreset(display.brightness)}
-          options={BRIGHTNESS_OPTIONS}
-          disabled={display.scheme === "night"}
-          onChange={(preset) =>
-            setDisplay((previous) => withScheme(previous.scheme, Number(preset)))
-          }
-        />
-      </div>
-      {display.scheme === "night" ? (
-        <p className="chart-view__note">
-          Night is already the dimmest S-52 palette — the dimmer is off.
-        </p>
-      ) : null}
-
       {!protocolReady && (
         <Toast variant="danger" title="Chart protocol unavailable">
           maplibre-gl does not expose addProtocol at runtime, so the routepro-tile:// protocol could
@@ -532,20 +565,37 @@ export function ChartView() {
         </Toast>
       )}
 
-      <div className="chart-view__map-frame">
+      <div className="chart-view__map-frame" ref={frameRef}>
         <div
           className="chart-view__map"
           ref={containerRef}
           role="application"
           aria-label={chartAriaLabel(active, coverageState, display.scheme)}
         />
+        {/* The adaptive nautical ruler: a sibling of the MapLibre container, measured against
+            the centered HUD capsule so it never runs underneath it.  Width and label are written
+            imperatively (the bar length IS the scale); segments alternate `--chart-rim` and
+            `--chart-hud-surface` with rim tick dividers, and the readout is aria-hidden. */}
+        <div className="chart-scale" ref={scaleRef} aria-hidden="true">
+          <span className="chart-scale__label" ref={scaleLabelRef}>
+            {TELEMETRY_PLACEHOLDER}
+          </span>
+          <span className="chart-scale__bar" ref={scaleBarRef}>
+            {/* Four segments (CHART_SCALE_SEGMENTS) — the gate checks the count and the CSS
+                alternates `--chart-rim` / `--chart-hud-surface` with rim tick dividers. */}
+            <span className="chart-scale__seg" />
+            <span className="chart-scale__seg" />
+            <span className="chart-scale__seg" />
+            <span className="chart-scale__seg" />
+          </span>
+        </div>
         {/* The cursor capsule overlays the map without touching it: it is a sibling of the
             MapLibre container (React never reconciles against MapLibre's own DOM), centered
             along the bottom edge, `pointer-events: none` so pan/zoom pass straight through,
             inset so an edge grip or drawer never covers it, and `aria-hidden` because a live
             pointer value must not be announced.  Slots read Zoom | Lat | Lon | Scale, so the
             cursor pair sits in the middle flanked by the camera readouts. */}
-        <div className="chart-hud" aria-hidden="true">
+        <div className="chart-hud" ref={hudRef} aria-hidden="true">
           <span className="chart-hud__field">
             <span className="chart-hud__label">Zoom</span>
             <span className="chart-hud__value chart-hud__value--zoom" ref={hudZoomRef}>
@@ -576,8 +626,9 @@ export function ChartView() {
         </div>
 
         {/* The left floating setup drawer (`ui-standards.md` §4d): a sibling of the MapLibre
-            container, anchored to this frame so it overlays the map and never resizes the canvas. */}
-        <SetupDrawer />
+            container, anchored to this frame so it overlays the map and never resizes the canvas.
+            Its Display section edits the same `ChartDisplay` state this view owns. */}
+        <SetupDrawer display={display} onDisplayChange={setDisplay} />
       </div>
 
       {active && (

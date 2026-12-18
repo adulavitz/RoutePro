@@ -576,6 +576,84 @@
   cursor: default;
 }
 
+/* ------------------------------------------------------------- slider ----- */
+/* Bounded numeric entry (the chart brightness dimmer): a native range input so keyboard traversal
+   and ARIA come from the platform, styled from tokens only.  The readout slot is fixed and
+   tabular so a changing percentage never nudges the row. */
+.ui-slider__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ui-slider__value {
+  flex: 0 0 auto;
+  min-inline-size: 4ch;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
+  text-align: end;
+  color: var(--text);
+}
+
+.ui-slider__input {
+  inline-size: 100%;
+  block-size: 24px;
+  margin: 0;
+  background: transparent;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ui-slider__input:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ui-slider__input::-webkit-slider-runnable-track {
+  block-size: 6px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+}
+
+.ui-slider__input::-webkit-slider-thumb {
+  inline-size: 16px;
+  block-size: 16px;
+  margin-block-start: -5px;
+  background: var(--accent);
+  border: 1px solid var(--accent-bright);
+  border-radius: var(--radius-full);
+}
+
+.ui-slider__input:hover:not(:disabled)::-webkit-slider-thumb {
+  background: var(--accent-hover);
+}
+
+.ui-slider__input:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.ui-slider__input::-moz-range-track {
+  block-size: 6px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+}
+
+.ui-slider__input::-moz-range-thumb {
+  inline-size: 16px;
+  block-size: 16px;
+  background: var(--accent);
+  border: 1px solid var(--accent-bright);
+  border-radius: var(--radius-full);
+}
+
+.ui-slider__input:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
 /* --------------------------------------------------------------- card ----- */
 /* Rounded-rectangle container: card surface, one clean border, soft lift. */
 .ui-card {

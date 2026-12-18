@@ -77,15 +77,17 @@
   cards), clean `#334155` borders, operational blues (`#0284c7` fill, `#38bdf8` accent text),
   rounded-rectangle card containers and the shared typography scale. The light theme is a
   remap of the *same token names*, never a second palette.
-- **Approved inventory:** `Button`, `Input`, `Textarea`, `Combobox`, `Switch` (+ `SwitchControl`),
+- **Approved inventory:** `Button`, `Input`, `Textarea`, `Slider`, `Combobox`, `Switch` (+ `SwitchControl`),
   `Toggle` (+ `ToggleList`, the stacked-list container), `RadioGroup`, `Checkbox` (+ its `boxed`
   tile), `Card` (+ `CardHeader` / `CardBody` / `CardFooter`), `Badge` (+ its `glow` halo), `Modal`
   (+ `inert` for stacked dialogs and `sm`/`md`/`lg` sizes), `Popover` (the anchored disclosure),
   `Progress` (the native `<progress>` meter), `Spinner` (the indeterminate mark), `Toast` (+
   `ToastRegion` / `useToasts`), plus the `ui-*` layout and typography primitives in `ui.css`
   (`ui-stack`, `ui-cluster`, `ui-field`, `ui-label`, `ui-hint`, `ui-defrow`, `ui-scroll`).
-  `FieldHeader` is the internal label/help row `Input`, `Textarea` and `Combobox` compose — it is
-  deliberately **not** in the barrel, because the inventory is what views build from.
+  `FieldHeader` is the internal label/help row `Input`, `Textarea`, `Slider` and `Combobox`
+  compose — it is deliberately **not** in the barrel, because the inventory is what views build
+  from. `Slider` is a native `<input type="range">` with a tabular readout and `aria-valuetext`;
+  the caller owns its floor and ceiling.
 - **A hierarchical picker is not in the set.** A tree control needs icon glyphs, and adding an icon
   library for two chevrons is a dependency this template does not carry; a nested choice is a
   sequence of `Combobox` fields until the set grows one deliberately.
@@ -115,9 +117,10 @@
   status-bar counter or stat) uses `font-variant-numeric: tabular-nums` in a fixed-width slot so a
   changing value never reflows the layout; a map-overlay HUD is `pointer-events: none`,
   edge-inset, `aria-hidden` and rAF-coalesced through refs (no React state per pointer event), a
-  sibling of the MapLibre container; and status-bar / HUD chrome reads theme or `--chart-*` tokens
-  only — never a raw hex literal or an uncalibrated glow — so Day, Dusk and Night contrast floors
-  hold. `npm run check:telemetry` enforces the mechanical half.
+  sibling of the MapLibre container; the adaptive nautical ruler (`chart-scale*`) is the same
+  chrome and the same sibling discipline; and status-bar / HUD chrome reads theme or `--chart-*`
+  tokens only — never a raw hex literal or an uncalibrated glow — so Day, Dusk and Night contrast
+  floors hold. `npm run check:telemetry` enforces the mechanical half.
 - Adding to this list is an architecture change: update this rule, `.cline/rules/ui-standards.md`
   and the barrel doc comment in the same change.
 - **Single documented exception:** the runtime fault overlay and the missing-`#root` fallback in

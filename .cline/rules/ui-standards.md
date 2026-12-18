@@ -16,7 +16,8 @@ when it looks right.
 - Views may add **layout-only** classes from `src/App.css` (`app__*`, `workspace`, `hero__*`,
   `settings-window__*`, `settings-modal__*`, `about__*`, `crash-screen__*`, `splash__*`,
   `chart-view__*` (the Tile Manager chart surface: the map frame, its facts bar and its telemetry
-  rows), `chart-hud*` (the floating cursor capsule), and — for the opt-in surfaces in §4d —
+  rows), `chart-hud*` (the floating cursor capsule), `chart-scale*` (the adaptive nautical ruler),
+  and — for the opt-in surfaces in §4d —
   `app-shell__*`, `nav-rail__*`, `context-drawer__*` (incl. the `--left` / `--overlay` / width
   variants), `context-grip*`, `setup-drawer__*`, `avatar__*`). Those classes
   carry flex/grid geometry and reference tokens; they carry no visual identity of their own.
@@ -67,6 +68,7 @@ Forbidden, without exception:
 | `Toggle` (+ `ToggleList`) | `Toggle.tsx` | `title` / `description` / `checked` / `disabled`; list `label` | preference rows ("Switch 12": copy left, switch right) and their stacked group |
 | `RadioGroup` | `Radio.tsx` | `label` / `value` / `options` / `disabled` | 2–4 option single choice |
 | `Textarea` | `Textarea.tsx` | `label` / `hint` / `help` / `invalid` / `mono` / native `rows` | multi-line entry — it composes the same `ui-input` shell and `FieldHeader` as `Input`, so a pasted block and a single-line value cannot become two visual languages |
+| `Slider` | `Slider.tsx` | `label` / `value` / `min` / `max` / `step` / `onChange` / `formatValue` / `hint` / `disabled` | a bounded numeric value — a native `<input type="range">` with a fixed `tabular-nums` readout and `aria-valuetext`; the caller owns the floor (currently the chart brightness dimmer, 35–100%) |
 | `Checkbox` | `Checkbox.tsx` | `checked` / `onChange` / `label` / `hint` / `disabled` / `ariaLabel`; `boxed` (a rounded-rectangle tile whose checked state takes the accent fill + accent border a `Radio` option uses) | a boolean **form field** among others — a preference that changes what the application does is a `Toggle` row instead |
 | `Combobox` | `Combobox.tsx` | `label` / `hint` / `help` / `value` / `onValueChange` / `options` / `onSelect` / `selectedValue` / `invalid` / `emptyMessage` | type-ahead picker: a text field that filters a list as you type **and** behaves like a `select` (Arrow/Home/End/Enter/Escape, `aria-activedescendant`) |
 | `Popover` | `Popover.tsx` | `trigger` / `title` / `align` / `triggerLabel` / `icon` / `triggerMode` (`"click"` · `"hover"`) / `triggerVariant` (`"plain"` or a `Button` variant) | an anchored disclosure — a definition, a unit explanation, a help note — rendered in the React tree (no portal) |
@@ -103,8 +105,9 @@ there is no in-DOM dialog to host — `ProfileLoginModal` is the approved host w
 and `Checkbox` / `Combobox` / `Popover` / `Progress` / `Spinner` (no mounted
 surface asks for them yet — they ship typed, exported, styled and documented, exactly as `Modal`
 does). `Textarea` left this list when Settings → Vessel gave it its first mount (the record's notes
-field), and `RadioGroup` left it when the chart surface gained the S-52 Day / Dusk / Night scheme
-and its dimmer presets. Unmounted is not "provisional": the same commit that gives one a mount moves
+field), `RadioGroup` left it when the chart surface gained the S-52 Day / Dusk / Night scheme, and
+`Slider` was mounted from the start by the Display section of `SetupDrawer` (the brightness dimmer).
+Unmounted is not "provisional": the same commit that gives one a mount moves
 its row into the table above and removes it from this sentence.
 
 ## 4b. Vocabulary that is internal, or deliberately absent
@@ -148,7 +151,7 @@ styled from the `App.css` classes named in §1.
 | `AppShell` | `AppShell.tsx` | the three-slot flex row (`rail` / `main` / `aside`), and the `position: relative` the drawer's edge grip anchors to | the view |
 | `NavRail` | `NavRail.tsx` | collapsible sidebar: 56 px icon column, expansion as an **overlay** that never reflows the canvas, `aria-current` for the active location, collapse-on-select | `entries` / `secondary` / `footer` (`ReactNode`) |
 | `ContextDrawer` | `ContextDrawer.tsx` | slide-over panel: `side` (`left` / `right`), `placement` (`flow` — in flow at width 0, the main column gives the width up — or `overlay` floating inside the positioned parent), `width` (`panel` 420/720 · `rail` 56 · `rail-expanded` 224 · `section` 320), `visibility: hidden` while closed, the edge grip as a **sibling**, optional back chevron, custom `header`, maximise/restore | `open` + `onOpenChange` + `title` + a `ReactNode` body (+ `side` / `placement` / `width` / `header` / `onBack`) |
-| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → section` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `section → rail → closed`, focus restoration, and six honest stub sections (Display, Depths, Text & Symbols, Charts, Vessel Setup, WRT Settings) | no props; `ChartDisplay` stays local to `ChartView` until a section is wired |
+| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → section` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `section → rail → closed`, focus restoration, the **wired Display section** (`SetupDisplaySection.tsx`: Day / Dusk / Night, brightness `Slider` with a 35% floor, Night no-op note and the `Alt+Shift+B` bailout shortcut) and five honest stub sections (Depths, Text & Symbols, Charts, Vessel Setup, WRT Settings) | `display` + `onDisplayChange` — `ChartDisplay` stays owned by `ChartView` |
 | `FormModal` | `FormModal.tsx` | the create/edit dialog shape: a real `<form>`, ghost-Cancel / primary-Submit footer, `busy`, **one** danger `Toast`, and it stays open on refusal | `onSubmit` + `busy` + `failure` |
 | `AuthForm` | `AuthForm.tsx` | identifier + secret, one primary action, the secret cleared on submit whichever way the attempt went | `onSubmit` — verification stays behind the bridge |
 | `ProfileAvatar` | `ProfileAvatar.tsx` | the initials-or-picture disc (`contain`, never `cover`) | `avatar` + `fallbackName` |
@@ -229,7 +232,7 @@ drawer's reading width stays internal, released the moment the panel closes.
 
 ## 7. Instrument-panel & telemetry conventions
 
-The chart surface (`chart-view__*`, `chart-hud*` in `App.css`), the status bar
+The chart surface (`chart-view__*`, `chart-hud*`, `chart-scale*` in `App.css`), the status bar
 (`app__statusbar*`) and any future live readout are an **instrument panel**, not a dashboard of
 alerts. Four rules apply to every one of them:
 
@@ -249,18 +252,26 @@ alerts. Four rules apply to every one of them:
    announced), and coalesces its updates through a single `requestAnimationFrame` that writes
    `textContent` through refs — no React state per pointer event, so MapLibre's render loop is
    unaffected. It is a sibling of the MapLibre container, never a child React reconciles against
-   MapLibre's own DOM.
+   MapLibre's own DOM. The **adaptive nautical ruler** (`chart-scale*`) obeys the same discipline
+   and one more: a `ResizeObserver` on `.chart-view__map-frame` measures the span between the left
+   edge and the centered capsule (capped to a share of the frame, `CHART_SCALE_MAX_SPAN_RATIO`),
+   the bar length is written imperatively by the view (the bar length IS the scale — the same
+   latitude MapLibre's own `ScaleControl` took), and the ruler hides rather than printing a bar
+   that does not fit.
 4. **Scheme-safe chrome.** Status-bar and HUD indicators read `--chart-*` / theme tokens — never a
    raw hex literal and never an uncalibrated glow. A HUD over the chart reads the scheme-switched
    `--chart-*` roles (`--chart-hud-surface` ground, `--chart-text` ink, `--chart-rim` hairline) so
    Day, Dusk and Night keep their measured contrast floors; the chart dimmer repaints the map
-   layers only, so HUD chrome stays legible at every dimmer preset. MapLibre's nautical
-   `ScaleControl` is the same chrome — the same three tokens, scoped under `.chart-view__map`.
+   layers only, so HUD chrome stays legible at every dimmer preset. The adaptive nautical ruler
+   (`chart-scale*`) is the same chrome — the same three tokens, with alternating `--chart-rim` /
+   `--chart-hud-surface` segments and rim tick dividers.
 
 `scripts/check-chart-telemetry.mjs` (`npm run check:telemetry`) enforces the mechanical half of
-this section: the fixed-width formatting in `src/chartTelemetry.ts`, the `tabular-nums` / `ch`
-slots / `pointer-events: none` / `--chart-*` chrome in `App.css` (HUD capsule, nautical scale bar
-and the slot order), and the `Badge`-for-warnings rule in `ChartView.tsx` / `AppStatusBar.tsx`.
+this section: the fixed-width formatting and the 1-2-5 × 10ⁿ nautical-bar maths in
+`src/chartTelemetry.ts`, the `tabular-nums` / `ch` slots / `pointer-events: none` / `--chart-*`
+chrome in `App.css` (HUD capsule, adaptive ruler and the slot order), the `ResizeObserver` /
+segment / bailout wiring in `ChartView.tsx`, the Display section's controls in
+`SetupDisplaySection.tsx`, and the `Badge`-for-warnings rule in `ChartView.tsx` / `AppStatusBar.tsx`.
 
 ## Enforcement Checklist (pre-flight for any UI change)
 - [ ] No raw styled `<button>` / `<input>` / `<select>` / dialog / card added to a view.

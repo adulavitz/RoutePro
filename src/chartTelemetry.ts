@@ -96,6 +96,70 @@ function groupThousands(value: number): string {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
+/** Metres in one international nautical mile — the unit the adaptive chart ruler speaks. */
+export const METRES_PER_NAUTICAL_MILE = 1852;
+
+/** The largest share of the map frame the adaptive ruler may claim. */
+export const CHART_SCALE_MAX_SPAN_RATIO = 0.4;
+
+/** Below this width a bar cannot be read, so the ruler hides rather than showing a token stub. */
+export const CHART_SCALE_MIN_WIDTH_PX = 48;
+
+/** The ruler's tick segments (alternating fills with rim dividers). */
+export const CHART_SCALE_SEGMENTS = 4;
+
+/** The 1-2-5 steps a nautical scale bar may land on, and the exponents they span. */
+const NAUTICAL_STEP_MANTISSAS = [1, 2, 5] as const;
+const NAUTICAL_MIN_EXPONENT = -5;
+const NAUTICAL_MAX_EXPONENT = 6;
+
+/** Nautical miles per CSS pixel at a latitude and zoom; `NaN` outside the projection. */
+export function nauticalMilesPerPixel(latitude: number, zoom: number): number {
+  const mpp = metresPerPixel(latitude, zoom);
+  if (!Number.isFinite(mpp) || mpp <= 0) return Number.NaN;
+  return mpp / METRES_PER_NAUTICAL_MILE;
+}
+
+/** A nice nautical distance label (`500 nm`, `2 nm`, `0.5 nm`); placeholder for a bad value. */
+export function formatNauticalMiles(nauticalMiles: number): string {
+  if (!Number.isFinite(nauticalMiles) || nauticalMiles <= 0) return TELEMETRY_PLACEHOLDER;
+  return `${Number(nauticalMiles.toPrecision(6))} nm`;
+}
+
+export interface NauticalScaleBar {
+  /** The distance the bar spans, in nautical miles. */
+  nauticalMiles: number;
+  /** The bar's rendered length in CSS pixels. */
+  widthPx: number;
+  /** The readable distance label. */
+  label: string;
+}
+
+/**
+ * The longest 1-2-5 × 10ⁿ nautical bar that fits `maxWidthPx`.  `null` when the position is
+ * unstateable or no readable bar fits — the ruler hides instead of printing a fabricated scale.
+ */
+export function nauticalScaleBar(
+  latitude: number,
+  zoom: number,
+  maxWidthPx: number,
+): NauticalScaleBar | null {
+  const nmPerPx = nauticalMilesPerPixel(latitude, zoom);
+  if (!Number.isFinite(nmPerPx) || nmPerPx <= 0) return null;
+  if (!Number.isFinite(maxWidthPx) || maxWidthPx < CHART_SCALE_MIN_WIDTH_PX) return null;
+  let best: NauticalScaleBar | null = null;
+  for (let exponent = NAUTICAL_MIN_EXPONENT; exponent <= NAUTICAL_MAX_EXPONENT; exponent += 1) {
+    for (const mantissa of NAUTICAL_STEP_MANTISSAS) {
+      const nauticalMiles = mantissa * 10 ** exponent;
+      const widthPx = nauticalMiles / nmPerPx;
+      if (widthPx <= maxWidthPx && (best === null || widthPx > best.widthPx)) {
+        best = { nauticalMiles, widthPx, label: formatNauticalMiles(nauticalMiles) };
+      }
+    }
+  }
+  return best;
+}
+
 /**
  * Map scale → `1:50,000` (two significant figures; the HUD slot is 13ch, the widest is
  * `1:590,000,000` at zoom 0 on the equator) or the placeholder.  Stated at the map centre's

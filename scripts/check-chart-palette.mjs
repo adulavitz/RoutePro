@@ -8,11 +8,11 @@
  *      twelve scheme-dependent ones in both `[data-chart-scheme]` blocks as well, every value
  *      must parse, and no `--chart-*` token may sit unused in the sheet.
  *   2. **The dimmer's promises.** `Full` is the S-52 table untouched, depth tiers stay ordered
- *      shallow ≥ mid ≥ deep, and no preset or the floor may push a role below `min(its floor,
+ *      shallow ≥ mid ≥ deep, and no slider step or the floor may push a role below `min(its floor,
  *      the contrast the table already measures)` — a floor caps dimming, it does not repaint
  *      the standard.
- *   3. **The scheme contract.** Night's dimmer range is the no-op `{1,1}`; a clamped brightness
- *      always equals one of the presets the control offers; the halo polarity follows the ink.
+ *   3. **The scheme contract.** Night's dimmer range is the no-op `{1,1}`; the slider grid sits
+ *      inside the range with a floor above zero (never 0% / black); the halo polarity follows the ink.
  *
  * Run directly: `npm run check:palette`.  The TS module is imported through Node's type
  * stripping (v22.18+/v23.6+), so there is one implementation of the maths, not two.
@@ -25,7 +25,10 @@ import { parseBlocks } from "./css-blocks.mjs";
 import {
   BRIGHTNESS_MAX,
   BRIGHTNESS_MIN,
-  BRIGHTNESS_PRESETS,
+  BRIGHTNESS_PERCENT_MAX,
+  BRIGHTNESS_PERCENT_MIN,
+  BRIGHTNESS_PERCENT_STEP,
+  BRIGHTNESS_STEP,
   CHART_TOKEN_ROLES,
   CONTRAST_FLOORS,
   DEFAULT_CHART_DISPLAY,
@@ -137,10 +140,18 @@ for (const scheme of ["day", "dusk", "night"]) {
 /* 4 — the dimmer keeps every promise on every preset and at the floor -------- */
 
 const FLOORED = ["land", "landEdge", "contour", "rim", "hazard", "navaid", "light", "text"];
+const SLIDER_PERCENTS = [];
+for (
+  let percent = BRIGHTNESS_PERCENT_MIN;
+  percent <= BRIGHTNESS_PERCENT_MAX;
+  percent += BRIGHTNESS_PERCENT_STEP
+) {
+  SLIDER_PERCENTS.push(percent);
+}
 const DIM_STATES = [
-  ...BRIGHTNESS_PRESETS.map((preset) => ({
-    brightness: Number(preset.value),
-    label: `preset ${preset.label}`,
+  ...SLIDER_PERCENTS.map((percent) => ({
+    brightness: percent / 100,
+    label: `slider ${percent}%`,
   })),
   { brightness: BRIGHTNESS_MIN, label: "floor" },
 ];
@@ -187,16 +198,36 @@ if (brightnessRange("night").min !== BRIGHTNESS_MAX || brightnessRange("night").
 if (clampBrightness("night", 0.6) !== BRIGHTNESS_MAX) fail("night must clamp any brightness to Full");
 if (clampBrightness("dusk", 0.1) !== BRIGHTNESS_MIN) fail("dusk must clamp up to BRIGHTNESS_MIN");
 if (clampBrightness("dusk", 9) !== BRIGHTNESS_MAX) fail("dusk must clamp down to BRIGHTNESS_MAX");
-if (!BRIGHTNESS_PRESETS.some((preset) => Number(preset.value) === BRIGHTNESS_MAX)) {
-  fail("the presets must include Full (1) — the clamped night value has to match one");
+if (!(BRIGHTNESS_PERCENT_MIN > 0)) {
+  fail("the brightness floor must sit above 0% — the chart never dims to black");
 }
-for (const preset of BRIGHTNESS_PRESETS) {
-  const value = Number(preset.value);
+if (BRIGHTNESS_PERCENT_MIN !== Math.round(BRIGHTNESS_MIN * 100)) {
+  fail("BRIGHTNESS_PERCENT_MIN must derive from BRIGHTNESS_MIN");
+}
+if (BRIGHTNESS_PERCENT_MAX !== Math.round(BRIGHTNESS_MAX * 100)) {
+  fail("BRIGHTNESS_PERCENT_MAX must derive from BRIGHTNESS_MAX");
+}
+if (BRIGHTNESS_PERCENT_STEP !== Math.round(BRIGHTNESS_STEP * 100) || BRIGHTNESS_PERCENT_STEP <= 0) {
+  fail("BRIGHTNESS_PERCENT_STEP must be a positive integer derived from BRIGHTNESS_STEP");
+}
+if ((BRIGHTNESS_PERCENT_MAX - BRIGHTNESS_PERCENT_MIN) % BRIGHTNESS_PERCENT_STEP !== 0) {
+  fail("the slider grid must land exactly on its ceiling");
+}
+if (SLIDER_PERCENTS[SLIDER_PERCENTS.length - 1] !== BRIGHTNESS_PERCENT_MAX) {
+  fail("the slider grid must include the full-brightness ceiling");
+}
+for (const percent of SLIDER_PERCENTS) {
+  const value = percent / 100;
   if (!(value >= BRIGHTNESS_MIN && value <= BRIGHTNESS_MAX)) {
-    fail(`preset ${preset.label} is outside the dimmer range`);
+    fail(`slider step ${percent}% is outside the dimmer range`);
   }
-  if (clampBrightness("dusk", value) !== value) {
-    fail(`preset ${preset.label} does not survive clampBrightness("dusk", …)`);
+  for (const scheme of ["day", "dusk"]) {
+    if (clampBrightness(scheme, value) !== value) {
+      fail(`slider step ${percent}% does not survive clampBrightness("${scheme}", …)`);
+    }
+  }
+  if (clampBrightness("night", value) !== BRIGHTNESS_MAX) {
+    fail(`night must clamp slider step ${percent}% to Full`);
   }
 }
 if (DEFAULT_CHART_DISPLAY.scheme !== "day" || DEFAULT_CHART_DISPLAY.brightness !== BRIGHTNESS_MAX) {
@@ -221,7 +252,7 @@ if (problems.length > 0) {
 
 const fixedCount = Object.keys(CHART_TOKEN_ROLES).length - SCHEME_ROLES.length;
 console.log(
-  `Chart palette OK — 3 schemes, ${SCHEME_ROLES.length} scheme roles + ${fixedCount} fixed tokens, ${BRIGHTNESS_PRESETS.length} dimmer presets, ${DEPTH_TIER_FLOOR} tier floor.`,
+  `Chart palette OK — 3 schemes, ${SCHEME_ROLES.length} scheme roles + ${fixedCount} fixed tokens, ${BRIGHTNESS_PERCENT_MIN}–${BRIGHTNESS_PERCENT_MAX}% dimmer (step ${BRIGHTNESS_PERCENT_STEP}%), ${DEPTH_TIER_FLOOR} tier floor.`,
 );
 for (const scheme of ["day", "dusk", "night"]) {
   const p = BASE[scheme];

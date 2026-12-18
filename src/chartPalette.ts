@@ -50,21 +50,20 @@ export type ChartColorRole = keyof typeof CHART_TOKEN_ROLES;
 /** One scheme's resolved colours — every value a CSS colour string, exactly as read. */
 export type ChartPalette = Record<ChartColorRole, string>;
 
-/** The dimmer: a multiplier on brilliance, never below the floor. */
+/**
+ * The dimmer: a multiplier on brilliance, never below the floor.  The floor is the safety rule —
+ * the chart dims to 35%, never to black, so the brightness slider cannot make the screen
+ * unreadable in the middle of an approach.
+ */
 export const BRIGHTNESS_MIN = 0.35;
 export const BRIGHTNESS_MAX = 1;
+/** One brightness-slider step (5 percentage points). */
+export const BRIGHTNESS_STEP = 0.05;
 
-/**
- * The presets the view offers.  The curated set has no slider, and three presets answer the
- * wheelhouse case ("dimmer than this, please") without adding a control (Rule 7).
- */
-export const BRIGHTNESS_PRESETS = [
-  { value: "1", label: "Full" },
-  { value: "0.8", label: "80%" },
-  { value: "0.6", label: "60%" },
-] as const;
-
-export type BrightnessPreset = (typeof BRIGHTNESS_PRESETS)[number]["value"];
+/** The integer slider endpoints derived from the range — one source for the control and the gate. */
+export const BRIGHTNESS_PERCENT_MIN = Math.round(BRIGHTNESS_MIN * 100);
+export const BRIGHTNESS_PERCENT_MAX = Math.round(BRIGHTNESS_MAX * 100);
+export const BRIGHTNESS_PERCENT_STEP = Math.round(BRIGHTNESS_STEP * 100);
 
 export interface ChartDisplay {
   scheme: ColorScheme;
