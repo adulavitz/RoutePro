@@ -2116,3 +2116,51 @@
   histograms).  No Tauri, Rust, UI or style code changed — sprite drawing, converter whitelist
   extension and `chartStyle.ts` sprite wiring are named next steps.
 
+## [2026-12-18] Symbol Sprite Pack Tier 1 — Runtime Atlas, Chart Symbol Roles & Converter Whitelist
+
+- **Decision (sprite delivery):** sprites are authored **original SVG sources** (24×24, one per
+  `symbol_id` in `src/assets/symbols/svg/`) and **rasterized in-process** by the new
+  `src/chartSymbols.ts` (Vite `?raw` glob → token fill → 2D canvas at 48 px → `map.addImage(id,
+  imageData, { pixelRatio: 2 })`), re-registered after every `setStyle` (removes-then-adds; waits for
+  `style.load`) and keyed by a palette fingerprint.  Rejected: a static PNG sheet over a new protocol
+  route — it would need a rasterizer dependency (no SVG rasterizer exists in the tree) and a Rust
+  command, and a baked sheet cannot follow the Day/Dusk/Night dimmer.
+- **Decision (colour source):** every SVG names `--chart-*` roles only plus the `--chart-halo`
+  pseudo-token (resolved through `haloFor(palette)`), so the sprite is painted from the same
+  resolved `ChartPalette` as the style layers — one palette, no drift; no literal colour in any SVG
+  (the gate fails one).  Four roles added (`--chart-symbol-port` S-52 buoyage green,
+  `--chart-symbol-starboard` CHRED, `--chart-symbol-special` CHYLW, `--chart-area` S-52 magenta) in
+  the day/dusk/night theme blocks + docs mirror, dimmed by `resolvePalette` and floored at 1.5:1.
+- **Decision (style):** `chartStyle.ts` gains `routeAreaLayers(palette)` (pipeline active/disused/
+  overhead, pipeline area, fairway, anchorage) and `symbolMarkLayers()` — one `chartSymbolLayer` per
+  authored sprite (30), filtered on the S-57 code the audit mapped, `icon-anchor: "center"` (the
+  `[0.5, 0.5]` pivot), `icon-allow-overlap` + `icon-ignore-placement` so a charted aid is never
+  collided away.  Pruned codes keep the existing circle mark (its filter now excludes the codes a
+  sprite covers) — no layer invents an icon for a zero-hit combination.
+- **Decision (converter normalisation):** S-57 code attributes are list-typed and GDAL's
+  GeoPackage driver stores them as JSON strings (`COLOUR = [ "1" ]`), which a MapLibre expression
+  cannot compare.  `projectionFor()` therefore projects any layer whose selected attributes contain
+  a `String(JSON)` field through the SQLite dialect: `CAST(json_extract(attr,'$[0]') AS INTEGER) AS
+  attr`, with `-mapFieldType String=Integer` so a NULL-first column stays an Integer in every cell
+  (the dialect otherwise infers String and an append fails on type disagreement).  Measured across
+  the staged LA/TX cells — list attributes are String(JSON), CATLAM/BOYSHP/BCNSHP/CATWRK/CATOBS/
+  CATMOR/TOPSHP/CATRTB/CATTSS/CATPLE/SCAMIN are Integer.  Absent codes stay NULL (never a
+  fabricated 0).
+- **Decision (whitelist alignment):** WHITELIST 14 → 30 layers (adds TSEZNE, FAIRWY, ACHARE, RESARE,
+  PIPARE, PIPSOL, PIPOHD, BOYISD, BOYSPP, OFSPLF, MORFAC, PILPNT, DAYMAR, TOPMAR, RTPBCN, FOGSIG)
+  with the audit's attributes; z10 for route/area context, z11 for point marks (z9 base/z13
+  soundings unchanged).
+- **Decision (gate):** `check:symbols` now also enforces sprite-manifest parity (core-only, tier/
+  pivot/file agreement, orphan SVGs), tier-1 completeness (hard fail; tier-2 owed is counted and
+  reported), SVG palette-only tokens + no colour literals, `chartStyle.ts` `icon:` ↔ sprite parity
+  and `icon-anchor: center`, and manifest↔converter layer/attribute coverage.
+- **Measured:** converter smoke LA/TX (`US5HOUCH,US4TX1MK`): 27 layers tiled, 0 clip notices,
+  795,873 B, decoded `pipsol STATUS:4`, `fairwy RESTRN:21 TRAFIC:4`; Santa Barbara re-convert
+  (`US5CA1LC,US4CA1ER`) → `validate-archive.mjs` PASSED.  `tauri:dev` controlled smoke: 24 new log
+  lines including `30 symbol image(s) registered at 24px ×2`, 0 ERROR/WARN (a stale dev tree from
+  10:00 held `os error 32` and was stopped first).
+- **Next (named):** Tier-2 sprites (22) + remaining families (special marks, rocks, TSS, safety/
+  restricted areas, daymark, topmark, racon, fog signal, pilot, mooring, wreck mast/remains,
+  obstruction snag/fish haven) and their style layers → 52/52; `ocr delegate` review report; operator
+  visual pass; `npm run tauri build`.
+

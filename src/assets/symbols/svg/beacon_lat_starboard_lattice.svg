@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <g fill="none" stroke="var(--chart-halo)" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M12 3.8 17.6 19.4H6.4z"/>
+    <path d="M9.7 12h4.6M8.6 15.6h6.8" stroke-width="3"/>
+  </g>
+  <g fill="none" stroke="var(--chart-symbol-starboard)" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M12 4.4 17.2 19H6.8z" stroke-width="1.8"/>
+    <path d="M9.7 12h4.6M8.6 15.6h6.8" stroke-width="1.4"/>
+  </g>
+</svg>

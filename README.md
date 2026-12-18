@@ -147,14 +147,27 @@ inventory** in SQLite and drives everything from a local manifest — no remote 
   bathymetry or radar joins without a layout rewrite.
 - **Gate:** `npm run check:catalog`.
 
-## Symbol-pack demand audit (Gulf of America — LA/TX)
+## Symbol pack & converter whitelist (Gulf of America — LA/TX)
 
 `src/assets/symbols/symbol-manifest.json` (`routepro-gulf-symbols` v1) locks the measured symbol
-demand before any sprite is drawn: 52 core icons (tier 1: 30, tier 2: 22) plus 29 documented prunes
-(24 zero-hit, 5 out-of-region ice/polar), measured over eight LA/TX NOAA ENC cells (harbour,
-approach, coastal/offshore) by `scripts/chart-pipeline/audit-symbol-demand.mjs`. Every row carries
-`symbol_id`, `tier`, `pivot`, `tile_hit_count` and `status`; `npm run check:symbols` keeps the
-manifest honest. Full report: `tile-sandbox-eval/17-symbol-demand-audit.md`.
+demand: 52 core icons (tier 1: 30, tier 2: 22) plus 29 documented prunes (24 zero-hit, 5
+out-of-region ice/polar), measured over eight LA/TX NOAA ENC cells (harbour, approach,
+coastal/offshore) by `scripts/chart-pipeline/audit-symbol-demand.mjs`. Full report:
+`tile-sandbox-eval/17-symbol-demand-audit.md`.
+
+**Tier 1 sprites are authored (30/30):** one original 24×24 SVG per icon under
+`src/assets/symbols/svg/` (palette tokens only, no literal colours, `--chart-halo` outline) with
+`sprite-manifest.json` locking `view_box`, `pixel_size` 24, `pixel_ratio` 2 and the `[0.5, 0.5]`
+pivot. `src/chartSymbols.ts` rasterizes the pack in-process per resolved `ChartPalette` (Day/Dusk/
+Night, dimmer-aware) and registers it with `map.addImage` — no dependency, no protocol route. Four
+new chart roles (`--chart-symbol-port`, `--chart-symbol-starboard`, `--chart-symbol-special`,
+`--chart-area`) carry the S-52 buoyage/area colours across every scheme block and the docs mirror.
+`src/chartStyle.ts` draws the route/area layers plus one symbol layer per authored sprite, with the
+old circle marks kept as the fallback for pruned or un-normalised codes. The converter whitelist
+(`scripts/chart-pipeline/convert-enc.mjs`) now carries all 30 audited layers and normalises S-57
+list attributes (`COLOUR`, `STATUS`, `CATOFP`, …) to integer codes through a SQLite projection.
+`npm run check:symbols` enforces sprite parity, palette-only SVGs, style ↔ sprite references and
+converter attribute coverage; tier-2 sprites (22) are still owed.
 
 ## Recommended IDE Setup
 

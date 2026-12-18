@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <g fill="var(--chart-halo)" stroke="var(--chart-halo)" stroke-width="2.2">
+    <circle cx="12" cy="14" r="5.4"/>
+    <circle cx="9.7" cy="5.2" r="2"/>
+    <circle cx="14.3" cy="5.2" r="2"/>
+  </g>
+  <circle cx="12" cy="14" r="5.2" fill="var(--chart-rim)" stroke="var(--chart-rim)" stroke-width="0.9"/>
+  <rect x="7.7" y="12.4" width="8.6" height="2.4" fill="var(--chart-symbol-starboard)"/>
+  <circle cx="9.7" cy="5.2" r="1.8" fill="var(--chart-symbol-starboard)" stroke="var(--chart-rim)" stroke-width="0.9"/>
+  <circle cx="14.3" cy="5.2" r="1.8" fill="var(--chart-symbol-starboard)" stroke="var(--chart-rim)" stroke-width="0.9"/>
+</svg>

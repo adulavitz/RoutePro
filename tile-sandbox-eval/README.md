@@ -552,4 +552,29 @@ cells for Louisiana and Texas coastal/offshore waters:
   `tile-sandbox-eval/scratch/symbol-audit/audit-report.json`.
 - **Not done here (named):** no sprites drawn, no converter whitelist or `chartStyle.ts` change yet.
 
+## 12. Symbol sprite pack — Tier 1 + converter whitelist (2026-12-18)
+
+- **Sprites:** 30 original 24×24 SVGs (`src/assets/symbols/svg/`) — lateral buoys/beacons,
+  safe-water/isolated-danger, light colours, wrecks, obstructions, platforms, pipelines, fairway,
+  anchorage. Palette tokens only (`--chart-*` + `--chart-halo`), no literal colour;
+  `sprite-manifest.json` locks `view_box`, `pixel_size` 24, `pixel_ratio` 2 and the `[0.5, 0.5]`
+  pivot.
+- **Colours:** `--chart-symbol-port`, `--chart-symbol-starboard`, `--chart-symbol-special`,
+  `--chart-area` added across Day/Dusk/Night + docs mirror, dimmer-aware, 1.5:1 contrast floors.
+- **Runtime atlas:** `src/chartSymbols.ts` rasterizes the SVG pack in-process from the resolved
+  palette and registers it with `map.addImage` (`pixelRatio: 2`); re-applied after `setStyle`;
+  no dependency, no protocol route.
+- **Style:** `chartStyle.ts` route/area layers + one symbol layer per authored sprite with numeric
+  S-57 code filters; circle marks retained as fallback for pruned/un-normalised codes.
+- **Converter:** whitelist 14 → 30 S-57 layers with the audit's attributes; list-typed attributes
+  (`COLOUR`, `STATUS`, `CATOFP`, `CATSPM`, `CATACH`, `CATREA`, `RESTRN`, `CATPIP`, `CATLIT`)
+  normalised to integer codes through a SQLite-dialect projection
+  (`CAST(json_extract(attr,'$[0]') AS INTEGER)`, `-mapFieldType String=Integer`).
+- **Measured:** LA/TX converter smoke (`US5HOUCH,US4TX1MK`) — 27 layers, 0 clip notices, 795,873 B,
+  decoded `pipsol STATUS:4` / `fairwy RESTRN:21 TRAFIC:4`; Santa Barbara re-convert
+  (`US5CA1LC,US4CA1ER`) — `validate-archive.mjs` PASSED. `tauri:dev` — `30 symbol image(s)
+  registered at 24px ×2`, 0 ERROR/WARN.
+- **Owed:** Tier-2 sprites (22) + their style layers and the 52/52 gate; delegate review; operator
+  visual pass; `npm run tauri build`.
+
 

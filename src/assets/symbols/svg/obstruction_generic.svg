@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <path d="M12 6.6v10.8M6.6 12h10.8" fill="none" stroke="var(--chart-halo)" stroke-width="3.2" stroke-linecap="round"/>
+  <g fill="var(--chart-halo)">
+    <circle cx="7.2" cy="7.2" r="1.8"/>
+    <circle cx="16.8" cy="7.2" r="1.8"/>
+    <circle cx="7.2" cy="16.8" r="1.8"/>
+    <circle cx="16.8" cy="16.8" r="1.8"/>
+  </g>
+  <path d="M12 7v10M7 12h10" fill="none" stroke="var(--chart-hazard)" stroke-width="1.8" stroke-linecap="round"/>
+  <g fill="var(--chart-hazard)">
+    <circle cx="7.2" cy="7.2" r="1.1"/>
+    <circle cx="16.8" cy="7.2" r="1.1"/>
+    <circle cx="7.2" cy="16.8" r="1.1"/>
+    <circle cx="16.8" cy="16.8" r="1.1"/>
+  </g>
+</svg>

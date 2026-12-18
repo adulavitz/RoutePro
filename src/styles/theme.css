@@ -127,6 +127,10 @@
   --chart-hazard: #ea5471; /* CHRED */
   --chart-navaid: #e1e139; /* CHYLW */
   --chart-light: #0080ff; /* MARBL */
+  --chart-symbol-port: #00b74f; /* S-52 buoyage green — IALA Region B port hand */
+  --chart-symbol-starboard: #ea5471; /* S-52 CHRED — Region B starboard hand */
+  --chart-symbol-special: #e1e139; /* S-52 CHYLW — special purpose marks */
+  --chart-area: #a321a3; /* S-52 magenta — fairway / TSS / anchorage / pipeline areas */
   --chart-text: #000000; /* CHBLK */
   --chart-halo-light: rgba(255, 255, 255, 0.9); /* halo under dark ink */
   --chart-halo-dark: rgba(0, 0, 0, 0.85); /* halo under light ink */
@@ -135,7 +139,7 @@
   /* HUD chrome ground (cursor capsule + nautical scale bar) — app chrome, not S-52 symbology:
      an opaque white plate over the light day sea, so the black `--chart-text` ink measures 21:1
      whatever chart feature passes beneath it (a translucent plate would make that a variable).
-     Day is `:root`; dusk and night override it beside the twelve chart roles. */
+     Day is `:root`; dusk and night override it beside the scheme-dependent chart roles. */
   --chart-hud-surface: #ffffff;
 }
 
@@ -196,8 +200,8 @@
    Set as `data-chart-scheme` on <html> by `applyChartScheme` (chartStyle.ts).
    Only the chart's own stack reads them, and the attribute is independent of
    `data-theme`: a mariner picks Day / Dusk / Night for the chart, not the
-   window chrome. Day is the `:root` block above; these override the 12
-   scheme-dependent chart roles and the HUD chrome ground (`--chart-hud-surface`).
+   window chrome. Day is the `:root` block above; these override the scheme-
+   dependent chart roles and the HUD chrome ground (`--chart-hud-surface`).
    `--chart-halo-*` and `--chart-outline-*` are scheme-independent and are not
    repeated here.
 
@@ -217,6 +221,10 @@
   --chart-hazard: #9b3549;
   --chart-navaid: #8b8b1f;
   --chart-light: #0077f3;
+  --chart-symbol-port: #007934;
+  --chart-symbol-starboard: #9b3549;
+  --chart-symbol-special: #8b8b1f;
+  --chart-area: #6b156b;
   --chart-text: #dde7ec;
   --chart-hud-surface: #0f1b21;
 }
@@ -233,6 +241,10 @@
   --chart-hazard: #390e16;
   --chart-navaid: #323206;
   --chart-light: #002655;
+  --chart-symbol-port: #002e14;
+  --chart-symbol-starboard: #390e16;
+  --chart-symbol-special: #323206;
+  --chart-area: #280828;
   --chart-text: #aab7bf;
   --chart-hud-surface: #0e1519;
 }

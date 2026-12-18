@@ -1,6 +1,23 @@
 # Active Context
 
 ## Current Focus
+- **Symbol sprite pack — Tier 1 (2026-12-18).** 30/30 tier-1 original SVGs committed under
+  `src/assets/symbols/svg/` + `sprite-manifest.json`; `src/chartSymbols.ts` rasterizes them
+  in-process from the resolved `ChartPalette` (Day/Dusk/Night, dimmer-aware) and registers them
+  with `map.addImage` (`pixelRatio: 2`), re-applied after every `setStyle`; `chartStyle.ts` gained
+  the route/area layers and one symbol layer per authored sprite (30 layers) with the circle marks
+  as fallback; four new chart roles (`--chart-symbol-port`, `--chart-symbol-starboard`,
+  `--chart-symbol-special`, `--chart-area`) in `theme.css` + docs mirror + `chartPalette.ts` +
+  `check:palette` floors; converter whitelist extended to 30 S-57 layers with type-aware
+  normalisation of list attributes (`String(JSON)` → integer code through a SQLite-dialect
+  projection + `-mapFieldType String=Integer`); `check:symbols` now enforces sprite parity,
+  palette-only SVGs, style ↔ sprite references and converter attribute coverage (tier-2 22/22 still
+  owed). Gates green: tsc 0 · check:tokens 145/4 · check:palette OK (17+4) · check:settings 6 ·
+  check:telemetry OK · check:catalog OK · check:symbols OK · build 123 modules (CSS 110.51 kB, JS
+  1,450.41 kB) · cargo check 0 · cargo test --lib 157 passed · converter smokes (LA/TX 27 layers /
+  0 clip notices; Santa Barbara validate-archive PASSED) · `tauri:dev` smoke 24 new lines
+  (2,192 → 2,216) incl. `30 symbol image(s) registered at 24px ×2`, 0 ERROR/WARN, tree stopped.
+  Next: Tier 2 (22 sprites + remaining families + full 52/52 gate + delegate review).
 - **Symbol-pack demand audit — Gulf of America (LA/TX) (2026-12-18).** Eight NOAA ENC cells staged
   (harbour/approach/coastal; LA + TX; gitignored scratch); `scripts/chart-pipeline/audit-symbol-demand.mjs`
   measured the layer/feature/attribute histogram — **8 cells, 7,723 features, 82 S-57 layers**, 0

@@ -16,8 +16,8 @@
  *   • **No URL that leaves the process.**  Tiles come from `routepro-tile://{archive_id}/{z}/{x}/{y}`
  *     (the archive id is the cache key, so a swap changes the URL) and glyphs from
  *     `routepro-tile://glyphs/{fontstack}/{range}.pbf` — both served over the guarded IPC bridge.
- *     The backdrop is one more archive id on the same protocol; there is no sprite, no remote style,
- *     no attribution image.
+ *     Symbols come from the original sprite pack rasterized in-process (`chartSymbols.ts`) and
+ *     registered with `addImage`; there is no remote style and no attribution image.
  *
  *   • **Only the layers the archive actually carries.**  The style is filtered against
  *     `archive.vector_layers`, so a harbour-only archive does not produce "source layer not found"
@@ -30,7 +30,7 @@
  *     `minzoom`/`maxzoom`/`bounds`, so zooming out past coverage simply stops requesting chart
  *     tiles and leaves the backdrop visible — no blank void and no tile error.
  */
-import type { Map as MapLibreMap, MapOptions } from "maplibre-gl";
+import type { FilterSpecification, Map as MapLibreMap, MapOptions } from "maplibre-gl";
 
 import {
   CHART_TOKEN_ROLES,
@@ -144,6 +144,335 @@ function boundsRing(bounds: ChartBounds): number[][] {
 }
 
 /**
+ * One authored sprite layer.  `icon` is a `symbol_id` from `src/assets/symbols/sprite-manifest.json`
+ * (registered by `chartSymbols.ts`); `filter` selects the S-57 code combination the sprite stands
+ * for — the converter normalises list-typed attributes to integer codes, so the filters compare
+ * numbers.
+ */
+interface ChartSymbolLayerSpec {
+  id: string;
+  sourceLayer: string;
+  icon: string;
+  filter?: FilterSpecification;
+  placement?: "point" | "line";
+}
+
+type ChartLayer = ChartStyle["layers"][number];
+type ChartSymbolLayer = Extract<ChartLayer, { type: "symbol" }>;
+
+/**
+ * Builds one symbol layer.
+ *
+ * `icon-anchor: "center"` is the manifest's `[0.5, 0.5]` pivot.  Charted aids are never hidden by
+ * MapLibre's collision pass and do not reserve space (`icon-allow-overlap` / `icon-ignore-placement`),
+ * so every mark the chart carries is drawn, exactly as the circle marks were before them.
+ */
+function chartSymbolLayer(spec: ChartSymbolLayerSpec): ChartSymbolLayer {
+  return {
+    id: spec.id,
+    type: "symbol",
+    source: "chart",
+    "source-layer": spec.sourceLayer,
+    ...(spec.filter ? { filter: spec.filter } : {}),
+    layout: {
+      "icon-image": spec.icon,
+      "icon-anchor": "center",
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true,
+      "icon-size": ["interpolate", ["linear"], ["zoom"], 11, 0.7, 15, 1],
+      ...(spec.placement === "line"
+        ? {
+            "symbol-placement": "line" as const,
+            "symbol-spacing": 120,
+            "icon-rotation-alignment": "map" as const,
+          }
+        : {}),
+    },
+  };
+}
+
+/**
+ * Route / area context layers: pipelines (in use / disused / overhead), pipeline areas, safety
+ * fairways and anchorages.  Magenta (`palette.area`) is the S-52 colour family for these routes;
+ * the disused pipeline is dashed and the pipeline-area boundary is dotted, so the three pipeline
+ * geometries never read alike.
+ */
+function routeAreaLayers(palette: ChartPalette): ChartStyle["layers"] {
+  return [
+    {
+      id: "pipeline-active",
+      type: "line",
+      source: "chart",
+      "source-layer": "pipsol",
+      filter: ["!", ["==", ["get", "STATUS"], 4]],
+      paint: { "line-color": palette.area, "line-width": 1.5, "line-opacity": 0.9 },
+    },
+    {
+      id: "pipeline-disused",
+      type: "line",
+      source: "chart",
+      "source-layer": "pipsol",
+      filter: ["==", ["get", "STATUS"], 4],
+      paint: {
+        "line-color": palette.area,
+        "line-width": 1.3,
+        "line-opacity": 0.75,
+        "line-dasharray": [4, 3],
+      },
+    },
+    {
+      id: "pipeline-overhead",
+      type: "line",
+      source: "chart",
+      "source-layer": "pipohd",
+      paint: { "line-color": palette.area, "line-width": 1.3, "line-opacity": 0.9 },
+    },
+    {
+      id: "pipeline-area-fill",
+      type: "fill",
+      source: "chart",
+      "source-layer": "pipare",
+      paint: { "fill-color": palette.area, "fill-opacity": 0.1 },
+    },
+    {
+      id: "pipeline-area-outline",
+      type: "line",
+      source: "chart",
+      "source-layer": "pipare",
+      paint: {
+        "line-color": palette.area,
+        "line-width": 1.3,
+        "line-dasharray": [2, 2],
+      },
+    },
+    {
+      id: "fairway-fill",
+      type: "fill",
+      source: "chart",
+      "source-layer": "fairwy",
+      paint: { "fill-color": palette.area, "fill-opacity": 0.08 },
+    },
+    {
+      id: "fairway-boundary",
+      type: "line",
+      source: "chart",
+      "source-layer": "fairwy",
+      paint: {
+        "line-color": palette.area,
+        "line-width": 1.4,
+        "line-dasharray": [6, 3],
+      },
+    },
+    {
+      id: "anchorage-fill",
+      type: "fill",
+      source: "chart",
+      "source-layer": "achare",
+      paint: { "fill-color": palette.area, "fill-opacity": 0.08 },
+    },
+    {
+      id: "anchorage-boundary",
+      type: "line",
+      source: "chart",
+      "source-layer": "achare",
+      paint: {
+        "line-color": palette.area,
+        "line-width": 1.2,
+        "line-dasharray": [4, 3],
+      },
+    },
+  ];
+}
+
+/**
+ * Point and line symbol layers for the Tier-1 authored sprites.  One layer per sprite: its filter is
+ * the S-57 code combination the demand audit mapped to that `symbol_id` — codes the audit pruned
+ * (zero measured hits) deliberately have no layer, and the base circle marks keep drawing those
+ * features rather than an invented glyph.
+ */
+function symbolMarkLayers(): ChartStyle["layers"] {
+  return [
+    // Region B lateral buoys (CATLAM 1 port/green, 2 starboard/red, 3 preferred-to-starboard).
+    chartSymbolLayer({
+      id: "boylat-port-can",
+      sourceLayer: "boylat",
+      icon: "buoy_lat_port_can",
+      filter: ["all", ["==", ["get", "CATLAM"], 1], ["==", ["get", "BOYSHP"], 2]],
+    }),
+    chartSymbolLayer({
+      id: "boylat-port-pillar",
+      sourceLayer: "boylat",
+      icon: "buoy_lat_port_pillar",
+      filter: ["all", ["==", ["get", "CATLAM"], 1], ["==", ["get", "BOYSHP"], 4]],
+    }),
+    chartSymbolLayer({
+      id: "boylat-starboard-conical",
+      sourceLayer: "boylat",
+      icon: "buoy_lat_starboard_conical",
+      filter: ["all", ["==", ["get", "CATLAM"], 2], ["==", ["get", "BOYSHP"], 1]],
+    }),
+    chartSymbolLayer({
+      id: "boylat-starboard-pillar",
+      sourceLayer: "boylat",
+      icon: "buoy_lat_starboard_pillar",
+      filter: ["all", ["==", ["get", "CATLAM"], 2], ["==", ["get", "BOYSHP"], 4]],
+    }),
+    chartSymbolLayer({
+      id: "boylat-pref-starboard",
+      sourceLayer: "boylat",
+      icon: "buoy_pref_channel_starboard",
+      filter: ["==", ["get", "CATLAM"], 3],
+    }),
+    // Region B lateral beacons (CATLAM 1/2; BCNSHP 1 stake, 4 lattice, 5 pile).
+    chartSymbolLayer({
+      id: "bcnlat-port-stake",
+      sourceLayer: "bcnlat",
+      icon: "beacon_lat_port_stake",
+      filter: ["all", ["==", ["get", "CATLAM"], 1], ["==", ["get", "BCNSHP"], 1]],
+    }),
+    chartSymbolLayer({
+      id: "bcnlat-port-pile",
+      sourceLayer: "bcnlat",
+      icon: "beacon_lat_port_pile",
+      filter: ["all", ["==", ["get", "CATLAM"], 1], ["==", ["get", "BCNSHP"], 5]],
+    }),
+    chartSymbolLayer({
+      id: "bcnlat-starboard-stake",
+      sourceLayer: "bcnlat",
+      icon: "beacon_lat_starboard_stake",
+      filter: ["all", ["==", ["get", "CATLAM"], 2], ["==", ["get", "BCNSHP"], 1]],
+    }),
+    chartSymbolLayer({
+      id: "bcnlat-starboard-pile",
+      sourceLayer: "bcnlat",
+      icon: "beacon_lat_starboard_pile",
+      filter: ["all", ["==", ["get", "CATLAM"], 2], ["==", ["get", "BCNSHP"], 5]],
+    }),
+    chartSymbolLayer({
+      id: "bcnlat-starboard-lattice",
+      sourceLayer: "bcnlat",
+      icon: "beacon_lat_starboard_lattice",
+      filter: ["all", ["==", ["get", "CATLAM"], 2], ["==", ["get", "BCNSHP"], 4]],
+    }),
+    chartSymbolLayer({ id: "boysaw", sourceLayer: "boysaw", icon: "buoy_safe_water" }),
+    chartSymbolLayer({ id: "boyisd", sourceLayer: "boyisd", icon: "buoy_isolated_danger" }),
+    // Lights by COLOUR (1 white, 3 red, 4 green, 6 yellow); other colours keep the base circle.
+    chartSymbolLayer({
+      id: "lights-white",
+      sourceLayer: "lights",
+      icon: "light_white",
+      filter: ["==", ["get", "COLOUR"], 1],
+    }),
+    chartSymbolLayer({
+      id: "lights-red",
+      sourceLayer: "lights",
+      icon: "light_red",
+      filter: ["==", ["get", "COLOUR"], 3],
+    }),
+    chartSymbolLayer({
+      id: "lights-green",
+      sourceLayer: "lights",
+      icon: "light_green",
+      filter: ["==", ["get", "COLOUR"], 4],
+    }),
+    chartSymbolLayer({
+      id: "lights-yellow",
+      sourceLayer: "lights",
+      icon: "light_yellow",
+      filter: ["==", ["get", "COLOUR"], 6],
+    }),
+    // Wrecks by CATWRK (1 non-dangerous, 2 dangerous, 5 hull showing).
+    chartSymbolLayer({
+      id: "wrecks-dangerous",
+      sourceLayer: "wrecks",
+      icon: "wreck_dangerous",
+      filter: ["==", ["get", "CATWRK"], 2],
+    }),
+    chartSymbolLayer({
+      id: "wrecks-non-dangerous",
+      sourceLayer: "wrecks",
+      icon: "wreck_non_dangerous",
+      filter: ["==", ["get", "CATWRK"], 1],
+    }),
+    chartSymbolLayer({
+      id: "wrecks-hull-showing",
+      sourceLayer: "wrecks",
+      icon: "wreck_hull_showing",
+      filter: ["==", ["get", "CATWRK"], 5],
+    }),
+    // Obstructions by CATOBS (2 wellhead, 6/7 foul area; no CATOBS at all is the generic mark).
+    chartSymbolLayer({
+      id: "obstrn-wellhead",
+      sourceLayer: "obstrn",
+      icon: "obstruction_wellhead",
+      filter: ["==", ["get", "CATOBS"], 2],
+    }),
+    chartSymbolLayer({
+      id: "obstrn-foul-area",
+      sourceLayer: "obstrn",
+      icon: "obstruction_foul_area",
+      filter: ["any", ["==", ["get", "CATOBS"], 6], ["==", ["get", "CATOBS"], 7]],
+    }),
+    chartSymbolLayer({
+      id: "obstrn-generic",
+      sourceLayer: "obstrn",
+      icon: "obstruction_generic",
+      filter: ["!", ["has", "CATOBS"]],
+    }),
+    // Offshore platforms by CATOFP (2 production; 1 rig and 8 FPSO are pruned rows, so the
+    // generic sprite covers every other code and the absent attribute).
+    chartSymbolLayer({
+      id: "ofsplf-production",
+      sourceLayer: "ofsplf",
+      icon: "platform_production",
+      filter: ["==", ["get", "CATOFP"], 2],
+    }),
+    chartSymbolLayer({
+      id: "ofsplf-generic",
+      sourceLayer: "ofsplf",
+      icon: "platform_generic",
+      filter: [
+        "!",
+        [
+          "any",
+          ["==", ["get", "CATOFP"], 2],
+          ["==", ["get", "CATOFP"], 1],
+          ["==", ["get", "CATOFP"], 8],
+        ],
+      ],
+    }),
+    // Pipeline icons: repeated along the line for PIPOHD/PIPSOL, centred on the area for PIPARE.
+    chartSymbolLayer({
+      id: "pipeline-active-symbol",
+      sourceLayer: "pipsol",
+      icon: "pipeline_active",
+      filter: ["!", ["==", ["get", "STATUS"], 4]],
+      placement: "line",
+    }),
+    chartSymbolLayer({
+      id: "pipeline-disused-symbol",
+      sourceLayer: "pipsol",
+      icon: "pipeline_disused",
+      filter: ["==", ["get", "STATUS"], 4],
+      placement: "line",
+    }),
+    chartSymbolLayer({
+      id: "pipeline-overhead-symbol",
+      sourceLayer: "pipohd",
+      icon: "pipeline_overhead",
+      placement: "line",
+    }),
+    chartSymbolLayer({
+      id: "pipeline-area-symbol",
+      sourceLayer: "pipare",
+      icon: "pipeline_area",
+    }),
+    chartSymbolLayer({ id: "fairway-symbol", sourceLayer: "fairwy", icon: "safety_fairway" }),
+    chartSymbolLayer({ id: "anchorage-symbol", sourceLayer: "achare", icon: "anchorage_area" }),
+  ];
+}
+
+/**
  * One GeoJSON polygon per installed archive's coverage, for the outline layers.
  *
  * Pure over the mirror in `src/types.ts`; the outline's numbers are the archive's own header bounds,
@@ -229,19 +558,6 @@ function chartSourceAndLayers(
       },
     },
     {
-      id: "depcnt-label",
-      type: "symbol",
-      source: "chart",
-      "source-layer": "depcnt",
-      minzoom: 11,
-      layout: {
-        "text-field": ["to-string", ["get", "VALDCO"]],
-        "text-font": [CHART_FONT_STACK],
-        "text-size": 11,
-      },
-      paint: { "text-color": palette.text, "text-halo-color": halo, "text-halo-width": 1.5 },
-    },
-    {
       id: "uwtroc",
       type: "circle",
       source: "chart",
@@ -259,6 +575,16 @@ function chartSourceAndLayers(
       type: "circle",
       source: "chart",
       "source-layer": "obstrn",
+      // Base mark for the obstructions the sprite pack does not symbolise: any CATOBS other than
+      // wellhead (2) and foul area (6/7), i.e. the codes whose sprites the audit pruned or that
+      // arrive before Tier 2.  An OBSTRN with no CATOBS is the generic sprite, not this dot.
+      filter: [
+        "all",
+        ["has", "CATOBS"],
+        ["!=", ["get", "CATOBS"], 2],
+        ["!=", ["get", "CATOBS"], 6],
+        ["!=", ["get", "CATOBS"], 7],
+      ],
       paint: {
         "circle-color": palette.hazard,
         "circle-radius": 2.8,
@@ -287,6 +613,9 @@ function chartSourceAndLayers(
       type: "circle",
       source: "chart",
       "source-layer": "lights",
+      // Base dot only for lights the four colour sprites do not cover (other colours, or an
+      // archive built before the converter normalised COLOUR to an integer code).
+      filter: ["!", ["in", ["get", "COLOUR"], ["literal", [1, 3, 4, 6]]]],
       paint: {
         "circle-color": palette.light,
         "circle-radius": 3.2,
@@ -305,6 +634,21 @@ function chartSourceAndLayers(
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 1.2, 15, 2],
         "circle-opacity": 0.9,
       },
+    },
+    ...routeAreaLayers(palette),
+    ...symbolMarkLayers(),
+    {
+      id: "depcnt-label",
+      type: "symbol",
+      source: "chart",
+      "source-layer": "depcnt",
+      minzoom: 11,
+      layout: {
+        "text-field": ["to-string", ["get", "VALDCO"]],
+        "text-font": [CHART_FONT_STACK],
+        "text-size": 11,
+      },
+      paint: { "text-color": palette.text, "text-halo-color": halo, "text-halo-width": 1.5 },
     },
     {
       id: "soundg-label",

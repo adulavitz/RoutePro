@@ -119,6 +119,10 @@
   --chart-hazard: #ea5471;
   --chart-navaid: #e1e139;
   --chart-light: #0080ff;
+  --chart-symbol-port: #00b74f;
+  --chart-symbol-starboard: #ea5471;
+  --chart-symbol-special: #e1e139;
+  --chart-area: #a321a3;
   --chart-text: #000000;
   --chart-halo-light: rgba(255, 255, 255, 0.9);
   --chart-halo-dark: rgba(0, 0, 0, 0.85);
@@ -176,7 +180,7 @@
 
 /* ============================================================================
    Chart display schemes — S-52 / S-101 Dusk and Night (mirrors theme.css).
-   Day is the `:root` block above; these override the 12 scheme-dependent
+   Day is the `:root` block above; these override the scheme-dependent
    `--chart-*` roles plus the HUD chrome ground (`--chart-hud-surface`).
    ============================================================================ */
 [data-chart-scheme="dusk"] {
@@ -191,6 +195,10 @@
   --chart-hazard: #9b3549;
   --chart-navaid: #8b8b1f;
   --chart-light: #0077f3;
+  --chart-symbol-port: #007934;
+  --chart-symbol-starboard: #9b3549;
+  --chart-symbol-special: #8b8b1f;
+  --chart-area: #6b156b;
   --chart-text: #dde7ec;
   --chart-hud-surface: #0f1b21;
 }
@@ -207,6 +215,10 @@
   --chart-hazard: #390e16;
   --chart-navaid: #323206;
   --chart-light: #002655;
+  --chart-symbol-port: #002e14;
+  --chart-symbol-starboard: #390e16;
+  --chart-symbol-special: #323206;
+  --chart-area: #280828;
   --chart-text: #aab7bf;
   --chart-hud-surface: #0e1519;
 }

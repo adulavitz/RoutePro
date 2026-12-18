@@ -15,7 +15,10 @@
  *   2. **Whitelist pass**, one `ogr2ogr -nln <name> -select <attrs>` per layer into a single
  *      `tiles.gpkg`.  S-57 layers carry ~40 attributes each (RCID, LNAM, RECDAT…); tiling them all
  *      would multiply tile size for fields nothing renders.  A layer a cell does not carry is
- *      skipped **and named** in the output — never silently.
+ *      skipped **and named** in the output — never silently.  A selection that includes a
+ *      list-typed S-57 code attribute (`COLOUR`, `STATUS`, `CATOFP`, …) is projected through
+ *      GDAL's SQLite dialect so the first list element is cast to an integer code (the GeoPackage
+ *      driver would otherwise carry the value as a JSON string `[ "4" ]` that a style cannot match).
  *   3. **One `-f PMTiles` run.**  Per-layer zoom staggering is expressed through the driver's `CONF`
  *      creation option (a JSON map of source layer -> `{target_name, minzoom, maxzoom}`), because
  *      `-lco` applies to every layer of the run.
@@ -46,14 +49,34 @@ const WHITELIST = [
   { layer: "DEPCNT", name: "depcnt", minzoom: 10, maxzoom: 15, attributes: ["VALDCO", "SCAMIN"] },
   { layer: "TSSBND", name: "tssbnd", minzoom: 10, maxzoom: 15, attributes: ["SCAMIN"] },
   { layer: "TSSLPT", name: "tsslpt", minzoom: 10, maxzoom: 15, attributes: ["SCAMIN"] },
+  { layer: "TSEZNE", name: "tsezne", minzoom: 10, maxzoom: 15, attributes: ["CATTSS", "SCAMIN"] },
+  // Route / area context (z10, matching TSSBND/TSSLPT): fairways, anchorages, restricted and
+  // safety zones, pipeline areas and submarine/overhead pipelines.
+  { layer: "FAIRWY", name: "fairwy", minzoom: 10, maxzoom: 15, attributes: ["RESTRN", "TRAFIC", "SCAMIN"] },
+  { layer: "ACHARE", name: "achare", minzoom: 10, maxzoom: 15, attributes: ["CATACH", "SCAMIN"] },
+  { layer: "RESARE", name: "resare", minzoom: 10, maxzoom: 15, attributes: ["CATREA", "RESTRN", "SCAMIN"] },
+  { layer: "PIPARE", name: "pipare", minzoom: 10, maxzoom: 15, attributes: ["CATPIP", "RESTRN", "SCAMIN"] },
+  { layer: "PIPSOL", name: "pipsol", minzoom: 10, maxzoom: 15, attributes: ["CATPIP", "STATUS", "SCAMIN"] },
+  { layer: "PIPOHD", name: "pipohd", minzoom: 11, maxzoom: 15, attributes: ["CATPIP", "SCAMIN"] },
+  // Point marks (z11, matching BOYLAT/BCNLAT): lights, lateral and special marks, hazards,
+  // platforms, pilot/mooring facilities and signals.
   { layer: "LIGHTS", name: "lights", minzoom: 11, maxzoom: 15, attributes: ["CATLIT", "COLOUR", "HEIGHT", "SECTR1", "SECTR2", "SCAMIN"] },
   { layer: "BOYLAT", name: "boylat", minzoom: 11, maxzoom: 15, attributes: ["BOYSHP", "CATLAM", "COLOUR", "SCAMIN"] },
   { layer: "BOYSAW", name: "boysaw", minzoom: 11, maxzoom: 15, attributes: ["BOYSHP", "COLOUR", "SCAMIN"] },
+  { layer: "BOYISD", name: "boyisd", minzoom: 11, maxzoom: 15, attributes: ["BOYSHP", "COLOUR", "SCAMIN"] },
+  { layer: "BOYSPP", name: "boyspp", minzoom: 11, maxzoom: 15, attributes: ["BOYSHP", "CATSPM", "COLOUR", "SCAMIN"] },
   { layer: "BCNLAT", name: "bcnlat", minzoom: 11, maxzoom: 15, attributes: ["BCNSHP", "CATLAM", "COLOUR", "SCAMIN"] },
   { layer: "BCNSPP", name: "bcnsp", minzoom: 11, maxzoom: 15, attributes: ["BCNSHP", "CATSPM", "COLOUR", "SCAMIN"] },
   { layer: "UWTROC", name: "uwtroc", minzoom: 11, maxzoom: 15, attributes: ["VALSOU", "WATLEV", "SCAMIN"] },
   { layer: "OBSTRN", name: "obstrn", minzoom: 11, maxzoom: 15, attributes: ["VALSOU", "CATOBS", "SCAMIN"] },
   { layer: "WRECKS", name: "wrecks", minzoom: 11, maxzoom: 15, attributes: ["VALSOU", "CATWRK", "SCAMIN"] },
+  { layer: "OFSPLF", name: "ofsplf", minzoom: 11, maxzoom: 15, attributes: ["CATOFP", "SCAMIN"] },
+  { layer: "MORFAC", name: "morfac", minzoom: 11, maxzoom: 15, attributes: ["CATMOR", "SCAMIN"] },
+  { layer: "PILPNT", name: "pilpnt", minzoom: 11, maxzoom: 15, attributes: ["CATPLE", "SCAMIN"] },
+  { layer: "DAYMAR", name: "daymar", minzoom: 11, maxzoom: 15, attributes: ["CATSPM", "COLOUR", "TOPSHP", "SCAMIN"] },
+  { layer: "TOPMAR", name: "topmar", minzoom: 11, maxzoom: 15, attributes: ["TOPSHP", "COLOUR", "SCAMIN"] },
+  { layer: "RTPBCN", name: "rtpbcn", minzoom: 11, maxzoom: 15, attributes: ["CATRTB", "SCAMIN"] },
+  { layer: "FOGSIG", name: "fogsig", minzoom: 11, maxzoom: 15, attributes: ["CATFOG", "SCAMIN"] },
   { layer: "SOUNDG", name: "soundg", minzoom: 13, maxzoom: 15, attributes: ["DEPTH", "SCAMIN"] },
 ];
 
@@ -253,17 +276,55 @@ function precedenceMask(entry, cells) {
   return { wkt, excluded: holes.map((hole) => hole.cell) };
 }
 
-/** Field names and feature count of one layer, or null when the layer is not in the dataset. */
+/** Field names, field types, geometry column and feature count of one layer, or null when absent. */
 function layerFields(gdal, dataset, layer) {
   const info = run(gdal.ogrinfo, ["-so", dataset, layer], { env: gdalEnv(gdal.root) });
   const text = `${info.stdout}${info.stderr}`;
   if (info.status !== 0 || !/Layer name:/.test(text)) return null;
-  // Field lines are `DEPTH: Real (0.0)`; the geometry line is `Geometry: 3D Point`.
-  const fields = [...text.matchAll(/^([A-Za-z_][A-Za-z0-9_]*): (?!.*\bPoint\b)(?!.*\bLine\b)(?!.*\bPolygon\b).*$/gm)]
-    .map((match) => match[1])
-    .filter((name) => !["Layer", "Geometry", "Feature"].includes(name));
+  // Field lines are `DEPTH: Real (0.0)` and `COLOUR: String(JSON) (0.0)`; the geometry line is
+  // `Geometry: Point` (no precision suffix), so the type regex skips it.
+  const types = new Map();
+  for (const match of text.matchAll(/^([A-Za-z_][A-Za-z0-9_]*): ([A-Za-z()]+) \(\d/gm)) {
+    if (["Layer", "Geometry", "Feature"].includes(match[1])) continue;
+    types.set(match[1], match[2]);
+  }
+  const geometryColumn = /Geometry Column = ([A-Za-z_][A-Za-z0-9_]*)/.exec(text)?.[1] ?? "geom";
   const count = Number((/Feature Count: (\d+)/.exec(text) ?? [])[1] ?? "0");
-  return { fields, count };
+  return { fields: [...types.keys()], types, geometryColumn, count };
+}
+
+/**
+ * `ogr2ogr` projection arguments for one whitelisted layer.
+ *
+ * S-57 code attributes (`COLOUR`, `STATUS`, `CATPIP`, `CATOFP`, `CATSPM`, `CATACH`, `CATREA`,
+ * `RESTRN`, `CATLIT`) are list-typed, and GDAL's GeoPackage driver stores them as JSON strings
+ * (`[ "4" ]`) — a value a MapLibre style expression cannot compare as a code.  When any selected
+ * attribute is list-typed the layer is projected through GDAL's SQLite dialect and the first list
+ * element is cast to an integer under the attribute's own name; scalar attributes pass through
+ * untouched.  A layer with no list-typed attribute keeps the plain `-select` path.
+ */
+function projectionFor(attrs, types, layer, geometryColumn, append) {
+  const listAttrs = attrs.filter((name) => types.get(name) === "String(JSON)");
+  if (listAttrs.length > 0) {
+    const columns = attrs.map((name) =>
+      listAttrs.includes(name)
+        ? `CAST(json_extract("${name}", '$[0]') AS INTEGER) AS "${name}"`
+        : `"${name}"`,
+    );
+    return [
+      "-dialect",
+      "SQLITE",
+      // The SQLite dialect infers a column whose first row is NULL as String; the forced mapping
+      // keeps every normalised code column an Integer in every cell, so an append never sees a
+      // type disagreement (and an absent code stays NULL, never a fabricated 0).
+      "-mapFieldType",
+      "String=Integer",
+      "-sql",
+      `SELECT "${geometryColumn}", ${columns.join(", ")} FROM "${layer}"`,
+    ];
+  }
+  if (!append && attrs.length > 0) return ["-select", attrs.join(",")];
+  return [];
 }
 
 /** Feature count per layer in a dataset, for the run summary. */
@@ -368,21 +429,20 @@ function main() {
       if (missing.length > 0) {
         console.log(`[warn] ${cell}/${entry.layer}: attribute(s) not present in this cell: ${missing.join(", ")}`);
       }
-      // The first contributing cell CREATES the layer with `-select`, which is the only place
-      // GDAL allows field selection together with geometry.  Later cells APPEND without it:
-      // in append mode fields are matched by name, so the other cells' ~40 S-57 attributes are
-      // ignored rather than added, and no geometry-less SQL pass is needed.
-      let projectionArgs;
-      if (pieces.length > 0) projectionArgs = ["-append"];
-      else if (attrs.length > 0) projectionArgs = ["-select", attrs.join(",")];
-      else projectionArgs = [];
+      // The first contributing cell CREATES the layer; later cells append.  A scalar-only layer
+      // needs `-select` on the create call only (in append mode fields are matched by name); a
+      // layer with a list-typed attribute runs the SQLite projection on EVERY contributing cell,
+      // because the normalising expression is the only thing that turns the JSON string into a
+      // code the style can match.
+      const append = pieces.length > 0;
       const result = ogr2ogr(gdal, [
         "-f", "GPKG",
         // `-update` is needed for every call after the first: without it ogr2ogr deletes and
         // recreates the target dataset, so the second layer's create pass would silently wipe
         // the first one's data (and on a fresh path it refuses, because there is nothing to open).
         ...(existsSync(tilesGpkg) ? ["-update"] : []),
-        ...projectionArgs,
+        ...(append ? ["-append"] : []),
+        ...projectionFor(attrs, meta.types, entry.layer, meta.geometryColumn, append),
         "-nln", entry.name,
         tilesGpkg,
         gpkg,

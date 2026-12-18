@@ -77,6 +77,7 @@ import {
   buildChartStyle,
   readChartPalette,
 } from "../chartStyle";
+import { applyChartSymbolImages } from "../chartSymbols";
 import { pickFile } from "../fileOps";
 import { logError, logInfo } from "../logging";
 import { useStatusActions } from "../status";
@@ -381,6 +382,9 @@ export function ChartView({
     const archiveChanged = archiveId !== shownArchiveRef.current;
     shownArchiveRef.current = archiveId;
     map.setStyle(buildChartStyle(current, status.backdrop, status.coverage, palette));
+    // `setStyle` rebuilds the style without the in-process sprite images, so the pack is
+    // re-registered for the new palette (the palette fingerprint skips an unchanged one).
+    void applyChartSymbolImages(map, palette, { refresh: true });
     appliedRef.current = paintKey(archiveId, currentDisplay);
     if (current) {
       if (archiveChanged) {
@@ -413,6 +417,9 @@ export function ChartView({
         map,
         buildChartStyle(status.active, status.backdrop, status.coverage, palette),
       );
+      // The dimmer multiplies the sprite colours too: the pack is re-rasterized from the resolved
+      // palette when the fingerprint moves, and a no-op palette returns before touching the map.
+      void applyChartSymbolImages(map, palette);
       appliedRef.current = key;
       logInfo(
         `[chart] palette applied scheme=${displayRef.current.scheme} brightness=${displayRef.current.brightness}`,

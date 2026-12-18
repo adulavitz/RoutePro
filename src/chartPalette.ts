@@ -43,6 +43,10 @@ export const CHART_TOKEN_ROLES = {
   hazard: "--chart-hazard",
   navaid: "--chart-navaid",
   light: "--chart-light",
+  symbolPort: "--chart-symbol-port",
+  symbolStarboard: "--chart-symbol-starboard",
+  symbolSpecial: "--chart-symbol-special",
+  area: "--chart-area",
   text: "--chart-text",
   haloLight: "--chart-halo-light",
   haloDark: "--chart-halo-dark",
@@ -113,6 +117,10 @@ export const CONTRAST_FLOORS: Partial<Record<ChartColorRole, number>> = {
   hazard: 1.5,
   navaid: 1.5,
   light: 1.5,
+  symbolPort: 1.5,
+  symbolStarboard: 1.5,
+  symbolSpecial: 1.5,
+  area: 1.5,
   land: 1.15,
   contour: 1.25,
 };
@@ -250,7 +258,19 @@ export function resolvePalette(base: ChartPalette, display: ChartDisplay): Chart
     required = contrastRatio(lifted, sea);
   }
 
-  for (const role of ["land", "landEdge", "contour", "rim", "hazard", "navaid", "light"] as const) {
+  for (const role of [
+    "land",
+    "landEdge",
+    "contour",
+    "rim",
+    "hazard",
+    "navaid",
+    "light",
+    "symbolPort",
+    "symbolStarboard",
+    "symbolSpecial",
+    "area",
+  ] as const) {
     const floor = target(role, CONTRAST_FLOORS[role] ?? 1);
     palette[role] = ensureContrast(dim(base[role], factor), sea, floor);
   }

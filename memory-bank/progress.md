@@ -1732,3 +1732,55 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not done (named):** sprites not drawn; no converter whitelist change; no `chartStyle.ts` sprite
   wiring.
 
+## Symbol sprite pack — Tier 1 + converter whitelist (2026-12-18)
+
+- **Sprites (30/30 tier 1):** `src/assets/symbols/svg/<symbol_id>.svg` — original 24×24 SVGs
+  (lateral buoys/beacons, safe-water, isolated-danger, four light colours, three wrecks, three
+  obstructions, two platforms, four pipeline symbols, fairway, anchorage); palette tokens only
+  (`--chart-*` roles + the `--chart-halo` pseudo-token → `haloFor(palette)`), no literal colour.
+  `src/assets/symbols/sprite-manifest.json` locks `view_box`, `pixel_size: 24`, `pixel_ratio: 2`,
+  `tint: chart-palette`, `counts` and per-sprite tier/pivot.
+- **Colour roles:** `--chart-symbol-port`, `--chart-symbol-starboard`, `--chart-symbol-special`,
+  `--chart-area` added to the day/dusk/night blocks of `theme.css`, mirrored in
+  `docs-site/src/css/tokens.css`, registered in `CHART_TOKEN_ROLES`, dimmed in `resolvePalette`,
+  floored at 1.5:1 in `CONTRAST_FLOORS` and `check:palette`'s `FLOORED`.
+- **Runtime atlas:** `src/chartSymbols.ts` — Vite `?raw` glob of the SVG sources, token fill from
+  the resolved `ChartPalette`, 2D-canvas raster at 48 px, `map.addImage(id, imageData, {pixelRatio:
+  2})`; removes-then-adds on refresh, waits for `style.load`, palette-fingerprint keyed; failure is
+  `logError`-recorded. `ChartView` calls it after each `setStyle` (`refresh: true`) and from the
+  paint/dimmer path.
+- **Style:** `chartStyle.ts` — `routeAreaLayers(palette)` (pipeline active/disused/overhead lines,
+  pipeline-area/fairway/anchorage fill+outline in `palette.area`) and `symbolMarkLayers()` (30
+  `chartSymbolLayer` specs, one per authored sprite, numeric-code filters; `icon-anchor: "center"`,
+  `icon-allow-overlap`/`icon-ignore-placement`); the `lights` and `obstrn` circle marks gained
+  filters so they only cover codes without a sprite; labels moved above the symbol layers.
+- **Converter:** `scripts/chart-pipeline/convert-enc.mjs` WHITELIST 14 → 30 layers (TSEZNE, FAIRWY,
+  ACHARE, RESARE, PIPARE, PIPSOL, PIPOHD, BOYISD, BOYSPP, OFSPLF, MORFAC, PILPNT, DAYMAR, TOPMAR,
+  RTPBCN, FOGSIG) with the audit's attributes; `layerFields` now returns field types + geometry
+  column; `projectionFor` projects list-typed (`String(JSON)`) attributes through the SQLite
+  dialect (`CAST(json_extract(attr,'$[0]') AS INTEGER) AS attr`, `-mapFieldType String=Integer`)
+  because the GeoPackage driver stores S-57 list codes as JSON strings.
+- **Gate:** `npm run check:symbols` extended — sprite manifest shape/pack agreement, core-only
+  sprites, tier/pivot parity, `svg/<id>.svg` file existence, orphan-SVG check, tier-1 completeness
+  (hard fail), SVG `viewBox` + palette-only tokens + no colour literals, `chartStyle.ts`
+  `icon:` ↔ sprite parity + `icon-anchor: center`, and manifest↔converter layer/attribute coverage
+  (plus `["get", attr]` lookups ⊆ whitelist attributes). Tier-1 summary line reports
+  `sprites 30 (tier 1 30/30, tier 2 0/22 — owed); 30 symbol layer(s), 30 converter layer(s)`.
+- **Gates:** `npx tsc --noEmit` 0 · `check:tokens` **145/4** · `check:palette` OK (17 scheme roles +
+  4 fixed) · `check:settings` 6 · `check:telemetry` OK · `check:catalog` OK · `check:symbols` OK ·
+  `npm run build` **123 modules** (CSS 110.51 kB, JS 1,450.41 kB; docs 40 files / 0.89 MB) ·
+  `cargo check --all-targets` exit 0 · `cargo test --lib` **157 passed, 0 failed, 2 ignored**.
+- **Pipeline smoke (scratch):** `convert-enc.mjs --cells US5HOUCH,US4TX1MK` → 27 layers tiled
+  (all new ones present), 0 clip notices, archive 795,873 B; decoded z13 tile carries numeric codes
+  (`pipsol STATUS:4`, `fairwy RESTRN:21 TRAFIC:4`). `--cells US5CA1LC,US4CA1ER` → 10 layers,
+  `validate-archive.mjs` **PASSED** (exit 0). (The LA/TX pair fails validate-archive's *fixture*
+  check "harbour cell lies inside approach cell" — the two cells do not overlap; not a data fault.)
+- **Native smoke:** `npm run tauri:dev` (a stale dev tree from 10:00 held `os error 32` and was
+  stopped first) → **24 new log lines (2,192 → 2,216)**, including `[chart] 30 symbol image(s)
+  registered at 24px ×2`, `style built for archive f9ad96db76ef5473 (day)`, tiles served; 0
+  ERROR/WARN/map-error; tree stopped.
+- **Owed (Rule 6):** operator visual pass of the glyphs in the webview (the installed archive
+  predates the whitelist extension, so the new symbol layers have no features until an archive
+  built by the extended converter is installed); Tier-2 sprites (22) + their style layers; the
+  `ocr delegate` review report; `npm run tauri build` not re-run.
+

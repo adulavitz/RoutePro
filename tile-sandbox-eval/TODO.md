@@ -527,6 +527,59 @@ npm run check:symbols
   → Symbol manifest OK — pack routepro-gulf-symbols v1, 81 candidates: core 52 (tier 1 30, tier 2 22), pruned_zero_hit 24, pruned_out_of_region 5; 8 sample cell(s), z14 tile hits.
 ```
 
+## Phase 14 — Original Sprite Pack & Converter Whitelist (2026-12-18)
+
+**Tier 1 delivered — Tier 2 owed.**
+
+- [x] **Token roles** — `--chart-symbol-port` `#00b74f` / `--chart-symbol-starboard` `#ea5471` /
+      `--chart-symbol-special` `#e1e139` / `--chart-area` `#a321a3` with dusk/night values, added to
+      `theme.css` + `docs-site/src/css/tokens.css` (parity 145 declarations / 4 blocks),
+      `CHART_TOKEN_ROLES`, the dimmer loop, `CONTRAST_FLOORS` (1.5:1) and `check:palette` `FLOORED`;
+      palette gate 17 scheme roles + 4 fixed.
+- [x] **Tier-1 sprites 30/30** — `src/assets/symbols/svg/*.svg` (24×24, palette tokens + `--chart-halo`
+      only) + `src/assets/symbols/sprite-manifest.json` (`view_box`, `pixel_size: 24`,
+      `pixel_ratio: 2`, `tint: chart-palette`, counts, tier/pivot).
+- [x] **Runtime atlas** — `src/chartSymbols.ts` (`?raw` glob → palette fill → canvas 48 px →
+      `addImage` with `pixelRatio: 2`; palette-fingerprint cache; `style.load` wait; `refresh` after
+      `setStyle`); `ChartView.tsx` wired on the style effect and the paint/dimmer path.
+- [x] **Style layers** — `routeAreaLayers(palette)` + 30 `chartSymbolLayer` specs in `chartStyle.ts`
+      (`icon-anchor: center`, overlap allowed); circle marks filtered to un-symbolised codes.
+- [x] **Converter whitelist** — 30 S-57 layers (adds TSEZNE, FAIRWY, ACHARE, RESARE, PIPARE, PIPSOL,
+      PIPOHD, BOYISD, BOYSPP, OFSPLF, MORFAC, PILPNT, DAYMAR, TOPMAR, RTPBCN, FOGSIG) with the audit's
+      attributes; list-typed attributes normalised to integer codes via SQLite projection +
+      `-mapFieldType String=Integer`.
+- [x] **Gate** — `npm run check:symbols` extended (sprite parity, tier-1 completeness, palette-only
+      SVGs, style ↔ sprite references, converter layer/attribute coverage). Summary: `sprites 30
+      (tier 1 30/30, tier 2 0/22 — owed); 30 symbol layer(s), 30 converter layer(s)`.
+- [x] **Scratch smokes** — LA/TX converter (`US5HOUCH,US4TX1MK`): 27 layers, 0 clip notices, 795,873 B;
+      `validate-archive` PASSED on the Santa Barbara re-convert (`US5CA1LC,US4CA1ER`).
+- [x] **Native smoke** — `tauri:dev`: 24 new log lines incl. `30 symbol image(s) registered at 24px
+      ×2`, 0 ERROR/WARN, tree stopped.
+- [ ] **Tier 2 (next):** 22 sprites (`wreck_mast_showing`, `wreck_distributed_remains`,
+      `obstruction_snag`, `obstruction_fish_haven`, `tss_lane`, `tss_boundary`, `special_mark_*` ×4,
+      `rock_awash`, `rock_submerged`, `pilot_boarding`, `mooring_*` ×3, `daymark`, `topmark`,
+      `racon`, `fog_signal`, `safety_zone`, `restricted_area`) + their style layers, gate flipped to
+      52/52, delegate review report, operator visual pass, `npm run tauri build`.
+- [ ] **Operator visual pass** — an archive built by the extended converter installed in the app
+      (the currently installed archive predates the whitelist extension).
+
+**Phase 14 Tier-1 gate log (exact):**
+```text
+npx tsc --noEmit                     → exit 0
+npm run check:tokens                 → 145 declarations across 4 token block(s) match
+npm run check:palette                → 3 schemes, 17 scheme roles + 4 fixed tokens
+npm run check:settings               → 6 sections agree
+npm run check:telemetry              → OK
+npm run check:catalog                → OK
+npm run check:symbols                → sprites 30 (tier 1 30/30, tier 2 0/22 — owed); 30 symbol layer(s), 30 converter layer(s)
+npm run build                        → 123 modules; CSS 110.51 kB; JS 1,450.41 kB; docs 40 files / 0.89 MB
+cargo check --all-targets            → exit 0
+cargo test --lib                     → 157 passed; 0 failed; 2 ignored
+convert-enc.mjs US5HOUCH,US4TX1MK    → 27 layers tiled, 0 clip notices, 795,873 bytes
+validate-archive.mjs US5CA1LC,US4CA1ER → Archive data gate PASSED
+tauri:dev smoke                      → 24 new log lines (2,192 → 2,216), 0 ERROR/WARN
+```
+
 ## Roadmap Backlog — queued after Phase 12 (captured 2026-12-18; Phase 13 delivered below)
 
 > Captured from the Phase 12 review discussion. Phases 0–12 stay as written; these items are

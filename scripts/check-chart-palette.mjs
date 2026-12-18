@@ -5,7 +5,7 @@
  * Three things this gate exists to catch, none of which `npx tsc --noEmit` can see:
  *
  *   1. **Table drift.** Every `--chart-*` role must be declared in the day (`:root`) block, the
- *      twelve scheme-dependent ones in both `[data-chart-scheme]` blocks as well, every value
+ *      scheme-dependent ones in both `[data-chart-scheme]` blocks as well, every value
  *      must parse, and no `--chart-*` token may sit unused in the sheet.
  *   2. **The dimmer's promises.** `Full` is the S-52 table untouched, depth tiers stay ordered
  *      shallow ≥ mid ≥ deep, and no slider step or the floor may push a role below `min(its floor,
@@ -51,7 +51,7 @@ const EPSILON = 1e-6;
 const BLACK = "#000000";
 const WHITE = "#ffffff";
 
-/** The twelve roles a scheme block overrides; the rest are scheme-independent. */
+/** The roles a scheme block overrides; the rest are scheme-independent. */
 const SCHEME_ROLES = Object.keys(CHART_TOKEN_ROLES).filter(
   (role) => !["haloLight", "haloDark", "outlineIdle", "outlineActive"].includes(role),
 );
@@ -142,7 +142,20 @@ for (const scheme of ["day", "dusk", "night"]) {
 
 /* 4 — the dimmer keeps every promise on every preset and at the floor -------- */
 
-const FLOORED = ["land", "landEdge", "contour", "rim", "hazard", "navaid", "light", "text"];
+const FLOORED = [
+  "land",
+  "landEdge",
+  "contour",
+  "rim",
+  "hazard",
+  "navaid",
+  "light",
+  "symbolPort",
+  "symbolStarboard",
+  "symbolSpecial",
+  "area",
+  "text",
+];
 const SLIDER_PERCENTS = [];
 for (
   let percent = BRIGHTNESS_PERCENT_MIN;
