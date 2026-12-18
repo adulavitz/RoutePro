@@ -77,6 +77,7 @@ export function applyChartScheme(scheme: ColorScheme): void {
  * declaration is logged and painted `transparent` exactly as any other token is.
  */
 export function readChartPalette(): ChartPalette {
+  // Every role is written by the loop below, so the partial is complete on return.
   const palette = {} as ChartPalette;
   for (const role of Object.keys(CHART_TOKEN_ROLES) as ChartColorRole[]) {
     palette[role] = token(CHART_TOKEN_ROLES[role]);
@@ -406,6 +407,8 @@ export function applyStylePaint(map: MapLibreMap, style: ChartStyle): void {
     const paint = ("paint" in layer ? layer.paint : undefined) as Record<string, unknown> | undefined;
     if (!paint) continue;
     for (const [property, value] of Object.entries(paint)) {
+      // `setPaintProperty` is generic over the paint-property name, so a dynamic key cannot be
+      // narrowed at compile time; the value is the one this module's own builder just produced.
       map.setPaintProperty(layer.id, property as never, value as never);
     }
   }

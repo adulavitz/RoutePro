@@ -32,7 +32,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 // rule to `.maplibregl-*`.  A dependency's stylesheet is not a second design system (Rule 7) —
 // nothing here is styled by it.
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { activateChartArchive, getChartStatus, onChartChanged } from "../chart";
 import {
@@ -143,9 +143,15 @@ export function ChartView() {
   /** The paint state the live map already carries — what the paint-only effect compares against. */
   const appliedRef = useRef<string | null>(null);
   const [display, setDisplay] = useState<ChartDisplay>(DEFAULT_CHART_DISPLAY);
-  /** The style effect reads the current dimmer without re-running `setStyle` when it moves. */
+  /**
+   * The style effect reads the dimmer here, so a brightness change never re-runs `setStyle`.
+   * Synced in a layout effect (not during render): a ref write is a side effect, and the layout
+   * effect still runs before the passive effects that build the style.
+   */
   const displayRef = useRef<ChartDisplay>(display);
-  displayRef.current = display;
+  useLayoutEffect(() => {
+    displayRef.current = display;
+  }, [display]);
   const [status, setStatus] = useState<ChartStatus>(EMPTY_CHART_STATUS);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

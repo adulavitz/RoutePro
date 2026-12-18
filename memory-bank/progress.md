@@ -1288,4 +1288,11 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   rim legibility at night, dimmer minimum on each scheme); packaged `npm run tauri build`.
 - **Scope:** no `src-tauri/`, `V004`, `capabilities/default.json`, `chartProtocol.ts`, `chart.ts`
   or `AppSettings` change; no new dependency, capability or primitive.
+- **Delegate review (`10-chart-palette-delegate-review.md`):** `ocr delegate preview --commit
+  9963b94` → 11 reviewable / 15 total files; 3 rule groups (JS/TS, CSS/default, `package.json`);
+  `ocr review` failed with the recorded OpenRouter provider error. Two findings fixed in the
+  follow-up commit — **P1** a ref write during render (now a `useLayoutEffect` sync), **P2**
+  unexplained type casts in `applyStylePaint` / `readChartPalette`. Gates re-run green (`tsc` 0,
+  `check:palette` OK, `check:tokens` 130/4, vite build 86 modules, `index-BSguaPc6.js`
+  1,383.11 kB, CSS 103.30 kB unchanged).
 

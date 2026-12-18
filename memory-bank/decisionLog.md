@@ -1640,3 +1640,23 @@
 - **Scope:** no `src-tauri/`, `V004`, `capabilities/default.json`, `chartProtocol.ts`, `chart.ts` or
   `AppSettings` change; no new dependency, capability or primitive.
 
+## [2026-12-18] Tile Manager Sandbox — Phase 7 delegate review and its fixes
+
+- **Decision:** run the Phase 7 close-out review as an `ocr delegate` pass over commit `9963b94`
+  (11 reviewable / 15 total files; 3 rule groups: JS/TS, CSS/default, `package.json`); `ocr review`
+  failed with the recorded unconfigured-OpenRouter error, saved in
+  `tile-sandbox-eval/10-chart-palette-delegate-review.md`.
+- **Findings fixed in the follow-up commit:** **P1** (React Best Practices) — `ChartView.tsx` wrote
+  `displayRef.current = display` during render; the sync moved into a `useLayoutEffect`, which still
+  runs before the passive effects. **P2** (Code Quality) — the `as never` casts in `applyStylePaint`
+  and the partial fill in `readChartPalette` carried no reason; both now do.
+- **Accepted, recorded in the report:** `applyStylePaint` re-setting unchanged paint properties
+  (the builder is the single source), the `:root` day block, the gate's `#000000`/`#ffffff` test
+  endpoints, the `min(floor, table contrast)` rule, night's Full clamp, the dusk/night text
+  neutrals, the shared CSS parser.
+- **Verification:** `tsc` 0 · `check:palette` OK · `check:tokens` 130/4 · `check:settings` 6 ·
+  vite build 86 modules in 590 ms (`index-BSguaPc6.js` 1,383.11 kB; CSS 103.30 kB unchanged); the
+  `tauri:dev` smoke result from `9963b94` stands.
+- **Owed:** the interactive click-through and visual checks from the Phase 7 entry; no `V004`,
+  Rust, capabilities or `AppSettings` change; `npm run tauri build` not re-run.
+
