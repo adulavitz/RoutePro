@@ -13,14 +13,19 @@ import { RadioGroup, Slider, type RadioOption } from "./ui";
  * SetupDisplaySection.tsx — the wired **Display** section of `SetupDrawer`.
  *
  * The S-52 Day / Dusk / Night choice and the brightness dimmer live here; `ChartDisplay` itself
- * stays in `ChartView`, which owns the paint-only effect and the archive-change `jumpTo`, so these
- * controls cannot move the map (M1).
+ * is owned by `App.tsx` (persisted in `AppSettings`, and the scheme derives the UI theme), and
+ * `ChartView` owns the paint-only effect and the archive-change `jumpTo`, so these controls
+ * cannot move the map (M1).
  *
  * The slider floor is `BRIGHTNESS_PERCENT_MIN` (35%) — the chart dims but never to black — and
  * `withScheme` is the single clamp.  Night is already the dimmest S-52 table, so `brightnessRange`
  * is the no-op `{1,1}`: the slider is disabled at 100% and the note says why.  `Alt+Shift+B`
  * restores 100% brightness from anywhere on the chart; the shortcut is documented here, in the
  * section the operator is already looking at.
+ *
+ * The scheme is also the application theme control: Day uses the light UI theme, Dusk and Night
+ * use the dark one (`themeForScheme` in `src/chartPalette.ts`; Rust derives the persisted `theme`
+ * from `chart_scheme`).  The hint below the radios says so.
  */
 
 const SCHEME_OPTIONS: ReadonlyArray<RadioOption<ColorScheme>> = [
@@ -47,6 +52,10 @@ export function SetupDisplaySection({ display, onDisplayChange }: SetupDisplaySe
         options={SCHEME_OPTIONS}
         onChange={(scheme) => onDisplayChange(withScheme(scheme, display.brightness))}
       />
+      <p className="ui-hint">
+        The scheme also sets the application theme — Day uses light chrome, Dusk and Night use dark
+        chrome.
+      </p>
       <Slider
         label="Brightness"
         value={Math.round(display.brightness * 100)}

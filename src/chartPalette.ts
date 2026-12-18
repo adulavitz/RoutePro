@@ -19,6 +19,15 @@
 export type ColorScheme = "day" | "dusk" | "night";
 
 /**
+ * The UI theme a chart scheme implies — the one mapping between the persisted chart display and
+ * the application chrome: Day's sea is light, Dusk and Night are dark.  Mirrors `theme_for_scheme`
+ * in `src-tauri/src/settings.rs` (the palette gate checks both halves).
+ */
+export function themeForScheme(scheme: ColorScheme): "dark" | "light" {
+  return scheme === "day" ? "light" : "dark";
+}
+
+/**
  * The CSS custom property behind each chart colour role — the single list of what the chart
  * paints.  Adding a role is a two-file change: here and in `theme.css` (+ its docs mirror).
  */

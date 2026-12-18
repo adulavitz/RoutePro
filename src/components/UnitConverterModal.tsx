@@ -21,23 +21,18 @@ import {
  *
  * Shipped **unmounted**, like the shell skeletons beside it: the dashboard's default startup is
  * deliberately unchanged, and a fork opens this from wherever it wants a converter.  The wiring is
- * one piece of state and one entry in `MainHeader`'s `actions` slot:
+ * one piece of state and one trigger button:
  *
  *   const [converterOpen, setConverterOpen] = useState(false);
  *
- *   <MainHeader
- *     …
- *     actions={
- *       <Button
- *         variant="icon"
- *         aria-label="Open the unit converter"
- *         title="Unit converter"
- *         onClick={() => setConverterOpen(true)}
- *       >
- *         ⇄
- *       </Button>
- *     }
- *   />
+ *   <Button
+ *     variant="icon"
+ *     aria-label="Open the unit converter"
+ *     title="Unit converter"
+ *     onClick={() => setConverterOpen(true)}
+ *   >
+ *     ⇄
+ *   </Button>
  *   <UnitConverterModal open={converterOpen} onClose={() => setConverterOpen(false)} />
  *
  * What the surface refuses to do, and why:

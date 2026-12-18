@@ -16,7 +16,7 @@ start-up.
 
 | Window | What it is for |
 | --- | --- |
-| **Dashboard** | The workspace itself: the header actions, the hero panel, and the transient notices. |
+| **Dashboard** | The workspace itself: the full-bleed chart surface, the slide-out setup drawer (Display, Charts and Workspace actions), and the status bar. |
 | **Settings** | A separate native window that opens **on demand** — it is not part of the dashboard. |
 | **Documentation** | This site, in its own window, loaded from assets inside the application. |
 
@@ -25,13 +25,15 @@ entry, it can be dragged beyond the dashboard's edges, and closing it never clos
 the dashboard. Clicking the gear a second time brings the existing window forward
 instead of opening a duplicate.
 
-## 3. Change the theme
+## 3. Change the display scheme and theme
 
-The header carries a sun/moon control, and Settings → **Appearance** carries the
-same choice as a switch. Both write the preference straight through to the Rust
-backend, which stores it and broadcasts the change to every window — so the
-dashboard and the Settings window can never disagree about the active theme, and
-the native window frame is re-tinted too.
+The slide-out setup drawer (open the handle on the left edge of the chart) → **Display**
+carries the Day / Dusk / Night chart scheme and the brightness slider. Settings →
+**Appearance** carries the same scheme. The scheme also sets the application theme —
+Day uses the light theme, Dusk and Night use the dark theme — and the choice is written
+straight through to the Rust backend, which stores it and broadcasts the change to every
+window, so the dashboard and the Settings window can never disagree and the native window
+frame is re-tinted too.
 
 ## 4. Where your preferences live
 

@@ -10,6 +10,10 @@ import type { ChartDisplay } from "../chartPalette";
 import { ContextDrawer, type DrawerWidth } from "./ContextDrawer";
 import { SetupChartsSection, type SetupChartArchive } from "./SetupChartsSection";
 import { SetupDisplaySection } from "./SetupDisplaySection";
+import {
+  SetupWorkspaceSection,
+  type SetupWorkspaceActions,
+} from "./SetupWorkspaceSection";
 import { Button } from "./ui";
 
 /**
@@ -30,23 +34,26 @@ import { Button } from "./ui";
  * inside the panel, opening a section focuses its back chevron, and stepping back lands on the
  * rail entry the section came from.
  *
- * **Wired Display + Charts, honest stubs.**  The Display section renders the chart's real controls
- * (`SetupDisplaySection`: Day / Dusk / Night plus the brightness slider and the `Alt+Shift+B`
- * bailout note); the Charts section is the archive record and its two actions
+ * **Wired Display, Charts and Workspace, honest stubs.**  The Display section renders the chart's
+ * real controls (`SetupDisplaySection`: Day / Dusk / Night plus the brightness slider and the
+ * `Alt+Shift+B` bailout note); the Charts section is the archive record and its two actions
  * (`SetupChartsSection`: install/swap, return to chart — the home the retired chart bar and note
- * moved into).  `ChartDisplay` and the archive state are still owned by `ChartView` and handed
- * down as props.  The four remaining sections are placeholders — no fake controls and no data of
- * its own (Rules 1/2/11).
+ * moved into); the Workspace section carries the Settings / Vessel / Support / About /
+ * Documentation shortcuts the retired top header bar used to hold (`SetupWorkspaceSection`).
+ * `ChartDisplay` and the archive state are handed down as props; the two remaining sections
+ * (Depths, Text & Symbols) are honest placeholders — no fake controls and no data of their own
+ * (Rules 1/2/11).  WRT Settings and the Vessel Setup stub were trimmed: the vessel record lives
+ * in Settings → Setup → Vessel, and WRT integration belongs to its own testbed.
  */
 
 /** The setup sections, in rail order. */
-export type SetupSectionId = "display" | "depths" | "text-symbols" | "charts" | "vessel" | "wrt";
+export type SetupSectionId = "display" | "depths" | "text-symbols" | "charts" | "workspace";
 
 interface SetupSection {
   id: SetupSectionId;
   label: string;
   glyph: string;
-  /** Honest placeholder for a section that is not wired yet; absent for Display and Charts. */
+  /** Honest placeholder for a section that is not wired yet; absent for the wired sections. */
   stub?: string;
 }
 
@@ -74,16 +81,9 @@ const SETUP_SECTIONS: ReadonlyArray<SetupSection> = [
     glyph: "▦",
   },
   {
-    id: "vessel",
-    label: "Vessel Setup",
-    glyph: "⚓",
-    stub: "Vessel setup is not wired yet.",
-  },
-  {
-    id: "wrt",
-    label: "WRT Settings",
+    id: "workspace",
+    label: "Workspace",
     glyph: "⚙",
-    stub: "WRT settings are not wired yet.",
   },
 ];
 
@@ -155,15 +155,17 @@ function drawerWidthFor(level: SetupLevel, railMode: RailMode): DrawerWidth {
 }
 
 export interface SetupDrawerProps {
-  /** The chart's live display state — owned by `ChartView` so brightness stays paint-only. */
+  /** The chart's live display state — owned by `App.tsx` so brightness stays paint-only. */
   display: ChartDisplay;
-  /** Applies the next display state; `ChartView` clamps through `withScheme`. */
+  /** Applies the next display state; the shell clamps through `withScheme`. */
   onDisplayChange: (next: ChartDisplay) => void;
   /** The archive record and its actions for the wired Charts section — owned by `ChartView`. */
   chart: SetupChartArchive;
+  /** The workspace shortcuts (Settings / Documentation / …) the retired header carried. */
+  workspace: SetupWorkspaceActions;
 }
 
-export function SetupDrawer({ display, onDisplayChange, chart }: SetupDrawerProps) {
+export function SetupDrawer({ display, onDisplayChange, chart, workspace }: SetupDrawerProps) {
   const [state, dispatch] = useReducer(setupReducer, INITIAL_SETUP_STATE);
   const dragRef = useRef<{ pointerId: number; startX: number; dragged: boolean } | null>(null);
   const suppressClickRef = useRef(false);
@@ -281,6 +283,8 @@ export function SetupDrawer({ display, onDisplayChange, chart }: SetupDrawerProp
     body = <SetupDisplaySection display={display} onDisplayChange={onDisplayChange} />;
   } else if (activeSection.id === "charts") {
     body = <SetupChartsSection display={display} {...chart} />;
+  } else if (activeSection.id === "workspace") {
+    body = <SetupWorkspaceSection {...workspace} />;
   } else {
     body = <p className="ui-hint">{activeSection.stub}</p>;
   }

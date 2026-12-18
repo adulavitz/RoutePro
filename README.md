@@ -14,9 +14,8 @@ All UI is built from one curated component set and one token sheet:
   `Toggle` (+ `ToggleList`), `RadioGroup`, `Card` (+ `CardHeader` / `CardBody` / `CardFooter`),
   `Badge`, `Modal`, `Toast` (+ `ToastRegion`, `useToasts`), imported through
   `src/components/ui/index.ts`. Styles live in `src/components/ui/ui.css` and reference tokens
-  only. The switch has two shapes from one control: the standalone "Switch 10" (`Switch`, used by
-  the Appearance theme picker) and the compact "Switch 12" stacked list (`Toggle` rows framed by
-  `ToggleList`).
+  only. The switch has two shapes from one control: the standalone "Switch 10" (`Switch`, shipped
+  unmounted) and the compact "Switch 12" stacked list (`Toggle` rows framed by `ToggleList`).
 - **Layout:** `src/App.css` carries page geometry (`app__*`, `workspace`, `hero__*`,
   `settings-window__*`, `settings-modal__*`, `about__*`, `crash-screen__*`) — no visual identity of
   its own.
@@ -84,7 +83,7 @@ Product documentation ships **inside the binary** and opens in its own native wi
   output into `public/docs`; `npm run build` does that first, so `tauri build` always embeds the
   current documentation.
 - **Runtime:** `src-tauri/src/docs_window.rs` opens `WebviewUrl::App("docs/")` in the `docs` window
-  (📚 in the dashboard header). The trailing slash is load-bearing: Tauri resolves it to
+  (setup drawer → **Workspace → Documentation…**). The trailing slash is load-bearing: Tauri resolves it to
   `docs/index.html` while keeping the pathname at `/docs/`, which is the route Docusaurus's router
   expects. No server, no CDN, no analytics.
 - **Palette:** the site mirrors the tokens from `src/styles/theme.css` and a build gate fails if the

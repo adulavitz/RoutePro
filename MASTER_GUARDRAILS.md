@@ -123,8 +123,14 @@
   status bar is the chart telemetry strip (warning flags as `Badge`s in the left slot, steady
   stats as plain text + dividers on the right — the `Ready.` / mode / theme readouts are retired);
   and status-bar / HUD chrome reads theme or `--chart-*` tokens only — never a raw hex literal or
-  an uncalibrated glow — so Day, Dusk and Night contrast floors hold. `npm run check:telemetry`
-  enforces the mechanical half.
+  an uncalibrated glow — so Day, Dusk and Night contrast floors hold. **The UI theme follows the
+  chart scheme** (Day → light, Dusk/Night → dark; `themeForScheme` mirrored by `theme_for_scheme` in
+  `src-tauri/src/settings.rs`), and `chart_scheme` + `chart_brightness` persisted in `AppSettings`
+  are the one display preference — one control drives chart palette, chrome, both windows and the
+  native frame. The dashboard has **no top header bar**: the full-bleed chart runs to the window
+  edge and the slide-out `SetupDrawer` carries the workspace actions (Settings, Vessel settings,
+  Support, About, Documentation) in its Workspace section. `npm run check:telemetry` and
+  `npm run check:palette` enforce the mechanical half.
 - Adding to this list is an architecture change: update this rule, `.cline/rules/ui-standards.md`
   and the barrel doc comment in the same change.
 - **Single documented exception:** the runtime fault overlay and the missing-`#root` fallback in

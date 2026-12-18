@@ -1549,6 +1549,41 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   border, radius or `clamp()` height. The in-flow `.chart-view__bar` and `.chart-view__note` are
   retired; the chart's notices overlay the frame (`.chart-view__notices`, top-right, shrink-to-fit,
   `z-index: 100` below the drawer's 500), so an appearing warning never resizes the canvas.
+
+## Verified Gates (2026-12-18, Phase 12 — Chrome consolidation & theme integration)
+- `npx tsc --noEmit` → **exit 0** (after the host-review fixes: nested ternary removed, error posts
+  via `postMessage`, `openSettings` failure uses a persistent danger `Toast`).
+- `npm run check:tokens` → **exit 0** — `Token parity OK — 133 declarations across 4 token block(s) match.`
+  (no token change).
+- `npm run check:palette` → **exit 0** — `Chart palette OK — 3 schemes, 13 scheme roles + 4 fixed
+  tokens, 35–100% dimmer (step 5%), 1.04 tier floor; themeForScheme day→light, dusk/night→dark
+  mirrored in settings.rs.`
+- `npm run check:settings` → **exit 0** — `Settings parity OK — 6 sections agree across tabs.ts,
+  settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance).`
+- `npm run check:telemetry` → **exit 0** — retired header (`app__topbar`) gone; persisted display +
+  derived UI theme; `SetupDrawer` Workspace section wired; readouts retired.
+- `npm run build` → **exit 0**: docs `[SUCCESS]` + `[docs] bundled 40 file(s), 0.88 MB → public/docs`;
+  **91 modules**; `index-CWamiG8a.css` **109.14 kB**; `index-w7nybucD.js` **1,400.01 kB**.
+- CSS structure validator: theme depth 1, ui/App depth 2 (the documented `@media`/keyframes), braces
+  balanced. Bundle audit: `.app__topbar` / `.app__title` / `.chart-view__bar` / `.chart-view__note` /
+  `.app__statusbar__mode` absent; no mis-scoped `.ui-` selectors; `MainHeader` absent from the JS
+  chunk; `Vessel settings`, `Documentation`, `Workspace`, `chart_scheme` present.
+- `cargo check --all-targets` → **exit 0**, zero warnings (live dev tree stopped first — mistakes §24).
+- `cargo test --lib` → **134 passed, 0 failed, 2 ignored** (129 → 134: five new `settings.rs` tests —
+  legacy JSON defaults, unknown scheme fallback, brightness clamp/NaN, Night lock + dark theme,
+  `theme_for_scheme` mapping).
+- `npm run tauri:dev` (controlled fresh session, tree stopped afterwards): **25 new log lines**
+  (2,055 → 2,080) — settings start line, `dev server reachable at localhost:1420`, schema version 3,
+  chart store ready ("an archive is active"), `dashboard window booted`, protocol registered,
+  `[chart] MapLibre map created` (StrictMode dev double-run), `[chart] view centred on archive
+  f9ad96db76ef5473`, `[chart] style built for archive f9ad96db76ef5473 (day)`, first chart and
+  backdrop tiles over IPC. **0** ERROR/WARN/map-error/failed/CSP/external; no leftover processes.
+- Not run: `npm run tauri build` (packaged regression still owed); no migration, capability,
+  dependency or token change.
+- `ocr review --audience agent` failed with the recorded OpenRouter config error; delegate review 15
+  written (`tile-sandbox-eval/15-chrome-consolidation-delegate-review.md`), P1/P2/P3 fixed and gates
+  re-run green.
+
 - [x] **Frameless nautical ruler.** `.chart-scale` has no plate, border, radius or padding — just
   `--chart-text` ink, `pointer-events: none`, `aria-hidden`, and the alternating `--chart-rim` /
   `--chart-hud-surface` tick segments. The label is bold (`--weight-semibold`, 600) with a

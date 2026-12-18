@@ -5,11 +5,18 @@
  * preview (bridge absent) renders exactly what a first-run native backend would.
  */
 
+import type { ColorScheme } from "./chartPalette";
+
 export type Theme = "dark" | "light";
 
 /** Every field the Settings window can change; timestamps are i64 epoch seconds (Rule 3). */
 export interface AppSettings {
+  /** Derived from `chart_scheme` by Rust `normalized()` — Day → light, Dusk/Night → dark. */
   theme: Theme;
+  /** The chart display scheme — drives the chart palette and the UI theme together. */
+  chart_scheme: ColorScheme;
+  /** Chart dimmer 0.35..1.0; Night locks at 1.0 (mirrors `chartPalette.ts` constants). */
+  chart_brightness: number;
   alerts_enabled: boolean;
   alert_provider_switch: boolean;
   alert_link_loss: boolean;
@@ -23,7 +30,10 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  theme: "dark",
+  // Mirrors `AppSettings::default()` in Rust: Day at Full → light chrome.
+  theme: "light",
+  chart_scheme: "day",
+  chart_brightness: 1,
   alerts_enabled: true,
   alert_provider_switch: true,
   alert_link_loss: true,

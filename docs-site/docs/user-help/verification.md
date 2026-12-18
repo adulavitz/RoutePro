@@ -32,7 +32,7 @@ reaches you is a page whose links resolved.
 
 ## Checking your installation
 
-1. Open the documentation window from the dashboard header (the book icon).
+1. Open the documentation window from the setup drawer (**Workspace → Documentation…**).
 2. Confirm the **User Help** path lists this page.
 3. Confirm the build you are running is the build that produced it — the version is on
    **Settings → About**.

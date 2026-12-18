@@ -142,6 +142,7 @@ export default function SettingsWindow() {
         return (
           <AppearancePane
             theme={theme}
+            chartScheme={settings.chart_scheme}
             onChange={(patch) => void applySettings(patch)}
             saving={saving}
           />

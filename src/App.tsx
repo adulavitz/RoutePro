@@ -2,9 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { AppStatusBar } from "./components/AppStatusBar";
 import { ChartView } from "./components/ChartView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { MainHeader } from "./components/MainHeader";
 import type { SettingsTab } from "./components/settings";
-import { Toast, ToastRegion, useToasts } from "./components/ui";
+import { ToastRegion, useToasts } from "./components/ui";
+import {
+  DEFAULT_CHART_DISPLAY,
+  themeForScheme,
+  withScheme,
+  type ChartDisplay,
+} from "./chartPalette";
 import { openDocsWindow } from "./docsWindow";
 import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
 import { StatusProvider, statusMessage, useStatusActions } from "./status";
@@ -14,22 +19,31 @@ import { DEFAULT_SETTINGS, type AppSettings, type Theme } from "./types";
 /** Event Rust broadcasts after a successful save (see src-tauri/src/lib.rs). */
 const SETTINGS_EVENT = "settings:changed";
 
+/** Debounce for the brightness slider: one persisted record per settled value, not per step. */
+const DISPLAY_PERSIST_DELAY_MS = 200;
+
 /**
- * Dashboard window body — the Settings *trigger*.
+ * Dashboard window body.
  *
- * Settings lives in its own independent native window (`open_settings_window`), so this
- * component keeps no dialog state: the gear requests the window and the header theme toggle
- * writes straight through `apply_settings`.  A `settings:changed` broadcast keeps this window's
- * state and theme from drifting away from the independent window's saves.
+ * The chrome is the full-bleed chart surface plus the status bar — there is no top header bar:
+ * the slide-out `SetupDrawer` carries the workspace actions (Settings, Documentation, Support,
+ * About) and the chart's own display/archive controls.
+ *
+ * **One display control.** `chart_scheme` + `chart_brightness` are persisted in `AppSettings`
+ * (Rust owns `settings.json`, Rule 1) and the UI theme is derived from the scheme
+ * (`themeForScheme`: Day → light, Dusk/Night → dark), so chart palette, application chrome, the
+ * Settings window and the native window frame follow one preference.  A `settings:changed`
+ * broadcast keeps this window in step with a scheme change made in the Settings window.
  *
  * Rule 7: the workspace is the Tile Manager chart surface (`ChartView`, composed from the
- * Watermelon UI set — `Badge`, `Button`, `Toast`), and `src/App.css` supplies layout classes only.
- * The dashboard's own notices use `Toast` / `ToastRegion`.
+ * Watermelon UI set), and `src/App.css` supplies layout classes only.  Notices are the status
+ * bar's flags / message and the transient `ToastRegion`.
  */
 function Dashboard() {
-  const { postIdle } = useStatusActions();
+  const { postIdle, postMessage } = useStatusActions();
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [theme, setTheme] = useState<Theme>(loadTheme());
+  const [display, setDisplay] = useState<ChartDisplay>(DEFAULT_CHART_DISPLAY);
   const [error, setError] = useState<string | null>(null);
   // Resolved once: without the Tauri bridge this dashboard loads DEFAULT_SETTINGS and banners
   // it, so it stays usable instead of throwing on every command it issues.
@@ -38,6 +52,10 @@ function Dashboard() {
   const { toasts, push, dismiss } = useToasts();
   // Latest settings for callbacks that outlive a render.
   const settingsRef = useRef(settings);
+  const displayRef = useRef(display);
+  /** True while a local display change has not yet been answered by the backend. */
+  const displayDirtyRef = useRef(false);
+  const persistTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     applyTheme(theme);
@@ -47,17 +65,41 @@ function Dashboard() {
     settingsRef.current = settings;
   }, [settings]);
 
-  // Publish the bar's environment flags.  `postIdle` merges only while the centre is idle, so a
-  // transient step posted by another surface is never overwritten mid-way.  Online there is no
-  // centre message at all — the strip's steady content is the chart telemetry `ChartView` posts.
   useEffect(() => {
+    displayRef.current = display;
+  }, [display]);
+
+  /**
+   * Adopts the persisted chart display into local state.  A broadcast that arrives while a local
+   * change is still being persisted is skipped — the store would otherwise snap the slider back
+   * to the previous value mid-drag.
+   */
+  function adoptChartDisplay(record: AppSettings, force: boolean): void {
+    if (!force && (displayDirtyRef.current || persistTimerRef.current !== null)) return;
+    const next: ChartDisplay = {
+      scheme: record.chart_scheme,
+      brightness: record.chart_brightness,
+    };
+    displayRef.current = next;
+    setDisplay(next);
+  }
+
+  // Publish the bar's environment flags.  `postIdle` merges only while the centre is idle, so a
+  // transient step posted by another surface is never overwritten mid-way; a settings failure is a
+  // fault and posts unconditionally.  Online there is no centre message at all — the strip's steady
+  // content is the chart telemetry `ChartView` posts.
+  useEffect(() => {
+    if (error) {
+      postMessage(statusMessage("error", error));
+      return;
+    }
     postIdle({
       center: offlinePreview
         ? statusMessage("warning", "Offline preview — the Tauri backend is not connected.")
         : null,
       left: offlinePreview ? [{ id: "offline", label: "No backend", variant: "warning" }] : [],
     });
-  }, [offlinePreview, postIdle]);
+  }, [error, offlinePreview, postIdle, postMessage]);
 
   // Initial load plus the cross-window consistency channel.
   useEffect(() => {
@@ -67,6 +109,7 @@ function Dashboard() {
       setSettings(loaded);
       settingsRef.current = loaded;
       setTheme(loaded.theme);
+      adoptChartDisplay(loaded, true);
     });
 
     let disposed = false;
@@ -75,6 +118,7 @@ function Dashboard() {
       setSettings(event.payload);
       settingsRef.current = event.payload;
       setTheme(event.payload.theme);
+      adoptChartDisplay(event.payload, false);
     }).then((off) => {
       if (disposed) off();
       else unlisten = off;
@@ -83,30 +127,88 @@ function Dashboard() {
       disposed = true;
       unlisten?.();
     };
+    // Mount-only: the helpers read refs, so re-subscribing on every render would only churn listeners.
+  }, []);
+
+  // A pending display write is released on unmount so a stale timer cannot fire after teardown.
+  useEffect(() => {
+    return () => {
+      if (persistTimerRef.current !== null) {
+        window.clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = null;
+      }
+    };
   }, []);
 
   /**
-   * Persists a dashboard-originated change (the header theme toggle).  `apply_settings` takes
-   * the whole record and the i64 `updated_epoch_secs` stamp lives in Rust (Rule 3), so the patch
-   * is merged onto the latest known settings and the authoritative reply is adopted.
+   * Persists a dashboard-originated change.  `apply_settings` takes the whole record and the i64
+   * `updated_epoch_secs` stamp lives in Rust (Rule 3), so the patch is merged onto the latest
+   * known settings and the authoritative reply is adopted.
    */
   async function saveSettings(patch: Partial<AppSettings>): Promise<void> {
     const merged: AppSettings = { ...settingsRef.current, ...patch };
+    let failure: string | null = null;
     const saved = await safeInvoke<AppSettings>(
       "apply_settings",
       { settings: merged },
       merged,
-      (message) => setError(`Settings could not be saved: ${message}`),
+      (message) => {
+        failure = message;
+        setError(`Settings could not be saved: ${message}`);
+      },
     );
     setSettings(saved);
     settingsRef.current = saved;
     setTheme(saved.theme);
-    // Confirmed, persisted change gets a transient acknowledgement.  The offline preview has
-    // nothing to confirm (nothing was written), so it stays silent there — the amber notice
-    // already explains why.
-    if (!offlinePreview) {
-      push({ variant: "success", title: "Preferences saved", message: `Theme: ${saved.theme}.` });
+    if (failure === null) {
+      setError(null);
+      // Confirmed, persisted change gets a transient acknowledgement.  The offline preview has
+      // nothing to confirm (nothing was written), so it stays silent there — the status bar
+      // already explains why.
+      if (!offlinePreview) {
+        const brightness =
+          saved.chart_brightness < 1 ? ` · ${Math.round(saved.chart_brightness * 100)}%` : "";
+        push({
+          variant: "success",
+          title: "Display saved",
+          message: `Chart ${saved.chart_scheme}${brightness}.`,
+        });
+      }
     }
+  }
+
+  /**
+   * Applies a chart display change immediately (the chart repaint is paint-only) and persists it
+   * once the value settles — the brightness slider fires per step, so a per-step write would be a
+   * queue of identical-file writes and a reply race.
+   */
+  function changeDisplay(next: ChartDisplay): void {
+    const clamped = withScheme(next.scheme, next.brightness);
+    displayRef.current = clamped;
+    setDisplay(clamped);
+    // Flip the UI chrome in the same frame as the chart repaint: the mapping mirrors Rust's
+    // `theme_for_scheme`, so the optimistic theme and the persisted record agree.
+    setTheme(themeForScheme(clamped.scheme));
+    displayDirtyRef.current = true;
+    if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = window.setTimeout(() => {
+      persistTimerRef.current = null;
+      const pending = displayRef.current;
+      void saveSettings({
+        chart_scheme: pending.scheme,
+        chart_brightness: pending.brightness,
+      }).finally(() => {
+        displayDirtyRef.current = false;
+        // Adopt the authoritative record: Rust may have clamped (Night → Full).
+        const saved = settingsRef.current;
+        const authoritative: ChartDisplay = {
+          scheme: saved.chart_scheme,
+          brightness: saved.chart_brightness,
+        };
+        displayRef.current = authoritative;
+        setDisplay(authoritative);
+      });
+    }, DISPLAY_PERSIST_DELAY_MS);
   }
 
   /**
@@ -118,9 +220,14 @@ function Dashboard() {
    * the requested section — instead of spawning a duplicate.
    */
   function openSettings(tab: SettingsTab = "appearance"): void {
-    void safeInvoke("open_settings_window", { tab }, null, (message) =>
-      setError(`Settings window unavailable: ${message}`),
-    );
+    void safeInvoke("open_settings_window", { tab }, null, (message) => {
+      push({
+        variant: "danger",
+        title: "Settings window",
+        message,
+        durationMs: 0,
+      });
+    });
   }
 
   /**
@@ -148,41 +255,23 @@ function Dashboard() {
   return (
     <ErrorBoundary label="Dashboard">
       <div className="app">
-        <MainHeader
-          title="Tauri Master Template Workspace"
-          onOpenSettings={() => openSettings("appearance")}
-          onOpenDocs={openDocs}
-          onToggleTheme={() => void saveSettings({ theme: theme === "dark" ? "light" : "dark" })}
-          isDarkMode={theme === "dark"}
-        />
-
-        {(offlinePreview || error) && (
-          <div className="ui-notice-stack ui-notice-stack--page">
-            {offlinePreview && (
-              <Toast variant="warning" title="Offline preview">
-                The Tauri backend is not connected, so the Settings window cannot be opened and
-                changes are not persisted.
-              </Toast>
-            )}
-            {error && (
-              <Toast variant="danger" title="Settings error" onDismiss={() => setError(null)}>
-                {error}
-              </Toast>
-            )}
-          </div>
-        )}
-
         <main className="workspace">
           {/* The Tile Manager sandbox surface: the offline chart over the active PMTiles archive.
-              The chart owns its S-52 display scheme, so the header theme toggle never reaches it. */}
-          <ChartView />
+              The display state is persisted from here, so the chart palette, the UI theme and the
+              Settings window follow one preference. */}
+          <ChartView
+            display={display}
+            onDisplayChange={changeDisplay}
+            onOpenSettings={openSettings}
+            onOpenDocs={openDocs}
+          />
         </main>
 
         {/* The persistent footer: environment/chart warning flags, the transient status message and
             the chart telemetry strip. */}
         <AppStatusBar />
 
-        {/* Transient acknowledgements only — persistent notices stay inline above. */}
+        {/* Transient acknowledgements only — persistent notices are the bar's own flags/message. */}
         <ToastRegion toasts={toasts} onDismiss={dismiss} />
       </div>
     </ErrorBoundary>

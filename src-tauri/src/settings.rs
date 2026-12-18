@@ -10,10 +10,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Accepted theme identifiers — mirrors the `[data-theme]` selector in `src/App.css`.
-pub const THEMES: [&str; 2] = ["dark", "light"];
+/// Accepted chart display-scheme identifiers — mirrors `ColorScheme` in `src/chartPalette.ts`.
+/// The UI theme is derived from this value (`theme_for_scheme`), so `theme` is no longer an
+/// independent preference: one control drives chart, chrome and native window frame together.
+pub const CHART_SCHEMES: [&str; 3] = ["day", "dusk", "night"];
+/// Brightness dimmer floor — mirrors `BRIGHTNESS_MIN` in `src/chartPalette.ts`: the chart dims to
+/// 35%, never to black.
+pub const BRIGHTNESS_MIN: f64 = 0.35;
+/// Full brightness — mirrors `BRIGHTNESS_MAX` (Night is already the dimmest S-52 table, so its
+/// dimmer range is the no-op `{1,1}` and it locks here).
+pub const BRIGHTNESS_MAX: f64 = 1.0;
 /// Settings file name inside the app data directory.
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
+
+/// The UI theme a chart display scheme implies — Day's sea is light, Dusk and Night are dark.
+/// Mirrors `themeForScheme` in `src/chartPalette.ts` (the palette gate checks the pair).
+pub fn theme_for_scheme(scheme: &str) -> &'static str {
+    if scheme == "day" {
+        "light"
+    } else {
+        "dark"
+    }
+}
 
 /// Unix epoch seconds (`i64`) — the only timestamp shape allowed across the IPC boundary.
 pub fn get_current_epoch_secs() -> i64 {
@@ -30,8 +48,13 @@ pub fn get_current_epoch_secs() -> i64 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
-    /// "dark" | "light" — also drives both windows' native chrome.
+    /// "dark" | "light" — derived from `chart_scheme` by `normalized()`, stored so native window
+    /// chrome (title bar, frame) and the first-paint theme cache need no recomputation.
     pub theme: String,
+    /// The chart display scheme — "day" | "dusk" | "night". Drives `theme` as well.
+    pub chart_scheme: String,
+    /// Chart dimmer 0.35..=1.0 (Night locks at 1.0) — mirrors `chartPalette.ts`.
+    pub chart_brightness: f64,
     /// Master switch for every audible cue.
     pub alerts_enabled: bool,
     /// Cue on a provider swap.
@@ -55,7 +78,10 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            theme: "dark".to_string(),
+            // Defaults mirror `DEFAULT_SETTINGS` in `src/types.ts`: Day at Full → light chrome.
+            theme: "light".to_string(),
+            chart_scheme: "day".to_string(),
+            chart_brightness: BRIGHTNESS_MAX,
             alerts_enabled: true,
             alert_provider_switch: true,
             alert_link_loss: true,
@@ -110,9 +136,24 @@ impl AppSettings {
     /// Clamps ranges and rejects unknown identifiers, so the front end can trust the payload it
     /// receives back from `apply_settings`.
     pub fn normalized(mut self) -> Self {
-        if !THEMES.contains(&self.theme.as_str()) {
-            self.theme = "dark".to_string();
+        if !CHART_SCHEMES.contains(&self.chart_scheme.as_str()) {
+            self.chart_scheme = "day".to_string();
         }
+        // A non-finite brightness is Full, never black; Night is already the dimmest S-52 table so
+        // its dimmer is the no-op {1,1} and locks at Full.
+        if !self.chart_brightness.is_finite() {
+            self.chart_brightness = BRIGHTNESS_MAX;
+        }
+        self.chart_brightness = self
+            .chart_brightness
+            .clamp(BRIGHTNESS_MIN, BRIGHTNESS_MAX);
+        if self.chart_scheme == "night" {
+            self.chart_brightness = BRIGHTNESS_MAX;
+        }
+        // The UI theme follows the chart scheme (Day → light, Dusk/Night → dark), so the two
+        // persisted fields cannot disagree: dashboard, Settings window and native chrome follow
+        // one control.
+        self.theme = theme_for_scheme(&self.chart_scheme).to_string();
         // A hidden window is only reachable through the tray, so the two flags must stay
         // coherent: no tray icon means no start-hidden launch.
         if !self.tray_enabled {
@@ -152,5 +193,77 @@ impl AppSettings {
             Ok(()) => log::debug!("settings written to {}", path.display()),
             Err(err) => log::error!("settings file {} could not be written ({err})", path.display()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_settings_without_chart_fields_deserialize_to_day_full() {
+        let parsed: AppSettings =
+            serde_json::from_str(r#"{"theme":"dark","alerts_enabled":false}"#)
+                .expect("a legacy settings.json still parses");
+        let normalized = parsed.normalized();
+        assert_eq!(normalized.chart_scheme, "day");
+        assert_eq!(normalized.chart_brightness, BRIGHTNESS_MAX);
+        assert_eq!(normalized.theme, "light");
+        assert!(!normalized.alerts_enabled);
+    }
+
+    #[test]
+    fn an_unknown_chart_scheme_falls_back_to_day() {
+        let settings = AppSettings {
+            chart_scheme: "twilight".to_string(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(settings.chart_scheme, "day");
+        assert_eq!(settings.theme, "light");
+    }
+
+    #[test]
+    fn chart_brightness_clamps_to_the_floor_and_ceiling() {
+        let low = AppSettings {
+            chart_scheme: "dusk".to_string(),
+            chart_brightness: 0.01,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(low.chart_brightness, BRIGHTNESS_MIN);
+        assert_eq!(low.theme, "dark");
+        let high = AppSettings {
+            chart_scheme: "dusk".to_string(),
+            chart_brightness: 4.0,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(high.chart_brightness, BRIGHTNESS_MAX);
+        let nan = AppSettings {
+            chart_brightness: f64::NAN,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(nan.chart_brightness, BRIGHTNESS_MAX);
+    }
+
+    #[test]
+    fn night_locks_brightness_at_full_and_derives_dark_theme() {
+        let settings = AppSettings {
+            chart_scheme: "night".to_string(),
+            chart_brightness: 0.5,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(settings.chart_brightness, BRIGHTNESS_MAX);
+        assert_eq!(settings.theme, "dark");
+    }
+
+    #[test]
+    fn theme_for_scheme_maps_day_light_and_dusk_night_dark() {
+        assert_eq!(theme_for_scheme("day"), "light");
+        assert_eq!(theme_for_scheme("dusk"), "dark");
+        assert_eq!(theme_for_scheme("night"), "dark");
     }
 }

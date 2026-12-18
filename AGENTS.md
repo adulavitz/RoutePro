@@ -49,7 +49,7 @@ count rather than claiming coverage.
 | --- | --- |
 | UI control / layout | `src/components/ui/index.ts` + `ui-*` classes; tokens only (Rule 7) |
 | Shell skeleton (rail, drawer, form, auth, profile) | `src/components/{AppShell,NavRail,ContextDrawer,FormModal,AuthForm,ProfileAvatar,ProfileMenu}.tsx` — unmounted, opt-in (ui-standards §4d) |
-| Unit converter surface | `src/components/UnitConverterModal.tsx` — unmounted, opt-in; open it from `MainHeader`'s `actions` slot (snippet in its doc comment and ui-standards §4d) |
+| Unit converter surface | `src/components/UnitConverterModal.tsx` — unmounted, opt-in; open it from a trigger `Button` in the view (snippet in its doc comment and ui-standards §4d) |
 | Design tokens | `src/styles/theme.css` — the only file with raw values; `npm run check:tokens` guards the docs copy |
 | Backend call | `src/ipc.ts` — `safeInvoke` / `safeListen` (Rule 1) |
 | Disk | `src/fileOps.ts` → `src-tauri/src/file_ops.rs` (Rule 2) |

@@ -136,7 +136,9 @@ async fn apply_settings(
     // Rule 8: a save is a state change worth reconstructing later — which value was persisted and
     // when it actually reached the disk.
     log::info!(
-        "settings saved: theme={} updated={}",
+        "settings saved: scheme={} brightness={} theme={} updated={}",
+        stored.chart_scheme,
+        stored.chart_brightness,
         stored.theme,
         stored.updated_epoch_secs
     );

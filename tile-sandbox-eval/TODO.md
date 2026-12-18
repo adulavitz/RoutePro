@@ -396,6 +396,36 @@ tauri:dev log                 → 26 new lines (1,893 → 1,919); 0 ERROR/WARN/m
 ```
 
 
+## Phase 12 — Chrome Consolidation & Setup Audit (2026-12-18)
+
+- [x] **Header retired:** `MainHeader.tsx` deleted; `.app__topbar` / `.app__title` / `.app__title-mark` removed from `App.css`; `App.tsx` renders `.workspace` (full-bleed chart) + `AppStatusBar` only. Documented snippets updated (`AppShell.tsx`, `UnitConverterModal.tsx`, `status.tsx`, `AGENTS.md`, `README.md`, `ui-standards.md` §4d, user-help pages)
+- [x] **Workspace section (new):** `SetupWorkspaceSection.tsx` — Settings… (`openSettings("appearance")`), Vessel settings… (`"vessel"`), Support… (`"support"`), About… (`"about"`), Documentation… (`onOpenDocs`); `SetupDrawer` takes `workspace: SetupWorkspaceActions`; callbacks flow `App.tsx → ChartView` explicit props
+- [x] **Setup audit:** six-section vocabulary → three wired (Display, Charts, Workspace) + two honest stubs (Depths, Text & Symbols); Vessel Setup folded into Workspace → Settings → Vessel; WRT Settings trimmed; `SettingsModal.tsx` (deleted 81ef797) remains archived — no SetupModal ever existed in this repo
+- [x] **Persisted display (Option B):** `AppSettings` gains `chart_scheme` + `chart_brightness` (Rust `settings.rs`: `CHART_SCHEMES`, `BRIGHTNESS_MIN` 0.35, `BRIGHTNESS_MAX` 1.0, `theme_for_scheme`, `normalized()` clamps + Night lock + derives `theme`; container `#[serde(default)]` keeps legacy `settings.json` loadable); `types.ts` mirror + `DEFAULT_SETTINGS`; five new Rust tests
+- [x] **UI theme follows the chart scheme:** `themeForScheme` (`chartPalette.ts`, day→light, dusk/night→dark) ↔ Rust `theme_for_scheme`; `App.tsx` owns `ChartDisplay`, applies `applyTheme`, flips chrome optimistically in the same frame, persists via `apply_settings` (200 ms trailing debounce for the slider; reply adopted/clamped); `ChartView` takes `display` / `onDisplayChange` / `onOpenSettings` / `onOpenDocs`, keeps paint-only + M1, `Alt+Shift+B` via callback, 35% floor + Night lock unchanged
+- [x] **Appearance pane:** Day / Dusk / Night `RadioGroup` (writes `chart_scheme`; Rust derives theme + clamps brightness); standalone `Switch` now documented unmounted
+- [x] **Notices:** page notice stack retired — settings errors post to the status-bar centre via `postMessage` (not `postIdle`), offline preview stays flag + message, `openSettings` failure pushes a persistent danger Toast
+- [x] **Gates:** `check-chart-telemetry.mjs` asserts retired header selectors absent, App wiring (`themeForScheme`, ChartView props), Workspace section wired, WRT/Vessel entries absent; `check-chart-palette.mjs` asserts `themeForScheme` + Rust/TS mirror + clamp constants
+- [x] **Rules/docs:** `ui-standards.md` §4/§4d/§7; `MASTER_GUARDRAILS.md` Rule 7; `tauri-standards.md` Rule 7; `README.md`; `AGENTS.md`; user-help pages; `docs-site` bundle rebuilt (40 files / 0.88 MB)
+- [x] **Delegate review 15:** `ocr delegate preview` → **17 reviewable / 24 total (+614/−310)**; `ocr delegate rule` → 2 groups (JS/TS · CSS/default); `ocr review --audience agent` failed with the recorded OpenRouter config error; report `tile-sandbox-eval/15-chrome-consolidation-delegate-review.md`; fixed P1 nested ternary, P1 error hidden by `active` tone (postMessage), P2 un-dismissible settings error (Toast), P3 doc references
+- [x] Gates: `npx tsc --noEmit` exit 0 · `npm run check:tokens` 133/4 · `npm run check:palette` OK (13 + 4; theme mirror) · `npm run check:settings` 6 · `npm run check:telemetry` OK · CSS depth 1/2/2 braces balanced · bundle audit clean (retired header selectors absent; no mis-scoped `.ui-`; MainHeader absent from JS) · `npm run build` exit 0, **91 modules** (`index-CWamiG8a.css` 109.14 kB; `index-w7nybucD.js` 1,400.01 kB; docs 40 files / 0.88 MB) · `cargo check --all-targets` exit 0 zero warnings · `cargo test --lib` **134 passed, 0 failed, 2 ignored** · `tauri:dev` controlled smoke 25 new lines (2,055 → 2,080), 0 ERROR/WARN, tree stopped
+- [ ] Operator-owed (Rule 6): visual/interaction pass — no top bar, drawer Workspace section buttons open the right windows/pane, Day→light / Dusk→dark chrome flip across dashboard + Settings window + native frame, brightness persists after restart (settings.json carries chart_scheme/chart_brightness), Alt+Shift+B with map focused; `npm run tauri build` not re-run
+- [ ] Not run: `npm run tauri build`; no migration, capability, dependency or token change
+
+**Phase 12 gate log (exact):**
+```text
+npx tsc --noEmit              → exit 0
+npm run check:tokens          → Token parity OK — 133 declarations across 4 token block(s) match
+npm run check:palette         → Chart palette OK — 3 schemes, 13 scheme roles + 4 fixed tokens, 35–100% dimmer (step 5%), 1.04 tier floor; themeForScheme day→light, dusk/night→dark mirrored in settings.rs
+npm run check:settings        → Settings parity OK — 6 sections agree across tabs.ts, settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance)
+npm run check:telemetry       → Chart telemetry OK — retired header (app__topbar) gone; persisted display + derived UI theme; SetupDrawer Workspace section wired; "Ready." / mode / Theme readouts retired.
+npm run build                 → 91 modules transformed, built in 642 ms; index-CWamiG8a.css 109.14 kB; index-w7nybucD.js 1,400.01 kB; docs 40 files / 0.88 MB
+cargo check --all-targets     → exit 0, zero warnings
+cargo test --lib              → 134 passed, 0 failed, 2 ignored
+tauri:dev log                 → 25 new lines (2,055 → 2,080); 0 ERROR/WARN/map-error/failed/CSP/external; controlled tree stopped
+```
+
+
 ## Gate Log
 
 _Exact command output is appended per phase as it is run._

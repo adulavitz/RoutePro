@@ -1891,6 +1891,64 @@
   second per-frame feed, no duplicated numbers). `Ready.`, the right-side `Theme` stat and the
   `Workspace` mode readout are removed.
 - **Decision (status contract):** `StatusState` becomes `{ left, center: StatusMessage | null,
+
+## [2026-12-18] Chrome Consolidation & Setup Audit (Phase 12)
+- **Decision:** Retire and delete the top header bar — `MainHeader.tsx` gone, `.app__topbar` /
+  `.app__title` / `.app__title-mark` removed from `App.css`, `.app` is `.workspace` + `AppStatusBar`
+  only. Its Settings / Documentation / Support / About shortcuts move into a new wired **Workspace**
+  section of `SetupDrawer` (`SetupWorkspaceSection.tsx`), reached through explicit props
+  (`App.tsx → ChartView → SetupDrawer`: `workspace: { onOpenSettings, onOpenDocs }`) — no context,
+  no icon dependency, no data access in the section.
+- **Decision (persisted display — Option B):** `AppSettings` gains `chart_scheme`
+  (`"day" | "dusk" | "night"`, default `"day"`) and `chart_brightness` (`f64`, default `1.0`).
+  Container `#[serde(default)]` already existed, so a legacy `settings.json` deserializes with the
+  defaults; `normalized()` rejects an unknown scheme, maps a non-finite brightness to 1.0, clamps to
+  `BRIGHTNESS_MIN = 0.35` / `BRIGHTNESS_MAX = 1.0`, locks Night at 1.0, and **derives `theme`** via
+  `theme_for_scheme` (day → light, dusk/night → dark). Five new Rust tests
+  (`cargo test --lib` **129 → 134**). `src/types.ts` mirrors the fields and
+  `DEFAULT_SETTINGS` is Day/Full/light, matching `AppSettings::default()`.
+- **Decision (theme integration):** `themeForScheme` in `src/chartPalette.ts` is the one mapping,
+  mirrored by Rust `theme_for_scheme`; `App.tsx` owns `ChartDisplay` (persisted), applies
+  `applyTheme`, flips the chrome optimistically in the same frame as the chart repaint, and persists
+  scheme/brightness through `apply_settings` with a 200 ms trailing debounce for the slider (local
+  change applies immediately, one persisted record per settled value, the authoritative reply is
+  adopted and may re-clamp). `ChartView` takes `display`, `onDisplayChange`, `onOpenSettings`,
+  `onOpenDocs`; its `Alt+Shift+B` bailout calls the prop callback; paint-only/M1 discipline and the
+  35% floor + Night lock are unchanged. Dashboard default UI theme is now **light** (Day).
+- **Decision:** Settings → Appearance selects the Day/Dusk/Night chart scheme through `RadioGroup`
+  (it writes `chart_scheme`; Rust derives `theme` and clamps brightness). The old dark/light switch
+  would have been overwritten by the derived `theme`, so it was retired; the standalone `Switch`
+  (`SwitchControl` still composes `Toggle`) is documented as unmounted.
+- **Decision (Setup audit):** no `SetupModal` exists in this repository or its history — the only
+  archived modal is the deleted `SettingsModal.tsx` (superseded by the native Settings panes; left
+  archived). The drawer vocabulary becomes **three wired sections** (Display, Charts, Workspace) and
+  **two honest stubs** (Depths, Text & Symbols); Vessel Setup is folded into Workspace → Settings →
+  Vessel (the record lives in V003); WRT Settings is trimmed (separate testbed).
+- **Decision (notices):** the page-level notice stack is retired with the header. Settings failures
+  post to the status-bar centre via `postMessage` (unconditional — `postIdle` would skip while a
+  surface holds an `active` step), offline preview stays the existing flag + centre message, and
+  `openSettings` failures push a persistent danger `Toast` (same contract as `openDocs`).
+- **Decision (gates):** `check-chart-telemetry.mjs` asserts the retired header selectors are absent,
+  `App.tsx` derives the theme via `themeForScheme` and passes the display state + callbacks to
+  `ChartView`, `ChartView` no longer owns display state, and the Workspace section is wired with the
+  trimmed WRT / Vessel entries absent. `check-chart-palette.mjs` asserts the `themeForScheme` ↔
+  Rust `theme_for_scheme` pair, the clamp constants and the `types.ts` mirror.
+- **Delegate review (15):** `ocr delegate preview` → 17 reviewable / 24 total (+614/−310);
+  `ocr delegate rule` → two groups (JS/TS · CSS/default); `ocr review --audience agent` failed with
+  the recorded environment error (`provider "OpenRouter" is set but not configured in providers
+  section`). Host pass fixed P1 nested ternary in the status effect, P1 error hidden by `active`
+  tone (now `postMessage`), P2 un-dismissible settings error (now a persistent danger Toast), P3
+  dangling documentation references. Accepted-with-reason: StrictMode's dev double-mount log lines
+  and the 200 ms trailing persist window on the slider. Report:
+  `tile-sandbox-eval/15-chrome-consolidation-delegate-review.md`.
+- **Verification:** `tsc` 0 · `check:tokens` 133/4 · `check:palette` OK (13 + 4, theme mirror) ·
+  `check:settings` 6 · `check:telemetry` OK · CSS depth 1/2/2 braces balanced · bundle audit clean
+  (retired selectors absent, no mis-scoped `.ui-`, `MainHeader` absent from JS) · `npm run build`
+  91 modules (`index-CWamiG8a.css` 109.14 kB; `index-w7nybucD.js` 1,400.01 kB; docs 40 files /
+  0.88 MB) · `cargo check --all-targets` exit 0, zero warnings · `cargo test --lib` **134 passed,
+  0 failed, 2 ignored** · `tauri:dev` controlled smoke **25 new lines (2,055 → 2,080)**, 0
+  ERROR/WARN/map-error/failed/CSP/external, controlled tree stopped.
+
   chart: { flags, stats } }` — `right` removed, `center` nullable (idle = no indicator), and a new
   stable `postChart(telemetry)` action replaces the chart slice unconditionally (not gated on the
   centre tone). A dedicated slice was required because the shell's offline flag and the chart's

@@ -2,7 +2,7 @@
  * Application status contract — the state behind the persistent status bar
  * (`src/components/AppStatusBar.tsx`).
  *
- * The bar is application chrome (like `MainHeader`), not a Watermelon control, so its *state*
+ * The bar is application chrome (like the chart surface), not a Watermelon control, so its *state*
  * lives here and its *presentation* lives in the component.  Keeping the two apart matters because
  * the writers sit on opposite sides of the tree: the shell (`src/App.tsx`) publishes the
  * environment flags and a transient warning, `ChartView` publishes the chart telemetry slice

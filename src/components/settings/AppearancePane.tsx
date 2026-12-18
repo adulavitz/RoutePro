@@ -1,21 +1,31 @@
 /**
- * Appearance — the theme choice.
+ * Appearance — the chart display scheme, which also sets the application theme.
  *
- * The "Switch 10" standalone control, with the active mode spelled out beside it because the
- * preference also drives both windows' native chrome.  One of the panes under
- * `src/components/settings/`, reached through the section barrel.
+ * The scheme (Day / Dusk / Night) is the one persisted display preference: Rust derives `theme`
+ * from `chart_scheme` (Day → light, Dusk/Night → dark), and the hint beside the control states
+ * that mapping.  One of the panes under `src/components/settings/`, reached through the section
+ * barrel.
  */
 
+import type { ColorScheme } from "../../chartPalette";
 import type { Theme } from "../../types";
-import { Badge, Switch } from "../ui";
+import { Badge, RadioGroup, type RadioOption } from "../ui";
 import { PaneHead, type PaneProps } from "./parts";
+
+const SCHEME_OPTIONS: ReadonlyArray<RadioOption<ColorScheme>> = [
+  { value: "day", label: "Day" },
+  { value: "dusk", label: "Dusk" },
+  { value: "night", label: "Night" },
+];
 
 export function AppearancePane({
   theme,
+  chartScheme,
   onChange,
   saving,
 }: {
   theme: Theme;
+  chartScheme: ColorScheme;
   onChange: PaneProps["onChange"];
   saving: boolean;
 }) {
@@ -23,33 +33,28 @@ export function AppearancePane({
     <>
       <PaneHead
         title="Appearance"
-        subtitle="Applies to both windows and to the native window chrome."
+        subtitle="The chart display scheme sets the chart palette, both windows and the native window chrome."
       />
       <div className="ui-field">
-        <span className="ui-label">Theme</span>
+        <span className="ui-label">Chart display scheme</span>
+        <RadioGroup<ColorScheme>
+          name="settings-chart-scheme"
+          label="Chart display scheme"
+          value={chartScheme}
+          options={SCHEME_OPTIONS}
+          disabled={saving}
+          onChange={(scheme) => onChange({ chart_scheme: scheme })}
+        />
         <div className="ui-cluster">
-          {/*
-            "Switch 10" — the standalone sleek switch.  On = light theme; the
-            glyph inside the thumb crossfades sun/moon with the state and the
-            badge spells the active mode out in words, so the control never has
-            to be decoded from position alone.  Both write straight through
-            `onChange` → `apply_settings` (Rust stays the source of truth).
-          */}
-          <Switch
-            checked={theme === "light"}
-            onChange={(next) => onChange({ theme: next ? "light" : "dark" })}
-            disabled={saving}
-            ariaLabel="Light theme"
-            onIcon="☀"
-            offIcon="☾"
-          />
           <Badge variant="info" pill>
-            {theme === "light" ? "Light" : "Dark"}
+            {theme === "light" ? "Light chrome" : "Dark chrome"}
           </Badge>
         </div>
         <p className="ui-hint">
-          The preference is persisted in Rust, so a restart comes back in the chosen theme, and the
-          native title bar follows it in both windows.
+          Day uses the light UI theme; Dusk and Night use the dark theme. Night is already the
+          dimmest S-52 palette, so brightness is held at 100% there. The preference is persisted in
+          Rust, so a restart comes back in the chosen scheme and the native title bar follows it in
+          both windows.
         </p>
       </div>
     </>

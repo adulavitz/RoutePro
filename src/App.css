@@ -23,37 +23,10 @@
   );
 }
 
-.app__topbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  background: var(--surface-card);
-  border-bottom: 1px solid var(--border);
-}
-
-/* Class sits on the <h1> itself so it outranks the user-agent heading size. */
-.app__title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.app__title-mark {
-  font-size: var(--text-xl);
-}
-
 /* The workspace gives its whole extent to the surface it hosts (the chart canvas runs edge to edge,
-   no card padding and no surrounding gutter). */
+   no card padding and no surrounding gutter).  There is no top header bar: the slide-out setup
+   drawer carries the workspace actions, so the chart takes the window's full height above the
+   status bar. */
 .workspace {
   flex: 1 1 auto;
   display: flex;

@@ -62,6 +62,12 @@ const DISPLAY_SECTION = path.join(
   "SetupDisplaySection.tsx",
 );
 const CHARTS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupChartsSection.tsx");
+const WORKSPACE_SECTION = path.join(
+  REPO_ROOT,
+  "src",
+  "components",
+  "SetupWorkspaceSection.tsx",
+);
 const SETUP_DRAWER = path.join(REPO_ROOT, "src", "components", "SetupDrawer.tsx");
 const STATUS_BAR = path.join(REPO_ROOT, "src", "components", "AppStatusBar.tsx");
 const APP_TSX = path.join(REPO_ROOT, "src", "App.tsx");
@@ -504,7 +510,14 @@ if (mapBody !== null) {
   }
 }
 expectDecl(".chart-view__notices", "position: absolute;");
-for (const retired of [".chart-view__bar", ".chart-view__note", ".app__statusbar__mode"]) {
+for (const retired of [
+  ".chart-view__bar",
+  ".chart-view__note",
+  ".app__statusbar__mode",
+  ".app__topbar",
+  ".app__title",
+  ".app__title-mark",
+]) {
   if (ruleBody(retired) !== null) {
     fail(`App.css still carries the retired ${retired} rule`);
   }
@@ -594,8 +607,17 @@ if (!/new ResizeObserver\(/.test(chartView)) {
 if (!/\.observe\([^)]*frame/i.test(chartView)) {
   fail("the ResizeObserver must observe the .chart-view__map-frame element");
 }
-if (!/<SetupDrawer\s+display=\{display\}\s+onDisplayChange=\{setDisplay\}\s+chart=\{\{/.test(chartView)) {
-  fail("ChartView.tsx must pass display/onDisplayChange and the chart archive model to SetupDrawer");
+if (
+  !/<SetupDrawer\s+display=\{display\}\s+onDisplayChange=\{onDisplayChange\}\s+chart=\{\{[\s\S]*?workspace=\{\{/.test(
+    chartView,
+  )
+) {
+  fail(
+    "ChartView.tsx must pass the persisted display, onDisplayChange, the archive model and the workspace actions to SetupDrawer",
+  );
+}
+if (/const \[display, setDisplay\] = useState/.test(chartView)) {
+  fail("ChartView.tsx must not own the chart display state — App.tsx persists it in AppSettings");
 }
 if (/chart-view__controls/.test(chartView)) {
   fail("ChartView.tsx must not render the old chart-view__controls row");
@@ -647,6 +669,21 @@ if (/<AppStatusBar\s+mode=/.test(appTsx)) {
 if (/id:\s*"theme"/.test(appTsx)) {
   fail("App.tsx must not publish the retired Theme stat");
 }
+if (/<MainHeader\b/.test(appTsx)) {
+  fail("App.tsx must not render the retired MainHeader top bar — its actions live in the drawer");
+}
+if (!appTsx.includes("themeForScheme(")) {
+  fail("App.tsx must derive the UI theme from the chart scheme (themeForScheme)");
+}
+if (
+  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
+    appTsx,
+  )
+) {
+  fail(
+    "App.tsx must pass the persisted display state, change handler and workspace callbacks to ChartView",
+  );
+}
 
 const setupDrawer = read(SETUP_DRAWER);
 if (!setupDrawer.includes("SetupChartsSection")) {
@@ -675,6 +712,29 @@ for (const needle of [
     fail(`SetupChartsSection.tsx must provide ${needle}`);
   }
 }
+if (!setupDrawer.includes("SetupWorkspaceSection")) {
+  fail("SetupDrawer.tsx must mount SetupWorkspaceSection for the Workspace section");
+}
+if (!/activeSection\.id === "workspace"/.test(setupDrawer)) {
+  fail("SetupDrawer.tsx must route the workspace section to SetupWorkspaceSection");
+}
+for (const trimmed of ['id: "wrt"', 'label: "WRT Settings"', 'id: "vessel"', 'label: "Vessel Setup"']) {
+  if (setupDrawer.includes(trimmed)) {
+    fail(`SetupDrawer.tsx must not carry the trimmed section entry ${trimmed}`);
+  }
+}
+const workspaceSection = read(WORKSPACE_SECTION);
+for (const needle of [
+  'onOpenSettings("appearance")',
+  'onOpenSettings("vessel")',
+  'onOpenSettings("support")',
+  'onOpenSettings("about")',
+  "onOpenDocs",
+]) {
+  if (!workspaceSection.includes(needle)) {
+    fail(`SetupWorkspaceSection.tsx must provide ${needle}`);
+  }
+}
 
 /* Report --------------------------------------------------------------------- */
 
@@ -691,6 +751,8 @@ console.log(
     "HUD centered + pointer-events:none + tabular-nums + ch slots + --chart-hud-surface; " +
     "frameless adaptive ResizeObserver ruler (bold label, scheme halo); full-bleed map; " +
     "status strip chart telemetry (flags as Badges, stats as plain text + dividers); " +
+    'retired header (app__topbar) gone; persisted display + derived UI theme; ' +
+    "SetupDrawer Workspace section wired; " +
     '"Ready." / mode / Theme readouts retired.',
 );
 

@@ -38,10 +38,13 @@ import {
   contrastRatio,
   haloFor,
   resolvePalette,
+  themeForScheme,
 } from "../src/chartPalette.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SHEET = path.join(REPO_ROOT, "src", "styles", "theme.css");
+const SETTINGS_RS = path.join(REPO_ROOT, "src-tauri", "src", "settings.rs");
+const TYPES_TS = path.join(REPO_ROOT, "src", "types.ts");
 const EPSILON = 1e-6;
 
 /** The test endpoints `ensureContrast` may move a colour to — not agent colours. */
@@ -242,6 +245,49 @@ for (const scheme of ["dusk", "night"]) {
   }
 }
 
+/* 6 — the scheme → theme pair (Phase 12) ------------------------------------- */
+
+if (themeForScheme("day") !== "light") {
+  fail("themeForScheme(day) must be the light UI theme");
+}
+for (const scheme of ["dusk", "night"]) {
+  if (themeForScheme(scheme) !== "dark") {
+    fail(`themeForScheme(${scheme}) must be the dark UI theme`);
+  }
+}
+
+// The Rust half must not drift from the TS mapping, and the persisted chart display fields must
+// mirror the front end's constants (the `chart_scheme` is the single theme control).
+const settingsRs = fs.readFileSync(SETTINGS_RS, "utf8");
+for (const needle of [
+  'pub const CHART_SCHEMES: [&str; 3] = ["day", "dusk", "night"];',
+  "pub const BRIGHTNESS_MIN: f64 = 0.35;",
+  "pub const BRIGHTNESS_MAX: f64 = 1.0;",
+  "pub fn theme_for_scheme",
+  "pub chart_scheme: String",
+  "pub chart_brightness: f64",
+  "self.theme = theme_for_scheme(&self.chart_scheme).to_string();",
+]) {
+  if (!settingsRs.includes(needle)) {
+    fail(`src-tauri/src/settings.rs is missing "${needle}" (chart display persistence)`);
+  }
+}
+if (Math.abs(BRIGHTNESS_MIN - 0.35) > EPSILON || Math.abs(BRIGHTNESS_MAX - 1.0) > EPSILON) {
+  fail("BRIGHTNESS_MIN / BRIGHTNESS_MAX must match the Rust clamp (0.35 / 1.0)");
+}
+const typesTs = fs.readFileSync(TYPES_TS, "utf8");
+for (const needle of [
+  "chart_scheme: ColorScheme;",
+  "chart_brightness: number;",
+  'theme: "light",',
+  'chart_scheme: "day",',
+  "chart_brightness: 1,",
+]) {
+  if (!typesTs.includes(needle)) {
+    fail(`src/types.ts is missing ${needle} (AppSettings mirror)`);
+  }
+}
+
 /* Report -------------------------------------------------------------------- */
 
 if (problems.length > 0) {
@@ -252,7 +298,7 @@ if (problems.length > 0) {
 
 const fixedCount = Object.keys(CHART_TOKEN_ROLES).length - SCHEME_ROLES.length;
 console.log(
-  `Chart palette OK — 3 schemes, ${SCHEME_ROLES.length} scheme roles + ${fixedCount} fixed tokens, ${BRIGHTNESS_PERCENT_MIN}–${BRIGHTNESS_PERCENT_MAX}% dimmer (step ${BRIGHTNESS_PERCENT_STEP}%), ${DEPTH_TIER_FLOOR} tier floor.`,
+  `Chart palette OK — 3 schemes, ${SCHEME_ROLES.length} scheme roles + ${fixedCount} fixed tokens, ${BRIGHTNESS_PERCENT_MIN}–${BRIGHTNESS_PERCENT_MAX}% dimmer (step ${BRIGHTNESS_PERCENT_STEP}%), ${DEPTH_TIER_FLOOR} tier floor; themeForScheme day→light, dusk/night→dark mirrored in settings.rs.`,
 );
 for (const scheme of ["day", "dusk", "night"]) {
   const p = BASE[scheme];

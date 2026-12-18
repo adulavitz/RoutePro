@@ -92,7 +92,8 @@ cannot drift between the two presentations:
 
 - **"Switch 10" — standalone** (`Switch`): its own `<label>`, accent-gradient track when on, a
   glide-animated thumb carrying two crossfading state glyphs (`onIcon` / `offIcon`), plus the
-  accent halo. Used beside a heading or value readout — currently the Appearance theme control.
+  accent halo. Used beside a heading or value readout — currently unmounted (the Appearance pane
+  selects the chart display scheme through `RadioGroup`, and that scheme also sets the theme).
 - **"Switch 12" — stacked list** (`Toggle` inside `ToggleList`): compact rows, copy on the left
   and the switch on the right, hairline separators between rows, whole-row hover and a single
   framed group surface. Used for multi-item configuration (Alerts, Tray & Startup).
@@ -103,6 +104,7 @@ ambiguous.
 
 **Currently unmounted in this template:** `Modal` (Settings is a genuine native window, Rule 6, so
 there is no in-DOM dialog to host — `ProfileLoginModal` is the approved host when a fork needs one),
+`Switch` (the standalone shape — the Appearance pane now uses `RadioGroup` for the chart scheme),
 and `Checkbox` / `Combobox` / `Popover` / `Progress` / `Spinner` (no mounted
 surface asks for them yet — they ship typed, exported, styled and documented, exactly as `Modal`
 does). `Textarea` left this list when Settings → Vessel gave it its first mount (the record's notes
@@ -152,7 +154,7 @@ styled from the `App.css` classes named in §1.
 | `AppShell` | `AppShell.tsx` | the three-slot flex row (`rail` / `main` / `aside`), and the `position: relative` the drawer's edge grip anchors to | the view |
 | `NavRail` | `NavRail.tsx` | collapsible sidebar: 56 px icon column, expansion as an **overlay** that never reflows the canvas, `aria-current` for the active location, collapse-on-select | `entries` / `secondary` / `footer` (`ReactNode`) |
 | `ContextDrawer` | `ContextDrawer.tsx` | slide-over panel: `side` (`left` / `right`), `placement` (`flow` — in flow at width 0, the main column gives the width up — or `overlay` floating inside the positioned parent), `width` (`panel` 420/720 · `rail` 56 · `rail-expanded` 224 · `section` 320), `visibility: hidden` while closed, the edge grip as a **sibling**, optional back chevron, custom `header`, maximise/restore | `open` + `onOpenChange` + `title` + a `ReactNode` body (+ `side` / `placement` / `width` / `header` / `onBack`) |
-| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → section` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `section → rail → closed`, focus restoration, **two wired sections** — Display (`SetupDisplaySection.tsx`: Day / Dusk / Night, brightness `Slider` with a 35% floor, Night no-op note and the `Alt+Shift+B` bailout shortcut) and Charts (`SetupChartsSection.tsx`: the archive record rows, the coverage sentence, `Install` / `Swap chart archive…` and `Return to chart` — the home the retired chart bar and note moved into) — and four honest stub sections (Depths, Text & Symbols, Vessel Setup, WRT Settings) | `display` + `onDisplayChange` + `chart` (`SetupChartArchive`: active archive, reason, coverage, busy, `onInstall`, `onReturnToChart`) — `ChartDisplay` and the archive state stay owned by `ChartView` |
+| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → section` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `section → rail → closed`, focus restoration, **three wired sections** — Display (`SetupDisplaySection.tsx`: Day / Dusk / Night, brightness `Slider` with a 35% floor, Night no-op note and the `Alt+Shift+B` bailout shortcut; the scheme also sets the UI theme), Charts (`SetupChartsSection.tsx`: the archive record rows, the coverage sentence, `Install` / `Swap chart archive…` and `Return to chart`) and Workspace (`SetupWorkspaceSection.tsx`: the Settings / Vessel / Support / About / Documentation shortcuts the retired top header bar used to hold) — and two honest stub sections (Depths, Text & Symbols); WRT Settings and the Vessel Setup stub were trimmed in Phase 12 | `display` + `onDisplayChange` + `chart` (`SetupChartArchive`: active archive, reason, coverage, busy, `onInstall`, `onReturnToChart`) + `workspace` (`SetupWorkspaceActions`: `onOpenSettings`, `onOpenDocs`) — `ChartDisplay` is owned by `App.tsx` (persisted in `AppSettings`, deriving the UI theme), the archive state stays owned by `ChartView` |
 | `FormModal` | `FormModal.tsx` | the create/edit dialog shape: a real `<form>`, ghost-Cancel / primary-Submit footer, `busy`, **one** danger `Toast`, and it stays open on refusal | `onSubmit` + `busy` + `failure` |
 | `AuthForm` | `AuthForm.tsx` | identifier + secret, one primary action, the secret cleared on submit whichever way the attempt went | `onSubmit` — verification stays behind the bridge |
 | `ProfileAvatar` | `ProfileAvatar.tsx` | the initials-or-picture disc (`contain`, never `cover`) | `avatar` + `fallbackName` |
@@ -165,7 +167,6 @@ The whole change a fork makes to its dashboard:
 
 ```tsx
 <div className="app">
-  <MainHeader … />
   <AppShell
     rail={<NavRail entries={…} />}
     aside={
@@ -176,29 +177,24 @@ The whole change a fork makes to its dashboard:
   >
     <div className="workspace">…</div>
   </AppShell>
-  <AppStatusBar mode={…} />
+  <AppStatusBar />
 </div>
 ```
 
-And the converter, which is the one skeleton that plugs into the header's slot rather than wrapping the
-canvas:
+And the converter, which is opened from wherever the view offers the action rather than wrapping
+the canvas:
 
 ```tsx
 const [converterOpen, setConverterOpen] = useState(false);
 
-<MainHeader
-  …
-  actions={
-    <Button
-      variant="icon"
-      aria-label="Open the unit converter"
-      title="Unit converter"
-      onClick={() => setConverterOpen(true)}
-    >
-      ⇄
-    </Button>
-  }
-/>
+<Button
+  variant="icon"
+  aria-label="Open the unit converter"
+  title="Unit converter"
+  onClick={() => setConverterOpen(true)}
+>
+  ⇄
+</Button>
 <UnitConverterModal open={converterOpen} onClose={() => setConverterOpen(false)} />
 ```
 
@@ -272,16 +268,22 @@ alerts. Four rules apply to every one of them:
    card, a **bold** distance label (`--weight-semibold`) carrying a scheme-scoped halo
    (`--chart-halo-light` in Day, `--chart-halo-dark` under `[data-chart-scheme="dusk"]` /
    `"night"`), and the alternating `--chart-rim` / `--chart-hud-surface` tick segments with rim
-   dividers.
+   dividers. **The UI theme follows the chart scheme**: `themeForScheme` (Day → light, Dusk/Night →
+   dark) is mirrored by `theme_for_scheme` in `src-tauri/src/settings.rs`, and the persisted
+   `chart_scheme` / `chart_brightness` in `AppSettings` are the one display preference — one control
+   drives chart palette, application chrome, both windows and the native frame.
 
 `scripts/check-chart-telemetry.mjs` (`npm run check:telemetry`) enforces the mechanical half of
 this section: the fixed-width formatting, the 1-2-5 × 10ⁿ nautical-bar maths and
 `chartStatusTelemetry` in `src/chartTelemetry.ts`; the `tabular-nums` / `ch` slots /
 `pointer-events: none` / `--chart-*` chrome in `App.css` (HUD capsule, frameless ruler with its
 bold label + halo, the full-bleed map container, the status-bar telemetry divider/lamp); the
-`ResizeObserver` / segment / bailout wiring and the notices overlay in `ChartView.tsx`; the wired
-Display and Charts sections; and the `Badge`-for-warnings rule across `chartStatusTelemetry`,
-`ChartView.tsx` and `AppStatusBar.tsx`.
+`ResizeObserver` / segment / bailout wiring, the notices overlay and the persisted-display
+wiring in `ChartView.tsx`; the wired Display, Charts and Workspace sections; the retired header
+(`app__topbar` absent, `App.tsx` passes the display state and workspace callbacks); and the
+`Badge`-for-warnings rule across `chartStatusTelemetry`, `ChartView.tsx` and `AppStatusBar.tsx`.
+`scripts/check-chart-palette.mjs` (`npm run check:palette`) also checks the scheme → theme pair on
+both sides (TypeScript `themeForScheme` and Rust `theme_for_scheme`).
 
 ## Enforcement Checklist (pre-flight for any UI change)
 - [ ] No raw styled `<button>` / `<input>` / `<select>` / dialog / card added to a view.

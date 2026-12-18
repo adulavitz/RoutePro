@@ -35,11 +35,12 @@
  *
  *   • **The scheme is applied before the palette is read.**  `applyChartScheme` sets
  *     `data-chart-scheme` on <html> and `readChartPalette()` resolves the `--chart-*` tokens right
- *     after it, so the paint reads the scheme that is actually on screen — the chart is a display
- *     scheme, independent of the window theme.  Scheme and brightness changes reach the live map
- *     through `applyStylePaint` (`setPaintProperty` only): `setStyle` is reserved for an archive
- *     change, and calling it here would rebuild the style and re-lay out every symbol on the
- *     first switch.
+ *     after it, so the paint reads the scheme that is actually on screen.  The scheme is persisted
+ *     in `AppSettings` and also derives the UI theme (`themeForScheme`: Day → light, Dusk/Night →
+ *     dark), so the chrome and the chart move together.  Scheme and brightness changes reach the
+ *     live map through `applyStylePaint` (`setPaintProperty` only): `setStyle` is reserved for an
+ *     archive change, and calling it here would rebuild the style and re-lay out every symbol on
+ *     the first switch.
  */
 import { Map as MapLibreMap, setWorkerUrl, type MapOptions } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
@@ -52,7 +53,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { activateChartArchive, getChartStatus, onChartChanged } from "../chart";
 import {
   BRIGHTNESS_MAX,
-  DEFAULT_CHART_DISPLAY,
   resolvePalette,
   withScheme,
   type ChartDisplay,
@@ -81,6 +81,7 @@ import { pickFile } from "../fileOps";
 import { logError, logInfo } from "../logging";
 import { useStatusActions } from "../status";
 import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartStatus } from "../types";
+import type { SettingsTab } from "./settings";
 import { Toast } from "./ui";
 import { SetupDrawer } from "./SetupDrawer";
 
@@ -135,11 +136,24 @@ function chartAriaLabel(
 }
 
 /**
- * The chart surface.  It takes no props: its display scheme and dimmer are the chart's own state
- * (the S-52 Day / Dusk / Night choice is a chart setting, not a window preference), so a light or
- * dark toggle in the header never rebuilds the style or touches the map.
+ * Props the chart surface takes from the shell: the persisted display state (owned by `App.tsx`
+ * so the chart palette and the UI theme follow one preference) and the workspace chrome actions
+ * the drawer carries now that there is no top header bar.  The archive status stays local here —
+ * it is the chart's own data, not a shell preference.
  */
-export function ChartView() {
+export interface ChartViewProps {
+  display: ChartDisplay;
+  onDisplayChange: (next: ChartDisplay) => void;
+  onOpenSettings: (tab: SettingsTab) => void;
+  onOpenDocs: () => void;
+}
+
+export function ChartView({
+  display,
+  onDisplayChange,
+  onOpenSettings,
+  onOpenDocs,
+}: ChartViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   /** The map frame the adaptive ruler measures, and the HUD capsule it must clear. */
@@ -157,16 +171,24 @@ export function ChartView() {
   const shownArchiveRef = useRef<string | null>(null);
   /** The paint state the live map already carries — what the paint-only effect compares against. */
   const appliedRef = useRef<string | null>(null);
-  const [display, setDisplay] = useState<ChartDisplay>(DEFAULT_CHART_DISPLAY);
   /**
    * The style effect reads the dimmer here, so a brightness change never re-runs `setStyle`.
    * Synced in a layout effect (not during render): a ref write is a side effect, and the layout
    * effect still runs before the passive effects that build the style.
    */
   const displayRef = useRef<ChartDisplay>(display);
+  /** Latest change callback for the keyboard bailout, so its listener subscribes once. */
+  const onDisplayChangeRef = useRef(onDisplayChange);
   useLayoutEffect(() => {
     displayRef.current = display;
-  }, [display]);
+    onDisplayChangeRef.current = onDisplayChange;
+  }, [display, onDisplayChange]);
+  const [status, setStatus] = useState<ChartStatus>(EMPTY_CHART_STATUS);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [protocolReady, setProtocolReady] = useState(true);
+  const [coverageState, setCoverageState] = useState<ChartCoverageState>("in");
+  const { postChart } = useStatusActions();
 
   // Full-brightness bailout (`Alt+Shift+B`): a dimmed chart must never be a dead end.  The chord
   // avoids MapLibre's arrow / +/− pan-zoom keys, ignores repeats, and only moves `display` — the
@@ -182,17 +204,11 @@ export function ChartView() {
       logInfo(
         `[chart] brightness bailout — restored 100% from ${Math.round(current.brightness * 100)}%`,
       );
-      setDisplay(withScheme(current.scheme, BRIGHTNESS_MAX));
+      onDisplayChangeRef.current(withScheme(current.scheme, BRIGHTNESS_MAX));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
-  const [status, setStatus] = useState<ChartStatus>(EMPTY_CHART_STATUS);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [protocolReady, setProtocolReady] = useState(true);
-  const [coverageState, setCoverageState] = useState<ChartCoverageState>("in");
-  const { postChart } = useStatusActions();
 
   // Status on mount, plus the cross-window channel: a swap made anywhere updates this view.
   useEffect(() => {
@@ -586,11 +602,12 @@ export function ChartView() {
 
         {/* The left floating setup drawer (`ui-standards.md` §4d): a sibling of the MapLibre
             container, anchored to this frame so it overlays the map and never resizes the canvas.
-            Its Display section edits the same `ChartDisplay` state this view owns; its Charts
-            section is the archive record and its two actions (the retired bar/note's home). */}
+            Its Display section edits the persisted `ChartDisplay` state (which also drives the UI
+            theme); Charts is the archive record and its two actions; Workspace carries the
+            Settings / Documentation / Support / About shortcuts the retired header used to hold. */}
         <SetupDrawer
           display={display}
-          onDisplayChange={setDisplay}
+          onDisplayChange={onDisplayChange}
           chart={{
             active,
             reason: status.reason,
@@ -600,6 +617,10 @@ export function ChartView() {
             onReturnToChart: () => {
               if (active) returnToChart(active);
             },
+          }}
+          workspace={{
+            onOpenSettings,
+            onOpenDocs,
           }}
         />
       </div>

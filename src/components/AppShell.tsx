@@ -8,14 +8,13 @@ import { cx } from "./ui";
  * runs until a fork wires it.  When it does, the shape is one row of three slots:
  *
  *   <div className="app">
- *     <MainHeader … />
  *     <AppShell
  *       rail={<NavRail entries={…} />}
  *       aside={<ContextDrawer open={…} onOpenChange={…} title="Details">…</ContextDrawer>}
  *     >
  *       <div className="workspace">…</div>
  *     </AppShell>
- *     <AppStatusBar mode={…} />
+ *     <AppStatusBar />
  *   </div>
  *
  * The component owns two things and nothing else: the flex row, and `position: relative` — which is

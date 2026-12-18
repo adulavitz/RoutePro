@@ -1,6 +1,27 @@
 # Active Context
 
 ## Current Focus
+- **Chrome consolidation & theme integration — Phase 12 (2026-12-18).** The top header bar is gone
+  (`MainHeader.tsx` deleted; `.app__topbar` / `.app__title*` CSS removed; `.app` = `.workspace` +
+  `AppStatusBar`); its actions live in a new wired **Workspace** section of `SetupDrawer`
+  (`SetupWorkspaceSection.tsx`: Settings…, Vessel settings…, Support…, About…, Documentation…) via
+  `App.tsx → ChartView → SetupDrawer` props. `AppSettings` gained persisted `chart_scheme` +
+  `chart_brightness` (Rust `settings.rs`: serde defaults for legacy JSON, unknown-scheme fallback,
+  0.35–1.0 clamp, Night lock, `theme_for_scheme` deriving `theme`: day → light, dusk/night → dark;
+  5 new tests → `cargo test --lib` **134 passed, 0 failed, 2 ignored**); `themeForScheme`
+  (`chartPalette.ts`) mirrors it, `App.tsx` owns `ChartDisplay` + `applyTheme` and persists with a
+  200 ms slider debounce, `ChartView` takes `display`/`onDisplayChange`/`onOpenSettings`/`onOpenDocs`
+  (paint-only + M1 + `Alt+Shift+B` + 35% floor + Night lock intact). Settings → Appearance selects
+  the chart scheme with `RadioGroup` (standalone `Switch` now unmounted). Setup audit: Display /
+  Charts / Workspace wired, Depths + Text & Symbols honest stubs, Vessel Setup folded into
+  Workspace → Settings → Vessel, WRT Settings trimmed; archived `SettingsModal.tsx` left archived.
+  Notices: page stack retired; settings errors post to the status-bar centre (`postMessage`);
+  `openSettings` failure pushes a persistent danger Toast. Evidence: `tsc` 0; `check:tokens`
+  **133/4**; `check:palette` OK (13 + 4, theme mirror); `check:settings` 6; `check:telemetry` OK;
+  CSS depth 1/2/2 + bundle audit clean; `npm run build` **91 modules** (CSS 109.14 kB, JS 1,400.01
+  kB; docs 40 files / 0.88 MB); `cargo check --all-targets` exit 0; `tauri:dev` controlled smoke
+  **25 new lines (2,055 → 2,080)**, 0 ERROR/WARN, tree stopped; delegate review 15
+  (`tile-sandbox-eval/15-chrome-consolidation-delegate-review.md`, P1/P2/P3 fixed).
 - **Full-bleed chart, frameless ruler & chart status strip — Phase 11 (2026-12-18).** The map canvas
   now fills the workspace edge to edge (`.chart-view__map` absolute inset-0, no card border/radius;
   `.app`/`.workspace`/`.chart-view` flex chain), the in-flow `.chart-view__bar` + `.chart-view__note`
@@ -491,6 +512,25 @@
 
 
 ## Phase 11 follow-up — cascade fix + delegate review (2026-12-18)
+
+
+## Immediate next steps (after Phase 12 — 2026-12-18)
+
+- **Phase 12 is complete and committed** (`feat(chart): chrome consolidation, persisted display & theme integration`).
+  Header retired, Workspace drawer section, persisted `chart_scheme`/`chart_brightness` with derived
+  UI theme, Setup audit trim, gates/docs/memory updated. Gates green: `tsc` 0 · `check:tokens` 133/4 ·
+  `check:palette` OK · `check:settings` 6 · `check:telemetry` OK · `npm run build` 91 modules ·
+  `cargo check --all-targets` exit 0 · `cargo test --lib` 134 passed · `tauri:dev` smoke 25 new
+  lines / 0 bad · delegate review 15 written (P1/P2/P3 fixed).
+- **Operator-owed (Rule 6):** visual/interaction pass — full-bleed chart with no top bar; drawer
+  Workspace buttons open Settings / Vessel / Support / About / Documentation; Day → light chrome and
+  Dusk/Night → dark chrome in dashboard, Settings window and native title bar; scheme + brightness
+  survive restart (`settings.json` carries `chart_scheme`/`chart_brightness`); slider floor at 35%
+  and Night lock; `Alt+Shift+B` with the map focused (no recentre). Packaged `npm run tauri build`
+  not re-run in Phase 12.
+- **Next phase candidates:** the two remaining `SetupDrawer` stubs (Depths, Text & Symbols); chart
+  telemetry eviction on narrow windows; docs-site `technical/` page refresh for the persisted display
+  model.
 
 - **Visual regression fixed (measured, not guessed):** the blank chart canvas came from the CSS
   cascade — `maplibre-gl.css`'s `.maplibregl-map { position: relative }` (bundled after `App.css`)
