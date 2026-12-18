@@ -7,7 +7,6 @@ import type { SettingsTab } from "./components/settings";
 import { Toast, ToastRegion, useToasts } from "./components/ui";
 import { openDocsWindow } from "./docsWindow";
 import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
-import { DEFAULT_MODE } from "./modes";
 import { StatusProvider, statusMessage, useStatusActions } from "./status";
 import { applyTheme, loadTheme } from "./theme";
 import { DEFAULT_SETTINGS, type AppSettings, type Theme } from "./types";
@@ -48,17 +47,17 @@ function Dashboard() {
     settingsRef.current = settings;
   }, [settings]);
 
-  // Publish the bar's steady state.  `postIdle` merges only while the centre is idle, so a
-  // transient step posted by another surface is never overwritten mid-way.
+  // Publish the bar's environment flags.  `postIdle` merges only while the centre is idle, so a
+  // transient step posted by another surface is never overwritten mid-way.  Online there is no
+  // centre message at all — the strip's steady content is the chart telemetry `ChartView` posts.
   useEffect(() => {
     postIdle({
       center: offlinePreview
         ? statusMessage("warning", "Offline preview — the Tauri backend is not connected.")
-        : statusMessage("ready", "Ready."),
+        : null,
       left: offlinePreview ? [{ id: "offline", label: "No backend", variant: "warning" }] : [],
-      right: [{ id: "theme", label: "Theme", value: theme }],
     });
-  }, [offlinePreview, postIdle, theme]);
+  }, [offlinePreview, postIdle]);
 
   // Initial load plus the cross-window consistency channel.
   useEffect(() => {
@@ -179,8 +178,9 @@ function Dashboard() {
           <ChartView />
         </main>
 
-        {/* The persistent footer: environment flags, the live status and the active mode. */}
-        <AppStatusBar mode={DEFAULT_MODE} />
+        {/* The persistent footer: environment/chart warning flags, the transient status message and
+            the chart telemetry strip. */}
+        <AppStatusBar />
 
         {/* Transient acknowledgements only — persistent notices stay inline above. */}
         <ToastRegion toasts={toasts} onDismiss={dismiss} />

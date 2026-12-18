@@ -1866,3 +1866,101 @@
   and hiding in narrow frames, Day/Dusk/Night re-theming, no HUD overlap; packaged
   `npm run tauri build` not re-run.
 
+## [2026-12-18] Tile Manager Sandbox — Phase 11: Full-bleed chart, frameless ruler & chart status strip
+
+- **Decision (full-bleed extents, no card cutout):** `.app` is `height: 100%` (html/body/#root are
+  100%), `.workspace` drops its centring and `--space-6` padding, `.chart-view` is a `flex: 1 1 auto`
+  column with `min-height: 0`, `.chart-view__map-frame` is `position: relative; flex: 1 1 auto;
+  min-block-size: 0` (no `overflow: hidden` — the left-edge grip sits on the frame edge), and
+  `.chart-view__map` is `position: absolute; inset: 0` with no border, radius or `clamp()` height.
+  MapLibre keeps tracking the container through its own ResizeObserver (`trackResize`). The in-flow
+  `.chart-view__bar` and `.chart-view__note` are retired; the chart's `Toast` notices overlay the
+  frame (`.chart-view__notices`, top-right, shrink-to-fit, `z-index: 100` below the drawer's 500)
+  so an appearing warning never resizes the canvas.
+- **Decision (frameless nautical ruler):** `.chart-scale` loses its padding, border, radius and
+  `--chart-hud-surface` plate; it keeps `--chart-text` ink, `pointer-events: none`, `aria-hidden`
+  and the alternating `--chart-rim` / `--chart-hud-surface` tick segments. The distance label is
+  bold (`--weight-semibold` = 600) with a scheme-scoped `text-shadow` halo — `--chart-halo-light`
+  in Day, `--chart-halo-dark` under `[data-chart-scheme="dusk"]` / `"night"` — so no new token is
+  introduced (`check:tokens` stays 133/4).
+- **Decision (status bar → chart telemetry strip; Option 1):** the bar shows the chart's **steady**
+  telemetry — title · ID · zoom range · tile compression · soundings lamp — as plain text with
+  hairline `app__statusbar__divider`s and `tabular-nums` slots, with the warning states (no archive
+  / below scale / outside coverage) as `Badge` flags in the left slot. The live Zoom/Lat/Lon/Scale
+  readouts stay on the rAF-coalesced HUD capsule (chosen over mirroring them into the strip: no
+  second per-frame feed, no duplicated numbers). `Ready.`, the right-side `Theme` stat and the
+  `Workspace` mode readout are removed.
+- **Decision (status contract):** `StatusState` becomes `{ left, center: StatusMessage | null,
+  chart: { flags, stats } }` — `right` removed, `center` nullable (idle = no indicator), and a new
+  stable `postChart(telemetry)` action replaces the chart slice unconditionally (not gated on the
+  centre tone). A dedicated slice was required because the shell's offline flag and the chart's
+  telemetry are two writers — React runs child effects before parent effects, so a shared
+  `left`/`right` slot loses the chart's mount-time values to `App`'s effect.
+- **Decision (pure composition, gateable):** `chartTelemetry.ts` gained `ChartCoverageState`,
+  `coverageNotice` (moved from `ChartView`), and `chartStatusTelemetry(archive, coverage)` returning
+  `{ flags: variant: "warning"[], stats: [{ id, label, value, lamp? }] }` in a fixed order
+  (`chart-title | chart-id | chart-zoom | chart-tiles | chart-soundings`). `StatusStat` gained
+  `lamp?: boolean` for the soundings LED.
+- **Decision (archive actions → Charts section):** new `SetupChartsSection.tsx` (mirrors
+  `SetupDisplaySection`) renders the archive record rows (Chart / ID / Zoom / Tiles / Data /
+  Soundings / Datum / Layers / Palette / Source), the coverage sentence, and the two actions
+  (`Return to chart` when coverage is not `in`, `Install` / `Swap chart archive…`). `SetupDrawer`
+  takes a `chart: SetupChartArchive` prop and routes the `charts` section (stub removed — four
+  stubs remain). `ChartView` still owns `display` and the archive state (M1 untouched).
+- **Verification:** `tsc` 0 · `check:tokens` 133/4 · `check:palette` OK (13 scheme roles + 4 fixed)
+  · `check:settings` 6 · `check:telemetry` OK · CSS structure depth ≤ 2 (only `@media`/keyframes
+  bodies) · bundle audit: retired selectors absent, `.chart-scale` frameless, `.chart-view__map`
+  absolute inset 0, dusk/night halo rules emitted, no accidental `.ui-` scoping · `npm run build`
+  91 modules (`index-B-wjq3yp.css` 109.55 kB; `index-B_tVXisU.js` 1,398.86 kB; docs 40 files /
+  0.88 MB) · `cargo check --all-targets` exit 0 · `tauri:dev` controlled smoke: 26 new log lines
+  (1,727 → 1,753), 0 ERROR/WARN/map-error/failed/CSP/external, controlled tree stopped afterwards.
+- **Scope:** no `src-tauri/`, migration, capability, `AppSettings`, dependency or token change; no
+  live readouts in the strip (priority/eviction deferred); `modes.ts` kept as a fork skeleton with
+  a corrected comment.
+- **Owed:** operator visual/interaction pass (Rule 6) — edge-to-edge canvas, frameless bold ruler
+  legible in Day/Dusk/Night and clearing the HUD/grip, Charts section actions, strip + warning
+  badges, no reflow while panning/zooming, narrow-window truncation, `Alt+Shift+B` unaffected;
+  packaged `npm run tauri build` not re-run.
+
+## [2026-12-18] Phase 11 visual regression — map container cascade fix + delegate review (14)
+
+- **Decision (cascade-independent map box):** the map container's full-bleed positioning lives on
+  `.chart-view__map-frame > .chart-view__map { position: absolute; inset: 0 }` (specificity 0,2,0)
+  rather than on `.chart-view__map` alone (0,1,0). `maplibre-gl.css` is imported inside
+  `ChartView.tsx` and therefore emitted **after** `App.css` in the bundle; its
+  `.maplibregl-map { position: relative }` tied on specificity and won on order, so the container
+  stayed in flow over its absolutely-positioned canvas and measured **900×0** — the blank chart in
+  the Phase 11 screenshot. `.chart-view__map` keeps `overflow: hidden; background: var(--surface-sunken)`;
+  `check-chart-telemetry.mjs` now asserts the compound selector + `inset: 0` and that the single
+  class carries no border/radius/`clamp(`. The alternative (`.chart-view__map.maplibregl-map`) would
+  have coupled our sheet to a vendor class; the child selector is vendor-agnostic and order-free.
+- **Measured, not assumed (Rule 6 native runtime):** temporary in-app diagnostics posted through
+  the guarded log bridge (removed before commit) showed before: `frame=900x621 map=900x0
+  mapPos=relative mapH=0px`; after: `map=900x621 canvas=1125x776 mapPos=absolute mapH=621.2px`, the
+  handle hit-test returning the handle button, drawer rail `56×621`, Charts section `320×621`
+  (body rows present), back → rail, Display section `320×621`, map unchanged after the transitions,
+  tiles served `z9/87/205` (1,283 B) + backdrop `z4/2/6` (267 B). So the drawer's open/rail/section
+  path was sound; the blank canvas was the regression (and the drawer's "not visibly opening"
+  reported alongside it is recorded as a symptom of that blank state in report 14).
+- **Decision (honest Charts rows):** the carried-over `Data: NOAA ENC (S-57)` and
+  `Soundings: metres on SOUNDG.DEPTH` strings were replaced with derived rows — `Type` from
+  `archive.tile_type`, `Soundings` = `present (SOUNDG.DEPTH)` / `none recorded` — because the DTO
+  records neither a producer nor a sounding unit (delegate P2).
+- **Delegate review (14):** `ocr delegate preview` → 10 reviewable / 17 total (+987/−341);
+  `ocr delegate rule` → two groups (JS/TS · CSS/default); `ocr review --audience agent` failed with
+  the recorded environment error (`provider "OpenRouter" is set but not configured in providers
+  section`). Host pass fixed P1 (cascade), P2 (hardcoded claims), P3 (stale `status.tsx` docs);
+  accepted-with-reason: `modes.ts` kept as the fork's rail vocabulary (tree-shaken), the drawer
+  observation, the pre-existing `chartStyle` attribution string (out of scope), the literal
+  `z-index: 100` / `min(420px, …)` on `.chart-view__notices`, StrictMode's double-mount cleanup.
+  Report: `tile-sandbox-eval/14-full-bleed-delegate-review.md`.
+- **Verification:** `tsc` 0 · `check:tokens` 133/4 · `check:palette` OK (13 + 4) · `check:settings`
+  6 · `check:telemetry` OK · CSS structure depth 1/2/2 with braces balanced · bundle audit: compound
+  map selector (0,2,0) emitted at 35145 before `.maplibregl-map` (0,1,0) at 37940, retired selectors
+  absent, 10 pre-existing descendant `.ui-` pairs · `npm run build` 91 modules
+  (`index-CuCpoKtQ.css` 109.59 kB; `index-CCCJ7Iba.js` 1,398.86 kB) · `cargo check --all-targets`
+  exit 0 · `tauri:dev` controlled smoke 26 new lines (1,893 → 1,919), 0 ERROR/WARN, theme `light`,
+  controlled tree stopped.
+- **Commit:** Phase 11 had never been committed separately, so the fix and the phase ship as one
+  commit (no fabricated split — `milestone-checkpoint`).
+

@@ -21,6 +21,14 @@
  *   • **WebGL2 is required.**  v6 throws `GPUInitializationError` when WebGL2 is unavailable (a VM,
  *     a blocked GPU); that is caught here and shown as a sentence instead of a blank canvas.
  *
+ *   • **The status strip is the steady telemetry.**  `ChartView` publishes the archive/coverage
+ *     facts through `useStatusActions().postChart`, and `AppStatusBar` renders them beside the
+ *     warning flags; the live cursor/camera readouts stay on the `.chart-hud` capsule.
+ *
+ *   • **The MapLibre container is full-bleed.**  `.chart-view__map` fills `.chart-view__map-frame`
+ *     edge to edge (no card border, no rounded cutout); notices overlay the frame instead of
+ *     sitting in flow, so an appearing warning never resizes the canvas.
+ *
  *   • **A tile error is visible.**  MapLibre's `error` event is recorded and painted as a danger
  *     notice; a missing tile is NOT an error (the handler answers an empty buffer), so the banner
  *     means a real failure rather than an empty stretch of ocean.
@@ -54,11 +62,14 @@ import { logExternalRequest, registerChartProtocol } from "../chartProtocol";
 import {
   CHART_SCALE_MAX_SPAN_RATIO,
   TELEMETRY_PLACEHOLDER,
+  chartStatusTelemetry,
+  coverageNotice,
   formatLatitude,
   formatLongitude,
   formatScale,
   formatZoom,
   nauticalScaleBar,
+  type ChartCoverageState,
 } from "../chartTelemetry";
 import {
   applyChartScheme,
@@ -68,8 +79,9 @@ import {
 } from "../chartStyle";
 import { pickFile } from "../fileOps";
 import { logError, logInfo } from "../logging";
+import { useStatusActions } from "../status";
 import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartStatus } from "../types";
-import { Badge, Button, Toast } from "./ui";
+import { Toast } from "./ui";
 import { SetupDrawer } from "./SetupDrawer";
 
 // v6: the worker is a module file, so the bundler's `?url` asset has to be handed over explicitly.
@@ -87,9 +99,6 @@ function paintKey(archiveId: string | null, display: ChartDisplay): string {
   return `${archiveId ?? "none"}|${display.scheme}|${display.brightness}`;
 }
 
-/** Which part of the fallback the view is in — derived from the live map, never a mode flag. */
-type CoverageState = "in" | "below-scale" | "outside";
-
 /**
  * Derives the coverage state from the live map view.
  *
@@ -97,7 +106,7 @@ type CoverageState = "in" | "below-scale" | "outside";
  * so the backdrop is already what the operator is looking at; outside its bounds the chart source
  * stops requesting tiles for the same reason (`bounds`).
  */
-function coverageStateFor(map: MapLibreMap, archive: ChartArchiveInfo): CoverageState {
+function coverageStateFor(map: MapLibreMap, archive: ChartArchiveInfo): ChartCoverageState {
   if (map.getZoom() < archive.min_zoom) return "below-scale";
   const view = map.getBounds();
   const west = view.getWest();
@@ -114,21 +123,10 @@ function coverageStateFor(map: MapLibreMap, archive: ChartArchiveInfo): Coverage
   return intersects ? "in" : "outside";
 }
 
-/** One sentence explaining the state — shared by the notice and the map's accessible name. */
-function coverageNotice(archive: ChartArchiveInfo, state: CoverageState): string {
-  if (state === "below-scale") {
-    return `Zoomed below this chart's minimum scale — chart detail starts at z${archive.min_zoom}.`;
-  }
-  if (state === "outside") {
-    return "The view is outside this chart's bounds — chart detail is inside the outlined coverage.";
-  }
-  return "Chart detail is in view.";
-}
-
 /** The map's accessible name, including the scheme and the fallback state when there is one. */
 function chartAriaLabel(
   archive: ChartArchiveInfo | null,
-  state: CoverageState,
+  state: ChartCoverageState,
   scheme: ColorScheme,
 ): string {
   if (!archive) return "Depth chart (no archive installed)";
@@ -193,7 +191,8 @@ export function ChartView() {
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [protocolReady, setProtocolReady] = useState(true);
-  const [coverageState, setCoverageState] = useState<CoverageState>("in");
+  const [coverageState, setCoverageState] = useState<ChartCoverageState>("in");
+  const { postChart } = useStatusActions();
 
   // Status on mount, plus the cross-window channel: a swap made anywhere updates this view.
   useEffect(() => {
@@ -438,6 +437,20 @@ export function ChartView() {
     };
   }, [status.active]);
 
+  // Publish the steady chart telemetry — the status bar's strip.  The slice is replaced
+  // unconditionally, so a transient centre message never freezes what the chart actually shows;
+  // it changes only when the archive or the coverage STATE changes, never per pointer frame (the
+  // live cursor/camera readouts stay on the rAF-coalesced HUD above).
+  useEffect(() => {
+    postChart(chartStatusTelemetry(status.active, coverageState));
+  }, [postChart, status.active, coverageState]);
+
+  // The chart owns the strip's slice: clear it when this surface unmounts, so nothing inherits a
+  // stale archive.
+  useEffect(() => {
+    return () => postChart({ flags: [], stats: [] });
+  }, [postChart]);
+
   /** An explicit operator action — the only place this view moves the map besides an archive change. */
   function returnToChart(archive: ChartArchiveInfo): void {
     const map = mapRef.current;
@@ -475,96 +488,8 @@ export function ChartView() {
     }
   }
 
-  // A datum is only stated when the archive records one — never a plausible default (Rule 8).
-  function datumNote(archive: ChartArchiveInfo): string {
-    if (archive.sounding_datum) return `Sounding datum ${archive.sounding_datum}`;
-    return "Sounding datum: not recorded in this cell";
-  }
-
   return (
     <div className="chart-view">
-      <div className="chart-view__bar">
-        <div className="chart-view__facts">
-          {active ? (
-            <>
-              {/* Read-only archive metadata is telemetry (ui-standards §7): plain text with
-                  hairline dividers and at most a status lamp.  `Badge` stays for the warning
-                  states below — those are the actionable/fault chrome. */}
-              <span className="chart-view__fact chart-view__fact--title">{active.title}</span>
-              <span className="chart-view__divider" aria-hidden="true" />
-              <span className="chart-view__fact">
-                ID <span className="chart-view__fact-value">{active.archive_id}</span>
-              </span>
-              <span className="chart-view__divider" aria-hidden="true" />
-              <span className="chart-view__fact">
-                z<span className="chart-view__fact-value">{active.min_zoom}–{active.max_zoom}</span>
-              </span>
-              <span className="chart-view__divider" aria-hidden="true" />
-              <span className="chart-view__fact">{active.archive_tile_compression}</span>
-              {active.has_soundings ? (
-                <>
-                  <span className="chart-view__divider" aria-hidden="true" />
-                  <span className="chart-view__fact">
-                    <span className="chart-view__lamp chart-view__lamp--ok" aria-hidden="true" />
-                    soundings
-                  </span>
-                </>
-              ) : null}
-              {coverageState === "below-scale" ? (
-                <Badge variant="warning">Below chart scale — z &lt; {active.min_zoom}</Badge>
-              ) : null}
-              {coverageState === "outside" ? (
-                <Badge variant="warning">Outside chart coverage</Badge>
-              ) : null}
-            </>
-          ) : (
-            <Badge variant="warning">No chart archive</Badge>
-          )}
-        </div>
-        <div className="chart-view__actions">
-          {active && coverageState !== "in" ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              radius="lg"
-              onClick={() => returnToChart(active)}
-            >
-              Return to chart
-            </Button>
-          ) : null}
-          <Button variant="primary" radius="lg" disabled={busy} onClick={() => void install()}>
-            {active ? "Swap chart archive…" : "Install chart archive…"}
-          </Button>
-        </div>
-      </div>
-
-      {!protocolReady && (
-        <Toast variant="danger" title="Chart protocol unavailable">
-          maplibre-gl does not expose addProtocol at runtime, so the routepro-tile:// protocol could
-          not be registered and no tiles can be served. The reason is in the log file.
-        </Toast>
-      )}
-      {!active && status.reason && (
-        <Toast variant="warning" title="No chart archive">
-          {status.reason}
-        </Toast>
-      )}
-      {failure && (
-        <Toast variant="danger" title="Chart error" onDismiss={() => setFailure(null)}>
-          {failure}
-        </Toast>
-      )}
-      {status.backdrop === null && status.backdrop_reason && (
-        <Toast variant="warning" title="Offline land backdrop unavailable">
-          {status.backdrop_reason}
-        </Toast>
-      )}
-      {active && coverageState !== "in" && (
-        <Toast variant="info" title="Showing the offline land backdrop">
-          {coverageNotice(active, coverageState)}
-        </Toast>
-      )}
-
       <div className="chart-view__map-frame" ref={frameRef}>
         <div
           className="chart-view__map"
@@ -574,8 +499,9 @@ export function ChartView() {
         />
         {/* The adaptive nautical ruler: a sibling of the MapLibre container, measured against
             the centered HUD capsule so it never runs underneath it.  Width and label are written
-            imperatively (the bar length IS the scale); segments alternate `--chart-rim` and
-            `--chart-hud-surface` with rim tick dividers, and the readout is aria-hidden. */}
+            imperatively (the bar length IS the scale); it is frameless (ink + scheme halo, no
+            plate), segments alternate `--chart-rim` and `--chart-hud-surface` with rim tick
+            dividers, and the readout is aria-hidden. */}
         <div className="chart-scale" ref={scaleRef} aria-hidden="true">
           <span className="chart-scale__label" ref={scaleLabelRef}>
             {TELEMETRY_PLACEHOLDER}
@@ -625,20 +551,58 @@ export function ChartView() {
           </span>
         </div>
 
+        {/* The chart's notices overlay the map (top-right, shrink-to-fit) instead of sitting in
+            flow above the canvas: an appearing/disappearing warning never resizes the full-bleed
+            map frame.  They are the warning/fault path (`danger` / `warning`), the informational
+            coverage notice, and nothing else. */}
+        <div className="ui-notice-stack chart-view__notices">
+          {!protocolReady && (
+            <Toast variant="danger" title="Chart protocol unavailable">
+              maplibre-gl does not expose addProtocol at runtime, so the routepro-tile:// protocol
+              could not be registered and no tiles can be served. The reason is in the log file.
+            </Toast>
+          )}
+          {!active && status.reason && (
+            <Toast variant="warning" title="No chart archive">
+              {status.reason}
+            </Toast>
+          )}
+          {failure && (
+            <Toast variant="danger" title="Chart error" onDismiss={() => setFailure(null)}>
+              {failure}
+            </Toast>
+          )}
+          {status.backdrop === null && status.backdrop_reason && (
+            <Toast variant="warning" title="Offline land backdrop unavailable">
+              {status.backdrop_reason}
+            </Toast>
+          )}
+          {active && coverageState !== "in" && (
+            <Toast variant="info" title="Showing the offline land backdrop">
+              {coverageNotice(active, coverageState)}
+            </Toast>
+          )}
+        </div>
+
         {/* The left floating setup drawer (`ui-standards.md` §4d): a sibling of the MapLibre
             container, anchored to this frame so it overlays the map and never resizes the canvas.
-            Its Display section edits the same `ChartDisplay` state this view owns. */}
-        <SetupDrawer display={display} onDisplayChange={setDisplay} />
+            Its Display section edits the same `ChartDisplay` state this view owns; its Charts
+            section is the archive record and its two actions (the retired bar/note's home). */}
+        <SetupDrawer
+          display={display}
+          onDisplayChange={setDisplay}
+          chart={{
+            active,
+            reason: status.reason,
+            coverage: coverageState,
+            busy,
+            onInstall: () => void install(),
+            onReturnToChart: () => {
+              if (active) returnToChart(active);
+            },
+          }}
+        />
       </div>
-
-      {active && (
-        <p className="chart-view__note">
-          Chart data: NOAA ENC (S-57) · soundings in metres on SOUNDG.DEPTH · {datumNote(active)} ·{" "}
-          {active.vector_layers.length} layer(s) · palette {display.scheme}
-          {display.brightness < 1 ? ` at ${Math.round(display.brightness * 100)}%` : ""} · tiles
-          from the local archive, no network
-        </p>
-      )}
     </div>
   );
 }

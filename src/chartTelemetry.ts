@@ -10,6 +10,8 @@
  * non-finite number or an out-of-range coordinate — never a fabricated zero (Rule 8).
  */
 
+import type { ChartArchiveInfo } from "./types";
+
 /** What a slot shows when there is no honest value yet (pointer off the map, before the map exists). */
 export const TELEMETRY_PLACEHOLDER = "—";
 
@@ -173,4 +175,81 @@ export function formatScale(latitude: number, zoom: number): string {
   const rounded = Math.round(roundToTwoSignificant(denominator));
   if (!Number.isFinite(rounded) || rounded < 1) return TELEMETRY_PLACEHOLDER;
   return `1:${groupThousands(rounded)}`;
+}
+
+/* Chart status telemetry — the steady facts the status bar strip displays and the warning flags it
+   carries as Badges (`ui-standards.md` §7).  Pure, like everything else here: `ChartView` owns the
+   archive/coverage state and publishes the result through the status contract. */
+
+/** The coverage states the chart reports for the live view. */
+export type ChartCoverageState = "in" | "below-scale" | "outside";
+
+/** A warning flag — the only Badge variant telemetry may carry (`ui-standards.md` §7). */
+export interface ChartTelemetryFlag {
+  id: string;
+  label: string;
+  variant: "warning";
+}
+
+/** One read-only telemetry item: a label, a value, and at most a status lamp. */
+export interface ChartTelemetryStat {
+  id: string;
+  label: string;
+  value: string;
+  /** A 7 px LED-style status lamp beside the label (`aria-hidden`), never a colour-only signal. */
+  lamp?: boolean;
+}
+
+export interface ChartTelemetry {
+  flags: ChartTelemetryFlag[];
+  stats: ChartTelemetryStat[];
+}
+
+/** One sentence explaining the coverage state — shared by the notice, the map's name and the setup section. */
+export function coverageNotice(archive: ChartArchiveInfo, state: ChartCoverageState): string {
+  if (state === "below-scale") {
+    return `Zoomed below this chart's minimum scale — chart detail starts at z${archive.min_zoom}.`;
+  }
+  if (state === "outside") {
+    return "The view is outside this chart's bounds — chart detail is inside the outlined coverage.";
+  }
+  return "Chart detail is in view.";
+}
+
+/**
+ * The status bar's chart telemetry for one archive + coverage state.
+ *
+ * Warning flags are the three actionable/fault states (no archive, below scale, outside coverage);
+ * everything else is plain telemetry text — the fixed strip order is Chart | ID | z | Tiles |
+ * Soundings, and no value is invented when there is no archive to describe.
+ */
+export function chartStatusTelemetry(
+  archive: ChartArchiveInfo | null,
+  coverage: ChartCoverageState,
+): ChartTelemetry {
+  const flags: ChartTelemetryFlag[] = [];
+  if (archive === null) {
+    flags.push({ id: "chart-none", label: "No chart archive", variant: "warning" });
+    return { flags, stats: [] };
+  }
+  if (coverage === "below-scale") {
+    flags.push({
+      id: "chart-below-scale",
+      label: `Below chart scale — z < ${archive.min_zoom}`,
+      variant: "warning",
+    });
+  }
+  if (coverage === "outside") {
+    flags.push({ id: "chart-outside", label: "Outside chart coverage", variant: "warning" });
+  }
+  const stats: ChartTelemetryStat[] = [
+    { id: "chart-title", label: "Chart", value: archive.title },
+    { id: "chart-id", label: "ID", value: archive.archive_id },
+    { id: "chart-zoom", label: "z", value: `${archive.min_zoom}–${archive.max_zoom}` },
+    { id: "chart-tiles", label: "Tiles", value: archive.archive_tile_compression },
+  ];
+  if (archive.has_soundings) {
+    stats.push({ id: "chart-soundings", label: "Soundings", value: "", lamp: true });
+  }
+  return { flags, stats };
 }

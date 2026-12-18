@@ -1,6 +1,19 @@
 # Active Context
 
 ## Current Focus
+- **Full-bleed chart, frameless ruler & chart status strip — Phase 11 (2026-12-18).** The map canvas
+  now fills the workspace edge to edge (`.chart-view__map` absolute inset-0, no card border/radius;
+  `.app`/`.workspace`/`.chart-view` flex chain), the in-flow `.chart-view__bar` + `.chart-view__note`
+  are retired (archive record + `Install`/`Swap`/`Return to chart` moved into the wired `Charts`
+  section of `SetupDrawer`; notices overlay the frame), `.chart-scale` is frameless with a bold
+  `--weight-semibold` label and scheme-scoped `--chart-halo-*` halo, and `AppStatusBar` is now the
+  chart telemetry strip (`chartStatusTelemetry` → `postChart`; warning flags as `Badge`s on the
+  left, steady stats as plain text + hairline dividers on the right; `Ready.` / `Theme` /
+  `Workspace` removed; live Zoom/Lat/Lon/Scale stay on the HUD capsule). Evidence: `tsc` 0;
+  `check:tokens` **133/4**; `check:palette` OK (13 + 4); `check:settings` 6; `check:telemetry` OK;
+  CSS structure + bundle audit clean; `npm run build` **91 modules** (CSS 109.55 kB, JS 1,398.86 kB);
+  `cargo check --all-targets` exit 0; `tauri:dev` smoke 26 new lines (1,727 → 1,753), 0 ERROR/WARN.
+
 - **Left floating setup drawer — Phase 9 (2026-12-18).** `ContextDrawer` gained `side` /
   `placement` / `width` / `header` / `onBack` variants (one drawer vocabulary, right-flow default
   untouched), and new `SetupDrawer.tsx` composes it on the chart surface: mounted in `ChartView`
@@ -158,6 +171,20 @@
   really on.
 
 ## Recent Changes
+- **Full-bleed chart, frameless ruler, chart status strip — Phase 11 (2026-12-18).**
+  `.chart-view__map` is `position: absolute; inset: 0` inside a flex-growing frame (no border, radius
+  or `clamp()`), notices overlay the frame (`.chart-view__notices`), the bar and note are retired;
+  `.chart-scale` is frameless with a bold label + scheme-scoped `--chart-halo-*` halo;
+  `SetupDrawer` gained a wired `Charts` section (`SetupChartsSection.tsx` — archive record rows,
+  `Return to chart`, `Install`/`Swap chart archive…`); `status.tsx` became
+  `{ left, center: StatusMessage | null, chart }` with `postChart`; `AppStatusBar` renders the chart
+  telemetry strip (flags as `Badge`s, stats as plain text + dividers) and no longer shows
+  `Ready.` / `Theme` / `Workspace`; `chartTelemetry.ts` gained `chartStatusTelemetry` +
+  `coverageNotice`. Evidence: `tsc` 0; `check:tokens` 133/4; `check:palette` OK (13 + 4);
+  `check:settings` 6; `check:telemetry` OK; `npm run build` 91 modules (CSS 109.55 kB, JS 1,398.86
+  kB); `cargo check --all-targets` exit 0; `tauri:dev` smoke 26 new lines (1,727 → 1,753), 0
+  ERROR/WARN; controlled tree stopped.
+
 - **Left floating setup drawer — Phase 9 (2026-12-18).** `ContextDrawer.tsx` variants (`side`,
   `placement`, `width`, `header`, `onBack`, `showMaximize`); new `SetupDrawer.tsx` (3-state reducer,
   pointer-capture handle with 8 px threshold, Esc ladder, focus restoration, six stub sections);
@@ -441,4 +468,47 @@
   and Night disable note, the `Alt+Shift+B` bailout with the map focused (must not recentre),
   rail glyph/label legibility at 56 / 224 px, ruler tracking zoom/pan and hiding in narrow frames,
   Day/Dusk/Night re-theming. Packaged `npm run tauri build` not re-run in Phase 10.
+
+
+## Immediate next steps (after Phase 11 — 2026-12-18)
+
+- **Phase 11 is complete** (not yet committed): full-bleed chart extents (absolute inset-0 map, no
+  card cutout, notices overlay the frame), frameless bold-halo nautical ruler, archive actions moved
+  into `SetupDrawer` → `Charts` (`SetupChartsSection.tsx`), status bar re-cut as the chart telemetry
+  strip (`chartStatusTelemetry`, `postChart`, `center: StatusMessage | null`, `right` removed;
+  `Ready.` / `Theme` / `Workspace` gone), gate + rules + memory bank updated. Gates green: `tsc` 0 ·
+  `check:tokens` 133/4 · `check:palette` OK · `check:settings` 6 · `check:telemetry` OK · CSS
+  structure + bundle audit clean · `npm run build` 91 modules · `cargo check --all-targets` exit 0 ·
+  `tauri:dev` smoke 26 new lines (1,727 → 1,753), 0 ERROR/WARN.
+- **Next phase candidates:** chart telemetry priority/eviction on narrow windows (currently the
+  strip truncates via `min-inline-size: 0` + ellipsis); the remaining four `SetupDrawer` stub
+  sections; optional live readout feed if the strip ever owns Zoom/Scale.
+- **Operator-owed (Rule 6):** visual/interaction pass for the full-bleed canvas and frameless ruler
+  (bold label legible in Day/Dusk/Night, clearing the centred HUD capsule and the left-edge grip),
+  Charts section install/swap/return, status strip content + warning badges (below-scale / outside /
+  none), no reflow while panning/zooming, narrow-window truncation, `Alt+Shift+B` with the map
+  focused (must not recentre). Packaged `npm run tauri build` not re-run in Phase 11.
+
+
+## Phase 11 follow-up — cascade fix + delegate review (2026-12-18)
+
+- **Visual regression fixed (measured, not guessed):** the blank chart canvas came from the CSS
+  cascade — `maplibre-gl.css`'s `.maplibregl-map { position: relative }` (bundled after `App.css`)
+  overrode `.chart-view__map { position: absolute; inset: 0 }` at equal specificity, collapsing the
+  map container to **900×0** while the sibling HUD/ruler/notices/drawer rendered. Fix:
+  `.chart-view__map-frame > .chart-view__map` (0,2,0, order-independent); after the fix the webview
+  measures `map=900x621 canvas=1125x776 mapPos=absolute`, tiles `z9/87/205` (1,283 B) + backdrop
+  `z4/2/6` (267 B). SetupDrawer verified in the same webview: handle hit-test → handle button, rail
+  `56×621`, Charts section `320×621` with record rows, back → rail, Display section `320×621`,
+  `z-index: 500` above HUD/scale/notices; no effect blocks the initial render.
+- **Delegate review 14** written (`tile-sandbox-eval/14-full-bleed-delegate-review.md`):
+  `ocr delegate preview` 10 reviewable / 17 total (+987/−341), `ocr delegate rule` 2 groups,
+  `ocr review --audience agent` failed with the recorded OpenRouter config error. Fixed P1 (map
+  cascade), P2 (derived Charts rows — no hardcoded NOAA/unit claims), P3 (stale `status.tsx` docs).
+- **Gates green:** `tsc` 0 · `check:tokens` 133/4 · `check:palette` OK · `check:settings` 6 ·
+  `check:telemetry` OK · CSS structure + bundle audit clean · `npm run build` 91 modules
+  (`index-CuCpoKtQ.css` 109.59 kB; `index-CCCJ7Iba.js` 1,398.86 kB) · `cargo check --all-targets`
+  exit 0 · `tauri:dev` controlled smoke 26 new lines (1,893 → 1,919), 0 ERROR/WARN. Committed as
+  one change (Phase 11 + fix; Phase 11 was never committed separately).
+- **Next:** title bar / Setup modal chrome work can start; `npm run tauri build` still owed.
 

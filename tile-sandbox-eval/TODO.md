@@ -346,6 +346,56 @@ npm run build                 → 91 modules transformed, built in 638 ms; index
 tauri:dev log                 → 26 new lines (1,385 → 1,411); 0 ERROR/WARN/map-error/failed/CSP/external
 ```
 
+## Phase 11 — Full-bleed chart extents, frameless scale ruler & chart status bar (2026-12-18)
+
+- [x] **Frameless nautical ruler:** `.chart-scale` loses padding / border / border-radius / `--chart-hud-surface` plate; keeps `--chart-text` ink, `pointer-events: none`, `aria-hidden` and the alternating `--chart-rim` / `--chart-hud-surface` tick segments. Label bold (`--weight-semibold` 600) with scheme-scoped halo (`--chart-halo-light` Day; `--chart-halo-dark` under `[data-chart-scheme="dusk"]` / `"night"`). No new token
+- [x] **Full-bleed chart:** `.app { height: 100% }`; `.workspace` centring/padding removed; `.chart-view` `flex: 1 1 auto` column (`min-height: 0`); `.chart-view__map-frame` `position: relative; flex: 1 1 auto; min-block-size: 0`; `.chart-view__map` `position: absolute; inset: 0` (no border / radius / `clamp()`); notices overlay the frame (`.chart-view__notices`, top-right, shrink-to-fit, `z-index: 100` < drawer 500). Retired `.chart-view__bar` + `.chart-view__note`
+- [x] **Archive actions → `Charts` in `SetupDrawer`:** new `SetupChartsSection.tsx` (record rows: Chart / ID / Zoom / Tiles / Data / Soundings / Datum / Layers / Palette / Source; coverage sentence; `Return to chart` when not in coverage; `Install` / `Swap chart archive…`). `SetupDrawer` takes `chart: SetupChartArchive`; `charts` stub removed (4 stubs remain)
+- [x] **Status bar → chart telemetry strip (Option 1):** `Ready.`, `Theme` and `Workspace` readouts removed; left = warning `Badge` flags (offline preview + chart warnings); right = steady chart telemetry (title · ID · zoom range · tiles · soundings lamp) plain text + hairline `app__statusbar__divider`s, `tabular-nums`, fixed `ch` slots; live Zoom/Lat/Lon/Scale stay on the HUD capsule
+- [x] **Status contract:** `StatusState = { left, center: StatusMessage | null, chart: { flags, stats } }`; `right` removed; `postChart` added (unconditional replace); `postIdle` narrowed to `left`/`center` with nullable-centre guard; `resetToIdle` → `center: null`; `StatusStat.lamp?: boolean`
+- [x] **Pure composition:** `chartTelemetry.ts` — `ChartCoverageState`, `coverageNotice` (moved from `ChartView`), `chartStatusTelemetry(archive, coverage)` with flags typed `variant: "warning"` and stats in fixed order (`chart-title | chart-id | chart-zoom | chart-tiles | chart-soundings`), empty stats when no archive
+- [x] **Gate (`check-chart-telemetry.mjs`):** chart-status composition checks; frameless ruler (negative plate/border/radius, bold label, light/dark halo rules); full-bleed map (`absolute`, `inset: 0`, no border-radius, no `clamp(`); retired selectors absent; status-bar divider/lamp + tabular/ch slots; `ChartView` no `Badge` + `postChart` + notices overlay + updated `SetupDrawer` props; `AppStatusBar` flags/stats/no mode; `App` no `Ready.`/Theme; `SetupDrawer` → `SetupChartsSection` (no stub)
+- [x] **Rules/docs:** `.cline/rules/ui-standards.md` §1/§4d/§7; `MASTER_GUARDRAILS.md` Rule 7; `.cline/rules/tauri-standards.md` Rule 7; `src/modes.ts` comment; `memory-bank/decisionLog.md`, `progress.md`, `activeContext.md`; this page
+- [x] Gates: `npx tsc --noEmit` exit 0 · `npm run check:tokens` 133/4 (unchanged) · `npm run check:palette` OK (13 scheme roles + 4 fixed) · `npm run check:settings` 6 · `npm run check:telemetry` OK · CSS structure clean (theme depth 1, ui/App depth 2 = `@media`/keyframes only) · bundle audit clean (retired selectors absent; frameless `.chart-scale`; absolute `.chart-view__map`; dusk/night halo rules emitted) · `npm run build` exit 0, **91 modules** (`index-B-wjq3yp.css` 109.55 kB; `index-B_tVXisU.js` 1,398.86 kB; docs 40 files / 0.88 MB) · `cargo check --all-targets` exit 0 · `tauri:dev` smoke 26 new lines (1,727 → 1,753), 0 ERROR/WARN, controlled tree stopped
+- [ ] Operator-owed (Rule 6 — no input automation here): visual/interaction pass — edge-to-edge canvas with no rounded cutout, bold frameless ruler legible Day/Dusk/Night and clearing the centred HUD capsule + left-edge grip, display section + Charts section install/swap/return actions, status strip content + warning badges (below-scale / outside / none), no reflow while panning/zooming, narrow-window truncation, `Alt+Shift+B` with the map focused (no recentre)
+- [ ] Not run: `npm run tauri build`; no `src-tauri/`, migration, capability, `AppSettings`, dependency or token change; no live readouts in the strip (priority/eviction deferred)
+
+**Phase 11 gate log (exact):**
+```text
+npx tsc --noEmit              → exit 0
+npm run check:tokens          → Token parity OK — 133 declarations across 4 token block(s) match
+npm run check:palette         → Chart palette OK — 3 schemes, 13 scheme roles + 4 fixed tokens, 35–100% dimmer (step 5%), 1.04 tier floor
+npm run check:settings        → Settings parity OK — 6 sections agree across tabs.ts, settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance)
+npm run check:telemetry       → Chart telemetry OK — lat 33°17.4′N · lon 118°16.2′W · zoom 09.0 · scale 1:970,000 · ruler 10 nm; HUD centered + pointer-events:none + tabular-nums + ch slots + --chart-hud-surface; frameless adaptive ResizeObserver ruler (bold label, scheme halo); full-bleed map; status strip chart telemetry (flags as Badges, stats as plain text + dividers); "Ready." / mode / Theme readouts retired.
+npm run build                 → 91 modules transformed, built in 1.52 s; index-B-wjq3yp.css 109.55 kB; index-B_tVXisU.js 1,398.86 kB; docs 40 files / 0.88 MB
+cargo check --all-targets     → exit 0 (Finished dev profile, no warnings)
+tauri:dev log                 → 26 new lines (1,727 → 1,753); 0 ERROR/WARN/map-error/failed/CSP/external
+```
+
+
+### Phase 11 follow-up — visual regression fix + delegate review (2026-12-18)
+
+- [x] **Root cause (measured in the native webview via temporary guarded-log diagnostics, removed):** `.chart-view__map { position: absolute; inset: 0 }` (0,1,0) lost the cascade to `maplibre-gl.css`'s `.maplibregl-map { position: relative }` (0,1,0, emitted after `App.css` because it is imported in `ChartView.tsx`) → map container measured **900×0** (`mapPos=relative mapH=0px`), canvas collapsed; the HUD/ruler/notices/drawer are siblings and rendered
+- [x] **Fix:** positioning moved to `.chart-view__map-frame > .chart-view__map { position: absolute; inset: 0 }` (0,2,0, order-independent); `.chart-view__map { overflow: hidden; background: var(--surface-sunken) }`; gate asserts the compound selector + `inset: 0` and no border/radius/`clamp(`. After: `frame=900x621 map=900x621 canvas=1125x776 mapPos=absolute mapH=621.2px`, tiles `z9/87/205` 1,283 B + backdrop `z4/2/6` 267 B
+- [x] **SetupDrawer verified in the same webview:** handle hit-test → the handle `BUTTON`; rail `56×621` visible, rail hit-test → a rail entry; Charts section `320×621` with rows (`Chart Santa Barbara Island (S-57 ENC)`, `ID`, `Zoom`, `Tiles`, …); back → rail `56×621`; Display section `320×621`; `z-index: 500` above HUD/scale (auto) and `.chart-view__notices` (100); map unchanged after transitions; no `status.tsx` / `ChartView` effect clears or blocks the initial render
+- [x] **Delegate review 14:** `ocr delegate preview` → **10 reviewable / 17 total (+987/−341)**; `ocr delegate rule` → 2 groups (JS/TS · CSS/default); `ocr review --audience agent` failed with the recorded OpenRouter config error; report `tile-sandbox-eval/14-full-bleed-delegate-review.md`
+- [x] **Findings fixed:** P1 map cascade (above); P2 `SetupChartsSection` hardcoded claims → `Type` from `archive.tile_type`, `Soundings` = `present (SOUNDG.DEPTH)` / `none recorded`; P3 `status.tsx` header + `StatusTone` docs updated (three writers, `center: null` idle). Accepted-with-reason: `modes.ts` kept as the fork rail vocabulary (tree-shaken), drawer observation, pre-existing `chartStyle` attribution string, literal `z-index: 100`/`min(420px, …)` on `.chart-view__notices`, StrictMode cleanup double-run
+- [x] Gates (after fixes): `npx tsc --noEmit` exit 0 · `npm run check:tokens` 133/4 · `npm run check:palette` OK · `npm run check:settings` 6 · `npm run check:telemetry` OK · CSS structure depth 1/2/2 + braces balanced · bundle audit: compound map rule (0,2,0) at 35145 before `.maplibregl-map` (0,1,0) at 37940; retired selectors absent; 10 pre-existing descendant `.ui-` pairs · `npm run build` exit 0, **91 modules** (`index-CuCpoKtQ.css` 109.59 kB; `index-CCCJ7Iba.js` 1,398.86 kB; docs 40 files / 0.88 MB) · `cargo check --all-targets` exit 0 · `tauri:dev` controlled smoke 26 new lines (1,893 → 1,919), 0 ERROR/WARN, controlled tree stopped
+- [ ] Operator-owed (Rule 6): visual pass of the live chart (edge-to-edge canvas at 900×621, tiles painted, ruler/HUD/drawer over the map), light + dark theme; `npm run tauri build` not re-run
+
+**Phase 11 follow-up gate log (exact):**
+```text
+npx tsc --noEmit              → exit 0
+npm run check:tokens          → Token parity OK — 133 declarations across 4 token block(s) match
+npm run check:palette         → Chart palette OK — 3 schemes, 13 scheme roles + 4 fixed tokens, 35–100% dimmer (step 5%), 1.04 tier floor
+npm run check:settings        → Settings parity OK — 6 sections agree across tabs.ts, settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance)
+npm run check:telemetry       → Chart telemetry OK — lat 33°17.4′N · lon 118°16.2′W · zoom 09.0 · scale 1:970,000 · ruler 10 nm; HUD centered + pointer-events:none + tabular-nums + ch slots + --chart-hud-surface; frameless adaptive ResizeObserver ruler (bold label, scheme halo); full-bleed map; status strip chart telemetry (flags as Badges, stats as plain text + dividers); "Ready." / mode / Theme readouts retired.
+npm run build                 → 91 modules transformed, built in 630 ms; index-CuCpoKtQ.css 109.59 kB; index-CCCJ7Iba.js 1,398.86 kB; docs 40 files / 0.88 MB
+cargo check --all-targets     → exit 0
+tauri:dev log                 → 26 new lines (1,893 → 1,919); 0 ERROR/WARN/map-error/failed/CSP/external
+```
+
+
 ## Gate Log
 
 _Exact command output is appended per phase as it is run._

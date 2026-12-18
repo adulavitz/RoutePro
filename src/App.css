@@ -15,7 +15,7 @@
 .app {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
+  height: 100%;
   background: radial-gradient(
     120% 90% at 50% 0%,
     var(--surface-canvas-glow) 0%,
@@ -52,12 +52,12 @@
   font-size: var(--text-xl);
 }
 
+/* The workspace gives its whole extent to the surface it hosts (the chart canvas runs edge to edge,
+   no card padding and no surrounding gutter). */
 .workspace {
   flex: 1 1 auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-6);
+  min-height: 0;
 }
 
 .hero {
@@ -304,12 +304,22 @@
   border-top: 1px solid var(--border);
 }
 
-.app__statusbar__left,
-.app__statusbar__right {
+.app__statusbar__left {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   flex: 0 0 auto;
+}
+
+/* The chart telemetry strip can shrink: a long archive title truncates in its fixed slot rather
+   than pushing the flags off the bar.  Eviction priority is a later phase. */
+.app__statusbar__right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .app__statusbar__center {
@@ -370,30 +380,43 @@
   display: inline-flex;
   align-items: baseline;
   gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+/* Hairline divider between telemetry items (ui-standards §7: plain text + dividers, never pills). */
+.app__statusbar__divider {
+  flex: 0 0 auto;
+  inline-size: 1px;
+  block-size: var(--text-xs);
+  background: var(--border);
+}
+
+/* A compact status lamp beside the label that carries the fact (`aria-hidden` in the markup). */
+.app__statusbar__lamp {
+  flex: 0 0 auto;
+  align-self: center;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--success);
 }
 
 .app__statusbar__stat-label {
   color: var(--text-faint);
+  white-space: nowrap;
 }
 
 .app__statusbar__stat-value {
   display: inline-block;
   min-inline-size: 5ch;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   text-align: end;
   color: var(--text-dim);
-}
-
-/* The active mode readout — plain telemetry text in a fixed slot (ui-standards §7), never an
-   alert `Badge`; the slot is wider than the longest label so switching modes cannot shift the
-   centre or right zones. */
-.app__statusbar__mode {
-  flex: 0 0 auto;
-  min-inline-size: 10ch;
-  text-align: end;
-  color: var(--text-dim);
-  font-weight: var(--weight-medium);
 }
 
 @keyframes app-statusbar-pulse {
@@ -845,93 +868,49 @@
 }
 
 /* Tile Manager sandbox: the chart surface.  Layout only — no colour, radius or shadow of its own
-   beyond the tokens the map style and the component set already use. */
+   beyond the tokens the map style and the component set already use.  The surface is full-bleed:
+   it takes the whole workspace extent and the map canvas fills its frame edge to edge (no card
+   border, no rounded cutout, no surrounding gutter). */
 .chart-view {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  min-height: 0;
   width: 100%;
-}
-
-.chart-view__bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.chart-view__facts {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-/* Telemetry facts (`ui-standards.md` §7): read-only metadata is plain text with hairline
-   dividers and at most a status lamp — alert `Badge` chrome is reserved for actionable states,
-   faults and warnings (the below-scale / outside-coverage badges beside these). */
-.chart-view__fact {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-xs);
-  color: var(--text-dim);
-  white-space: nowrap;
-}
-
-.chart-view__fact--title {
-  color: var(--text);
-  font-weight: var(--weight-medium);
-}
-
-.chart-view__fact-value {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-}
-
-.chart-view__divider {
-  flex: 0 0 auto;
-  inline-size: 1px;
-  block-size: var(--text-xs);
-  background: var(--border);
-}
-
-/* A compact status lamp: colour is the only signal, so the adjacent text carries the fact and
-   the dot is `aria-hidden`. */
-.chart-view__lamp {
-  flex: 0 0 auto;
-  inline-size: 7px;
-  block-size: 7px;
-  border-radius: var(--radius-full);
-  background: var(--text-faint);
-}
-
-.chart-view__lamp--ok {
-  background: var(--success);
-}
-
-.chart-view__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
 }
 
 .chart-view__map-frame {
   position: relative;
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+/* The MapLibre container takes the frame's whole extent.  The positioning declarations live on the
+   child selector, not on `.chart-view__map` alone: `maplibre-gl.css` declares
+   `.maplibregl-map { position: relative }` and is bundled AFTER this sheet (imported inside
+   `ChartView.tsx`), so a single-class rule here loses the cascade — the container stayed in flow
+   and collapsed to the height of its absolutely-positioned canvas (0), which is the blank canvas.
+   A two-class selector outranks the vendor rule whatever the stylesheet order.  No border, no
+   radius — the chart runs to the window edges; `--surface-sunken` is only the pre-paint ground. */
+.chart-view__map-frame > .chart-view__map {
+  position: absolute;
+  inset: 0;
 }
 
 .chart-view__map {
-  position: relative;
-  inline-size: 100%;
-  block-size: clamp(320px, 60vh, 720px);
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
   background: var(--surface-sunken);
+}
+
+/* The chart's notices overlay the frame (top-right, shrink-to-fit) so a warning appearing or
+   clearing never resizes the canvas.  Structural z-index: above the HUD/ruler, below the setup
+   drawer's overlay (500), and inset clear of the window edges. */
+.chart-view__notices {
+  position: absolute;
+  inset-block-start: var(--space-3);
+  inset-inline-end: var(--space-3);
+  z-index: 100;
+  max-inline-size: min(420px, calc(100% - 2 * var(--space-3)));
 }
 
 /* The floating cursor HUD (`ui-standards.md` §7): a sibling of the MapLibre container, so React
@@ -1004,9 +983,11 @@
 
 /* The adaptive nautical ruler (`ChartView.tsx`): a sibling of the MapLibre container at the
    bottom-left of the frame.  Its width is written inline by the view (the bar length IS the
-   scale) after measuring the span between the left edge and the centered HUD capsule, so it
-   shares the HUD chrome — `--chart-hud-surface` ground, `--chart-text` ink, `--chart-rim`
-   hairline and alternating segments — and stays pointer-transparent and aria-hidden. */
+   scale) after measuring the span between the left edge and the centered HUD capsule.  It is
+   **frameless** — no plate, border or radius — so it sits straight on the chart: the ink is
+   `--chart-text`, the label carries a scheme-scoped halo (`--chart-halo-light` in Day, the dark
+   halo in Dusk / Night) and the tick bar keeps its alternating `--chart-rim` /
+   `--chart-hud-surface` segments.  Pointer-transparent and aria-hidden, as the HUD is. */
 .chart-scale {
   position: absolute;
   inset-block-end: var(--space-3);
@@ -1014,10 +995,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--chart-rim);
-  border-radius: var(--radius-sm);
-  background: var(--chart-hud-surface);
   color: var(--chart-text);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -1031,9 +1008,18 @@
   visibility: hidden;
 }
 
+/* Bold distance label (`--weight-semibold` = 600) with a halo so it stays legible over any sea or
+   land fill in every S-52 scheme — the base rule is Day's dark ink under the light halo. */
 .chart-scale__label {
   font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
   white-space: nowrap;
+  text-shadow: 0 1px 2px var(--chart-halo-light);
+}
+
+[data-chart-scheme="dusk"] .chart-scale__label,
+[data-chart-scheme="night"] .chart-scale__label {
+  text-shadow: 0 1px 2px var(--chart-halo-dark);
 }
 
 .chart-scale__bar {
@@ -1056,12 +1042,5 @@
 
 .chart-scale__seg:nth-child(even) {
   background: var(--chart-rim);
-}
-
-.chart-view__note {
-  margin: 0;
-  color: var(--text-dim);
-  font-size: var(--text-sm);
-  line-height: 1.5;
 }
 

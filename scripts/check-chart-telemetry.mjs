@@ -3,7 +3,7 @@
  * telemetry/HUD conventions in `src/App.css` / `ChartView.tsx` / `AppStatusBar.tsx`
  * (`ui-standards.md` §7).
  *
- * Three things this gate exists to catch, none of which `npx tsc --noEmit` can see:
+ * Five things this gate exists to catch, none of which `npx tsc --noEmit` can see:
  *
  *   1. **Fixed-width formatting.** Lat/lon, zoom and scale strings must keep a constant character
  *      count across every value in range, carry minutes into the next degree instead of emitting
@@ -12,12 +12,18 @@
  *      and a fixed `ch` slot; the HUD is `pointer-events: none`, centered along the bottom edge,
  *      and reads scheme-safe `--chart-*` tokens only (no hex/rgb literal) — the dedicated
  *      `--chart-hud-surface` ground, `--chart-text` ink and `--chart-rim` hairline.  The adaptive
- *      nautical ruler is the same chrome (`.chart-scale*`), measured against the HUD capsule.
+ *      nautical ruler is **frameless** (no plate/border/radius): `--chart-text` ink, a bold label
+ *      with the scheme-scoped `--chart-halo-*` halo (light in Day, dark in Dusk/Night), and the
+ *      alternating tick segments — measured against the HUD capsule.
  *   3. **Telemetry is not alert chrome.** `Badge` stays reserved for warning/fault/actionable
- *      states: `ChartView`'s read-only archive facts render as plain text, not pills, and the
- *      status bar's mode readout is plain telemetry text.
+ *      states: the chart's steady telemetry is published by `chartStatusTelemetry` (warning flags
+ *      typed `variant: "warning"` + plain-text stats) and rendered in the status bar strip —
+ *      `ChartView` renders no `Badge`, and the retired facts bar / note are gone.  The map is
+ *      full-bleed (absolute inset-0 container, no border/radius) and its notices overlay the frame.
  *   4. **The ruler's maths.** The 1-2-5 × 10ⁿ nautical bar fits the measured span, answers `null`
  *      when no readable bar fits, and the view measures with a `ResizeObserver` on the map frame.
+ *   5. **The status contract.** `AppStatusBar` renders the chart flags/stats and the retired mode
+ *      readout is gone; `App` posts no permanent "Ready." message and no Theme stat.
  *
  * Run directly: `npm run check:telemetry`.  The TS module is imported through Node's type
  * stripping, exactly as `check-chart-palette.mjs` does.
@@ -33,6 +39,8 @@ import {
   CHART_SCALE_SEGMENTS,
   METRES_PER_NAUTICAL_MILE,
   TELEMETRY_PLACEHOLDER,
+  chartStatusTelemetry,
+  coverageNotice,
   formatLatitude,
   formatLongitude,
   formatNauticalMiles,
@@ -53,7 +61,10 @@ const DISPLAY_SECTION = path.join(
   "components",
   "SetupDisplaySection.tsx",
 );
+const CHARTS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupChartsSection.tsx");
+const SETUP_DRAWER = path.join(REPO_ROOT, "src", "components", "SetupDrawer.tsx");
 const STATUS_BAR = path.join(REPO_ROOT, "src", "components", "AppStatusBar.tsx");
+const APP_TSX = path.join(REPO_ROOT, "src", "App.tsx");
 
 const problems = [];
 const fail = (message) => problems.push(message);
@@ -271,6 +282,112 @@ for (const [lat, zoom, maxWidthPx] of [
   }
 }
 
+/* chart status telemetry (the status bar strip) ------------------------------- */
+
+/** A complete `ChartArchiveInfo` for the composition checks — nothing optional left undefined. */
+const SAMPLE_ARCHIVE = {
+  archive_id: "f9ad96db76ef5473",
+  file_name: "tampa-bay.pmtiles",
+  bytes: 123456,
+  title: "Tampa Bay & Approaches",
+  min_zoom: 9,
+  max_zoom: 14,
+  bounds: {
+    min_longitude: -83.2,
+    min_latitude: 27.3,
+    max_longitude: -82.4,
+    max_latitude: 28.2,
+  },
+  center_longitude: -82.8,
+  center_latitude: 27.75,
+  center_zoom: 11,
+  tile_type: "mvt",
+  archive_tile_compression: "pbf",
+  content_type: "application/vnd.pmtiles",
+  content_encoding: "identity",
+  clustered: true,
+  vector_layers: ["depare", "soundg"],
+  has_soundings: true,
+  sounding_datum: "MLLW",
+};
+
+const noArchive = chartStatusTelemetry(null, "in");
+if (noArchive.stats.length !== 0) {
+  fail("chartStatusTelemetry(null, …) must not invent stats for an archive that does not exist");
+}
+if (noArchive.flags.length !== 1 || noArchive.flags[0].id !== "chart-none") {
+  fail("chartStatusTelemetry(null, …) must carry exactly the No chart archive warning flag");
+}
+const noArchiveBelow = chartStatusTelemetry(null, "below-scale");
+if (noArchiveBelow.flags.length !== 1 || noArchiveBelow.flags[0].id !== "chart-none") {
+  fail("chartStatusTelemetry(null, …) must not also claim a coverage warning with no archive");
+}
+
+const inside = chartStatusTelemetry(SAMPLE_ARCHIVE, "in");
+if (inside.flags.length !== 0) {
+  fail("chartStatusTelemetry(archive, \"in\") must carry no warning flags");
+}
+const STAT_ORDER = ["chart-title", "chart-id", "chart-zoom", "chart-tiles", "chart-soundings"];
+const statIds = inside.stats.map((stat) => stat.id);
+if (statIds.join(",") !== STAT_ORDER.join(",")) {
+  fail(`chartStatusTelemetry strip order must be ${STAT_ORDER.join(" | ")} (found ${statIds.join(" | ")})`);
+}
+const statById = Object.fromEntries(inside.stats.map((stat) => [stat.id, stat]));
+if (statById["chart-title"]?.value !== SAMPLE_ARCHIVE.title) {
+  fail("chart-title must carry the archive title");
+}
+if (statById["chart-id"]?.value !== SAMPLE_ARCHIVE.archive_id) {
+  fail("chart-id must carry the archive id");
+}
+if (statById["chart-zoom"]?.value !== "9–14") {
+  fail(`chart-zoom must read "9–14" (found "${statById["chart-zoom"]?.value}")`);
+}
+if (statById["chart-tiles"]?.value !== SAMPLE_ARCHIVE.archive_tile_compression) {
+  fail("chart-tiles must carry the archive tile compression");
+}
+if (statById["chart-soundings"]?.lamp !== true) {
+  fail("chart-soundings must carry the status lamp");
+}
+for (const stat of inside.stats) {
+  if (stat.id !== "chart-soundings" && !stat.value) {
+    fail(`${stat.id} must carry a value — an empty telemetry slot is a fabricated blank`);
+  }
+  if (!stat.label) fail(`${stat.id} must carry a label`);
+}
+const quiet = chartStatusTelemetry({ ...SAMPLE_ARCHIVE, has_soundings: false }, "in");
+if (quiet.stats.some((stat) => stat.id === "chart-soundings")) {
+  fail("chart-soundings must be absent for an archive with no soundings");
+}
+for (const [state, flagId, needle] of [
+  ["below-scale", "chart-below-scale", "z < 9"],
+  ["outside", "chart-outside", "Outside chart coverage"],
+]) {
+  const telemetry = chartStatusTelemetry(SAMPLE_ARCHIVE, state);
+  if (telemetry.flags.length !== 1 || telemetry.flags[0].id !== flagId) {
+    fail(`chartStatusTelemetry(archive, "${state}") must carry exactly the ${flagId} warning flag`);
+  }
+  if (!telemetry.flags[0].label.includes(needle)) {
+    fail(`the ${flagId} flag label must name the reason ("${needle}")`);
+  }
+  for (const flag of telemetry.flags) {
+    if (flag.variant !== "warning") {
+      fail(`chart telemetry flag ${flag.id} must be a warning Badge only (ui-standards §7)`);
+    }
+  }
+  if (telemetry.stats.length !== inside.stats.length) {
+    fail(`a coverage warning must not drop the telemetry stats (${state})`);
+  }
+}
+if (!coverageNotice(SAMPLE_ARCHIVE, "below-scale").includes("z9")) {
+  fail("coverageNotice(below-scale) must name the archive's minimum zoom");
+}
+if (!coverageNotice(SAMPLE_ARCHIVE, "outside").includes("outside")) {
+  fail("coverageNotice(outside) must explain the bounds fallback");
+}
+if (coverageNotice(SAMPLE_ARCHIVE, "in") !== "Chart detail is in view.") {
+  fail("coverageNotice(in) must stay the in-view sentence");
+}
+
 /* 2 — zero-reflow and scheme-safe chrome in App.css --------------------------- */
 
 const css = stripComments(read(APP_CSS));
@@ -298,6 +415,17 @@ function expectDecl(selector, declaration) {
   }
 }
 
+/** The body of the first flat rule whose selector text contains `fragment` (e.g. a scoped rule). */
+function ruleBodyContaining(fragment) {
+  const index = css.indexOf(fragment);
+  if (index === -1) return null;
+  const open = css.indexOf("{", index);
+  const close = css.indexOf("}", index);
+  if (open === -1 || (close !== -1 && close < open)) return null; // the fragment is not a selector
+  const end = css.indexOf("}", open);
+  return end === -1 ? null : css.slice(open + 1, end);
+}
+
 expectDecl(".chart-hud", "pointer-events: none;");
 expectDecl(".chart-hud", "inset-block-end: var(--space-3);");
 expectDecl(".chart-hud", "inset-inline-start: 50%;");
@@ -320,15 +448,30 @@ expectDecl(".chart-hud__divider", "background: var(--chart-rim);");
 expectDecl(".chart-scale", "pointer-events: none;");
 expectDecl(".chart-scale", "inset-block-end: var(--space-3);");
 expectDecl(".chart-scale", "inset-inline-start: var(--space-3);");
-expectDecl(".chart-scale", "background: var(--chart-hud-surface);");
 expectDecl(".chart-scale", "color: var(--chart-text);");
-expectDecl(".chart-scale", "border: 1px solid var(--chart-rim);");
 const scaleBody = ruleBody(".chart-scale");
 if (scaleBody !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(scaleBody)) {
   fail(".chart-scale must read --chart-* tokens only — a raw colour literal breaks the scheme contract");
 }
+// Frameless ruler: no plate, no border, no rounded card around it.
+if (scaleBody !== null && /(^|[;{\s])(background|border|border-radius)\s*:/.test(scaleBody)) {
+  fail(".chart-scale must stay frameless — no background, border or border-radius plate");
+}
 expectDecl('.chart-scale[data-empty="true"]', "visibility: hidden;");
 expectDecl(".chart-scale__label", "font-variant-numeric: tabular-nums;");
+const scaleLabelBody = ruleBody(".chart-scale__label");
+if (scaleLabelBody === null || !/font-weight:\s*(var\(--weight-(semibold|bold)\)|[67]00);/.test(scaleLabelBody)) {
+  fail(".chart-scale__label must be bold (font-weight 600/700 via --weight-semibold)");
+}
+if (scaleLabelBody === null || !/text-shadow:[^;]*var\(--chart-halo-light\)/.test(scaleLabelBody)) {
+  fail(".chart-scale__label must carry the Day halo (--chart-halo-light) — frameless ink sits on the map");
+}
+const scaleNightHalo = ruleBodyContaining('[data-chart-scheme="night"] .chart-scale__label');
+if (scaleNightHalo === null || !scaleNightHalo.includes("var(--chart-halo-dark)")) {
+  fail(
+    '.chart-scale__label must switch to --chart-halo-dark under [data-chart-scheme="dusk"] / "night"',
+  );
+}
 expectDecl(".chart-scale__seg", "border-inline-end: 1px solid var(--chart-rim);");
 expectDecl(".chart-scale__seg", "background: var(--chart-hud-surface);");
 expectDecl(".chart-scale__seg:nth-child(even)", "background: var(--chart-rim);");
@@ -339,34 +482,69 @@ for (const selector of [".chart-scale__seg", ".chart-scale__seg:nth-child(even)"
   }
 }
 expectDecl(".chart-view__map-frame", "position: relative;");
-expectDecl(".chart-view__divider", "background: var(--border);");
-expectDecl(".chart-view__lamp--ok", "background: var(--success);");
-expectDecl(".chart-view__fact-value", "font-variant-numeric: tabular-nums;");
+expectDecl(".chart-view__map-frame", "flex: 1 1 auto;");
+// The positioning lives on the child selector so it outranks `.maplibregl-map { position: relative }`
+// from maplibre-gl.css (bundled after App.css) — a single-class rule loses that cascade.
+const mapBoxBody = expectRule(".chart-view__map-frame > .chart-view__map");
+if (mapBoxBody !== null) {
+  if (!/position:\s*absolute;/.test(mapBoxBody)) {
+    fail(".chart-view__map-frame > .chart-view__map must be absolutely positioned (full-bleed map)");
+  }
+  if (!/inset:\s*0;/.test(mapBoxBody)) {
+    fail(".chart-view__map-frame > .chart-view__map must declare inset: 0; to fill the frame");
+  }
+}
+const mapBody = expectRule(".chart-view__map");
+if (mapBody !== null) {
+  if (/border(-radius)?\s*:/.test(mapBody)) {
+    fail(".chart-view__map must have no border and no border-radius cutout (full-bleed)");
+  }
+  if (/clamp\(/.test(mapBody)) {
+    fail(".chart-view__map must not clamp its height — the workspace extent owns the map size");
+  }
+}
+expectDecl(".chart-view__notices", "position: absolute;");
+for (const retired of [".chart-view__bar", ".chart-view__note", ".app__statusbar__mode"]) {
+  if (ruleBody(retired) !== null) {
+    fail(`App.css still carries the retired ${retired} rule`);
+  }
+}
 
 expectDecl(".app__statusbar__counter", "font-variant-numeric: tabular-nums;");
 const counterBody = expectRule(".app__statusbar__counter");
 if (counterBody !== null && !/inline-size:\s*\d+ch;/.test(counterBody)) {
   fail(".app__statusbar__counter must reserve a fixed ch slot");
 }
+expectDecl(".app__statusbar__divider", "background: var(--border);");
+expectDecl(".app__statusbar__lamp", "background: var(--success);");
 expectDecl(".app__statusbar__stat-value", "font-variant-numeric: tabular-nums;");
 const statBody = expectRule(".app__statusbar__stat-value");
 if (statBody !== null && !/(min-)?inline-size:\s*\d+ch;/.test(statBody)) {
   fail(".app__statusbar__stat-value must reserve a fixed ch slot");
 }
-const modeBody = expectRule(".app__statusbar__mode");
-if (modeBody !== null && !/(min-)?inline-size:\s*\d+ch;/.test(modeBody)) {
-  fail(".app__statusbar__mode must reserve a fixed ch slot");
-}
 
 /* 3 — telemetry is not alert chrome ------------------------------------------ */
 
 const chartView = read(CHART_VIEW);
-const badgeTags = chartView.match(/<Badge\b[^>]*>/g) ?? [];
-if (badgeTags.length === 0) fail("ChartView.tsx no longer renders any Badge (warning states expected)");
-for (const tag of badgeTags) {
-  if (!tag.includes('variant="warning"')) {
-    fail(`ChartView.tsx renders ${tag} — read-only metadata is telemetry, Badge is for warnings/faults`);
-  }
+if (/<Badge\b/.test(chartView)) {
+  fail(
+    "ChartView.tsx must not render alert Badges — chart warnings are status-bar flags from chartStatusTelemetry",
+  );
+}
+if (!chartView.includes("chartStatusTelemetry(")) {
+  fail("ChartView.tsx must build the status strip from chartStatusTelemetry");
+}
+if (!/postChart\(/.test(chartView)) {
+  fail("ChartView.tsx must publish the chart telemetry through useStatusActions().postChart");
+}
+if (/className="chart-view__bar"/.test(chartView)) {
+  fail("ChartView.tsx must not render the retired chart-view__bar");
+}
+if (/className="chart-view__note"/.test(chartView)) {
+  fail("ChartView.tsx must not render the retired chart-view__note");
+}
+if (!chartView.includes('className="ui-notice-stack chart-view__notices"')) {
+  fail("ChartView.tsx must overlay its notices inside the map frame (chart-view__notices)");
 }
 if (!chartView.includes('className="chart-hud"')) fail("ChartView.tsx is missing the chart-hud HUD");
 if (!/<div className="chart-hud"[^>]*aria-hidden="true"/.test(chartView)) {
@@ -416,8 +594,8 @@ if (!/new ResizeObserver\(/.test(chartView)) {
 if (!/\.observe\([^)]*frame/i.test(chartView)) {
   fail("the ResizeObserver must observe the .chart-view__map-frame element");
 }
-if (!/<SetupDrawer\s+display=\{display\}\s+onDisplayChange=\{setDisplay\}/.test(chartView)) {
-  fail("ChartView.tsx must pass display/onDisplayChange to SetupDrawer");
+if (!/<SetupDrawer\s+display=\{display\}\s+onDisplayChange=\{setDisplay\}\s+chart=\{\{/.test(chartView)) {
+  fail("ChartView.tsx must pass display/onDisplayChange and the chart archive model to SetupDrawer");
 }
 if (/chart-view__controls/.test(chartView)) {
   fail("ChartView.tsx must not render the old chart-view__controls row");
@@ -443,11 +621,59 @@ if (!displaySection.includes("BRIGHTNESS_PERCENT_MIN")) {
 }
 
 const statusBar = read(STATUS_BAR);
-if (!statusBar.includes("app__statusbar__mode")) {
-  fail("AppStatusBar.tsx must render the mode as plain telemetry text (app__statusbar__mode)");
+if (statusBar.includes("MODE_LABELS") || /app__statusbar__mode/.test(statusBar)) {
+  fail("AppStatusBar.tsx must not render the retired mode readout");
 }
-if (/<Badge[^>]*>\s*\{MODE_LABELS\[mode\]\}/.test(statusBar)) {
-  fail("AppStatusBar.tsx renders the mode label as a Badge — it is read-only telemetry");
+if (!statusBar.includes("chart.flags")) {
+  fail("AppStatusBar.tsx must render the chart warning flags in the left slot");
+}
+if (!statusBar.includes("chart.stats")) {
+  fail("AppStatusBar.tsx must render the chart telemetry stats in the right strip");
+}
+if (!statusBar.includes("app__statusbar__divider")) {
+  fail("AppStatusBar.tsx must separate telemetry items with the hairline app__statusbar__divider");
+}
+if (!/<Badge[^>]*variant=\{flag\.variant\}/.test(statusBar)) {
+  fail("AppStatusBar.tsx must render Badges only from the flag variants (warnings/faults)");
+}
+
+const appTsx = read(APP_TSX);
+if (appTsx.includes('"Ready."')) {
+  fail('App.tsx must not post the retired "Ready." status message');
+}
+if (/<AppStatusBar\s+mode=/.test(appTsx)) {
+  fail("App.tsx must not pass mode to AppStatusBar — the mode readout is retired");
+}
+if (/id:\s*"theme"/.test(appTsx)) {
+  fail("App.tsx must not publish the retired Theme stat");
+}
+
+const setupDrawer = read(SETUP_DRAWER);
+if (!setupDrawer.includes("SetupChartsSection")) {
+  fail("SetupDrawer.tsx must mount SetupChartsSection for the Charts section");
+}
+if (!/activeSection\.id === "charts"/.test(setupDrawer)) {
+  fail("SetupDrawer.tsx must route the charts section to SetupChartsSection");
+}
+const chartsEntryStart = setupDrawer.indexOf('id: "charts",');
+const chartsEntryEnd = chartsEntryStart === -1 ? -1 : setupDrawer.indexOf("},", chartsEntryStart);
+if (chartsEntryStart === -1 || chartsEntryEnd === -1) {
+  fail("SetupDrawer.tsx must keep the charts entry in SETUP_SECTIONS");
+} else if (setupDrawer.slice(chartsEntryStart, chartsEntryEnd).includes("stub:")) {
+  fail("the charts section must be wired — no stub text on its entry");
+}
+const chartsSection = read(CHARTS_SECTION);
+for (const needle of [
+  "Install chart archive",
+  "Swap chart archive",
+  "Return to chart",
+  "onReturnToChart",
+  "onInstall",
+  "coverageNotice",
+]) {
+  if (!chartsSection.includes(needle)) {
+    fail(`SetupChartsSection.tsx must provide ${needle}`);
+  }
 }
 
 /* Report --------------------------------------------------------------------- */
@@ -462,8 +688,10 @@ console.log(
   `Chart telemetry OK — lat ${formatLatitude(33.2908)} · lon ${formatLongitude(-118.2704)} · ` +
     `zoom ${formatZoom(9)} · scale ${formatScale(33.3, 9)} · ` +
     `ruler ${nauticalScaleBar(33.3, 9, 120)?.label ?? PLACEHOLDER}; ` +
-    "HUD centered + pointer-events:none + tabular-nums + ch slots + --chart-hud-surface chrome; " +
-    "adaptive ResizeObserver nautical ruler; Badge reserved for warnings.",
+    "HUD centered + pointer-events:none + tabular-nums + ch slots + --chart-hud-surface; " +
+    "frameless adaptive ResizeObserver ruler (bold label, scheme halo); full-bleed map; " +
+    "status strip chart telemetry (flags as Badges, stats as plain text + dividers); " +
+    '"Ready." / mode / Theme readouts retired.',
 );
 
 

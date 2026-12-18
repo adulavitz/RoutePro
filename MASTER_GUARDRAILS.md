@@ -117,10 +117,14 @@
   status-bar counter or stat) uses `font-variant-numeric: tabular-nums` in a fixed-width slot so a
   changing value never reflows the layout; a map-overlay HUD is `pointer-events: none`,
   edge-inset, `aria-hidden` and rAF-coalesced through refs (no React state per pointer event), a
-  sibling of the MapLibre container; the adaptive nautical ruler (`chart-scale*`) is the same
-  chrome and the same sibling discipline; and status-bar / HUD chrome reads theme or `--chart-*`
-  tokens only — never a raw hex literal or an uncalibrated glow — so Day, Dusk and Night contrast
-  floors hold. `npm run check:telemetry` enforces the mechanical half.
+  sibling of the MapLibre container; the **frameless** adaptive nautical ruler (`chart-scale*`)
+  keeps the same sibling discipline and reads `--chart-text` with a bold, scheme-haloed label
+  (`--chart-halo-light` Day, `--chart-halo-dark` Dusk/Night) over alternating tick segments; the
+  status bar is the chart telemetry strip (warning flags as `Badge`s in the left slot, steady
+  stats as plain text + dividers on the right — the `Ready.` / mode / theme readouts are retired);
+  and status-bar / HUD chrome reads theme or `--chart-*` tokens only — never a raw hex literal or
+  an uncalibrated glow — so Day, Dusk and Night contrast floors hold. `npm run check:telemetry`
+  enforces the mechanical half.
 - Adding to this list is an architecture change: update this rule, `.cline/rules/ui-standards.md`
   and the barrel doc comment in the same change.
 - **Single documented exception:** the runtime fault overlay and the missing-`#root` fallback in

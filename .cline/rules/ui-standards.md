@@ -15,8 +15,9 @@ when it looks right.
   use it — never fork the styling into the view.
 - Views may add **layout-only** classes from `src/App.css` (`app__*`, `workspace`, `hero__*`,
   `settings-window__*`, `settings-modal__*`, `about__*`, `crash-screen__*`, `splash__*`,
-  `chart-view__*` (the Tile Manager chart surface: the map frame, its facts bar and its telemetry
-  rows), `chart-hud*` (the floating cursor capsule), `chart-scale*` (the adaptive nautical ruler),
+  `chart-view__*` (the Tile Manager chart surface: the full-bleed map frame, the absolute map
+  canvas and the overlay notice stack — the facts bar and note are retired), `chart-hud*` (the
+  floating cursor capsule), `chart-scale*` (the frameless adaptive nautical ruler),
   and — for the opt-in surfaces in §4d —
   `app-shell__*`, `nav-rail__*`, `context-drawer__*` (incl. the `--left` / `--overlay` / width
   variants), `context-grip*`, `setup-drawer__*`, `avatar__*`). Those classes
@@ -151,7 +152,7 @@ styled from the `App.css` classes named in §1.
 | `AppShell` | `AppShell.tsx` | the three-slot flex row (`rail` / `main` / `aside`), and the `position: relative` the drawer's edge grip anchors to | the view |
 | `NavRail` | `NavRail.tsx` | collapsible sidebar: 56 px icon column, expansion as an **overlay** that never reflows the canvas, `aria-current` for the active location, collapse-on-select | `entries` / `secondary` / `footer` (`ReactNode`) |
 | `ContextDrawer` | `ContextDrawer.tsx` | slide-over panel: `side` (`left` / `right`), `placement` (`flow` — in flow at width 0, the main column gives the width up — or `overlay` floating inside the positioned parent), `width` (`panel` 420/720 · `rail` 56 · `rail-expanded` 224 · `section` 320), `visibility: hidden` while closed, the edge grip as a **sibling**, optional back chevron, custom `header`, maximise/restore | `open` + `onOpenChange` + `title` + a `ReactNode` body (+ `side` / `placement` / `width` / `header` / `onBack`) |
-| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → section` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `section → rail → closed`, focus restoration, the **wired Display section** (`SetupDisplaySection.tsx`: Day / Dusk / Night, brightness `Slider` with a 35% floor, Night no-op note and the `Alt+Shift+B` bailout shortcut) and five honest stub sections (Depths, Text & Symbols, Charts, Vessel Setup, WRT Settings) | `display` + `onDisplayChange` — `ChartDisplay` stays owned by `ChartView` |
+| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → section` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `section → rail → closed`, focus restoration, **two wired sections** — Display (`SetupDisplaySection.tsx`: Day / Dusk / Night, brightness `Slider` with a 35% floor, Night no-op note and the `Alt+Shift+B` bailout shortcut) and Charts (`SetupChartsSection.tsx`: the archive record rows, the coverage sentence, `Install` / `Swap chart archive…` and `Return to chart` — the home the retired chart bar and note moved into) — and four honest stub sections (Depths, Text & Symbols, Vessel Setup, WRT Settings) | `display` + `onDisplayChange` + `chart` (`SetupChartArchive`: active archive, reason, coverage, busy, `onInstall`, `onReturnToChart`) — `ChartDisplay` and the archive state stay owned by `ChartView` |
 | `FormModal` | `FormModal.tsx` | the create/edit dialog shape: a real `<form>`, ghost-Cancel / primary-Submit footer, `busy`, **one** danger `Toast`, and it stays open on refusal | `onSubmit` + `busy` + `failure` |
 | `AuthForm` | `AuthForm.tsx` | identifier + secret, one primary action, the secret cleared on submit whichever way the attempt went | `onSubmit` — verification stays behind the bridge |
 | `ProfileAvatar` | `ProfileAvatar.tsx` | the initials-or-picture disc (`contain`, never `cover`) | `avatar` + `fallbackName` |
@@ -240,8 +241,12 @@ alerts. Four rules apply to every one of them:
    count, a compression mode, a palette state — is **plain text** with hairline dividers (the
    `--border` token) and at most a compact **status lamp** (a 7 px LED-style dot, `aria-hidden`
    beside the text that carries the fact). `Badge` / pill chrome is reserved for **actionable**
-   states, **faults** and **warnings** (a below-scale notice beside its *Return to chart* action,
-   an offline preview flag, a failed load). A read-only fact never wears `Badge`.
+   states, **faults** and **warnings** (below chart scale, outside coverage, no chart archive, an
+   offline preview flag, a failed load). A read-only fact never wears `Badge`. The chart's steady
+   telemetry lives in the **status bar strip** (`app__statusbar__right`: archive title, ID, zoom
+   range, tile compression, soundings lamp) with its warning states as `Badge` flags in the left
+   slot (`app__statusbar__left`), published by `chartStatusTelemetry` in `src/chartTelemetry.ts`;
+   the live cursor/camera readouts stay on the HUD capsule.
 2. **Zero-reflow readouts.** Every live numeric readout — cursor lat/lon, zoom, scale, a
    status-bar counter or stat — sets `font-variant-numeric: tabular-nums` and lives in a fixed
    slot width (`ch`) and a fixed line height, so a changing value never jitters or pushes its
@@ -262,16 +267,21 @@ alerts. Four rules apply to every one of them:
    raw hex literal and never an uncalibrated glow. A HUD over the chart reads the scheme-switched
    `--chart-*` roles (`--chart-hud-surface` ground, `--chart-text` ink, `--chart-rim` hairline) so
    Day, Dusk and Night keep their measured contrast floors; the chart dimmer repaints the map
-   layers only, so HUD chrome stays legible at every dimmer preset. The adaptive nautical ruler
-   (`chart-scale*`) is the same chrome — the same three tokens, with alternating `--chart-rim` /
-   `--chart-hud-surface` segments and rim tick dividers.
+   layers only, so HUD chrome stays legible at every dimmer preset. The **frameless** adaptive
+   nautical ruler (`chart-scale*`) reads `--chart-text` the same way: no plate, border or rounded
+   card, a **bold** distance label (`--weight-semibold`) carrying a scheme-scoped halo
+   (`--chart-halo-light` in Day, `--chart-halo-dark` under `[data-chart-scheme="dusk"]` /
+   `"night"`), and the alternating `--chart-rim` / `--chart-hud-surface` tick segments with rim
+   dividers.
 
 `scripts/check-chart-telemetry.mjs` (`npm run check:telemetry`) enforces the mechanical half of
-this section: the fixed-width formatting and the 1-2-5 × 10ⁿ nautical-bar maths in
-`src/chartTelemetry.ts`, the `tabular-nums` / `ch` slots / `pointer-events: none` / `--chart-*`
-chrome in `App.css` (HUD capsule, adaptive ruler and the slot order), the `ResizeObserver` /
-segment / bailout wiring in `ChartView.tsx`, the Display section's controls in
-`SetupDisplaySection.tsx`, and the `Badge`-for-warnings rule in `ChartView.tsx` / `AppStatusBar.tsx`.
+this section: the fixed-width formatting, the 1-2-5 × 10ⁿ nautical-bar maths and
+`chartStatusTelemetry` in `src/chartTelemetry.ts`; the `tabular-nums` / `ch` slots /
+`pointer-events: none` / `--chart-*` chrome in `App.css` (HUD capsule, frameless ruler with its
+bold label + halo, the full-bleed map container, the status-bar telemetry divider/lamp); the
+`ResizeObserver` / segment / bailout wiring and the notices overlay in `ChartView.tsx`; the wired
+Display and Charts sections; and the `Badge`-for-warnings rule across `chartStatusTelemetry`,
+`ChartView.tsx` and `AppStatusBar.tsx`.
 
 ## Enforcement Checklist (pre-flight for any UI change)
 - [ ] No raw styled `<button>` / `<input>` / `<select>` / dialog / card added to a view.

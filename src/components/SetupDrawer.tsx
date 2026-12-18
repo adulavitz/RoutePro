@@ -8,6 +8,7 @@ import {
 
 import type { ChartDisplay } from "../chartPalette";
 import { ContextDrawer, type DrawerWidth } from "./ContextDrawer";
+import { SetupChartsSection, type SetupChartArchive } from "./SetupChartsSection";
 import { SetupDisplaySection } from "./SetupDisplaySection";
 import { Button } from "./ui";
 
@@ -29,11 +30,13 @@ import { Button } from "./ui";
  * inside the panel, opening a section focuses its back chevron, and stepping back lands on the
  * rail entry the section came from.
  *
- * **Wired Display + honest stubs.**  The Display section renders the chart's real controls
+ * **Wired Display + Charts, honest stubs.**  The Display section renders the chart's real controls
  * (`SetupDisplaySection`: Day / Dusk / Night plus the brightness slider and the `Alt+Shift+B`
- * bailout note); its `ChartDisplay` state is still owned by `ChartView` and handed down as props.
- * The five remaining sections are placeholders — no fake controls and no data of its own
- * (Rules 1/2/11).
+ * bailout note); the Charts section is the archive record and its two actions
+ * (`SetupChartsSection`: install/swap, return to chart — the home the retired chart bar and note
+ * moved into).  `ChartDisplay` and the archive state are still owned by `ChartView` and handed
+ * down as props.  The four remaining sections are placeholders — no fake controls and no data of
+ * its own (Rules 1/2/11).
  */
 
 /** The setup sections, in rail order. */
@@ -43,7 +46,7 @@ interface SetupSection {
   id: SetupSectionId;
   label: string;
   glyph: string;
-  /** Honest placeholder for a section that is not wired yet; absent for Display. */
+  /** Honest placeholder for a section that is not wired yet; absent for Display and Charts. */
   stub?: string;
 }
 
@@ -69,7 +72,6 @@ const SETUP_SECTIONS: ReadonlyArray<SetupSection> = [
     id: "charts",
     label: "Charts",
     glyph: "▦",
-    stub: "Chart archive settings are not wired yet. Use the chart bar above to install or swap an archive.",
   },
   {
     id: "vessel",
@@ -157,9 +159,11 @@ export interface SetupDrawerProps {
   display: ChartDisplay;
   /** Applies the next display state; `ChartView` clamps through `withScheme`. */
   onDisplayChange: (next: ChartDisplay) => void;
+  /** The archive record and its actions for the wired Charts section — owned by `ChartView`. */
+  chart: SetupChartArchive;
 }
 
-export function SetupDrawer({ display, onDisplayChange }: SetupDrawerProps) {
+export function SetupDrawer({ display, onDisplayChange, chart }: SetupDrawerProps) {
   const [state, dispatch] = useReducer(setupReducer, INITIAL_SETUP_STATE);
   const dragRef = useRef<{ pointerId: number; startX: number; dragged: boolean } | null>(null);
   const suppressClickRef = useRef(false);
@@ -275,6 +279,8 @@ export function SetupDrawer({ display, onDisplayChange }: SetupDrawerProps) {
     );
   } else if (activeSection.id === "display") {
     body = <SetupDisplaySection display={display} onDisplayChange={onDisplayChange} />;
+  } else if (activeSection.id === "charts") {
+    body = <SetupChartsSection display={display} {...chart} />;
   } else {
     body = <p className="ui-hint">{activeSection.stub}</p>;
   }
