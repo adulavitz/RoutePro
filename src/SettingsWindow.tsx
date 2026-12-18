@@ -143,6 +143,7 @@ export default function SettingsWindow() {
           <AppearancePane
             theme={theme}
             chartScheme={settings.chart_scheme}
+            staleAfterDays={settings.chart_stale_after_days}
             onChange={(patch) => void applySettings(patch)}
             saving={saving}
           />

@@ -690,9 +690,13 @@
   height: 72px;
   padding: 0;
   transform: translateY(-50%);
-  background: var(--surface-raised);
-  border-color: var(--border);
+  /* Strength, not a theme branch (ui-standards.md §3): the light/Dark remap of these three tokens
+     is what keeps the tab readable over the Day sea (#c9edff): border-strong measures 2.08:1 there
+     against 1.20:1 for --border, and surface-card + shadow-raised edge it off the chart. */
+  background: var(--surface-card);
+  border-color: var(--border-strong);
   border-radius: var(--radius-full) 0 0 var(--radius-full);
+  box-shadow: var(--shadow-raised);
   color: var(--text-dim);
 }
 
@@ -717,7 +721,7 @@
 /* The edge tab is a live control on hover and keyboard focus; the focus outline itself is the
    global `:focus-visible` rule in theme.css, so only the border colour is added here. */
 .ui-btn.context-grip:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  border-color: var(--accent);
 }
 
 .ui-btn.context-grip:focus-visible {
@@ -1016,4 +1020,67 @@
 .chart-scale__seg:nth-child(even) {
   background: var(--chart-rim);
 }
+
+/* --- chart catalog dialog (ChartCatalogModal.tsx) — layout geometry only, tokens only --- */
+.chart-catalog__head {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.chart-catalog__headline {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.chart-catalog__filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.chart-catalog__selection {
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.chart-catalog__list {
+  max-block-size: 260px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+
+.chart-catalog__row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-block: var(--space-2);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.chart-catalog__row:last-child {
+  border-block-end: 0;
+}
+
+.chart-catalog__rowhead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.chart-catalog__title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.chart-catalog__flags {
+  gap: var(--space-2);
+}
+
 

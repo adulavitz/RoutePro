@@ -262,6 +262,7 @@ function Dashboard() {
           <ChartView
             display={display}
             onDisplayChange={changeDisplay}
+            catalogStaleAfterDays={settings.chart_stale_after_days}
             onOpenSettings={openSettings}
             onOpenDocs={openDocs}
           />

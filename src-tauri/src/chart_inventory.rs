@@ -1,0 +1,583 @@
+// src-tauri/src/chart_inventory.rs
+// All SQL for the chart catalog and the installed-archive inventory (V004 + V005).  Rule 11: the
+// webview never sees a statement, a table name or a path — it asks for records over the guarded
+// bridge, and every statement here binds its parameters.
+//
+// Three shapes live here, one per table: the catalog meta + entries (an imported OFFER, replaced
+// wholesale), and the installed archives (the INVENTORY + the single `is_active` flag).  Pure
+// derivation (age, install state, filtering, dry-run planning) lives in `chart_catalog.rs`.
+
+use rusqlite::{params, OptionalExtension, Row, Transaction, TransactionBehavior};
+
+use crate::chart::ChartBounds;
+use crate::chart_manifest::CatalogEntryDraft;
+use crate::db::Db;
+
+/// The single imported catalog's meta row (one catalog at a time in v1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatalogMetaRow {
+    pub catalog_id: String,
+    pub title: String,
+    pub issued_epoch_secs: i64,
+    pub imported_epoch_secs: i64,
+    pub source_file_name: String,
+    /// Absolute folder the manifest was picked from — held in Rust only, never sent over IPC.
+    pub source_root: String,
+}
+
+/// One catalog entry row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatalogEntryRow {
+    pub entry_id: String,
+    pub kind: String,
+    pub title: String,
+    pub region: String,
+    pub scale_band: String,
+    pub bounds: ChartBounds,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub bytes: Option<u64>,
+    pub sha256: String,
+    pub source_kind: String,
+    pub source_ref: String,
+    pub catalog_issued_epoch_secs: i64,
+}
+
+/// The catalog as read back: meta plus every entry, ordered by title then id.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatalogSnapshot {
+    pub meta: CatalogMetaRow,
+    pub entries: Vec<CatalogEntryRow>,
+}
+
+/// One installed archive's inventory row — the record the active flag lives on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArchiveRow {
+    pub archive_id: String,
+    pub kind: String,
+    pub file_name: String,
+    pub title: String,
+    pub catalog_entry_id: String,
+    pub catalog_issued_epoch_secs: i64,
+    pub installed_epoch_secs: i64,
+    pub bytes: u64,
+    pub payload_sha256: String,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub bounds: ChartBounds,
+    pub is_active: bool,
+}
+
+fn archive_from_row(row: &Row<'_>) -> rusqlite::Result<ArchiveRow> {
+    Ok(ArchiveRow {
+        archive_id: row.get(0)?,
+        kind: row.get(1)?,
+        file_name: row.get(2)?,
+        title: row.get(3)?,
+        catalog_entry_id: row.get(4)?,
+        catalog_issued_epoch_secs: row.get(5)?,
+        installed_epoch_secs: row.get(6)?,
+        bytes: row.get::<_, i64>(7)?.max(0) as u64,
+        payload_sha256: row.get(8)?,
+        min_zoom: row.get(9)?,
+        max_zoom: row.get(10)?,
+        bounds: ChartBounds {
+            min_longitude: row.get(11)?,
+            min_latitude: row.get(12)?,
+            max_longitude: row.get(13)?,
+            max_latitude: row.get(14)?,
+        },
+        is_active: row.get::<_, i64>(15)? != 0,
+    })
+}
+
+const ARCHIVE_COLUMNS: &str = "archive_id, kind, file_name, title, catalog_entry_id, \
+    catalog_issued_epoch_secs, installed_epoch_secs, bytes, payload_sha256, min_zoom, max_zoom, \
+    min_longitude, min_latitude, max_longitude, max_latitude, is_active";
+
+/// Replaces the whole catalog (meta + entries) in one transaction — all-or-nothing.
+pub fn replace_catalog(
+    db: &Db,
+    meta: &CatalogMetaRow,
+    entries: &[CatalogEntryDraft],
+) -> Result<usize, String> {
+    db.with_conn("chart catalog import", |conn| -> Result<usize, rusqlite::Error> {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM chart_catalog_entries", [])?;
+        tx.execute("DELETE FROM chart_catalog", [])?;
+        tx.execute(
+            "INSERT INTO chart_catalog
+                 (id, catalog_id, title, issued_epoch_secs, imported_epoch_secs,
+                  source_file_name, source_root)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                meta.catalog_id,
+                meta.title,
+                meta.issued_epoch_secs,
+                meta.imported_epoch_secs,
+                meta.source_file_name,
+                meta.source_root,
+            ],
+        )?;
+        for entry in entries {
+            tx.execute(
+                "INSERT INTO chart_catalog_entries
+                     (entry_id, kind, title, region, scale_band,
+                      min_longitude, min_latitude, max_longitude, max_latitude,
+                      min_zoom, max_zoom, bytes, sha256, source_kind, source_ref,
+                      catalog_issued_epoch_secs)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                params![
+                    entry.entry_id,
+                    entry.kind,
+                    entry.title,
+                    entry.region,
+                    entry.scale_band,
+                    entry.bounds.min_longitude,
+                    entry.bounds.min_latitude,
+                    entry.bounds.max_longitude,
+                    entry.bounds.max_latitude,
+                    entry.min_zoom,
+                    entry.max_zoom,
+                    entry.bytes.map(|value| value as i64),
+                    entry.sha256,
+                    entry.source_kind,
+                    entry.source_ref,
+                    entry.catalog_issued_epoch_secs,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(entries.len())
+    })
+}
+
+fn entry_from_row(row: &Row<'_>) -> rusqlite::Result<CatalogEntryRow> {
+    Ok(CatalogEntryRow {
+        entry_id: row.get(0)?,
+        kind: row.get(1)?,
+        title: row.get(2)?,
+        region: row.get(3)?,
+        scale_band: row.get(4)?,
+        bounds: ChartBounds {
+            min_longitude: row.get(5)?,
+            min_latitude: row.get(6)?,
+            max_longitude: row.get(7)?,
+            max_latitude: row.get(8)?,
+        },
+        min_zoom: row.get(9)?,
+        max_zoom: row.get(10)?,
+        bytes: row.get::<_, Option<i64>>(11)?.map(|value| value.max(0) as u64),
+        sha256: row.get(12)?,
+        source_kind: row.get(13)?,
+        source_ref: row.get(14)?,
+        catalog_issued_epoch_secs: row.get(15)?,
+    })
+}
+
+/// Reads the imported catalog (meta + entries), or `None` when nothing has been imported yet.
+///
+/// Both statements run inside one deferred read transaction on one connection, so a concurrent
+/// import can never hand a caller new meta with old entries (or the reverse).
+pub fn read_catalog(db: &Db) -> Result<Option<CatalogSnapshot>, String> {
+    db.with_conn(
+        "chart catalog read",
+        |conn| -> Result<Option<CatalogSnapshot>, String> {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Deferred)
+                .map_err(|err| format!("the catalog read could not begin ({err})"))?;
+            let meta = tx
+                .query_row(
+                    "SELECT catalog_id, title, issued_epoch_secs, imported_epoch_secs,
+                            source_file_name, source_root
+                     FROM chart_catalog WHERE id = 1",
+                    [],
+                    |row| {
+                        Ok(CatalogMetaRow {
+                            catalog_id: row.get(0)?,
+                            title: row.get(1)?,
+                            issued_epoch_secs: row.get(2)?,
+                            imported_epoch_secs: row.get(3)?,
+                            source_file_name: row.get(4)?,
+                            source_root: row.get(5)?,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(|err| err.to_string())?;
+            let Some(meta) = meta else {
+                return Ok(None);
+            };
+            let entries = {
+                let mut statement = tx
+                    .prepare(
+                        "SELECT entry_id, kind, title, region, scale_band,
+                                min_longitude, min_latitude, max_longitude, max_latitude,
+                                min_zoom, max_zoom, bytes, sha256, source_kind, source_ref,
+                                catalog_issued_epoch_secs
+                         FROM chart_catalog_entries
+                         ORDER BY title COLLATE NOCASE, entry_id",
+                    )
+                    .map_err(|err| err.to_string())?;
+                let rows = statement
+                    .query_map([], entry_from_row)
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(|err| err.to_string())?
+            };
+            Ok(Some(CatalogSnapshot { meta, entries }))
+        },
+    )
+}
+
+/// Every installed archive, ordered by title then id.
+pub fn list_archives(db: &Db) -> Result<Vec<ArchiveRow>, String> {
+    db.with_conn("chart inventory read", |conn| -> rusqlite::Result<Vec<ArchiveRow>> {
+        let sql = format!(
+            "SELECT {ARCHIVE_COLUMNS} FROM chart_archives ORDER BY title COLLATE NOCASE, archive_id"
+        );
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement.query_map([], archive_from_row)?;
+        rows.collect()
+    })
+}
+
+/// One installed archive by id.
+pub fn read_archive(db: &Db, archive_id: &str) -> Result<Option<ArchiveRow>, String> {
+    db.with_conn(
+        "chart archive read",
+        |conn| -> rusqlite::Result<Option<ArchiveRow>> {
+            let sql = format!("SELECT {ARCHIVE_COLUMNS} FROM chart_archives WHERE archive_id = ?1");
+            conn.query_row(&sql, params![archive_id], archive_from_row)
+                .optional()
+        },
+    )
+}
+
+/// The installed archive a catalog entry currently maps to, if any.
+pub fn archive_by_catalog_entry(db: &Db, entry_id: &str) -> Result<Option<ArchiveRow>, String> {
+    if entry_id.is_empty() {
+        return Ok(None);
+    }
+    db.with_conn(
+        "chart archive by entry read",
+        |conn| -> rusqlite::Result<Option<ArchiveRow>> {
+            let sql =
+                format!("SELECT {ARCHIVE_COLUMNS} FROM chart_archives WHERE catalog_entry_id = ?1");
+            conn.query_row(&sql, params![entry_id], archive_from_row)
+                .optional()
+        },
+    )
+}
+
+/// The active archive's row, when one is marked active.
+pub fn active_archive(db: &Db) -> Result<Option<ArchiveRow>, String> {
+    db.with_conn(
+        "chart active archive read",
+        |conn| -> rusqlite::Result<Option<ArchiveRow>> {
+            let sql = format!("SELECT {ARCHIVE_COLUMNS} FROM chart_archives WHERE is_active = 1");
+            conn.query_row(&sql, [], archive_from_row).optional()
+        },
+    )
+}
+
+/// Whether any archive has been installed (the legacy pointer migration runs only when empty).
+pub fn inventory_is_empty(db: &Db) -> Result<bool, String> {
+    let count: i64 = db.with_conn("chart inventory count", |conn| {
+        conn.query_row("SELECT COUNT(*) FROM chart_archives", [], |row| row.get(0))
+    })?;
+    Ok(count == 0)
+}
+
+/// Inserts the legacy `active.json` record once — a no-op when the inventory already has a row.
+pub fn seed_archive(db: &Db, row: &ArchiveRow) -> Result<bool, String> {
+    with_immediate(db, "chart legacy pointer migration", |tx| -> rusqlite::Result<bool> {
+        let count: i64 = tx.query_row("SELECT COUNT(*) FROM chart_archives", [], |r| r.get(0))?;
+        if count > 0 {
+            return Ok(false);
+        }
+        insert_archive_tx(tx, row)?;
+        Ok(true)
+    })
+}
+
+/// Runs `f` inside one `BEGIN IMMEDIATE` transaction; a returned `Err` or a failed commit rolls
+/// the whole change back.  Every multi-step install uses this so a row and a file can never
+/// disagree (Rule 11 §6).
+pub fn with_immediate<T, E>(
+    db: &Db,
+    operation: &str,
+    f: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+) -> Result<T, String>
+where
+    E: std::fmt::Display,
+{
+    db.with_conn(operation, |conn| -> Result<T, String> {
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| format!("the transaction could not begin ({err})"))?;
+        let value = f(&tx).map_err(|err| err.to_string())?;
+        tx.commit()
+            .map_err(|err| format!("the transaction could not be committed ({err})"))?;
+        Ok(value)
+    })
+}
+
+/// Inserts or updates one inventory row inside a caller-owned transaction.
+///
+/// `ON CONFLICT(archive_id)` — deliberately NOT `INSERT OR REPLACE`: SQLite's REPLACE resolves a
+/// unique-index conflict by DELETING the conflicting row, so replacing an active archive would
+/// silently delete whichever other archive held the active flag instead of refusing.  An upsert on
+/// the primary key keeps the partial active-index a real constraint.
+pub fn insert_archive_tx(tx: &Transaction<'_>, row: &ArchiveRow) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO chart_archives
+             (archive_id, kind, file_name, title, catalog_entry_id, catalog_issued_epoch_secs,
+              installed_epoch_secs, bytes, payload_sha256, min_zoom, max_zoom,
+              min_longitude, min_latitude, max_longitude, max_latitude, is_active)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+         ON CONFLICT(archive_id) DO UPDATE SET
+             kind = excluded.kind,
+             file_name = excluded.file_name,
+             title = excluded.title,
+             catalog_entry_id = excluded.catalog_entry_id,
+             catalog_issued_epoch_secs = excluded.catalog_issued_epoch_secs,
+             installed_epoch_secs = excluded.installed_epoch_secs,
+             bytes = excluded.bytes,
+             payload_sha256 = excluded.payload_sha256,
+             min_zoom = excluded.min_zoom,
+             max_zoom = excluded.max_zoom,
+             min_longitude = excluded.min_longitude,
+             min_latitude = excluded.min_latitude,
+             max_longitude = excluded.max_longitude,
+             max_latitude = excluded.max_latitude,
+             is_active = excluded.is_active",
+        params![
+            row.archive_id,
+            row.kind,
+            row.file_name,
+            row.title,
+            row.catalog_entry_id,
+            row.catalog_issued_epoch_secs,
+            row.installed_epoch_secs,
+            row.bytes as i64,
+            row.payload_sha256,
+            row.min_zoom,
+            row.max_zoom,
+            row.bounds.min_longitude,
+            row.bounds.min_latitude,
+            row.bounds.max_longitude,
+            row.bounds.max_latitude,
+            if row.is_active { 1_i64 } else { 0_i64 },
+        ],
+    )?;
+    Ok(())
+}
+
+/// Removes one inventory row inside a caller-owned transaction.
+pub fn delete_archive_tx(tx: &Transaction<'_>, archive_id: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM chart_archives WHERE archive_id = ?1",
+        params![archive_id],
+    )?;
+    Ok(())
+}
+
+/// Clears the active flag (the partial unique index admits only one active row).
+pub fn clear_active_tx(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute("UPDATE chart_archives SET is_active = 0 WHERE is_active = 1", [])?;
+    Ok(())
+}
+
+/// Marks one archive active inside a caller-owned transaction (call `clear_active_tx` first).
+pub fn set_active_tx(tx: &Transaction<'_>, archive_id: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE chart_archives SET is_active = 1 WHERE archive_id = ?1",
+        params![archive_id],
+    )?;
+    Ok(())
+}
+
+/// Flips the single active flag in one transaction.
+pub fn set_active(db: &Db, archive_id: &str) -> Result<(), String> {
+    with_immediate(db, "chart activation", |tx| -> rusqlite::Result<()> {
+        clear_active_tx(tx)?;
+        set_active_tx(tx, archive_id)?;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(label: &str) -> Self {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0);
+            let path = std::env::temp_dir().join(format!("tmt-inv-{label}-{unique}"));
+            fs::create_dir_all(&path).expect("scratch directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn entry(id: &str, kind: &str, bytes: Option<u64>) -> CatalogEntryDraft {
+        CatalogEntryDraft {
+            entry_id: id.to_string(),
+            kind: kind.to_string(),
+            title: format!("Chart {id}"),
+            region: "West".to_string(),
+            scale_band: "harbour".to_string(),
+            bounds: ChartBounds {
+                min_longitude: -119.1,
+                min_latitude: 33.3,
+                max_longitude: -118.8,
+                max_latitude: 33.6,
+            },
+            min_zoom: 9,
+            max_zoom: 15,
+            bytes,
+            sha256: String::new(),
+            source_kind: "local-file".to_string(),
+            source_ref: format!("payloads/{id}.pmtiles"),
+            catalog_issued_epoch_secs: 1_700_000_000,
+        }
+    }
+
+    fn meta() -> CatalogMetaRow {
+        CatalogMetaRow {
+            catalog_id: "test".to_string(),
+            title: "Test catalog".to_string(),
+            issued_epoch_secs: 1_700_000_000,
+            imported_epoch_secs: 1_700_000_100,
+            source_file_name: "catalog.json".to_string(),
+            source_root: "/tmp/catalog".to_string(),
+        }
+    }
+
+    fn archive(id: &str, entry_id: &str, active: bool) -> ArchiveRow {
+        ArchiveRow {
+            archive_id: id.to_string(),
+            kind: "s57-pmtiles".to_string(),
+            file_name: format!("chart-{id}.pmtiles"),
+            title: format!("Installed {id}"),
+            catalog_entry_id: entry_id.to_string(),
+            catalog_issued_epoch_secs: 1_700_000_000,
+            installed_epoch_secs: 1_700_000_200,
+            bytes: 1234,
+            payload_sha256: String::new(),
+            min_zoom: 9,
+            max_zoom: 15,
+            bounds: entry("x", "s57-pmtiles", None).bounds,
+            is_active: active,
+        }
+    }
+
+    #[test]
+    fn a_catalog_round_trips_and_a_second_import_replaces_it() {
+        let scratch = Scratch::new("catalog");
+        let db = Db::open(&scratch.0).expect("db");
+        assert!(read_catalog(&db).expect("read").is_none());
+
+        let count = replace_catalog(&db, &meta(), &[entry("a", "s57-pmtiles", Some(100))])
+            .expect("import");
+        assert_eq!(count, 1);
+        let snapshot = read_catalog(&db).expect("read").expect("catalog present");
+        assert_eq!(snapshot.meta.catalog_id, "test");
+        assert_eq!(snapshot.entries.len(), 1);
+        assert_eq!(snapshot.entries[0].bytes, Some(100));
+        assert_eq!(snapshot.entries[0].source_ref, "payloads/a.pmtiles");
+
+        replace_catalog(
+            &db,
+            &meta(),
+            &[
+                entry("b", "s57-pmtiles", None),
+                entry("c", "s57-pmtiles", None),
+            ],
+        )
+        .expect("replace");
+        let snapshot = read_catalog(&db).expect("read").expect("catalog present");
+        assert_eq!(snapshot.entries.len(), 2);
+        assert_eq!(snapshot.entries[0].bytes, None, "a null size stays null");
+    }
+
+    #[test]
+    fn inventory_rows_round_trip_and_activation_flips_one_flag_at_a_time() {
+        let scratch = Scratch::new("inventory");
+        let db = Db::open(&scratch.0).expect("db");
+        assert!(inventory_is_empty(&db).expect("empty"));
+
+        with_immediate(&db, "seed", |tx| -> rusqlite::Result<()> {
+            insert_archive_tx(tx, &archive("aaaa", "e1", true))?;
+            insert_archive_tx(tx, &archive("bbbb", "e2", false))?;
+            Ok(())
+        })
+        .expect("seed");
+
+        let rows = list_archives(&db).expect("list");
+        assert_eq!(rows.len(), 2);
+        let active = active_archive(&db).expect("active").expect("one active");
+        assert_eq!(active.archive_id, "aaaa");
+        assert_eq!(read_archive(&db, "bbbb").expect("read").expect("row").catalog_entry_id, "e2");
+        assert_eq!(
+            archive_by_catalog_entry(&db, "e2").expect("by entry").expect("row").archive_id,
+            "bbbb"
+        );
+
+        set_active(&db, "bbbb").expect("activate");
+        let rows = list_archives(&db).expect("list");
+        assert_eq!(rows.iter().filter(|row| row.is_active).count(), 1);
+        assert_eq!(active_archive(&db).expect("active").expect("one").archive_id, "bbbb");
+    }
+
+    #[test]
+    fn the_schema_refuses_two_active_rows_and_two_rows_for_one_catalog_entry() {
+        let scratch = Scratch::new("indexes");
+        let db = Db::open(&scratch.0).expect("db");
+        with_immediate(&db, "first", |tx| insert_archive_tx(tx, &archive("aaaa", "e1", true)))
+            .expect("first");
+
+        let second_active = with_immediate(&db, "second", |tx| {
+            insert_archive_tx(tx, &archive("bbbb", "e2", true))
+        });
+        assert!(
+            second_active.is_err(),
+            "the partial unique index must refuse a second active archive"
+        );
+
+        let duplicate_entry = with_immediate(&db, "third", |tx| {
+            insert_archive_tx(tx, &archive("cccc", "e1", false))
+        });
+        assert!(
+            duplicate_entry.is_err(),
+            "one catalog entry must map to at most one installed archive"
+        );
+    }
+
+    #[test]
+    fn legacy_seed_runs_once_and_never_overwrites_an_inventory() {
+        let scratch = Scratch::new("seed");
+        let db = Db::open(&scratch.0).expect("db");
+        assert!(seed_archive(&db, &archive("aaaa", "", true)).expect("first seed"));
+        assert!(!seed_archive(&db, &archive("bbbb", "", true)).expect("second seed"));
+        assert_eq!(list_archives(&db).expect("list").len(), 1);
+    }
+}
+
+
+
+

@@ -432,6 +432,20 @@ function ruleBodyContaining(fragment) {
   return end === -1 ? null : css.slice(open + 1, end);
 }
 
+/* Edge grip (Phase 13A): strengthened with existing tokens — no theme branch.  --border-strong
+   measures 2.08:1 on the Day sea (#c9edff) against 1.20:1 for --border, and the light theme
+   remaps all three tokens, so one rule is legible in both themes. */
+expectDecl(".ui-btn.context-grip", "background: var(--surface-card);");
+expectDecl(".ui-btn.context-grip", "border-color: var(--border-strong);");
+expectDecl(".ui-btn.context-grip", "box-shadow: var(--shadow-raised);");
+const gripBody = ruleBody(".ui-btn.context-grip");
+if (gripBody !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(gripBody)) {
+  fail(".ui-btn.context-grip must read tokens only — no raw colour literal");
+}
+if (/\[data-theme[^\]]*\]\s*\.ui-btn\.context-grip/.test(css)) {
+  fail("the edge grip must not branch on [data-theme] — the light theme remaps the same tokens");
+}
+
 expectDecl(".chart-hud", "pointer-events: none;");
 expectDecl(".chart-hud", "inset-block-end: var(--space-3);");
 expectDecl(".chart-hud", "inset-inline-start: 50%;");
@@ -676,12 +690,12 @@ if (!appTsx.includes("themeForScheme(")) {
   fail("App.tsx must derive the UI theme from the chart scheme (themeForScheme)");
 }
 if (
-  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
+  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
     appTsx,
   )
 ) {
   fail(
-    "App.tsx must pass the persisted display state, change handler and workspace callbacks to ChartView",
+    "App.tsx must pass the persisted display state, catalog staleness threshold, and workspace callbacks to ChartView",
   );
 }
 
@@ -701,11 +715,12 @@ if (chartsEntryStart === -1 || chartsEntryEnd === -1) {
 }
 const chartsSection = read(CHARTS_SECTION);
 for (const needle of [
-  "Install chart archive",
-  "Swap chart archive",
+  "Install chart archive file",
+  "Chart catalog",
   "Return to chart",
   "onReturnToChart",
   "onInstall",
+  "onOpenCatalog",
   "coverageNotice",
 ]) {
   if (!chartsSection.includes(needle)) {

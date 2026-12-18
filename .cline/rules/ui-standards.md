@@ -18,6 +18,7 @@ when it looks right.
   `chart-view__*` (the Tile Manager chart surface: the full-bleed map frame, the absolute map
   canvas and the overlay notice stack — the facts bar and note are retired), `chart-hud*` (the
   floating cursor capsule), `chart-scale*` (the frameless adaptive nautical ruler),
+  `chart-catalog__*` (the chart catalog dialog's head, filters, selection row and entry list),
   and — for the opt-in surfaces in §4d —
   `app-shell__*`, `nav-rail__*`, `context-drawer__*` (incl. the `--left` / `--overlay` / width
   variants), `context-grip*`, `setup-drawer__*`, `avatar__*`). Those classes
@@ -102,14 +103,13 @@ A caller that already owns a labelling element must compose `SwitchControl`, nev
 nesting a `<label>` inside another `<label>` is invalid HTML and would make the accessible name
 ambiguous.
 
-**Currently unmounted in this template:** `Modal` (Settings is a genuine native window, Rule 6, so
-there is no in-DOM dialog to host — `ProfileLoginModal` is the approved host when a fork needs one),
-`Switch` (the standalone shape — the Appearance pane now uses `RadioGroup` for the chart scheme),
-and `Checkbox` / `Combobox` / `Popover` / `Progress` / `Spinner` (no mounted
-surface asks for them yet — they ship typed, exported, styled and documented, exactly as `Modal`
-does). `Textarea` left this list when Settings → Vessel gave it its first mount (the record's notes
-field), `RadioGroup` left it when the chart surface gained the S-52 Day / Dusk / Night scheme, and
-`Slider` was mounted from the start by the Display section of `SetupDrawer` (the brightness dimmer).
+**Currently unmounted in this template:** `Switch` (the standalone shape — the Appearance pane uses
+`RadioGroup` for the chart scheme), and `Popover` / `Progress` (no mounted surface asks for them yet
+— they ship typed, exported, styled and documented). `Textarea` left this list when Settings →
+Vessel gave it its first mount (the record's notes field), `RadioGroup` left it when the chart
+surface gained the S-52 Day / Dusk / Night scheme, `Slider` was mounted from the start by the
+Display section of `SetupDrawer` (the brightness dimmer), and `Modal` / `Checkbox` / `Combobox` /
+`Spinner` left it when the **chart catalog dialog** (`ChartCatalogModal`, Phase 13B) mounted them.
 Unmounted is not "provisional": the same commit that gives one a mount moves
 its row into the table above and removes it from this sentence.
 
@@ -142,9 +142,10 @@ it would put five concerns back in one component and fail the parity gate's rout
 
 ## 4d. Opt-in surfaces (mounted by nobody)
 
-The surfaces below ship **unmounted** — with one exception: `SetupDrawer` is mounted by the chart
-surface (`ChartView`), so the dashboard's default startup still stays a centred workspace card with
-no rail and no panel. They exist because the shape is where the defects live, and re-deriving it per
+The surfaces below ship **unmounted** — with two exceptions: `SetupDrawer` is mounted by the chart
+surface (`ChartView`), and `ChartCatalogModal` is opened from the Charts section of that drawer.
+The dashboard's default startup therefore still stays the chart over the map with no rail and no
+panel. They exist because the shape is where the defects live, and re-deriving it per
 fork is how two shells end up disagreeing. They live in `src/components/`
 (**not** the `ui/` barrel — a shell is a layout, not a primitive), compose the approved set, and are
 styled from the `App.css` classes named in §1.
@@ -154,7 +155,8 @@ styled from the `App.css` classes named in §1.
 | `AppShell` | `AppShell.tsx` | the three-slot flex row (`rail` / `main` / `aside`), and the `position: relative` the drawer's edge grip anchors to | the view |
 | `NavRail` | `NavRail.tsx` | collapsible sidebar: 56 px icon column, expansion as an **overlay** that never reflows the canvas, `aria-current` for the active location, collapse-on-select | `entries` / `secondary` / `footer` (`ReactNode`) |
 | `ContextDrawer` | `ContextDrawer.tsx` | slide-over panel: `side` (`left` / `right`), `placement` (`flow` — in flow at width 0, the main column gives the width up — or `overlay` floating inside the positioned parent), `width` (`panel` 420/720 · `rail` 56 · `rail-expanded` 224 · `section` 320), `visibility: hidden` while closed, the edge grip as a **sibling**, optional back chevron, custom `header`, maximise/restore | `open` + `onOpenChange` + `title` + a `ReactNode` body (+ `side` / `placement` / `width` / `header` / `onBack`) |
-| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → section` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `section → rail → closed`, focus restoration, **three wired sections** — Display (`SetupDisplaySection.tsx`: Day / Dusk / Night, brightness `Slider` with a 35% floor, Night no-op note and the `Alt+Shift+B` bailout shortcut; the scheme also sets the UI theme), Charts (`SetupChartsSection.tsx`: the archive record rows, the coverage sentence, `Install` / `Swap chart archive…` and `Return to chart`) and Workspace (`SetupWorkspaceSection.tsx`: the Settings / Vessel / Support / About / Documentation shortcuts the retired top header bar used to hold) — and two honest stub sections (Depths, Text & Symbols); WRT Settings and the Vessel Setup stub were trimmed in Phase 12 | `display` + `onDisplayChange` + `chart` (`SetupChartArchive`: active archive, reason, coverage, busy, `onInstall`, `onReturnToChart`) + `workspace` (`SetupWorkspaceActions`: `onOpenSettings`, `onOpenDocs`) — `ChartDisplay` is owned by `App.tsx` (persisted in `AppSettings`, deriving the UI theme), the archive state stays owned by `ChartView` |
+| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → section` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `section → rail → closed`, focus restoration, **three wired sections** — Display (`SetupDisplaySection.tsx`: Day / Dusk / Night, brightness `Slider` with a 35% floor, Night no-op note and the `Alt+Shift+B` bailout shortcut; the scheme also sets the UI theme), Charts (`SetupChartsSection.tsx`: the archive record rows incl. the inventory `Kind`, the coverage sentence, `Chart catalog…`, `Install chart archive file…` and `Return to chart`) and Workspace (`SetupWorkspaceSection.tsx`: the Settings / Vessel / Support / About / Documentation shortcuts the retired top header bar used to hold) — and two honest stub sections (Depths, Text & Symbols); WRT Settings and the Vessel Setup stub were trimmed in Phase 12 | `display` + `onDisplayChange` + `chart` (`SetupChartArchive`: active archive, active kind, reason, coverage, busy, `onInstall`, `onOpenCatalog`, `onReturnToChart`) + `workspace` (`SetupWorkspaceActions`: `onOpenSettings`, `onOpenDocs`) — `ChartDisplay` is owned by `App.tsx` (persisted in `AppSettings`, deriving the UI theme), the archive state stays owned by `ChartView` |
+| `ChartCatalogModal` | `ChartCatalogModal.tsx` | **mounted by `ChartView`** (a `Modal size="lg"` opened from the Charts section, backdrop z-index 8000 above the drawer's 500): catalog-first chart management v1 — manifest import, region / scale band / install status / current-map-view / stale-only filters, multi-select with "Select all shown", an explicit **Review selection** dry-run summary (count, approximate size with unknown counts, overwrites, already installed, blocked) and the installed-archives list with `Use`; facts are plain text, `Badge` only for `Stale` / `Update available` / `Not installable`, `Spinner` for in-flight work (never `Progress`), and no timer — nothing refreshes in the background | `open` + `onClose` + `staleAfterDays` + `installed` + `captureViewBounds`; the catalog itself is read/written through `src/chart.ts` |
 | `FormModal` | `FormModal.tsx` | the create/edit dialog shape: a real `<form>`, ghost-Cancel / primary-Submit footer, `busy`, **one** danger `Toast`, and it stays open on refusal | `onSubmit` + `busy` + `failure` |
 | `AuthForm` | `AuthForm.tsx` | identifier + secret, one primary action, the secret cleared on submit whichever way the attempt went | `onSubmit` — verification stays behind the bridge |
 | `ProfileAvatar` | `ProfileAvatar.tsx` | the initials-or-picture disc (`contain`, never `cover`) | `avatar` + `fallbackName` |

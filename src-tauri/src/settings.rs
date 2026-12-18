@@ -20,6 +20,12 @@ pub const BRIGHTNESS_MIN: f64 = 0.35;
 /// Full brightness — mirrors `BRIGHTNESS_MAX` (Night is already the dimmest S-52 table, so its
 /// dimmer range is the no-op `{1,1}` and it locks here).
 pub const BRIGHTNESS_MAX: f64 = 1.0;
+/// Chart catalog staleness threshold (days): `0` disables the stale flag, the default is a plain
+/// suggestion the operator can change, and the clamp keeps a typo from producing a 400-year
+/// threshold.  A preference, never a scheduler — nothing checks it unless the catalog is opened.
+pub const STALE_DAYS_MIN: i64 = 0;
+pub const STALE_DAYS_MAX: i64 = 3650;
+pub const STALE_DAYS_DEFAULT: i64 = 180;
 /// Settings file name inside the app data directory.
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
 
@@ -55,6 +61,8 @@ pub struct AppSettings {
     pub chart_scheme: String,
     /// Chart dimmer 0.35..=1.0 (Night locks at 1.0) — mirrors `chartPalette.ts`.
     pub chart_brightness: f64,
+    /// Days before a catalog entry is flagged stale; `0` turns the flag off (never a scheduler).
+    pub chart_stale_after_days: i64,
     /// Master switch for every audible cue.
     pub alerts_enabled: bool,
     /// Cue on a provider swap.
@@ -82,6 +90,7 @@ impl Default for AppSettings {
             theme: "light".to_string(),
             chart_scheme: "day".to_string(),
             chart_brightness: BRIGHTNESS_MAX,
+            chart_stale_after_days: STALE_DAYS_DEFAULT,
             alerts_enabled: true,
             alert_provider_switch: true,
             alert_link_loss: true,
@@ -150,6 +159,9 @@ impl AppSettings {
         if self.chart_scheme == "night" {
             self.chart_brightness = BRIGHTNESS_MAX;
         }
+        self.chart_stale_after_days = self
+            .chart_stale_after_days
+            .clamp(STALE_DAYS_MIN, STALE_DAYS_MAX);
         // The UI theme follows the chart scheme (Day → light, Dusk/Night → dark), so the two
         // persisted fields cannot disagree: dashboard, Settings window and native chrome follow
         // one control.
@@ -265,5 +277,33 @@ mod tests {
         assert_eq!(theme_for_scheme("day"), "light");
         assert_eq!(theme_for_scheme("dusk"), "dark");
         assert_eq!(theme_for_scheme("night"), "dark");
+    }
+
+    #[test]
+    fn legacy_settings_get_the_default_staleness_threshold() {
+        let parsed: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy JSON");
+        assert_eq!(parsed.chart_stale_after_days, STALE_DAYS_DEFAULT);
+    }
+
+    #[test]
+    fn chart_staleness_threshold_clamps_and_zero_disables() {
+        let low = AppSettings {
+            chart_stale_after_days: -5,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(low.chart_stale_after_days, STALE_DAYS_MIN);
+        let high = AppSettings {
+            chart_stale_after_days: 999_999,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(high.chart_stale_after_days, STALE_DAYS_MAX);
+        let off = AppSettings {
+            chart_stale_after_days: 0,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(off.chart_stale_after_days, 0, "0 disables the stale flag");
     }
 }

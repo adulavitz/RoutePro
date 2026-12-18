@@ -80,9 +80,10 @@ import {
 import { pickFile } from "../fileOps";
 import { logError, logInfo } from "../logging";
 import { useStatusActions } from "../status";
-import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartStatus } from "../types";
+import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartBounds, type ChartStatus } from "../types";
 import type { SettingsTab } from "./settings";
 import { Toast } from "./ui";
+import { ChartCatalogModal } from "./ChartCatalogModal";
 import { SetupDrawer } from "./SetupDrawer";
 
 // v6: the worker is a module file, so the bundler's `?url` asset has to be handed over explicitly.
@@ -144,6 +145,8 @@ function chartAriaLabel(
 export interface ChartViewProps {
   display: ChartDisplay;
   onDisplayChange: (next: ChartDisplay) => void;
+  /** The persisted catalog staleness threshold (days; 0 disables the stale flag). */
+  catalogStaleAfterDays: number;
   onOpenSettings: (tab: SettingsTab) => void;
   onOpenDocs: () => void;
 }
@@ -151,6 +154,7 @@ export interface ChartViewProps {
 export function ChartView({
   display,
   onDisplayChange,
+  catalogStaleAfterDays,
   onOpenSettings,
   onOpenDocs,
 }: ChartViewProps) {
@@ -188,6 +192,7 @@ export function ChartView({
   const [busy, setBusy] = useState(false);
   const [protocolReady, setProtocolReady] = useState(true);
   const [coverageState, setCoverageState] = useState<ChartCoverageState>("in");
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const { postChart } = useStatusActions();
 
   // Full-brightness bailout (`Alt+Shift+B`): a dimmed chart must never be a dead end.  The chord
@@ -482,6 +487,33 @@ export function ChartView({
     logInfo(`[chart] returned to archive ${archive.archive_id}`);
   }
 
+  /**
+   * Reads the live map bounds for the catalog's "In current map view" filter.  Called only when
+   * the operator ticks the box, so the filter states the bounds that were actually captured.  A
+   * wrapped or world-wide viewport answers the whole world (never an inverted box).
+   */
+  function captureViewBounds(): ChartBounds | null {
+    const map = mapRef.current;
+    if (!map) return null;
+    const view = map.getBounds();
+    const west = view.getWest();
+    const east = view.getEast();
+    if (east - west >= 360 || east <= west) {
+      return {
+        min_longitude: -180,
+        min_latitude: -85.0511,
+        max_longitude: 180,
+        max_latitude: 85.0511,
+      };
+    }
+    return {
+      min_longitude: Math.max(-180, Math.min(180, west)),
+      min_latitude: Math.max(-90, Math.min(90, view.getSouth())),
+      max_longitude: Math.max(-180, Math.min(180, east)),
+      max_latitude: Math.max(-90, Math.min(90, view.getNorth())),
+    };
+  }
+
   async function install(): Promise<void> {
     setBusy(true);
     try {
@@ -610,10 +642,12 @@ export function ChartView({
           onDisplayChange={onDisplayChange}
           chart={{
             active,
+            activeKind: status.active_kind,
             reason: status.reason,
             coverage: coverageState,
             busy,
             onInstall: () => void install(),
+            onOpenCatalog: () => setCatalogOpen(true),
             onReturnToChart: () => {
               if (active) returnToChart(active);
             },
@@ -622,6 +656,18 @@ export function ChartView({
             onOpenSettings,
             onOpenDocs,
           }}
+        />
+
+        {/* The catalog-first chart manager: a dedicated dialog opened from the Charts section,
+            above the drawer's overlay (Modal backdrop z-index 8000 > drawer 500).  It owns its
+            own catalog state and reaches the backend only through the guarded chart door; the
+            installed list is the status this view already holds. */}
+        <ChartCatalogModal
+          open={catalogOpen}
+          onClose={() => setCatalogOpen(false)}
+          staleAfterDays={catalogStaleAfterDays}
+          installed={status.coverage}
+          captureViewBounds={captureViewBounds}
         />
       </div>
     </div>

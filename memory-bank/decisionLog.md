@@ -2022,3 +2022,56 @@
 - **Commit:** Phase 11 had never been committed separately, so the fix and the phase ship as one
   commit (no fabricated split — `milestone-checkpoint`).
 
+## [2026-12-18] Phase 13 — Light-Mode Grip Contrast + Catalog-First Chart Management v1
+
+- **Decision (13A — grip contrast):** `.ui-btn.context-grip` strengthened in place from existing
+  tokens — `background: var(--surface-card)`, `border-color: var(--border-strong)`,
+  `box-shadow: var(--shadow-raised)`, hover `var(--accent)` — with no `[data-theme]` branch (the
+  light remap does the work). Measured: border 1.20:1 → 2.08:1 against the Day sea `#c9edff`;
+  dark canvas/black 1.72/2.03 → 2.36/2.77. `check:telemetry` asserts the declarations and forbids a
+  raw colour or a theme branch on the grip.
+- **Decision (data model):** **V004** ships `chart_archives` (installed inventory + partial unique
+  indexes `chart_archives_one_active` and `chart_archives_one_per_entry`) — the exit for the
+  sandbox's gate-scoped `active.json` exception (migrated once, kept as a backup, never written
+  again); **V005** ships `chart_catalog` + `chart_catalog_entries`. `kind` is a Rust vocabulary
+  (`KNOWN_KINDS`, TS `ChartKind` union, gate agrees) with NO SQL `CHECK`, so adding a kind needs no
+  table rebuild. Timestamps are `catalog_issued_epoch_secs` / `installed_epoch_secs` (0 = not
+  recorded); age is computed in Rust. Staleness is `chart_stale_after_days` in `AppSettings`
+  (0 disables, clamp 0..=3650, default 180).
+- **Decision (v1 transport is local):** manifest `source_kind: "local-file"` is the only installable
+  source; `"url"` is accepted in the schema as reserved and refused at preview/install with a named
+  reason. No HTTP/TLS dependency, no CSP change, no webview fetch (gate forbids `fetch` /
+  `XMLHttpRequest` in `src` and `reqwest|ureq|TcpStream` in the new Rust modules). `sha2 = "0.11"`
+  added (already in the lockfile via `lopdf`) for SHA-256 verification.
+- **Decision (install pipeline):** stage copy → verify size + SHA-256 (absent checksum recorded as
+  unverified) → `ChartArchive::open` on the staged copy → one `BEGIN IMMEDIATE` transaction (delete
+  previous entry row / clear active / upsert row) + `fs::rename` → commit → retire superseded file.
+  `insert_archive_tx` uses `ON CONFLICT(archive_id)` — NOT `INSERT OR REPLACE`, which a test caught
+  would silently DELETE a conflicting active row instead of refusing. Multi-install retention:
+  activation flips `is_active` only; the orphan sweep compares against every inventory file name.
+  Picker installs (`activate_chart_archive`) share the pipeline and activate; catalog installs
+  activate only the first entry when no archive is active.
+- **Decision (UI):** `ChartCatalogModal` (`Modal size="lg"`, backdrop z-index 8000 > drawer 500)
+  opened from `SetupDrawer` → Charts; filters (Region / Scale band `Combobox`, Install status
+  `RadioGroup`, "In current map view" capture, "Stale only"), multi-select + "Select all shown",
+  explicit Review → dry-run summary, installed list with `Use`. Facts are plain text; `Badge` only
+  for `Stale` / `Update available` / `Not installable`; `Spinner` never `Progress`; no timer.
+  `Modal` / `Checkbox` / `Combobox` / `Spinner` leave the unmounted list; Settings → Appearance
+  edits the staleness threshold.
+- **Decision (reservations):** `CHART_STYLE_SLOTS` + `CHART_STYLE_SLOT_ORDER` in `chartStyle.ts`
+  (`underlay-raster`, `chart-base`, `overlay-radar`, `overlay-vectors`); `buildChartStyle` composes
+  its layer groups through the slot order with no behaviour change.
+- **Delegate review (16):** `ocr delegate preview` → 28 reviewable / 31 total (+4807/−553);
+  `ocr delegate rule` → 3 groups (package.json · JS/TS · Rust/CSS/SQL); `ocr review --audience
+  agent` failed with the recorded OpenRouter provider error. Host pass fixed P2 dead re-export in
+  `chart.ts`, P2 non-atomic catalog read (now one deferred read transaction), P3 stale
+  `SetupChartsSection` header comment, P3 trailing-garbage numeric parse in the staleness field.
+  Report: `tile-sandbox-eval/16-chart-catalog-delegate-review.md`.
+- **Verification:** `tsc` 0 · `check:tokens` 133/4 · `check:palette` OK · `check:settings` 6 ·
+  `check:telemetry` OK · `check:catalog` OK · CSS depth 1/2/2 balanced · bundle audit (92 modules,
+  CSS 110.17 kB, JS 1,419.79 kB; grip tokens + `chart-catalog__*` selectors emitted; no mis-scoped
+  `.ui-`; 5 commands present) · `cargo check --all-targets` 0 warnings · `cargo test --lib`
+  **157 passed, 0 failed, 2 ignored** (was 134) · `tauri:dev` controlled smoke **27 new log lines
+  (2,129 → 2,156)**: V004/V005 applied (schema 5), legacy `active.json` migrated, active archive
+  loaded, tiles served, 0 ERROR/WARN; tree stopped.
+

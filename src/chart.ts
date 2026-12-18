@@ -19,7 +19,16 @@
  */
 import { isTauriRuntime, safeInvokeDetailed, safeListen, type DetailedInvoke } from "./ipc";
 import { logDebug, logError, logInfo } from "./logging";
-import type { Attempt, ChartArchiveInfo, ChartStatus } from "./types";
+import type {
+  Attempt,
+  ChartArchiveInfo,
+  ChartCatalogFilter,
+  ChartCatalogSummary,
+  ChartCatalogView,
+  ChartInstallOutcome,
+  ChartInstallPlan,
+  ChartStatus,
+} from "./types";
 
 /** Rust's broadcast after a successful activation (`src-tauri/src/chart_api.rs`). */
 export const CHART_EVENT = "chart:changed";
@@ -130,4 +139,86 @@ export async function onChartChanged(handler: (status: ChartStatus) => void): Pr
     (event) => handler(event.payload),
     (message) => logError(`[chart] chart:changed subscription failed: ${message}`),
   );
+}
+
+/* -------------------------------------------------------- chart catalog -- */
+/* The catalog's guarded door (Rules 1, 2, 11): every call goes over `safeInvokeDetailed`, never
+   throws, and logs its outcome.  The catalog is local — importing a manifest is the only path in. */
+
+/** The filtered catalog view, joined against the inventory. */
+export async function getChartCatalog(
+  filter: ChartCatalogFilter,
+  staleAfterDays: number,
+): Promise<DetailedInvoke<ChartCatalogView | null>> {
+  if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<ChartCatalogView | null>(
+    "get_chart_catalog",
+    { filter, staleAfterDays },
+    null,
+  );
+  if (result.failure) logError(`[chart] get_chart_catalog failed: ${result.failure}`);
+  return result;
+}
+
+/** Imports (replaces) the catalog from a manifest path the native picker returned. */
+export async function importChartCatalog(path: string): Promise<DetailedInvoke<ChartCatalogSummary | null>> {
+  if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<ChartCatalogSummary | null>(
+    "import_chart_catalog",
+    { path },
+    null,
+  );
+  if (result.failure) logError(`[chart] import_chart_catalog failed: ${result.failure}`);
+  else if (result.value) {
+    logInfo(`[chart] catalog ${result.value.catalog_id} imported — ${result.value.entry_count} entry(ies)`);
+  }
+  return result;
+}
+
+/** The dry-run summary for a selection — reads only. */
+export async function previewChartCatalogInstall(
+  entryIds: string[],
+): Promise<DetailedInvoke<ChartInstallPlan | null>> {
+  if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<ChartInstallPlan | null>(
+    "preview_chart_catalog_install",
+    { entryIds },
+    null,
+  );
+  if (result.failure) logError(`[chart] preview_chart_catalog_install failed: ${result.failure}`);
+  return result;
+}
+
+/** Installs the selected catalog entries; Rust broadcasts `chart:changed` when anything installed. */
+export async function installChartCatalogEntries(
+  entryIds: string[],
+): Promise<DetailedInvoke<ChartInstallOutcome | null>> {
+  if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<ChartInstallOutcome | null>(
+    "install_chart_catalog_entries",
+    { entryIds },
+    null,
+  );
+  if (result.failure) logError(`[chart] install_chart_catalog_entries failed: ${result.failure}`);
+  else if (result.value) {
+    logInfo(
+      `[chart] catalog install: ${result.value.installed.length} installed, ${result.value.skipped.length} skipped, ${result.value.failed.length} failed`,
+    );
+  }
+  return result;
+}
+
+/** Switches the active archive to an installed one by id — never a path. */
+export async function activateInstalledChart(
+  archiveId: string,
+): Promise<DetailedInvoke<ChartArchiveInfo | null>> {
+  if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<ChartArchiveInfo | null>(
+    "activate_installed_chart",
+    { archiveId },
+    null,
+  );
+  if (result.failure) logError(`[chart] activate_installed_chart failed: ${result.failure}`);
+  else if (result.value) logInfo(`[chart] activated installed archive ${result.value.archive_id}`);
+  return result;
 }

@@ -131,6 +131,17 @@
   edge and the slide-out `SetupDrawer` carries the workspace actions (Settings, Vessel settings,
   Support, About, Documentation) in its Workspace section. `npm run check:telemetry` and
   `npm run check:palette` enforce the mechanical half.
+- **Chart catalog dialog & chart chrome.** `ChartCatalogModal` (`Modal size="lg"`, opened from the
+  drawer's Charts section, backdrop z-index 8000 above the drawer's 500) is the catalog-first chart
+  manager: `Combobox`/`RadioGroup`/`Checkbox` filters, a multi-select list (plain-text facts,
+  `Badge` only for `Stale` / `Update available` / `Not installable`), an explicit Review → dry-run
+  summary and the installed-archive list (`Use`). It composes the approved set only, marks in-flight
+  work with `Spinner` (never a fabricated `Progress`), polls nothing, and reaches the backend
+  through `src/chart.ts`; `npm run check:catalog` enforces the wiring and the `CHART_STYLE_SLOTS`
+  reservations (`underlay-raster`, `chart-base`, `overlay-radar`, `overlay-vectors`). The edge grip
+  (`.ui-btn.context-grip`) is strengthened from tokens alone (`--surface-card`, `--border-strong`,
+  `--shadow-raised`) with no `[data-theme]` branch; `chart-catalog__*` joined the layout-only class
+  list in `ui-standards.md` §1.
 - Adding to this list is an architecture change: update this rule, `.cline/rules/ui-standards.md`
   and the barrel doc comment in the same change.
 - **Single documented exception:** the runtime fault overlay and the missing-`#root` fallback in
@@ -314,11 +325,14 @@
 - **Status — implemented.** `src-tauri/src/db.rs` owns the connection, `configure()`, the migration
   runner and the single `MIGRATIONS` registry; `src-tauri/migrations/V001__initial_schema.sql` is a
   **placeholder** (one generic example table — the runner creates the `schema_migrations` ledger
-  itself); **V002 ships `custom_units`** (the opt-in converter's durable unit overlay, Rule 12) and
-  **V003 ships `vessel_info`** (the singleton vessel record the report header reads); `rusqlite` with
-  `bundled` is a dependency; `db::get_storage_info` is registered and reports measured paths, the
-  schema version and the row count. A fork replaces the placeholder in **V004**, never by editing
-  V001–V003, and builds every real table to the contract below.
+  itself); **V002 ships `custom_units`** (the opt-in converter's durable unit overlay, Rule 12),
+  **V003 ships `vessel_info`** (the singleton vessel record the report header reads), **V004 ships
+  `chart_archives`** (the installed-archive inventory and the single `is_active` flag — the exit
+  for the sandbox's gate-scoped `active.json` pointer exception, which is migrated once and never
+  written again) and **V005 ships `chart_catalog` / `chart_catalog_entries`** (the imported offer
+  list); `rusqlite` with `bundled` is a dependency; `db::get_storage_info` is registered and
+  reports measured paths, the schema version and the row count. A fork replaces the placeholder in
+  **V006**, never by editing V001–V005, and builds every real table to the contract below.
 - **The store.** `tauri-plugin-sql` is deliberately **not** a dependency: its JS API
   (`Database.load("sqlite:…").execute(…)`) would put SQL in the webview, which is precisely the
   boundary Rules 1/2 exist to hold. `rusqlite` with the `bundled` feature (SQLite compiled from

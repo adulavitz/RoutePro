@@ -5,9 +5,14 @@
 // guarded IPC bridge (`src/ipc.ts`).  Rule 3: every stored timestamp is i64 epoch seconds.
 
 mod chart;
+mod chart_acquire;
 mod chart_api;
 mod chart_backdrop;
+mod chart_catalog;
+mod chart_catalog_api;
 mod chart_glyphs;
+mod chart_inventory;
+mod chart_manifest;
 mod chart_store;
 mod db;
 mod diagnostics;
@@ -272,13 +277,13 @@ pub fn run() {
                 }
             };
             app.manage(Mutex::new(registry));
-            app.manage(db);
 
             // Chart archives (Tile Manager sandbox): the store owns the charts directory, the
-            // `active.json` pointer and the active snapshot.  Opened after the database because it
-            // is independent of it — the pointer lives in JSON for the duration of the PoC (the
-            // gate-scoped Rule 11 exception recorded in `memory-bank/decisionLog.md`).
-            let chart_store = Arc::new(chart_api::open_store(&local_data_dir));
+            // active snapshot and (from V004) the inventory the old `active.json` pointer became.
+            // The database handle is cloned in so the store reads/writes inventory rows through
+            // the same connection the rest of the application uses.
+            let chart_store = Arc::new(chart_api::open_store(&local_data_dir, Arc::clone(&db)));
+            app.manage(db);
             log::info!(
                 "chart: store ready at {} — {}",
                 chart_store.root().display(),
@@ -366,6 +371,14 @@ pub fn run() {
             chart_api::activate_chart_archive,
             chart_api::read_chart_tile,
             chart_api::read_chart_glyphs,
+            // Chart catalog (src/chart_catalog_api.rs, V004/V005): the imported manifest, the
+            // filtered catalog view, the dry-run preview, the multi-entry install and activation
+            // of an installed archive by id.  All local — no remote fetch in v1.
+            chart_catalog_api::get_chart_catalog,
+            chart_catalog_api::import_chart_catalog,
+            chart_catalog_api::preview_chart_catalog_install,
+            chart_catalog_api::install_chart_catalog_entries,
+            chart_catalog_api::activate_installed_chart,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

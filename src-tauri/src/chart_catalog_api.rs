@@ -1,0 +1,115 @@
+// src-tauri/src/chart_catalog_api.rs
+// The IPC surface of the chart catalog: five commands and one shared event.
+//
+// Thin on purpose — every rule lives in `chart_manifest.rs` (validation), `chart_catalog.rs`
+// (filtering + dry-run plan), `chart_acquire.rs` (source resolution + verification) and
+// `chart_store.rs` (the transaction + rename).  What this module adds is the transport contract:
+//
+//   * **No path from the webview except the picked manifest.**  `import_chart_catalog` takes the
+//     absolute path `pickFile` returned and re-validates it through `file_ops::absolute_path`;
+//     every other command names records by `entry_id` / `archive_id`.
+//
+//   * **Heavy work runs off the responding thread.**  All five commands are `async` and do their
+//     file/database work in `spawn_blocking`, so a catalog copy cannot stall a map pan.
+//
+//   * **`chart:changed` is emitted once per state change**, with the same composed status
+//     `chart_api.rs` broadcasts — one record shape for every window.
+
+use std::sync::Arc;
+
+use tauri::{AppHandle, Emitter, State};
+
+use crate::chart_api;
+use crate::chart_backdrop::ChartBackdrop;
+use crate::chart_catalog::{
+    ChartCatalogFilter, ChartCatalogSummary, ChartCatalogView, ChartInstallOutcome, ChartInstallPlan,
+};
+use crate::chart_store::ChartStore;
+use crate::{chart_api::CHART_EVENT, file_ops};
+
+/// The filtered catalog view.  `staleAfterDays` comes from the persisted preference; a caller
+/// that omits it gets the default threshold (the same value `AppSettings::default()` carries).
+#[tauri::command]
+pub async fn get_chart_catalog(
+    state: State<'_, Arc<ChartStore>>,
+    filter: Option<ChartCatalogFilter>,
+    stale_after_days: Option<i64>,
+) -> Result<ChartCatalogView, String> {
+    let store = Arc::clone(&state);
+    let filter = filter.unwrap_or_default();
+    let threshold = stale_after_days.unwrap_or(crate::settings::STALE_DAYS_DEFAULT);
+    tauri::async_runtime::spawn_blocking(move || store.catalog_view(&filter, threshold))
+        .await
+        .map_err(|err| format!("the chart catalog task failed ({err})"))?
+}
+
+/// Imports (replaces) the catalog from a local manifest file picked by the operator.
+#[tauri::command]
+pub async fn import_chart_catalog(
+    state: State<'_, Arc<ChartStore>>,
+    path: String,
+) -> Result<ChartCatalogSummary, String> {
+    let manifest = file_ops::absolute_path(&path)?;
+    let store = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || store.import_catalog(&manifest))
+        .await
+        .map_err(|err| format!("the catalog import task failed ({err})"))?
+}
+
+/// The dry-run summary for a selection — writes nothing.
+#[tauri::command]
+pub async fn preview_chart_catalog_install(
+    state: State<'_, Arc<ChartStore>>,
+    entry_ids: Vec<String>,
+) -> Result<ChartInstallPlan, String> {
+    let store = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || store.plan_catalog_install(&entry_ids))
+        .await
+        .map_err(|err| format!("the catalog preview task failed ({err})"))?
+}
+
+/// Installs the selected catalog entries and broadcasts `chart:changed` when anything installed.
+#[tauri::command]
+pub async fn install_chart_catalog_entries(
+    app: AppHandle,
+    state: State<'_, Arc<ChartStore>>,
+    backdrop: State<'_, Arc<ChartBackdrop>>,
+    entry_ids: Vec<String>,
+) -> Result<ChartInstallOutcome, String> {
+    let store = Arc::clone(&state);
+    let task_store = Arc::clone(&store);
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        task_store.install_catalog_entries(&entry_ids)
+    })
+    .await
+    .map_err(|err| format!("the catalog install task failed ({err})"))??;
+
+    if !outcome.installed.is_empty() {
+        let status = chart_api::composed_status(&store, backdrop.inner());
+        if let Err(err) = app.emit(CHART_EVENT, &status) {
+            log::warn!("chart: the chart:changed broadcast failed ({err})");
+        }
+    }
+    Ok(outcome)
+}
+
+/// Switches the active archive to an installed one by id — never a path.
+#[tauri::command]
+pub async fn activate_installed_chart(
+    app: AppHandle,
+    state: State<'_, Arc<ChartStore>>,
+    backdrop: State<'_, Arc<ChartBackdrop>>,
+    archive_id: String,
+) -> Result<crate::chart::ChartArchiveInfo, String> {
+    let store = Arc::clone(&state);
+    let task_store = Arc::clone(&store);
+    let info = tauri::async_runtime::spawn_blocking(move || task_store.activate_installed(&archive_id))
+        .await
+        .map_err(|err| format!("the chart activation task failed ({err})"))??;
+
+    let status = chart_api::composed_status(&store, backdrop.inner());
+    if let Err(err) = app.emit(CHART_EVENT, &status) {
+        log::warn!("chart: the chart:changed broadcast failed ({err})");
+    }
+    Ok(info)
+}

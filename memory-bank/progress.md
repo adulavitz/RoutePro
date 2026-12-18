@@ -1686,3 +1686,32 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   1125×776 at DPR 1.25); framed ruler/HUD/drawer over the live tiles; `npm run tauri build` not
   re-run.
 
+## Phase 13 — Light-Mode Grip Contrast + Catalog-First Chart Management v1 (2026-12-18)
+
+- **13A:** `.ui-btn.context-grip` strengthened in place from tokens (`--surface-card`,
+  `--border-strong`, `--shadow-raised`; hover `--accent`) — no `[data-theme]` branch; border
+  1.20:1 → 2.08:1 on the Day sea; `check:telemetry` asserts it.
+- **13B:** V004 `chart_archives` (inventory + single active flag via partial unique index; legacy
+  `active.json` migrated once and never written) and V005 `chart_catalog` / `chart_catalog_entries`;
+  new Rust modules `chart_manifest` (validation + `KNOWN_KINDS`), `chart_inventory` (SQL),
+  `chart_catalog` (filters + dry-run plan), `chart_acquire` (containment, SHA-256/size, stage),
+  `chart_catalog_api` (five commands); `chart_store` rewritten around the DB inventory, multi-install
+  retention and one-transaction install+rename; `sha2 = "0.11"`. Front end: `src/chart.ts` guarded
+  door (5 functions), `ChartCatalogModal.tsx` (`Modal lg`: filters, multi-select, Review → dry-run,
+  installed list with `Use`), Charts section buttons (`Chart catalog…`, `Install chart archive
+  file…`), `chart_stale_after_days` preference in Appearance; `CHART_STYLE_SLOTS` +
+  `CHART_STYLE_SLOT_ORDER` in `chartStyle.ts`; new gate `scripts/check-chart-catalog.mjs`
+  (`npm run check:catalog`).
+- **Gates:** `tsc` 0 · `check:tokens` 133/4 · `check:palette` OK · `check:settings` 6 ·
+  `check:telemetry` OK · `check:catalog` OK · CSS depth 1/2/2 balanced · bundle audit (92 modules;
+  CSS 110.17 kB; JS 1,419.79 kB) · `cargo check --all-targets` 0 warnings · `cargo test --lib`
+  **157 passed, 0 failed, 2 ignored** · `tauri:dev` controlled smoke **27 new lines (2,129 → 2,156)**:
+  V004/V005 applied (schema 5), legacy pointer migrated, archive active, tiles served, 0 ERROR/WARN.
+- **Delegate review 16:** 28 reviewable / 31 total; 4 host fixes (dead re-export, non-atomic catalog
+  read, stale comment, numeric parse); report
+  `tile-sandbox-eval/16-chart-catalog-delegate-review.md`.
+- **Owed (Rule 6):** operator visual/interaction pass — grip contrast on Day/Dusk/Night, catalog
+  modal (filters, multi-select, review summary, install, Use), `npm run tauri build` not re-run.
+- **Deferred (named):** remote manifest `url` fetch (reserved schema value, refused); uninstall /
+  remove installed archive; text-search filter; cell-code field.
+

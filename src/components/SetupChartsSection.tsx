@@ -7,25 +7,30 @@ import { Button } from "./ui";
  * SetupChartsSection.tsx — the wired **Charts** section of `SetupDrawer`.
  *
  * This is the home the retired in-flow chart bar and note moved into: the archive identity and
- * its full record (datum, layers, palette, data source) as definition rows, the coverage sentence,
- * and the two archive actions (`Install` / `Swap chart archive…`, `Return to chart`).  The state
- * itself stays in `ChartView` — `ChartArchiveInfo` / coverage / busy are handed down as props, so
- * this section never moves the map and never decides what the chart shows (M1).  It performs no
- * data access of its own (Rules 1/2/11): the install picker and the archive swap live behind the
- * chart's own command door.
+ * its full record (kind, datum, layers, palette, data source) as definition rows, the coverage
+ * sentence, and the archive actions — `Chart catalog…` (opens the catalog-first manager,
+ * `ChartCatalogModal`), `Install chart archive file…` (the native picker — installs into the
+ * inventory and activates), and `Return to chart`.  The state itself stays in `ChartView` —
+ * `ChartArchiveInfo` / coverage / busy are handed down as props, so this section never moves the
+ * map and never decides what the chart shows (M1).  It performs no data access of its own
+ * (Rules 1/2/11): the picker, the catalog and the activation live behind the chart's command door.
  */
 
 export interface SetupChartArchive {
   /** The active archive, or null when none is installed. */
   active: ChartArchiveInfo | null;
+  /** The kind recorded for the active archive (from the inventory), when one is active. */
+  activeKind: string | null;
   /** Why there is no active archive, when there is none — the backend's own reason. */
   reason: string | null;
   /** The live coverage state of the current view (`ChartView` derives it from the map). */
   coverage: ChartCoverageState;
-  /** An install/swap is in flight — both buttons are disabled while it is. */
+  /** An install/swap is in flight — the buttons are disabled while it is. */
   busy: boolean;
   /** Opens the archive picker and activates the chosen file. */
   onInstall: () => void;
+  /** Opens the catalog-first chart manager (the catalog modal). */
+  onOpenCatalog: () => void;
   /** Fits the map back to the active archive's bounds — an explicit operator action. */
   onReturnToChart: () => void;
 }
@@ -37,10 +42,12 @@ export interface SetupChartsSectionProps extends SetupChartArchive {
 
 export function SetupChartsSection({
   active,
+  activeKind,
   reason,
   coverage,
   busy,
   onInstall,
+  onOpenCatalog,
   onReturnToChart,
   display,
 }: SetupChartsSectionProps) {
@@ -50,8 +57,11 @@ export function SetupChartsSection({
         <p className="ui-hint">
           No chart archive is installed.{reason ? ` ${reason}` : ""}
         </p>
+        <Button variant="secondary" radius="lg" block disabled={busy} onClick={onOpenCatalog}>
+          Chart catalog…
+        </Button>
         <Button variant="primary" radius="lg" block disabled={busy} onClick={onInstall}>
-          Install chart archive…
+          Install chart archive file…
         </Button>
       </div>
     );
@@ -86,6 +96,10 @@ export function SetupChartsSection({
           <span className="ui-defrow__value">{active.tile_type}</span>
         </div>
         <div className="ui-defrow">
+          <span className="ui-defrow__label">Kind</span>
+          <span className="ui-defrow__value">{activeKind ?? "not recorded"}</span>
+        </div>
+        <div className="ui-defrow">
           <span className="ui-defrow__label">Soundings</span>
           <span className="ui-defrow__value">
             {active.has_soundings ? "present (SOUNDG.DEPTH)" : "none recorded"}
@@ -114,13 +128,16 @@ export function SetupChartsSection({
       {coverage !== "in" ? <p className="ui-hint">{coverageNotice(active, coverage)}</p> : null}
 
       <div className="ui-stack ui-stack--tight">
+        <Button variant="secondary" radius="lg" block disabled={busy} onClick={onOpenCatalog}>
+          Chart catalog…
+        </Button>
         {coverage !== "in" ? (
           <Button variant="secondary" radius="lg" block onClick={onReturnToChart}>
             Return to chart
           </Button>
         ) : null}
         <Button variant="primary" radius="lg" block disabled={busy} onClick={onInstall}>
-          Swap chart archive…
+          Install chart archive file…
         </Button>
       </div>
     </div>

@@ -17,6 +17,8 @@ export interface AppSettings {
   chart_scheme: ColorScheme;
   /** Chart dimmer 0.35..1.0; Night locks at 1.0 (mirrors `chartPalette.ts` constants). */
   chart_brightness: number;
+  /** Days before a catalog entry is flagged stale; 0 turns the flag off (mirrors Rust STALE_DAYS_*). */
+  chart_stale_after_days: number;
   alerts_enabled: boolean;
   alert_provider_switch: boolean;
   alert_link_loss: boolean;
@@ -34,6 +36,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: "light",
   chart_scheme: "day",
   chart_brightness: 1,
+  chart_stale_after_days: 180,
   alerts_enabled: true,
   alert_provider_switch: true,
   alert_link_loss: true,
@@ -227,12 +230,25 @@ export interface ChartArchiveInfo {
 export interface ChartCoverage {
   archive_id: string;
   title: string;
+  /** The catalog/inventory discriminator — `s57-pmtiles` today. */
+  kind: ChartKind;
   bounds: ChartBounds;
   min_zoom: number;
   max_zoom: number;
+  /** Epoch seconds the archive was installed (Rule 3). */
+  installed_epoch_secs: number;
+  /** Epoch seconds the catalog said it was issued; 0 = not recorded. */
+  catalog_issued_epoch_secs: number;
   /** Exactly one row is the active archive; the others are installed, outlined alternatives. */
   is_active: boolean;
 }
+
+/**
+ * The chart kinds this build recognises — mirrors `KNOWN_KINDS` in
+ * `src-tauri/src/chart_manifest.rs` (the `check:catalog` gate asserts the two lists agree).
+ * `s57-pmtiles` is the only kind v1 can install; the rest are reserved in the vocabulary.
+ */
+export type ChartKind = "s57-pmtiles" | "raster-tiles" | "bathymetry" | "radar";
 
 /** The archive status — `ChartStatus` in `src-tauri/src/chart_store.rs`. */
 export interface ChartStatus {
@@ -243,6 +259,8 @@ export interface ChartStatus {
   archives_on_disk: number;
   /** Every installed chart archive's extent — outlined on the map. */
   coverage: ChartCoverage[];
+  /** The kind recorded for the active archive (`ChartKind`), or null when none is active. */
+  active_kind: ChartKind | null;
   /** The app-owned low-zoom land backdrop (`chart_backdrop.rs`), when it loaded. */
   backdrop: ChartArchiveInfo | null;
   /** Why the backdrop is unavailable, when it is — never a silent `null`. */
@@ -259,9 +277,139 @@ export const EMPTY_CHART_STATUS: ChartStatus = {
   charts_directory: "",
   archives_on_disk: 0,
   coverage: [],
+  active_kind: null,
   backdrop: null,
   backdrop_reason: null,
 };
+
+/* ------------------------------------------------------- chart catalog -- */
+/* Mirrors of `src-tauri/src/chart_catalog.rs`, snake_case field for field (Rule 11).  The catalog
+   is a local offer list imported from a manifest; nothing here fetches anything. */
+
+/** The imported catalog's identity — `ChartCatalogSummary` in `chart_catalog.rs`. */
+export interface ChartCatalogSummary {
+  catalog_id: string;
+  title: string;
+  /** Epoch seconds the manifest says the catalog was issued; 0 = not recorded. */
+  issued_epoch_secs: number;
+  imported_epoch_secs: number;
+  source_file_name: string;
+  entry_count: number;
+}
+
+/** The catalog filter — every field optional (mirrors Rust `ChartCatalogFilter`). */
+export interface ChartCatalogFilter {
+  region?: string | null;
+  scale_band?: string | null;
+  install_status?: "all" | "installed" | "not-installed";
+  stale_only?: boolean;
+  /** Intersects the entry's bounds with the captured map view. */
+  bounds?: ChartBounds | null;
+}
+
+/** `not-installed` | `installed` | `update-available` (needs both checksums to differ). */
+export type ChartInstallState = "not-installed" | "installed" | "update-available";
+
+/** One catalog entry joined against the inventory — `ChartCatalogEntryInfo`. */
+export interface ChartCatalogEntryInfo {
+  entry_id: string;
+  kind: ChartKind;
+  kind_installable: boolean;
+  kind_reason: string | null;
+  title: string;
+  region: string;
+  scale_band: string;
+  bounds: ChartBounds;
+  min_zoom: number;
+  max_zoom: number;
+  /** null when the manifest did not state a size — never a fabricated zero. */
+  bytes: number | null;
+  has_checksum: boolean;
+  source_kind: string;
+  catalog_issued_epoch_secs: number;
+  /** null when no issue date was recorded. */
+  age_days: number | null;
+  install_state: ChartInstallState;
+  installed_archive_id: string | null;
+  installed_epoch_secs: number | null;
+  installed_is_active: boolean;
+}
+
+/** Distinct facet values for the filter controls — `ChartCatalogFacets`. */
+export interface ChartCatalogFacets {
+  regions: string[];
+  scale_bands: string[];
+}
+
+/** Everything one catalog query answers — `ChartCatalogView`. */
+export interface ChartCatalogView {
+  catalog: ChartCatalogSummary | null;
+  entries: ChartCatalogEntryInfo[];
+  facets: ChartCatalogFacets;
+  stale_after_days: number;
+  now_epoch_secs: number;
+}
+
+export const EMPTY_CHART_CATALOG_VIEW: ChartCatalogView = {
+  catalog: null,
+  entries: [],
+  facets: { regions: [], scale_bands: [] },
+  stale_after_days: 0,
+  now_epoch_secs: 0,
+};
+
+/** One entry installing would overwrite — `ChartInstallOverwrite`. */
+export interface ChartInstallOverwrite {
+  entry_id: string;
+  title: string;
+  existing_archive_id: string;
+  existing_title: string;
+}
+
+/** One requested entry that will not be installed — `ChartInstallSkip`. */
+export interface ChartInstallSkip {
+  entry_id: string;
+  title: string;
+  archive_id: string;
+  reason: string;
+}
+
+/** One blocked or failed entry — `ChartInstallRefusal`. */
+export interface ChartInstallRefusal {
+  entry_id: string;
+  title: string;
+  reason: string;
+}
+
+/** The dry-run summary for a selection — `ChartInstallPlan`. */
+export interface ChartInstallPlan {
+  requested: number;
+  installable: number;
+  install_count: number;
+  approx_bytes: number | null;
+  bytes_known_entries: number;
+  bytes_unknown_entries: number;
+  overwrites: ChartInstallOverwrite[];
+  already_installed: ChartInstallSkip[];
+  blocked: ChartInstallRefusal[];
+}
+
+/** One entry that was installed (or overwritten) — `ChartInstalledEntry`. */
+export interface ChartInstalledEntry {
+  entry_id: string;
+  archive_id: string;
+  title: string;
+  activated: boolean;
+}
+
+/** The result of one multi-entry install run — `ChartInstallOutcome`. */
+export interface ChartInstallOutcome {
+  installed: ChartInstalledEntry[];
+  skipped: ChartInstallSkip[];
+  failed: ChartInstallRefusal[];
+  active_archive_id: string | null;
+}
+
 
 
 

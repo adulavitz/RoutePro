@@ -23,10 +23,12 @@
  *     `archive.vector_layers`, so a harbour-only archive does not produce "source layer not found"
  *     warnings.
  *
- *   • **The backdrop is the floor, the coverage outlines are on top.**  Layer order is: sea
- *     background → backdrop land → chart layers → coverage outlines.  MapLibre already clips the
- *     chart source to its `minzoom`/`maxzoom`/`bounds`, so zooming out past coverage simply stops
- *     requesting chart tiles and leaves the backdrop visible — no blank void and no tile error.
+ *   • **The backdrop is the floor, the coverage outlines are on top — through slot anchors.**  Paint
+ *     order is: sea background → backdrop land (map context) → `underlay-raster` (reserved) →
+ *     `chart-base` (the active archive's layers) → `overlay-radar` (reserved) → `overlay-vectors`
+ *     (coverage outlines).  MapLibre already clips the chart source to its
+ *     `minzoom`/`maxzoom`/`bounds`, so zooming out past coverage simply stops requesting chart
+ *     tiles and leaves the backdrop visible — no blank void and no tile error.
  */
 import type { Map as MapLibreMap, MapOptions } from "maplibre-gl";
 
@@ -54,6 +56,38 @@ export const CHART_FONT_STACK = "Noto Sans Regular";
 
 /** The glyphs URL template — `.pbf` is part of the template, not appended by MapLibre. */
 export const CHART_GLYPHS_URL = "routepro-tile://glyphs/{fontstack}/{range}.pbf";
+
+/**
+ * Logical style-slot anchors, in paint order (bottom → top).
+ *
+ * Reserved vocabulary, not implemented layers: no layer carries one of these ids in v1.  They are
+ * the insertion points a future layer group names so adding satellite imagery, bathymetry or
+ * radar never forces a layout rewrite:
+ *
+ *   underlay-raster   satellite / raster imagery beneath the chart
+ *   chart-base        the active archive's S-57 layers (a future bathymetry base joins here)
+ *   overlay-radar     weather radar / live overlays above the chart
+ *   overlay-vectors   coverage outlines and future vector overlays above everything
+ *
+ * `buildChartStyle` composes its layer groups in `CHART_STYLE_SLOT_ORDER`, so the slot a layer
+ * belongs to decides its place — never its position in the code.
+ */
+export const CHART_STYLE_SLOTS = {
+  underlayRaster: "underlay-raster",
+  chartBase: "chart-base",
+  overlayRadar: "overlay-radar",
+  overlayVectors: "overlay-vectors",
+} as const;
+
+export type ChartStyleSlot = (typeof CHART_STYLE_SLOTS)[keyof typeof CHART_STYLE_SLOTS];
+
+/** The slot order `buildChartStyle` flattens — the one place paint order is declared. */
+export const CHART_STYLE_SLOT_ORDER: ReadonlyArray<ChartStyleSlot> = [
+  CHART_STYLE_SLOTS.underlayRaster,
+  CHART_STYLE_SLOTS.chartBase,
+  CHART_STYLE_SLOTS.overlayRadar,
+  CHART_STYLE_SLOTS.overlayVectors,
+];
 
 /** Reads one design token from the live stylesheet, complaining when it is absent. */
 function token(name: string): string {
@@ -328,6 +362,14 @@ export function buildChartStyle(
   const layers: ChartStyle["layers"] = [
     { id: "background", type: "background", paint: { "background-color": palette.sea } },
   ];
+  /* Map context above the sea and below every slot: the backdrop is not a chart layer group. */
+  const contextLayers: ChartStyle["layers"] = [];
+  const slotLayers: Record<ChartStyleSlot, ChartStyle["layers"]> = {
+    [CHART_STYLE_SLOTS.underlayRaster]: [],
+    [CHART_STYLE_SLOTS.chartBase]: [],
+    [CHART_STYLE_SLOTS.overlayRadar]: [],
+    [CHART_STYLE_SLOTS.overlayVectors]: [],
+  };
 
   // The backdrop sits directly above the sea and below every chart layer.  It uses the scheme's
   // land colour at lower opacity with a softer outline than chart LNDARE, so it reads as context
@@ -341,7 +383,7 @@ export function buildChartStyle(
       maxzoom: backdrop.max_zoom,
       bounds: archiveBounds(backdrop),
     };
-    layers.push({
+    contextLayers.push({
       id: "backdrop-land",
       type: "fill",
       source: "backdrop",
@@ -357,7 +399,7 @@ export function buildChartStyle(
   if (chart) {
     const built = chartSourceAndLayers(chart, palette);
     Object.assign(sources, built.source);
-    layers.push(...built.layers);
+    slotLayers[CHART_STYLE_SLOTS.chartBase].push(...built.layers);
   }
 
   if (coverage.length > 0) {
@@ -365,7 +407,7 @@ export function buildChartStyle(
       type: "geojson",
       data: coverageFeatureCollection(coverage),
     };
-    layers.push(
+    slotLayers[CHART_STYLE_SLOTS.overlayVectors].push(
       {
         // Inactive archive extents: dashed and muted so they sit beside the map without competing
         // with chart contours or the active outline.
@@ -392,6 +434,10 @@ export function buildChartStyle(
     );
   }
 
+  layers.push(...contextLayers);
+  for (const slot of CHART_STYLE_SLOT_ORDER) {
+    layers.push(...slotLayers[slot]);
+  }
   return { version: 8, glyphs: CHART_GLYPHS_URL, sources, layers };
 }
 

@@ -4,11 +4,13 @@
 > connection, `configure()`, the migration runner and the single `MIGRATIONS` registry, and
 > `src-tauri/migrations/V001__initial_schema.sql` is a **placeholder**: it creates one generic
 > example table, and the runner creates the `schema_migrations` ledger before any migration runs.
-> **V002 ships `custom_units`** — the opt-in converter's durable unit overlay — and **V003 ships
-> `vessel_info`** (one row: the identity this installation works on), so the two-place pattern is in
-> use twice over, not only demonstrated. `rusqlite` (with `bundled`) is a dependency. A fork
-> replaces the placeholder in **V004** — never by editing V001–V003 — and builds every real table to
-> the contract below.
+> **V002 ships `custom_units`** — the opt-in converter's durable unit overlay — **V003 ships
+> `vessel_info`** (one row: the identity this installation works on), **V004 ships `chart_archives`**
+> (the installed-archive inventory and the single `is_active` flag; the sandbox's pre-V004
+> `active.json` pointer is migrated once and never written again) and **V005 ships `chart_catalog` /
+> `chart_catalog_entries`** (the imported chart catalog — an offer list, replaced wholesale on
+> import). `rusqlite` (with `bundled`) is a dependency. A fork's first schema is **V006** — never by
+> editing V001–V005 — and builds every real table to the contract below.
 
 ## The Mandate
 This product keeps **two kinds of state, in two places, on purpose**:

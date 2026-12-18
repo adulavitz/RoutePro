@@ -9,7 +9,8 @@
 
 import type { ColorScheme } from "../../chartPalette";
 import type { Theme } from "../../types";
-import { Badge, RadioGroup, type RadioOption } from "../ui";
+import { useEffect, useState } from "react";
+import { Badge, Input, RadioGroup, type RadioOption } from "../ui";
 import { PaneHead, type PaneProps } from "./parts";
 
 const SCHEME_OPTIONS: ReadonlyArray<RadioOption<ColorScheme>> = [
@@ -21,14 +22,35 @@ const SCHEME_OPTIONS: ReadonlyArray<RadioOption<ColorScheme>> = [
 export function AppearancePane({
   theme,
   chartScheme,
+  staleAfterDays,
   onChange,
   saving,
 }: {
   theme: Theme;
   chartScheme: ColorScheme;
+  /** The persisted `chart_stale_after_days` preference (0 disables the stale flag). */
+  staleAfterDays: number;
   onChange: PaneProps["onChange"];
   saving: boolean;
 }) {
+  // A controlled numeric draft: the field never rewrites what is being typed; Rust clamps the
+  // value on save and the authoritative reply is adopted by the window.
+  const [staleDraft, setStaleDraft] = useState(String(staleAfterDays));
+  useEffect(() => {
+    setStaleDraft(String(staleAfterDays));
+  }, [staleAfterDays]);
+
+  function commitStale(): void {
+    const trimmed = staleDraft.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      // Digits only: "12abc" is a typo, not 12 days — the field restores the persisted value.
+      setStaleDraft(String(staleAfterDays));
+      return;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (parsed !== staleAfterDays) onChange({ chart_stale_after_days: parsed });
+  }
+
   return (
     <>
       <PaneHead
@@ -56,6 +78,24 @@ export function AppearancePane({
           Rust, so a restart comes back in the chosen scheme and the native title bar follows it in
           both windows.
         </p>
+      </div>
+      <div className="ui-field">
+        <Input
+          label="Catalog staleness (days)"
+          inputMode="numeric"
+          mono
+          value={staleDraft}
+          disabled={saving}
+          onChange={(event) => setStaleDraft(event.target.value)}
+          onBlur={commitStale}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commitStale();
+            }
+          }}
+          hint="Days before a catalog entry is flagged stale in the chart catalog. 0 turns the flag off; nothing checks it unless the catalog is opened."
+        />
       </div>
     </>
   );

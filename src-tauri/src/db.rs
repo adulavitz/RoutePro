@@ -25,7 +25,6 @@
 //      second store; nothing relational goes in JSON and nothing preference-shaped goes in here.
 
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -84,6 +83,16 @@ const MIGRATIONS: &[Migration] = &[
         version: 3,
         name: "V003__vessel_info.sql",
         sql: include_str!("../migrations/V003__vessel_info.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "V004__chart_archives.sql",
+        sql: include_str!("../migrations/V004__chart_archives.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "V005__chart_catalog.sql",
+        sql: include_str!("../migrations/V005__chart_catalog.sql"),
     },
 ];
 
@@ -209,16 +218,6 @@ pub(crate) fn flush_to_disk(path: &Path) -> std::io::Result<()> {
         .write(true)
         .open(path)
         .and_then(|file| file.sync_all())
-}
-
-/// Writes `bytes` to `path`, flushing them to the device before returning.
-///
-/// The handle stays WRITE-OPEN throughout, which is the whole point: durably creating a staging file
-/// and re-opening it read-only to sync would fail exactly as `flush_to_disk` documents.
-pub(crate) fn write_durably(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file = fs::File::create(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 /// Applies the per-connection pragmas every part of this module relies on.
@@ -501,6 +500,18 @@ mod tests {
             table_exists(&conn, "vessel_info"),
             "the V003 vessel record is missing"
         );
+        assert!(
+            table_exists(&conn, "chart_archives"),
+            "the V004 chart inventory is missing"
+        );
+        assert!(
+            table_exists(&conn, "chart_catalog"),
+            "the V005 catalog meta table is missing"
+        );
+        assert!(
+            table_exists(&conn, "chart_catalog_entries"),
+            "the V005 catalog entries table is missing"
+        );
 
         let ledger: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| row.get(0))
@@ -617,18 +628,6 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         sweep_staging(scratch.path(), STAGING_DIR, "staged file", Duration::ZERO);
         assert!(!abandoned.exists(), "an abandoned staging file must be removed");
-    }
-
-    #[test]
-    fn write_durably_persists_the_bytes_and_flushes() {
-        // Rule 11's compensable-write order begins by staging a durable copy; a create that did not
-        // sync would let a power loss leave the row with no file behind it.
-        let scratch = Scratch::new("durable");
-        let target = scratch.path().join("staged.bin");
-
-        write_durably(&target, b"payload").expect("durable write");
-        assert_eq!(fs::read(&target).expect("read back"), b"payload");
-        flush_to_disk(&target).expect("flush");
     }
 
     #[test]

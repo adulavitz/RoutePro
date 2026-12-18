@@ -122,6 +122,30 @@ vessel headline, honest progress, a required `onReady`) and `src/components/Prof
 (`AuthForm` while signed out, the profile chip when signed in, `onLogin` / `onLogout` /
 `onUpdateProfile`, no storage of its own).
 
+## Chart catalog & inventory (Rules 11/12)
+
+The catalog-first chart manager (Phase 13B) keeps the **catalog** and the **installed archive
+inventory** in SQLite and drives everything from a local manifest — no remote fetch, no timer:
+
+- **Rust:** `src-tauri/migrations/V004__chart_archives.sql` (inventory + single `is_active` flag;
+  inherits a pre-V004 `active.json` pointer once) and `V005__chart_catalog.sql` (`chart_catalog` +
+  `chart_catalog_entries`, replaced wholesale on import). `chart_manifest.rs` validates a local
+  JSON manifest (kinds `s57-pmtiles` installable; `raster-tiles`/`bathymetry`/`radar` reserved),
+  `chart_inventory.rs` owns the SQL, `chart_catalog.rs` the filtering and dry-run plan,
+  `chart_acquire.rs` the containment check, SHA-256/size verification and staging, `chart_store.rs`
+  the atomic install (row + rename in one transaction) and `chart_catalog_api.rs` five commands:
+  `get_chart_catalog`, `import_chart_catalog`, `preview_chart_catalog_install`,
+  `install_chart_catalog_entries`, `activate_installed_chart`.
+- **Front end:** `src/chart.ts` is the guarded door; `src/components/ChartCatalogModal.tsx` (opened
+  from `SetupDrawer` → Charts) offers region / scale band / install status / current-map-view /
+  stale-only filters, multi-select + "Select all shown", an explicit **Review selection** dry-run
+  summary and the installed list (`Use`). Staleness is the `chart_stale_after_days` preference in
+  Settings → Appearance (`0` disables it).
+- **Reservations:** `CHART_STYLE_SLOTS` in `src/chartStyle.ts` names the paint-order anchors
+  `underlay-raster`, `chart-base`, `overlay-radar`, `overlay-vectors` so satellite imagery,
+  bathymetry or radar joins without a layout rewrite.
+- **Gate:** `npm run check:catalog`.
+
 ## Recommended IDE Setup
 
 - [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)

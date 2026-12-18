@@ -32,7 +32,7 @@ use std::io::Read as _;
 use std::path::Path;
 
 use pmtiles::{Compression, PmTilesReader, TileCoord, TileType};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Gzip's first two bytes.  A tile delivered to MapLibre must never start with them.
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
@@ -46,7 +46,7 @@ const IDENTITY_PREFIX_BYTES: usize = 64 * 1024;
 const MAX_SUPPORTED_ZOOM: u8 = 22;
 
 /// Geographic extent of an archive, as the header records it.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ChartBounds {
     pub min_longitude: f64,
     pub min_latitude: f64,

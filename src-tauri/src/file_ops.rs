@@ -114,9 +114,9 @@ fn valid_file_name(name: &str) -> Result<String, String> {
 /// stores and re-reads (Rule 11).  A second copy of this loop is how the weaker of the two would
 /// eventually win.
 ///
-/// `#[allow(dead_code)]`: Phase 2 ships the rule ahead of the first caller that owns a root (a
-/// document library).  Remove the attribute with that caller rather than copying the loop.
-#[allow(dead_code)]
+/// The first caller that owns a root is `chart_manifest` / `chart_acquire` (a catalog manifest's
+/// `source_ref` is stored relative and re-validated on every acquisition).  The lexical loop lives
+/// here once so the weaker of two copies cannot win.
 pub(crate) fn safe_relative_path(value: &str) -> Result<PathBuf, String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {

@@ -1,6 +1,31 @@
 # Active Context
 
 ## Current Focus
+- **Phase 13 — Light-Mode Grip Contrast + Catalog-First Chart Management v1 (2026-12-18).** 13A:
+  `.ui-btn.context-grip` strengthened from tokens only (`--surface-card`, `--border-strong`,
+  `--shadow-raised`; hover `--accent`; no `[data-theme]` branch; Day-sea border 1.20 → 2.08:1);
+  `check:telemetry` asserts it. 13B: **V004** `chart_archives` (inventory + single active flag,
+  partial unique indexes; legacy `active.json` migrated once, never written again) and **V005**
+  `chart_catalog` / `chart_catalog_entries`; new Rust modules `chart_manifest.rs` (manifest
+  validation, `KNOWN_KINDS` = `s57-pmtiles` installable + `raster-tiles`/`bathymetry`/`radar`
+  reserved), `chart_inventory.rs` (SQL), `chart_catalog.rs` (filters + dry-run plan),
+  `chart_acquire.rs` (containment / SHA-256 / size / staging), `chart_catalog_api.rs` (5 commands);
+  `chart_store.rs` rewritten around the DB inventory (multi-install retention, one-transaction
+  install + rename, orphan sweep against every inventory file); `sha2 = "0.11"`. Front end:
+  `src/chart.ts` guarded door (5 functions), `ChartCatalogModal.tsx` (Modal lg: Region/Scale band
+  Comboboxes, Install status RadioGroup, current-map-view capture, Stale only, select-all-shown,
+  Review selection → dry-run summary, installed list with `Use`, `Spinner` never `Progress`, no
+  timer), Charts section buttons (`Chart catalog…`, `Install chart archive file…`), `Kind` row,
+  `chart_stale_after_days` in Settings → Appearance; `CHART_STYLE_SLOTS` + `CHART_STYLE_SLOT_ORDER`
+  in `chartStyle.ts` (`underlay-raster`, `chart-base`, `overlay-radar`, `overlay-vectors`); new gate
+  `npm run check:catalog`. Gates green: `tsc` 0 · `check:tokens` 133/4 · `check:palette` OK ·
+  `check:settings` 6 · `check:telemetry` OK · `check:catalog` OK · CSS depth 1/2/2 · bundle audit
+  (92 modules; CSS 110.17 kB; JS 1,419.79 kB) · `cargo check --all-targets` 0 warnings ·
+  `cargo test --lib` **157 passed, 0 failed, 2 ignored** · `tauri:dev` smoke 27 new lines
+  (2,129 → 2,156): V004/V005 applied (schema 5), legacy pointer migrated, tiles served, 0
+  ERROR/WARN; controlled tree stopped. Delegate review 16 report
+  `tile-sandbox-eval/16-chart-catalog-delegate-review.md` (4 host fixes). Owed: operator visual
+  pass; `npm run tauri build` not re-run.
 - **Chrome consolidation & theme integration — Phase 12 (2026-12-18).** The top header bar is gone
   (`MainHeader.tsx` deleted; `.app__topbar` / `.app__title*` CSS removed; `.app` = `.workspace` +
   `AppStatusBar`); its actions live in a new wired **Workspace** section of `SetupDrawer`

@@ -426,6 +426,127 @@ tauri:dev log                 → 25 new lines (2,055 → 2,080); 0 ERROR/WARN/m
 ```
 
 
+## Phase 13 — Light-Mode Grip Contrast + Catalog-First Chart Management v1 (2026-12-18)
+
+- [x] **13A — grip contrast:** `.ui-btn.context-grip` strengthened from tokens only
+      (`background: var(--surface-card)`, `border-color: var(--border-strong)`,
+      `box-shadow: var(--shadow-raised)`, hover `var(--accent)`); no `[data-theme]` branch; measured
+      border 1.20:1 → 2.08:1 on the Day sea `#c9edff` (dark 1.72/2.03 → 2.36/2.77);
+      `check-chart-telemetry.mjs` asserts the declarations and the absence of a raw colour / theme
+      branch
+- [x] **Migrations:** `V004__chart_archives.sql` (inventory + single active flag via partial unique
+      indexes `chart_archives_one_active` / `chart_archives_one_per_entry`; no SQL CHECK on `kind`)
+      and `V005__chart_catalog.sql` (`chart_catalog` + `chart_catalog_entries`, nullable `bytes`);
+      both registered in `MIGRATIONS`; `db.rs` schema tests expect version 5
+- [x] **Rust modules:** `chart_manifest.rs` (manifest validation, `KNOWN_KINDS` = `s57-pmtiles`
+      installable + `raster-tiles`/`bathymetry`/`radar` reserved; reserved `url` source refused with
+      a reason), `chart_inventory.rs` (all SQL; `ON CONFLICT(archive_id)` upsert — a test proved
+      `INSERT OR REPLACE` would silently delete a conflicting active row), `chart_catalog.rs`
+      (filters + dry-run plan + age/install-state), `chart_acquire.rs` (containment via
+      `file_ops::safe_relative_path` + canonicalize, SHA-256/size verification, staged copy),
+      `chart_catalog_api.rs` (5 async commands in `spawn_blocking`); `chart_store.rs` rewritten
+      around the DB inventory (legacy `active.json` migrated once and never rewritten, multi-install
+      retention, one-transaction row+rename install, orphan sweep against every inventory file);
+      `sha2 = "0.11"`; `write_durably` + its test removed with the pointer writer
+- [x] **Settings:** `chart_stale_after_days` in `AppSettings` (`STALE_DAYS_MIN/MAX/DEFAULT` =
+      0/3650/180, clamp in `normalized()`, container `serde(default)` keeps legacy JSON loadable);
+      3 new Rust tests; TS mirror (`DEFAULT_SETTINGS` 180); Settings → Appearance numeric field
+      (digits-only guard)
+- [x] **Guarded door + types:** `src/chart.ts` gains `getChartCatalog`, `importChartCatalog`,
+      `previewChartCatalogInstall`, `installChartCatalogEntries`, `activateInstalledChart` over
+      `safeInvokeDetailed`; `src/types.ts` mirrors every DTO (snake_case), `ChartKind`,
+      `ChartCoverage` gains kind/installed/catalog-issued, `ChartStatus.active_kind`
+- [x] **UI:** `ChartCatalogModal.tsx` (`Modal size="lg"`, backdrop 8000 > drawer 500) opened from
+      `SetupDrawer` → Charts (`SetupChartsSection`: `Chart catalog…`, `Install chart archive
+      file…`, `Kind` row, `Return to chart`); Region / Scale band `Combobox`, Install status
+      `RadioGroup`, "In current map view" captured via `captureViewBounds`, "Stale only"; multi-select
+      + "Select all shown" + Clear; explicit Review → dry-run summary (count, approximate size with
+      unknown counts, overwrites, already installed, blocked); installed list with `Use`; `Spinner`
+      never `Progress`; no timer; `chart-catalog__*` token-only layout classes in `App.css`;
+      `Modal`/`Checkbox`/`Combobox`/`Spinner` leave the unmounted list
+- [x] **Reservations:** `CHART_STYLE_SLOTS` + `CHART_STYLE_SLOT_ORDER` in `chartStyle.ts`
+      (`underlay-raster`, `chart-base`, `overlay-radar`, `overlay-vectors`); `buildChartStyle`
+      composes layer groups through the slot order; no behaviour change
+- [x] **Gate:** `scripts/check-chart-catalog.mjs` (`npm run check:catalog`) — migrations, kind mirror,
+      staleness mirror, 5 commands registered + called through the door, no `fetch`/`invoke` leaks,
+      no network crates, UI wiring + primitives-only + no inline style/raw colour, style slots,
+      CSS layout classes, `ui-standards.md` listing
+- [x] **Delegate review 16:** `ocr delegate preview` → 28 reviewable / 31 total (+4807/−553);
+      `ocr delegate rule` → 3 groups; `ocr review --audience agent` failed with the recorded
+      OpenRouter provider error; host fixes D1–D4 (dead re-export, non-atomic catalog read, stale
+      section comment, numeric parse); report
+      `tile-sandbox-eval/16-chart-catalog-delegate-review.md`
+- [x] Gates: `npx tsc --noEmit` exit 0 · `npm run check:tokens` 133/4 · `npm run check:palette` OK
+      (13 + 4) · `npm run check:settings` 6 · `npm run check:telemetry` OK · `npm run check:catalog`
+      OK · CSS depth 1/2/2 balanced · bundle audit (92 modules; `index-ubYtHb2P.css` 110.17 kB;
+      `index-DaRfvg3Q.js` 1,419.79 kB; docs 40 files / 0.88 MB; grip tokens + chart-catalog selectors
+      emitted; 5 commands in JS; 7 genuine descendant `.ui-` pairs) · `cargo check --all-targets`
+      exit 0 zero warnings · `cargo test --lib` **157 passed, 0 failed, 2 ignored** (was 134) ·
+      `tauri:dev` controlled smoke **27 new lines (2,129 → 2,156)**: V004/V005 applied (schema 5),
+      legacy `active.json` migrated into `chart_archives`, active archive loaded, chart z9/87/205 +
+      backdrop z4/2/6, 0 ERROR/WARN; tree stopped afterwards
+- [ ] Operator-owed (Rule 6): visual/interaction pass — grip on Day/Dusk/Night, catalog modal
+      (filters, multi-select, Review dry-run, install, Use), staleness field round-trip;
+      `npm run tauri build` not re-run
+- [ ] Not run: `npm run tauri build`; no capability, token or window change; remote `url` fetch,
+      uninstall/remove and a text-search filter are deferred (named)
+
+**Phase 13 gate log (exact):**
+```text
+npx tsc --noEmit              → exit 0
+npm run check:tokens          → Token parity OK — 133 declarations across 4 token block(s) match
+npm run check:palette         → Chart palette OK — 3 schemes, 13 scheme roles + 4 fixed tokens, 35–100% dimmer (step 5%), 1.04 tier floor; themeForScheme day→light, dusk/night→dark mirrored in settings.rs.
+npm run check:settings        → Settings parity OK — 6 sections agree across tabs.ts, settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance).
+npm run check:telemetry       → Chart telemetry OK — lat 33°17.4′N · lon 118°16.2′W · zoom 09.0 · scale 1:970,000 · ruler 10 nm; HUD centered + pointer-events:none + tabular-nums + ch slots + --chart-hud-surface; frameless adaptive ResizeObserver ruler (bold label, scheme halo); full-bleed map; status strip chart telemetry (flags as Badges, stats as plain text + dividers); retired header (app__topbar) gone; persisted display + derived UI theme; SetupDrawer Workspace section wired; "Ready." / mode / Theme readouts retired.
+npm run check:catalog         → Chart catalog OK — V004/V005 registered; kinds s57-pmtiles/raster-tiles/bathymetry/radar; 5 commands via safeInvokeDetailed; no fetch in src; ChartCatalogModal uses the approved primitives with Spinner (never Progress); style slots underlay-raster → chart-base → overlay-radar → overlay-vectors; staleness preference mirrored.
+npm run build                 → 92 modules transformed, built in 663 ms; index-ubYtHb2P.css 110.17 kB; index-DaRfvg3Q.js 1,419.79 kB; docs 40 files / 0.88 MB
+cargo check --all-targets     → exit 0, zero warnings (Finished dev profile in 2.68s)
+cargo test --lib              → 157 passed; 0 failed; 2 ignored
+tauri:dev log                 → 27 new lines (2,129 → 2,156): db applied V004__chart_archives.sql (schema version 4), V005__chart_catalog.sql (schema version 5), schema version 5; chart migrated chart-f9ad96db76ef5473.pmtiles into chart_archives; active archive f9ad96db76ef5473; style built (day); chart z9/87/205 1,283 B; backdrop z4/2/6 267 B; 0 ERROR/WARN; tree stopped
+```
+
+## Roadmap Backlog — queued after Phase 12 (captured 2026-12-18; Phase 13 delivered below)
+
+> Captured from the Phase 12 review discussion. Phases 0–12 stay as written; these items are
+> appended, not renumbered. Each becomes a phase heading with its own gate log when it starts.
+
+### Phase 13 — delivered (see the Phase 13 section above)
+
+- [x] **Light-mode drawer grip contrast:** darken/strengthen `.ui-btn.context-grip` /
+      `.context-grip--left` in light/Day mode (tokens only — `--surface-card`, `--border-strong`,
+      `--shadow-raised`; no theme-branching selector), verified against the Day sea edge; gate +
+      bundle check.
+- [x] **Catalog-first chart management & downloader v1** (OpenCPN / NOAA-inspired; no forced
+      weekly updates):
+  - [x] Lightweight catalog manifest ingested separately from chart payloads (local/imported
+        manifest first; any optional fetch behind the existing offline/CSP and guarded-IPC rules).
+  - [x] Filtering: region, bbox (current map view), scale band, install status, age; multi-select
+        and group ("select all shown") selection; dry-run summary (count, approximate size,
+        overwrites, already-installed, blocked).
+  - [x] Honest timestamps: `catalog_issued_epoch_secs`, `installed_epoch_secs`, computed age; a
+        user-defined staleness threshold in `AppSettings`; no background cron, no nagging
+        auto-updater.
+  - [x] Rust-owned download/verify/atomic swap behind `safeInvoke` (`src/ipc.ts` →
+        `src/chart.ts`): manifest validation, SHA-256 + size verification, staged copy →
+        `ChartArchive::open` validation → DB transaction + file rename → active swap, per-entry
+        outcome reporting.
+  - [x] **Future-proof reservations (design/comments only, not implemented):**
+    - [x] Catalog/inventory `kind` discriminator — `s57-pmtiles` now; `raster-tiles`,
+          `bathymetry`, `radar` reserved (Rust vocabulary + TS union + gate; no SQL `CHECK`, so no
+          table rebuild to add a kind).
+    - [x] Logical style-slot anchors in `chartStyle.ts` — `underlay-raster`, `chart-base`,
+          `overlay-radar`, `overlay-vectors` — so satellite imagery, bathymetry or radar later
+          never forces a layout rewrite.
+
+### Later UI / tooling phases (unscheduled)
+
+- [ ] **Status-bar priority & eviction hierarchy rules:** define what stays pinned (warning flags,
+      archive identity) vs. what yields/truncates first on narrow widths and when warnings appear.
+- [ ] **Floating toolbars:** voyage planning, EBLs, VRMs, polylines and measuring tools.
+- [ ] **Remaining `SetupDrawer` stub sections:** `Depths` and `Text & Symbols` (wire real controls
+      or remove the stubs honestly).
+
+
 ## Gate Log
 
 _Exact command output is appended per phase as it is run._

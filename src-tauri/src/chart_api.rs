@@ -37,6 +37,7 @@ use tauri::{AppHandle, Emitter, State};
 use crate::chart::{ChartArchiveInfo, TileLookup};
 use crate::chart_backdrop::ChartBackdrop;
 use crate::chart_store::{ChartStatus, ChartStore};
+use crate::db::Db;
 use crate::{chart_store, file_ops};
 
 /// Broadcast after a successful activation so every window folds the authoritative status.
@@ -72,7 +73,7 @@ pub async fn activate_chart_archive(
 ) -> Result<ChartArchiveInfo, String> {
     let source = file_ops::absolute_path(&path)?;
     let store = Arc::clone(&state);
-    let info = tauri::async_runtime::spawn_blocking(move || store.activate(&source))
+    let info = tauri::async_runtime::spawn_blocking(move || store.activate_external(&source))
         .await
         .map_err(|err| format!("the archive activation task failed ({err})"))??;
 
@@ -163,6 +164,12 @@ fn with_backdrop(mut status: ChartStatus, backdrop: &ChartBackdrop) -> ChartStat
     status
 }
 
+/// The complete status a window is sent: the store's own status plus the backdrop state.
+/// Shared with `chart_catalog_api.rs` so both commands broadcast the same record shape.
+pub(crate) fn composed_status(store: &ChartStore, backdrop: &ChartBackdrop) -> ChartStatus {
+    with_backdrop(store.status(), backdrop)
+}
+
 /// Reads one tile as raw bytes, from the active chart archive or the app-owned backdrop.
 ///
 /// * a tile the named archive holds → the uncompressed MVT bytes;
@@ -221,11 +228,11 @@ pub fn charts_root(local_data_dir: &Path) -> std::path::PathBuf {
     local_data_dir.join("charts")
 }
 
-/// Opens the store for an application start.
-pub fn open_store(local_data_dir: &Path) -> ChartStore {
+/// Opens the store for an application start, over the shared database.
+pub fn open_store(local_data_dir: &Path, db: Arc<Db>) -> ChartStore {
     let root = charts_root(local_data_dir);
     log::debug!("chart: charts directory {}", root.display());
-    chart_store::ChartStore::open(root)
+    chart_store::ChartStore::open(root, db)
 }
 
 #[cfg(test)]
@@ -282,7 +289,8 @@ mod tests {
         );
         let backdrop = ChartBackdrop::load(&scratch.0);
         let id = backdrop.info().expect("backdrop loaded").archive_id;
-        let store = ChartStore::open(scratch.join("charts"));
+        let db = Arc::new(Db::open(&scratch.0).expect("db"));
+        let store = ChartStore::open(scratch.join("charts"), db);
         (backdrop, id, store)
     }
 
@@ -319,7 +327,7 @@ mod tests {
         let scratch = Scratch::new("chart-active");
         let (backdrop, _backdrop_id, store) = backdrop_and_store(&scratch);
         let source = chart_fixture(&scratch, "chart-a.pmtiles", "Chart A", CHART_A_TILE);
-        let info = store.activate(&source).expect("activated");
+        let info = store.activate_external(&source).expect("activated");
         match routed_tile(&store, &backdrop, &info.archive_id, 1, 1, 1).expect("routed") {
             RoutedTile::Chart(bytes) => assert_eq!(bytes, CHART_A_TILE),
             _ => panic!("the active chart archive must answer by its own id"),
@@ -343,8 +351,8 @@ mod tests {
         let (backdrop, backdrop_id, store) = backdrop_and_store(&scratch);
         let source_a = chart_fixture(&scratch, "chart-a.pmtiles", "Chart A", CHART_A_TILE);
         let source_b = chart_fixture(&scratch, "chart-b.pmtiles", "Chart B", CHART_B_TILE);
-        let a = store.activate(&source_a).expect("activated A");
-        let b = store.activate(&source_b).expect("activated B");
+        let a = store.activate_external(&source_a).expect("activated A");
+        let b = store.activate_external(&source_b).expect("activated B");
         assert_ne!(a.archive_id, b.archive_id);
 
         // The previous archive's id is a tile that was in flight during the swap: empty, not error.
