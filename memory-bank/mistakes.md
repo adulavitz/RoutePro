@@ -344,3 +344,21 @@ Two silent surprises while building the Natural Earth backdrop (`scripts/chart-p
   in the whitelist keeps them distinct (and keeps the duplicate check strict rather than excluding
   `lights`).
 - **Detected:** 2026-12-17, tile sandbox Phase 5 (multi-tile stitching verification).
+
+## 24. A Running `tauri dev` App Blocks the Rust Gates (`os error 32`)
+
+- **Pitfall:** `cargo check --all-targets` failed in the `tauri-master-template` build script with
+  `The process cannot access the file because it is being used by another process. (os error 32)`
+  right after `cargo:rerun-if-changed=resources\backdrop\land-110m.pmtiles`. A `tauri dev` session
+  was live and its `cargo run` was compiling concurrently; the `tauri-build` script could not copy
+  the resource the running app held.
+- **Fix:** stop the whole dev tree before the Rust gates (`taskkill /PID <pid> /T /F` on the npm
+  runner, or stop `tauri.js dev`, `vite`, `cargo run --no-default-features` and the app exe), then
+  re-run `cargo check --all-targets` and `cargo test --lib`; run the `tauri:dev` smoke afterwards
+  and stop it again. `cargo check` then finished with exit 0 and zero warnings.
+- **Related:** §22 (a live dev session holds Cargo's build-directory lock) — the same environmental
+  class with a different symptom (`os error 32` in a build script instead of the "blocking waiting
+  for file lock" message). Also note: a live Vite HMR session can report a transient
+  `ReferenceError` for a symbol whose import edit has not landed yet — the next reload recovers;
+  judge the smoke by the controlled fresh session, not the mid-edit log tail.
+- **Detected:** 2026-12-18, tile sandbox Phase 8.

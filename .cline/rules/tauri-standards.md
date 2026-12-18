@@ -44,6 +44,7 @@
 - A hierarchical picker is deliberately **not** in the set: it needs an icon dependency this template does not carry.
 - Extending the inventory means updating this rule, `.cline/rules/ui-standards.md` and the barrel doc comment together — in the same change that adds the component.
 - Sole documented exception: the diagnostic fault overlay and the missing-`#root` fallback in `src/main.tsx` use literal values, because they must render when the stylesheet itself failed.
+- Instrument-panel & telemetry conventions (`ui-standards.md` §7): read-only metadata is plain text + hairline dividers + optional status lamp (`Badge` only for actionable states, faults, warnings); live numeric readouts use `font-variant-numeric: tabular-nums` in fixed slots; map-overlay HUDs are `pointer-events: none`, edge-inset, `aria-hidden` and rAF-coalesced; status-bar / HUD chrome reads theme or `--chart-*` tokens only (`npm run check:telemetry` enforces the mechanical half).
 - Verification: `npx tsc --noEmit`, `npm run build`, `cargo check` as static gates; visual confirmation only through the native runtime (`npm run tauri dev` / `npm run tauri build`, Rule 6).
 
 ## Rule 8: Persistent Diagnostic Logging

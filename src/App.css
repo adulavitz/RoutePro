@@ -328,7 +328,10 @@
 
 .app__statusbar__counter {
   flex: 0 0 auto;
+  inline-size: 10ch;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
   color: var(--text-faint);
 }
 
@@ -374,8 +377,23 @@
 }
 
 .app__statusbar__stat-value {
+  display: inline-block;
+  min-inline-size: 5ch;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
   color: var(--text-dim);
+}
+
+/* The active mode readout — plain telemetry text in a fixed slot (ui-standards §7), never an
+   alert `Badge`; the slot is wider than the longest label so switching modes cannot shift the
+   centre or right zones. */
+.app__statusbar__mode {
+  flex: 0 0 auto;
+  min-inline-size: 10ch;
+  text-align: end;
+  color: var(--text-dim);
+  font-weight: var(--weight-medium);
 }
 
 @keyframes app-statusbar-pulse {
@@ -737,6 +755,50 @@
   min-width: 0;
 }
 
+/* Telemetry facts (`ui-standards.md` §7): read-only metadata is plain text with hairline
+   dividers and at most a status lamp — alert `Badge` chrome is reserved for actionable states,
+   faults and warnings (the below-scale / outside-coverage badges beside these). */
+.chart-view__fact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.chart-view__fact--title {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.chart-view__fact-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.chart-view__divider {
+  flex: 0 0 auto;
+  inline-size: 1px;
+  block-size: var(--text-xs);
+  background: var(--border);
+}
+
+/* A compact status lamp: colour is the only signal, so the adjacent text carries the fact and
+   the dot is `aria-hidden`. */
+.chart-view__lamp {
+  flex: 0 0 auto;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--text-faint);
+}
+
+.chart-view__lamp--ok {
+  background: var(--success);
+}
+
 .chart-view__actions {
   display: flex;
   align-items: center;
@@ -753,6 +815,10 @@
   flex-wrap: wrap;
 }
 
+.chart-view__map-frame {
+  position: relative;
+}
+
 .chart-view__map {
   position: relative;
   inline-size: 100%;
@@ -761,6 +827,71 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface-sunken);
+}
+
+/* The floating cursor HUD (`ui-standards.md` §7): a sibling of the MapLibre container, so React
+   never reconciles against MapLibre's own DOM.  It never intercepts pointer events, stays inset
+   from every map edge so an edge grip or drawer handle never covers it, and takes its ground,
+   ink and hairline from the scheme-switched `--chart-*` tokens — Day, Dusk and Night keep their
+   measured contrast floors, and the chart dimmer repaints only the map layers beneath it. */
+.chart-hud {
+  position: absolute;
+  inset-block-end: var(--space-3);
+  inset-inline-start: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--chart-rim);
+  border-radius: var(--radius-md);
+  background: var(--chart-sea);
+  color: var(--chart-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+  pointer-events: none;
+  user-select: none;
+}
+
+.chart-hud__field {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.chart-hud__label {
+  font-family: var(--font-sans);
+}
+
+.chart-hud__divider {
+  flex: 0 0 auto;
+  inline-size: 1px;
+  block-size: var(--text-xs);
+  background: var(--chart-rim);
+}
+
+/* Fixed slots + tabular digits: a pointer move or zoom step changes the digits, never the
+   capsule's size, so nothing on the map canvas ever reflows. */
+.chart-hud__value {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.chart-hud__value--lat {
+  inline-size: 9ch;
+}
+
+.chart-hud__value--lon {
+  inline-size: 10ch;
+}
+
+.chart-hud__value--zoom {
+  inline-size: 4ch;
+}
+
+.chart-hud__value--scale {
+  inline-size: 13ch;
 }
 
 .chart-view__note {

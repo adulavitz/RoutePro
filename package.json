@@ -13,6 +13,7 @@
     "check:tokens": "node scripts/check-token-parity.mjs",
     "check:settings": "node scripts/check-settings-parity.mjs",
     "check:palette": "node scripts/check-chart-palette.mjs",
+    "check:telemetry": "node scripts/check-chart-telemetry.mjs",
     "tauri:dev": "node scripts/tauri-dev.mjs",
     "tauri": "tauri"
   },

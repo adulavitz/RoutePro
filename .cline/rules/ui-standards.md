@@ -15,10 +15,10 @@ when it looks right.
   use it — never fork the styling into the view.
 - Views may add **layout-only** classes from `src/App.css` (`app__*`, `workspace`, `hero__*`,
   `settings-window__*`, `settings-modal__*`, `about__*`, `crash-screen__*`, `splash__*`,
-  `chart-view__*` (the Tile Manager chart surface: the map's own box and its facts bar), and — for
-  the opt-in surfaces in §4d — `app-shell__*`, `nav-rail__*`, `context-drawer__*`, `context-grip`,
-  `avatar__*`). Those classes carry flex/grid geometry and reference tokens; they carry no visual
-  identity of their own.
+  `chart-view__*` (the Tile Manager chart surface: the map frame, its facts bar and its telemetry
+  rows), `chart-hud*` (the floating cursor capsule), and — for the opt-in surfaces in §4d —
+  `app-shell__*`, `nav-rail__*`, `context-drawer__*`, `context-grip`, `avatar__*`). Those classes
+  carry flex/grid geometry and reference tokens; they carry no visual identity of their own.
 
 ## 2. No Ad-Hoc Styling
 Forbidden, without exception:
@@ -72,7 +72,7 @@ Forbidden, without exception:
 | `Progress` | `Progress.tsx` | `value` / `max` / `label` / `variant` accent·success·warning | a completion meter — a native `<progress>`, so the bar width is the platform's job (no inline `style`) and `progressbar` semantics come free |
 | `Spinner` | `Spinner.tsx` | `label` / `size` sm·md | an **indeterminate** activity mark — the counterpart to `Progress` for work with no honest percentage. `Progress` must never be given a fabricated value (Rule 8) |
 | `Card` (+ `CardHeader`, `CardBody`, `CardFooter`) | `Card.tsx` | `variant` surface·sunken·raised·plain·danger; `padding` none·sm·md·lg; `as`; header `headingLevel` / `titleClassName` / `icon` / `actions` | every container surface, including the crash card |
-| `Badge` | `Badge.tsx` | `variant` neutral·info·success·warning·danger; `pill`; `uppercase` | status chips, metadata |
+| `Badge` | `Badge.tsx` | `variant` neutral·info·success·warning·danger; `pill`; `uppercase` | actionable states, faults and warnings only — never read-only telemetry (§7) |
 | `Modal` | `Modal.tsx` | `open` / `title` / `footer` / `size` / `dismissible` | in-window confirmations |
 | `Toast` (+ `ToastRegion`, `useToasts`) | `Toast.tsx` | `variant` info·success·warning·danger; `title`; `onDismiss`; region `position` | persistent notices (inline) **and** transient acknowledgements (fixed region) |
 | `cx` | `cx.ts` | `cx("ui-card", cond && "ui-card--raised")` | class joins inside components only |
@@ -224,6 +224,39 @@ drawer's reading width stays internal, released the moment the panel closes.
 - Focus is visible through the single global `:focus-visible` outline (plus a token halo on
   inputs and switches). No component declares its own `outline`.
 
+## 7. Instrument-panel & telemetry conventions
+
+The chart surface (`chart-view__*`, `chart-hud*` in `App.css`), the status bar
+(`app__statusbar*`) and any future live readout are an **instrument panel**, not a dashboard of
+alerts. Four rules apply to every one of them:
+
+1. **Telemetry vs. alert badges.** Read-only metadata — an archive ID, a zoom range, a layer
+   count, a compression mode, a palette state — is **plain text** with hairline dividers (the
+   `--border` token) and at most a compact **status lamp** (a 7 px LED-style dot, `aria-hidden`
+   beside the text that carries the fact). `Badge` / pill chrome is reserved for **actionable**
+   states, **faults** and **warnings** (a below-scale notice beside its *Return to chart* action,
+   an offline preview flag, a failed load). A read-only fact never wears `Badge`.
+2. **Zero-reflow readouts.** Every live numeric readout — cursor lat/lon, zoom, scale, a
+   status-bar counter or stat — sets `font-variant-numeric: tabular-nums` and lives in a fixed
+   slot width (`ch`) and a fixed line height, so a changing value never jitters or pushes its
+   neighbours. The map canvas must never move because a digit changed.
+3. **Floating HUD discipline.** A readout that overlays the map is `pointer-events: none`, stays
+   inset from the map edges (`--space-*`) so an edge grip or drawer handle never covers it, is
+   `aria-hidden` (a live pointer value must never be announced), and coalesces its updates through
+   a single `requestAnimationFrame` that writes `textContent` through refs — no React state per
+   pointer event, so MapLibre's render loop is unaffected. It is a sibling of the MapLibre
+   container, never a child React reconciles against MapLibre's own DOM.
+4. **Scheme-safe chrome.** Status-bar and HUD indicators read `--chart-*` / theme tokens — never a
+   raw hex literal and never an uncalibrated glow. A HUD over the chart reads the scheme-switched
+   `--chart-*` roles (`--chart-sea` ground, `--chart-text` ink, `--chart-rim` hairline) so Day,
+   Dusk and Night keep their measured contrast floors; the chart dimmer repaints the map layers
+   only, so HUD chrome stays legible at every dimmer preset.
+
+`scripts/check-chart-telemetry.mjs` (`npm run check:telemetry`) enforces the mechanical half of
+this section: the fixed-width formatting in `src/chartTelemetry.ts`, the `tabular-nums` / `ch`
+slots / `pointer-events: none` / `--chart-*` chrome in `App.css`, and the `Badge`-for-warnings
+rule in `ChartView.tsx` / `AppStatusBar.tsx`.
+
 ## Enforcement Checklist (pre-flight for any UI change)
 - [ ] No raw styled `<button>` / `<input>` / `<select>` / dialog / card added to a view.
 - [ ] No inline `style` prop (the documented `main.tsx` exceptions aside).
@@ -240,7 +273,13 @@ drawer's reading width stays internal, released the moment the panel closes.
       signature of a rule written inside an unterminated block (`memory-bank/mistakes.md` §11);
       class-name sweeps do **not** catch it.
 - [ ] Light theme still works — components read tokens, never a hardcoded dark value.
-- [ ] `npx tsc --noEmit` and `npm run build` pass; visual check through `npm run tauri dev`.
+- [ ] Instrument-panel conventions (§7): read-only metadata is plain text + hairline dividers (at
+      most a status lamp) — `Badge` for actionable states, faults and warnings only; live numeric
+      readouts use `font-variant-numeric: tabular-nums` in fixed slots; a map-overlay HUD is
+      `pointer-events: none`, edge-inset, `aria-hidden` and rAF-coalesced; status-bar / HUD chrome
+      reads theme or `--chart-*` tokens only.
+- [ ] `npx tsc --noEmit`, `npm run check:telemetry` (chart telemetry surfaced) and `npm run build`
+      pass; visual check through `npm run tauri dev`.
 
 ## Related Records
 - `MASTER_GUARDRAILS.md` Rule 7 (canonical statement).
@@ -250,4 +289,5 @@ drawer's reading width stays internal, released the moment the panel closes.
 - `memory-bank/decisionLog.md` — `[2026-09-25] Unified UI Component Standard (Watermelon UI)`.
 - `memory-bank/decisionLog.md` — `[2026-12-06] VCN Reusable-Module Port (Rules 11–12, skills, shell)`
   (the reserved §4b vocabulary and the §4c settings structure).
+- `memory-bank/decisionLog.md` — `[2026-12-18] Instrument-Panel & Telemetry Conventions (Rule 7 §7)`.
 - `memory-bank/progress.md` — verified gates for the token sheet and component base.

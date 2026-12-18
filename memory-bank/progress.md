@@ -1296,3 +1296,64 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `check:palette` OK, `check:tokens` 130/4, vite build 86 modules, `index-BSguaPc6.js`
   1,383.11 kB, CSS 103.30 kB unchanged).
 
+## What Works — Instrument Panel & Telemetry (2026-12-18, Phase 8)
+
+- **Conventions codified (`ui-standards.md` §7 + Rule 7).** Four rules for the chart surface, the
+  status bar and any future live readout — telemetry vs. alert badges, zero-reflow readouts,
+  floating HUD discipline, scheme-safe chrome — mirrored into `MASTER_GUARDRAILS.md` Rule 7 and
+  `.cline/rules/tauri-standards.md` Rule 7, with two checklist items and the `Badge` inventory row
+  narrowed to "actionable states, faults and warnings only".
+- **Facts row is telemetry, not pills.** `ChartView.tsx` renders title / archive ID / zoom range /
+  compression as plain text with hairline `--border` dividers and a teal 7 px LED soundings lamp
+  (`aria-hidden`); the five read-only `Badge`s are gone and the three warning `Badge`s (below
+  scale, outside coverage, no archive) stay beside their *Return to chart* action.
+  `AppStatusBar.tsx` demoted the mode readout to plain text (`app__statusbar__mode`); `Badge` is
+  left with the offline-preview warning flag only.
+- **Zero-reflow readouts.** `font-variant-numeric: tabular-nums` + fixed `ch` slots on the
+  status-bar counter (10ch), stat value (min 5ch), mode readout (min 10ch), the fact values and
+  every HUD slot (lat 9ch / lon 10ch / zoom 4ch / scale 13ch).
+- **Floating cursor HUD.** A `.chart-hud` capsule inside the new `.chart-view__map-frame` wrapper —
+  a **sibling** of the MapLibre container so React never reconciles into MapLibre's DOM —
+  `pointer-events: none`, inset `--space-3`, `aria-hidden="true"`, rAF-coalesced `mousemove` /
+  `mouseout` / `move` listeners writing `textContent` through four refs (no React state per pointer
+  event; cleanup cancels the rAF). Chrome reads `--chart-sea` / `--chart-text` / `--chart-rim` so
+  Day / Dusk / Night keep their measured contrast floors; scheme-following only (the dimmer
+  repaints the map layers, not the HUD).
+- **`src/chartTelemetry.ts` (new, pure — no DOM, no MapLibre, no logging):** `formatLatitude` /
+  `formatLongitude` (DD°MM.M′N|S / DDD°MM.M′E|W, fixed 9 / 10 chars, carry-safe rounding),
+  `formatZoom` (4 chars), `metresPerPixel`, `scaleDenominator` (96 dpi CSS reference),
+  `formatScale` (two-significant-figure `1:N`, monotonic with zoom), `TELEMETRY_PLACEHOLDER` `—`.
+- **New gate:** `scripts/check-chart-telemetry.mjs` (`npm run check:telemetry`) — fixed-width
+  formatting invariants, placeholder-not-zero, CSS mechanics (`pointer-events: none`, tabular
+  slots, `--chart-*` chrome, no raw colour literal), and the Badge-for-warnings rule in
+  `ChartView.tsx` / `AppStatusBar.tsx`.
+
+## Verified Gates (2026-12-18, Instrument Panel & Telemetry / Phase 8)
+
+- `npx tsc --noEmit` → exit 0 · `npm run check:tokens` → 130 declarations across 4 blocks ·
+  `npm run check:palette` → OK (3 schemes) · `npm run check:settings` → 6 sections agree ·
+  `npm run check:telemetry` → "Chart telemetry OK — lat 33°17.4′N · lon 118°16.2′W · zoom 09.0 ·
+  scale 1:970,000; HUD pointer-events:none + tabular-nums + ch slots + --chart-* chrome; Badge
+  reserved for warnings." · CSS structure check: `theme.css`, `ui.css`, `App.css` clean.
+- `npm run build` → exit 0: 87 modules transformed, built in 796 ms; `index-CVAWTUyN.css`
+  105.30 kB (+2.00 kB), `index-D3EMSQXr.js` 1,386.60 kB; docs bundle 40 files / 0.88 MB.
+- `cargo check --all-targets` → exit 0, **0 warnings** (2.96 s) · `cargo test --lib` → **129
+  passed; 0 failed; 2 ignored** (matches the last recorded 129 / 2).
+- Native smoke (`npm run tauri:dev`, fresh controlled session started after stopping the running
+  dev tree to clear the `tauri-build` resource lock): 26 new log lines — settings loaded, dev
+  server reachable at `localhost:1420`, db schema v3, archive `f9ad96db76ef5473` active,
+  `dashboard window booted`, `[chart] MapLibre map created`, `view centred` once, `style built …
+  (day)`, chart tile `z9/87/205` (1,283 B), backdrop `z4/2/6` (267 B); **0** ERROR/WARN/map-error/
+  failed/CSP/external lines.
+- **Owed (Rule 6 — no input automation here):** operator visual pass — facts row plain text +
+  dividers + soundings lamp, cursor capsule bottom-left updating lat/lon and zoom/scale, click-
+  through over the map, capsule re-theming Day/Dusk/Night, status-bar long-value stability;
+  packaged `npm run tauri build` not re-run (no Rust change).
+- **Scope:** no `src-tauri/`, `V004`, `capabilities/default.json`, `chartProtocol.ts`, `chart.ts`,
+  `src/types.ts` or `AppSettings` change; no new dependency, capability, token or UI primitive.
+- **Delegate review (`11-chart-telemetry-delegate-review.md`):** `ocr delegate preview` (workspace)
+  → 6 reviewable / 9 total files, 3 rule groups (package.json, CSS/default, JS/TS); `ocr review`
+  failed with the recorded OpenRouter provider error. One Low finding fixed — **P1** the rAF
+  assertion was satisfied by the pre-existing dimmer effect, now anchored on
+  `hudFrame = requestAnimationFrame(`; gates re-run green (`tsc` 0, `check:telemetry` OK).
+

@@ -6,7 +6,7 @@ justified it. Nothing is checked from assumption.
 
 ## Per-Phase Close-Out Loop (run at the end of every completed phase)
 
-> **Status: executed at the end of Phases 0–6.** The four steps below are the definition of
+> **Status: executed at the end of Phases 0–8.** The four steps below are the definition of
 > the loop; each phase's own *"Phase N close-out loop complete"* row records what actually happened,
 > including that `ocr review` could not run (no configured LLM provider) and which self-review
 > findings were fixed.
@@ -242,6 +242,34 @@ npm run check:palette         → Chart palette OK — 3 schemes, 12 scheme role
 npm run build                 → 86 modules transformed, built in 2.04s; index-B578iWY1.js 1,383.08 kB; CSS 103.30 kB
 tauri:dev log → style built for archive f9ad96db76ef5473 (day); chart z9/87/205 1,283 B; backdrop z4/2/6 267 B
 tauri:dev log → 26 new lines, 0 ERROR/WARN/map-error/failed/CSP/external
+```
+
+## Phase 8 — Instrument-panel & telemetry conventions (2026-12-18)
+
+- [x] **Conventions codified:** `ui-standards.md` §7 (telemetry vs. alert badges; zero-reflow readouts; floating HUD discipline; scheme-safe chrome) + two pre-flight checklist items + the `Badge` inventory row narrowed to "actionable states, faults and warnings only"; `MASTER_GUARDRAILS.md` Rule 7 bullet; `.cline/rules/tauri-standards.md` Rule 7 bullet
+- [x] **Facts bar → telemetry:** `ChartView.tsx` renders title / ID / zoom range / compression as plain text with hairline `--border` dividers and a teal 7 px soundings lamp (`aria-hidden`); the 5 read-only `Badge`s removed, the 3 warning `Badge`s kept (`Below chart scale`, `Outside chart coverage`, `No chart archive`). `AppStatusBar.tsx` mode readout demoted to plain text (`app__statusbar__mode`) — `Badge` left with the offline-preview warning flag only
+- [x] **Zero-reflow readouts:** `font-variant-numeric: tabular-nums` + fixed `ch` slots on `.app__statusbar__counter` (10ch), `.app__statusbar__stat-value` (min 5ch), `.app__statusbar__mode` (min 10ch), `.chart-view__fact-value` and every HUD slot (lat 9ch / lon 10ch / zoom 4ch / scale 13ch)
+- [x] **Floating cursor HUD:** `.chart-hud` capsule in a new `.chart-view__map-frame` wrapper — a sibling of the MapLibre container, `pointer-events: none`, inset `--space-3`, `aria-hidden="true"`, rAF-coalesced `mousemove` / `mouseout` / `move` writing `textContent` through 4 refs (no React state per pointer event, cleanup cancels the rAF); reads `--chart-sea` / `--chart-text` / `--chart-rim` (scheme-following; the dimmer repaints map layers only)
+- [x] **`src/chartTelemetry.ts` (new, pure):** `formatLatitude` / `formatLongitude` (DD°MM.M′N|S / DDD°MM.M′E|W, fixed 9 / 10 chars, carry-safe rounding), `formatZoom` (4 chars), `metresPerPixel`, `scaleDenominator` (96 dpi CSS reference), `formatScale` (2-sig-fig `1:N`, monotonic in zoom), `TELEMETRY_PLACEHOLDER` `—`
+- [x] **Gate:** `scripts/check-chart-telemetry.mjs` (`npm run check:telemetry`) — formatting invariants, placeholder-not-zero, CSS mechanics (`pointer-events: none`, `tabular-nums`, `ch` slots, `--chart-*` chrome, no raw colour literal), Badge-for-warnings rule. Host review fixed **P1** (rAF assertion was satisfied by the pre-existing dimmer effect → anchored on `hudFrame = requestAnimationFrame(`)
+- [x] Gates: `npx tsc --noEmit` exit 0 · `npm run check:tokens` 130/4 · `npm run check:palette` OK · `npm run check:settings` 6 · `npm run check:telemetry` OK · `npm run build` exit 0, 87 modules, 796 ms (`index-CVAWTUyN.css` 105.30 kB; `index-D3EMSQXr.js` 1,386.60 kB) · `cargo check --all-targets` exit 0, zero warnings · `cargo test --lib` 129 passed, 0 failed, 2 ignored
+- [x] Native smoke (`npm run tauri:dev`, fresh controlled session): 26 new log lines — settings loaded, `dev server reachable at localhost:1420`, db schema v3, archive `f9ad96db76ef5473` active, `dashboard window booted`, `[chart] MapLibre map created`, `view centred` once, `style built … (day)`, chart tile z9/87/205 (1,283 B), backdrop z4/2/6 (267 B); **0** ERROR/WARN/map-error/failed/CSP/external lines. (The operator's earlier live dev session HMR-logged one transient `TELEMETRY_PLACEHOLDER is not defined` while the import edit had not yet landed; the next reload recovered — see `memory-bank/mistakes.md` §24 and the controlled smoke baseline.)
+- [x] Evidence docs: `memory-bank/progress.md` / `decisionLog.md` / `mistakes.md` §24; this page
+- [x] `ocr delegate preview` (workspace) → **6 reviewable / 9 total** files; `ocr delegate rule` → 3 groups (package.json, CSS/default, JS/TS); `ocr review` failed with the recorded OpenRouter provider error; report `tile-sandbox-eval/11-chart-telemetry-delegate-review.md`; **P1** fixed; gates re-run green (`tsc` 0, `check:telemetry` OK)
+- [ ] Operator-owed (Rule 6 — no input automation here): visual pass — facts row plain text + dividers + soundings lamp, cursor capsule bottom-left updating lat/lon and zoom/scale, click-through over the map, capsule re-themes Day/Dusk/Night, status-bar long-value stability
+- [ ] Not run: `npm run tauri build`; no `src-tauri/`, `V004`, `capabilities/default.json`, `chartProtocol.ts`, `chart.ts`, `src/types.ts` or `AppSettings` change; no new dependency, token or UI primitive
+
+**Phase 8 gate log (exact):**
+```text
+npx tsc --noEmit              → exit 0
+npm run check:tokens          → Token parity OK — 130 declarations across 4 token block(s) match
+npm run check:palette         → Chart palette OK — 3 schemes, 12 scheme roles + 4 fixed tokens, 3 dimmer presets, 1.04 tier floor
+npm run check:settings        → Settings parity OK — 6 sections agree across tabs.ts, settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance)
+npm run check:telemetry       → Chart telemetry OK — lat 33°17.4′N · lon 118°16.2′W · zoom 09.0 · scale 1:970,000; HUD pointer-events:none + tabular-nums + ch slots + --chart-* chrome; Badge reserved for warnings.
+npm run build                 → 87 modules transformed, built in 796 ms; index-CVAWTUyN.css 105.30 kB; index-D3EMSQXr.js 1,386.60 kB
+cargo check --all-targets     → exit 0, 0 warnings (Finished dev profile in 2.96s)
+cargo test --lib              → 129 passed; 0 failed; 2 ignored
+tauri:dev log → 26 new lines; dashboard window booted — http://localhost:1420/; style built for archive f9ad96db76ef5473 (day); chart z9/87/205 1,283 B; backdrop z4/2/6 267 B; 0 ERROR/WARN/map-error/failed/CSP/external
 ```
 
 ## Gate Log

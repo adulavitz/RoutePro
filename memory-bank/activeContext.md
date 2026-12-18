@@ -1,6 +1,19 @@
 # Active Context
 
 ## Current Focus
+- **Instrument-panel & telemetry conventions — Phase 8 (2026-12-18).** The four conventions are
+  codified in `.cline/rules/ui-standards.md` §7 (+ `MASTER_GUARDRAILS.md` Rule 7 and
+  `.cline/rules/tauri-standards.md` Rule 7) and applied to the chart surface and status bar:
+  `ChartView`'s facts row is plain telemetry text with hairline dividers and a soundings lamp
+  (`Badge` only for the three warning states), the status bar's mode readout is plain text with
+  `tabular-nums` + fixed `ch` slots, and a floating cursor HUD (`.chart-hud`, sibling of the
+  MapLibre container) shows lat / lon / zoom / scale in fixed slots, rAF-coalesced through refs,
+  `pointer-events: none`, `aria-hidden`, reading the scheme-switched `--chart-*` tokens. New pure
+  `src/chartTelemetry.ts` + gate `scripts/check-chart-telemetry.mjs` (`npm run check:telemetry`).
+  Evidence: `cargo test --lib` **129 passed, 0 failed, 2 ignored**; `cargo check --all-targets` 0
+  warnings; `tsc` 0; `check:tokens` 130/4; `check:palette` OK; `check:settings` 6;
+  `check:telemetry` OK; `npm run build` **87 modules**; `tauri:dev` smoke 26 new lines, 0
+  ERROR/WARN. Delegate review report `tile-sandbox-eval/11-chart-telemetry-delegate-review.md`.
 - **Vessel record, session skeleton, splash gate and report helper (2026-12-07).** Four surfaces landed
   together and the template's second real relational consumer arrived with them. `vessel_info` is
   **V003** — one singleton row (`CHECK (id = 1)`), validated and stamped in `src-tauri/src/vessel.rs`,
@@ -123,6 +136,15 @@
   really on.
 
 ## Recent Changes
+- **Instrument-panel & telemetry conventions — Phase 8 (2026-12-18).** `ui-standards.md` §7 + the
+  Rule 7 bullets; `src/chartTelemetry.ts` (new pure formatter/scale module);
+  `scripts/check-chart-telemetry.mjs` + `npm run check:telemetry`; `ChartView.tsx` facts row to
+  telemetry text + dividers + lamp and the rAF-coalesced `.chart-hud` capsule (new
+  `.chart-view__map-frame` wrapper); `AppStatusBar.tsx` mode readout → plain text; `App.css`
+  telemetry/hud rules + `tabular-nums` / `ch` slots / `app__statusbar__mode`. Recorded in
+  `decisionLog.md` — `[2026-12-18] Instrument-Panel & Telemetry Conventions (Rule 7 §7)`;
+  environment pitfall in `mistakes.md` §24 (a running `tauri dev` app blocks `cargo check` with
+  `os error 32`); report `tile-sandbox-eval/11-chart-telemetry-delegate-review.md`.
 - **`template-harvest` — the ninth skill (2026-12-07).** New
   `.agent/skills/template-harvest/SKILL.md` runs the harvest as four passes — inventory and diff
   (Rust modules, migrations, primitives, shells, settings panes, bridge doors, scripts, tests),

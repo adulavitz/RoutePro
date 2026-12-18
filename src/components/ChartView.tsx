@@ -46,6 +46,13 @@ import {
 } from "../chartPalette";
 import { logExternalRequest, registerChartProtocol } from "../chartProtocol";
 import {
+  TELEMETRY_PLACEHOLDER,
+  formatLatitude,
+  formatLongitude,
+  formatScale,
+  formatZoom,
+} from "../chartTelemetry";
+import {
   applyChartScheme,
   applyStylePaint,
   buildChartStyle,
@@ -138,6 +145,11 @@ function chartAriaLabel(
 export function ChartView() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  /** The HUD's four fixed slots — written directly in an rAF, never through React state. */
+  const hudLatRef = useRef<HTMLSpanElement | null>(null);
+  const hudLonRef = useRef<HTMLSpanElement | null>(null);
+  const hudZoomRef = useRef<HTMLSpanElement | null>(null);
+  const hudScaleRef = useRef<HTMLSpanElement | null>(null);
   /** Which archive the map is currently showing — so a repaint never re-centres it. */
   const shownArchiveRef = useRef<string | null>(null);
   /** The paint state the live map already carries — what the paint-only effect compares against. */
@@ -213,8 +225,48 @@ export function ChartView() {
       logError(`[chart] map error: ${message}`);
       setFailure(`Chart error: ${message}`);
     });
+
+    // The instrument HUD (`ui-standards.md` §7): pointer moves and camera changes arrive at
+    // display rate, so the four readouts are written into their fixed slots from one
+    // rAF-coalesced callback instead of React state — a render per mouse move would re-run the
+    // style-owning effects while the operator is only pointing.  The cursor pair is `null`
+    // whenever the pointer is off the map, which leaves the placeholder rather than a
+    // fabricated zero.
+    let cursor: [number, number] | null = null;
+    let hudFrame = 0;
+    const flushHud = () => {
+      hudFrame = 0;
+      if (hudLatRef.current) {
+        hudLatRef.current.textContent = cursor ? formatLatitude(cursor[1]) : TELEMETRY_PLACEHOLDER;
+      }
+      if (hudLonRef.current) {
+        hudLonRef.current.textContent = cursor ? formatLongitude(cursor[0]) : TELEMETRY_PLACEHOLDER;
+      }
+      const zoom = map.getZoom();
+      if (hudZoomRef.current) hudZoomRef.current.textContent = formatZoom(zoom);
+      if (hudScaleRef.current) {
+        hudScaleRef.current.textContent = formatScale(map.getCenter().lat, zoom);
+      }
+    };
+    const scheduleHud = () => {
+      if (hudFrame === 0) hudFrame = requestAnimationFrame(flushHud);
+    };
+    map.on("mousemove", (event) => {
+      cursor = [event.lngLat.lng, event.lngLat.lat];
+      scheduleHud();
+    });
+    map.on("mouseout", () => {
+      cursor = null;
+      scheduleHud();
+    });
+    // `move` fires for panning AND zooming, so the camera readouts need no second listener.
+    map.on("move", scheduleHud);
+    flushHud();
+
     logInfo("[chart] MapLibre map created");
     return () => {
+      cancelAnimationFrame(hudFrame);
+      map.off("move", scheduleHud);
       map.remove();
       mapRef.current = null;
     };
@@ -364,13 +416,29 @@ export function ChartView() {
         <div className="chart-view__facts">
           {active ? (
             <>
-              <Badge variant="info">{active.title}</Badge>
-              <Badge variant="neutral">{active.archive_id}</Badge>
-              <Badge variant="neutral">
-                z{active.min_zoom}–{active.max_zoom}
-              </Badge>
-              <Badge variant="neutral">{active.archive_tile_compression}</Badge>
-              {active.has_soundings ? <Badge variant="success">soundings</Badge> : null}
+              {/* Read-only archive metadata is telemetry (ui-standards §7): plain text with
+                  hairline dividers and at most a status lamp.  `Badge` stays for the warning
+                  states below — those are the actionable/fault chrome. */}
+              <span className="chart-view__fact chart-view__fact--title">{active.title}</span>
+              <span className="chart-view__divider" aria-hidden="true" />
+              <span className="chart-view__fact">
+                ID <span className="chart-view__fact-value">{active.archive_id}</span>
+              </span>
+              <span className="chart-view__divider" aria-hidden="true" />
+              <span className="chart-view__fact">
+                z<span className="chart-view__fact-value">{active.min_zoom}–{active.max_zoom}</span>
+              </span>
+              <span className="chart-view__divider" aria-hidden="true" />
+              <span className="chart-view__fact">{active.archive_tile_compression}</span>
+              {active.has_soundings ? (
+                <>
+                  <span className="chart-view__divider" aria-hidden="true" />
+                  <span className="chart-view__fact">
+                    <span className="chart-view__lamp chart-view__lamp--ok" aria-hidden="true" />
+                    soundings
+                  </span>
+                </>
+              ) : null}
               {coverageState === "below-scale" ? (
                 <Badge variant="warning">Below chart scale — z &lt; {active.min_zoom}</Badge>
               ) : null}
@@ -454,12 +522,48 @@ export function ChartView() {
         </Toast>
       )}
 
-      <div
-        className="chart-view__map"
-        ref={containerRef}
-        role="application"
-        aria-label={chartAriaLabel(active, coverageState, display.scheme)}
-      />
+      <div className="chart-view__map-frame">
+        <div
+          className="chart-view__map"
+          ref={containerRef}
+          role="application"
+          aria-label={chartAriaLabel(active, coverageState, display.scheme)}
+        />
+        {/* The cursor capsule overlays the map without touching it: it is a sibling of the
+            MapLibre container (React never reconciles against MapLibre's own DOM),
+            `pointer-events: none` so pan/zoom pass straight through, edge-inset so an edge grip
+            or drawer never covers it, and `aria-hidden` because a live pointer value must not
+            be announced. */}
+        <div className="chart-hud" aria-hidden="true">
+          <span className="chart-hud__field">
+            <span className="chart-hud__label">Lat</span>
+            <span className="chart-hud__value chart-hud__value--lat" ref={hudLatRef}>
+              {TELEMETRY_PLACEHOLDER}
+            </span>
+          </span>
+          <span className="chart-hud__divider" aria-hidden="true" />
+          <span className="chart-hud__field">
+            <span className="chart-hud__label">Lon</span>
+            <span className="chart-hud__value chart-hud__value--lon" ref={hudLonRef}>
+              {TELEMETRY_PLACEHOLDER}
+            </span>
+          </span>
+          <span className="chart-hud__divider" aria-hidden="true" />
+          <span className="chart-hud__field">
+            <span className="chart-hud__label">Zoom</span>
+            <span className="chart-hud__value chart-hud__value--zoom" ref={hudZoomRef}>
+              {TELEMETRY_PLACEHOLDER}
+            </span>
+          </span>
+          <span className="chart-hud__divider" aria-hidden="true" />
+          <span className="chart-hud__field">
+            <span className="chart-hud__label">Scale</span>
+            <span className="chart-hud__value chart-hud__value--scale" ref={hudScaleRef}>
+              {TELEMETRY_PLACEHOLDER}
+            </span>
+          </span>
+        </div>
+      </div>
 
       {active && (
         <p className="chart-view__note">

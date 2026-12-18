@@ -106,6 +106,16 @@
   are one-concern-per-file panes under `src/components/settings/` behind a barrel, with a single tab
   vocabulary (`tabs.ts`) that a parity gate checks against the Rust deep-link validator and the
   window's own routing — never a monolithic modal that grows a form, a table and a manager.
+- **Instrument-panel & telemetry conventions (`ui-standards.md` §7).** The chart surface, the
+  status bar and any future live readout are an instrument panel: read-only metadata is plain text
+  with hairline dividers and at most a compact status lamp — `Badge` is reserved for actionable
+  states, faults and warnings; every live numeric readout (cursor lat/lon, zoom, scale,
+  status-bar counter or stat) uses `font-variant-numeric: tabular-nums` in a fixed-width slot so a
+  changing value never reflows the layout; a map-overlay HUD is `pointer-events: none`,
+  edge-inset, `aria-hidden` and rAF-coalesced through refs (no React state per pointer event), a
+  sibling of the MapLibre container; and status-bar / HUD chrome reads theme or `--chart-*` tokens
+  only — never a raw hex literal or an uncalibrated glow — so Day, Dusk and Night contrast floors
+  hold. `npm run check:telemetry` enforces the mechanical half.
 - Adding to this list is an architecture change: update this rule, `.cline/rules/ui-standards.md`
   and the barrel doc comment in the same change.
 - **Single documented exception:** the runtime fault overlay and the missing-`#root` fallback in

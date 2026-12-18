@@ -14,7 +14,8 @@ import { Badge, cx } from "./ui";
  *                  blue active, amber warning, red error) plus the message, so the copy can stay
  *                  low-profile while the state still reads at a glance.  A determinate progress
  *                  adds a monospace counter once the backend reports one.
- *   • **right**  — auxiliary stats and the active mode badge.
+ *   • **right**  — auxiliary stats and the active mode readout (plain telemetry text, never a
+ *                  `Badge`: the mode is read-only state, not an alert — ui-standards §7).
  *
  * Rule 7: this is application chrome built from an approved primitive (`Badge`) plus token-styled
  * spans; every class lives in `App.css` and references design tokens only — there is no raw colour
@@ -75,7 +76,9 @@ export function AppStatusBar({ mode }: AppStatusBarProps) {
             <span className="app__statusbar__stat-value">{stat.value}</span>
           </span>
         ))}
-        <Badge variant="info">{MODE_LABELS[mode]}</Badge>
+        {/* The active mode is read-only telemetry, not an alert state: plain text in a fixed
+            slot, so `Badge` stays reserved for faults and warnings (ui-standards §7). */}
+        <span className="app__statusbar__mode">{MODE_LABELS[mode]}</span>
       </div>
     </footer>
   );
