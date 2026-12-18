@@ -39,6 +39,10 @@ export const CHART_TOKEN_ROLES = {
   haloDark: "--chart-halo-dark",
   outlineIdle: "--chart-outline-idle",
   outlineActive: "--chart-outline-active",
+  // HUD / scale-bar chrome ground: read by CSS under `[data-chart-scheme]`, not painted into
+  // the map style — registered here so `--chart-*` stays one audited table and the palette gate
+  // can require it in every scheme block.
+  hudSurface: "--chart-hud-surface",
 } as const;
 
 export type ChartColorRole = keyof typeof CHART_TOKEN_ROLES;
@@ -112,7 +116,7 @@ export const DEPTH_TIER_FLOOR = 1.04;
 const INK_ROLES: ReadonlyArray<ChartColorRole> = ["haloLight", "haloDark"];
 
 /** Roles the dimmer leaves alone outright — chrome the operator aims with. */
-const CHROME_ROLES: ReadonlyArray<ChartColorRole> = ["outlineIdle", "outlineActive"];
+const CHROME_ROLES: ReadonlyArray<ChartColorRole> = ["outlineIdle", "outlineActive", "hudSurface"];
 
 type Rgb = [number, number, number];
 

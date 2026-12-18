@@ -1700,3 +1700,55 @@
 - **Scope:** no `src-tauri/`, `V004`, `capabilities/default.json`, `chartProtocol.ts`, `chart.ts`,
   `src/types.ts` or `AppSettings` change; no new dependency, capability, token or UI primitive.
 
+## [2026-12-18] Tile Manager Sandbox — Phase 8.1: HUD centering, `--chart-hud-surface` and the nautical scale bar
+
+- **Decision (HUD token, Route A):** the cursor capsule no longer borrows `--chart-sea` as its
+  ground. One new scheme-varying token, `--chart-hud-surface`, joins the `--chart-*` table in
+  `src/styles/theme.css` (`:root` day `#ffffff`; `[data-chart-scheme="dusk"]` `#0f1b21`;
+  `[data-chart-scheme="night"]` `#0e1519`) and is mirrored into `docs-site/src/css/tokens.css`
+  (`check:tokens` 130 → **133 declarations across 4 blocks**). Ink and hairline stay `--chart-text`
+  and `--chart-rim`. Measured with the palette maths: ink 21.00 / 13.94 / 8.98:1 and rim 7.04 /
+  4.19 / 1.76:1 against the surface in day / dusk / night (ink clears the same 7:1 text floor the
+  dimmer enforces; the surface sits 1.23 / 1.20 / 1.14:1 off the sea). Opaque white for Day was
+  chosen over a translucent plate so ink contrast cannot vary with the chart feature beneath it.
+- **Decision (registry):** `hudSurface: "--chart-hud-surface"` joins `CHART_TOKEN_ROLES` in
+  `src/chartPalette.ts` (so `check:palette` requires it in every scheme block and forbids an
+  unregistered `--chart-*` token — now **13 scheme roles + 4 fixed tokens**) and `CHROME_ROLES`
+  (explicit: the dimmer multiplies map symbology only and leaves HUD chrome at full calibration).
+  It is not painted into the style; CSS reads it under `[data-chart-scheme]`, so Day/Dusk/Night
+  re-themes the capsule and scale bar with no React state change.
+- **Decision (layout):** `.chart-hud` is centered along the bottom of `.chart-view__map-frame` —
+  `inset-inline-start: 50%; transform: translateX(-50%)` (logical spelling of `left: 50%`; Vite's
+  CSS lowering emits `left:50%` for LTR and `right:50%` for RTL plus `transform:translate(-50%)`),
+  keeping `inset-block-end: var(--space-3)`, `pointer-events: none`, `aria-hidden`, `tabular-nums`
+  and the fixed `ch` slots. Slots reordered **Zoom | Lat | Lon | Scale** so the cursor pair sits in
+  the middle flanked by the camera readouts.
+- **Decision (scale bar):** MapLibre v6.22.0 exports `ScaleControl` (`ScaleControlOptions = {
+  maxWidth?: number; unit?: "imperial" | "metric" | "nautical" }`, default `maxWidth: 100`, default
+  position `bottom-left`). `ChartView` mounts `new ScaleControl({ unit: "nautical" })` at
+  `"bottom-left"` once in the map-creation effect (`map.remove()` removes it). It builds
+  `.maplibregl-ctrl.maplibregl-ctrl-scale` and writes `style.width` inline (the bar length *is* the
+  scale — width deliberately not set in CSS). Styled in `App.css` from the same HUD tokens with the
+  three-class selector `.chart-view__map .maplibregl-ctrl.maplibregl-ctrl-scale`, which outranks
+  MapLibre's `.maplibregl-ctrl-bottom-left .maplibregl-ctrl` margin rule (0,2,0) regardless of
+  which stylesheet the bundler emits last; 1px `--chart-rim` bracket, `--chart-hud-surface` ground,
+  `--chart-text` ink, mono `--text-xs`, `--space-3` bottom-left margin aligned to the capsule, and
+  `pointer-events: none` so the read-only ruler never swallows a map drag.
+- **Gate:** `scripts/check-chart-telemetry.mjs` now asserts the centered HUD declarations, the
+  `--chart-hud-surface` ground, the scale-bar rule's three tokens + `pointer-events: none` + no raw
+  colour literal, the Zoom | Lat | Lon | Scale markup order, and the `ScaleControl` nautical /
+  bottom-left mount.
+- **Verification:** `tsc` 0 · `check:tokens` 133/4 · `check:palette` OK (3 schemes, 13 scheme
+  roles + 4 fixed) · `check:telemetry` OK · CSS structure clean (theme/ui/App flat; keyframe blocks
+  only) · bundle audit: `.chart-view__map .maplibregl-ctrl.maplibregl-ctrl-scale` and three
+  `--chart-hud-surface` declarations present, no mis-scoped `.ui-` selectors, no raw colour in
+  `.chart-hud` · `npm run build` 87 modules, 586 ms (`index-DVGEEBhb.css` 105.81 kB;
+  `index-BSmFWbni.js` 1,388.31 kB) · `npm run tauri:dev` smoke (fresh controlled session after
+  stopping the stale dev tree): 26 new log lines, 0 ERROR/WARN/map-error/failed/CSP/external.
+- **Owed:** operator visual pass — centered capsule + slot order, Day/Dusk/Night capsule and scale
+  bar re-theming, scale-bar ruler width tracking zoom, scale bar drag-through; narrow-width overlap
+  between the centered capsule (~410 px) and the bottom-left scale bar below roughly 650 px is
+  accepted for this polish commit and flagged. Packaged `npm run tauri build` not re-run.
+- **Scope:** one new `--chart-*` token (+ docs mirror + role entry); no `src-tauri/`, migration,
+  capability, dependency or UI primitive change.
+

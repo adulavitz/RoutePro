@@ -9,8 +9,10 @@
  *      count across every value in range, carry minutes into the next degree instead of emitting
  *      `60.0′`, and answer the placeholder — never a fabricated zero — for an unstateable value.
  *   2. **Zero-reflow chrome.** Every live numeric readout sets `font-variant-numeric: tabular-nums`
- *      and a fixed `ch` slot; the HUD is `pointer-events: none`, inset from the map edges, and
- *      reads scheme-safe `--chart-*` tokens only (no hex/rgb literal).
+ *      and a fixed `ch` slot; the HUD is `pointer-events: none`, centered along the bottom edge,
+ *      and reads scheme-safe `--chart-*` tokens only (no hex/rgb literal) — the dedicated
+ *      `--chart-hud-surface` ground, `--chart-text` ink and `--chart-rim` hairline.  MapLibre's
+ *      nautical `ScaleControl` is the same chrome, scoped under `.chart-view__map`.
  *   3. **Telemetry is not alert chrome.** `Badge` stays reserved for warning/fault/actionable
  *      states: `ChartView`'s read-only archive facts render as plain text, not pills, and the
  *      status bar's mode readout is plain telemetry text.
@@ -203,8 +205,9 @@ function expectDecl(selector, declaration) {
 
 expectDecl(".chart-hud", "pointer-events: none;");
 expectDecl(".chart-hud", "inset-block-end: var(--space-3);");
-expectDecl(".chart-hud", "inset-inline-start: var(--space-3);");
-expectDecl(".chart-hud", "background: var(--chart-sea);");
+expectDecl(".chart-hud", "inset-inline-start: 50%;");
+expectDecl(".chart-hud", "transform: translateX(-50%);");
+expectDecl(".chart-hud", "background: var(--chart-hud-surface);");
 expectDecl(".chart-hud", "color: var(--chart-text);");
 expectDecl(".chart-hud", "border: 1px solid var(--chart-rim);");
 const hudBody = ruleBody(".chart-hud");
@@ -219,6 +222,15 @@ for (const slot of ["lat", "lon", "zoom", "scale"]) {
   }
 }
 expectDecl(".chart-hud__divider", "background: var(--chart-rim);");
+const SCALE_RULE = ".chart-view__map .maplibregl-ctrl.maplibregl-ctrl-scale";
+expectDecl(SCALE_RULE, "background-color: var(--chart-hud-surface);");
+expectDecl(SCALE_RULE, "color: var(--chart-text);");
+expectDecl(SCALE_RULE, "border-color: var(--chart-rim);");
+expectDecl(SCALE_RULE, "pointer-events: none;");
+const scaleBody = ruleBody(SCALE_RULE);
+if (scaleBody !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(scaleBody)) {
+  fail(`${SCALE_RULE} must read --chart-* tokens only — a raw colour literal breaks the scheme contract`);
+}
 expectDecl(".chart-view__map-frame", "position: relative;");
 expectDecl(".chart-view__divider", "background: var(--border);");
 expectDecl(".chart-view__lamp--ok", "background: var(--success);");
@@ -259,6 +271,29 @@ if (!chartView.includes('map.on("mousemove"')) fail("ChartView.tsx has no mousem
 if (!/hudFrame\s*=\s*requestAnimationFrame\(/.test(chartView)) {
   fail("ChartView.tsx must coalesce HUD updates through requestAnimationFrame");
 }
+// The HUD slots read Zoom | Lat | Lon | Scale — the cursor pair centred, flanked by the camera
+// readouts.  Measured on the rendered markup rather than the whole file so the class names in
+// the CSS comment/refs cannot satisfy the order check.
+const hudStart = chartView.indexOf('className="chart-hud"');
+if (hudStart !== -1) {
+  const hudEnd = chartView.indexOf("</div>", hudStart);
+  const hudMarkup = chartView.slice(hudStart, hudEnd === -1 ? undefined : hudEnd);
+  const slotIndex = ["zoom", "lat", "lon", "scale"].map((slot) =>
+    hudMarkup.indexOf(`chart-hud__value--${slot}`),
+  );
+  if (
+    slotIndex.some((index) => index === -1) ||
+    slotIndex.some((index, i) => i > 0 && index <= slotIndex[i - 1])
+  ) {
+    fail("ChartView.tsx HUD slots must read Zoom | Lat | Lon | Scale (cursor pair centred)");
+  }
+}
+if (!/new ScaleControl\(\{\s*unit:\s*"nautical"/.test(chartView)) {
+  fail('ChartView.tsx must mount MapLibre\'s ScaleControl with unit: "nautical"');
+}
+if (!/addControl\([^;]*"bottom-left"\)/.test(chartView)) {
+  fail('ChartView.tsx must mount the scale bar at "bottom-left"');
+}
 
 const statusBar = read(STATUS_BAR);
 if (!statusBar.includes("app__statusbar__mode")) {
@@ -279,8 +314,8 @@ if (problems.length > 0) {
 console.log(
   `Chart telemetry OK — lat ${formatLatitude(33.2908)} · lon ${formatLongitude(-118.2704)} · ` +
     `zoom ${formatZoom(9)} · scale ${formatScale(33.3, 9)}; ` +
-    "HUD pointer-events:none + tabular-nums + ch slots + --chart-* chrome; " +
-    "Badge reserved for warnings.",
+    "HUD centered + pointer-events:none + tabular-nums + ch slots + --chart-hud-surface chrome; " +
+    "nautical ScaleControl styled from the same tokens; Badge reserved for warnings.",
 );
 
 

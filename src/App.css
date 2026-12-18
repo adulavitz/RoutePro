@@ -830,21 +830,24 @@
 }
 
 /* The floating cursor HUD (`ui-standards.md` §7): a sibling of the MapLibre container, so React
-   never reconciles against MapLibre's own DOM.  It never intercepts pointer events, stays inset
-   from every map edge so an edge grip or drawer handle never covers it, and takes its ground,
-   ink and hairline from the scheme-switched `--chart-*` tokens — Day, Dusk and Night keep their
-   measured contrast floors, and the chart dimmer repaints only the map layers beneath it. */
+   never reconciles against MapLibre's own DOM.  Centered along the bottom edge and inset by
+   `--space-3` (clear of an edge grip or drawer handle), it never intercepts pointer events and
+   takes its ground, ink and hairline from the scheme-switched `--chart-*` tokens — the dedicated
+   `--chart-hud-surface` plate (Day white; Dusk/Night dark and low-glare) rather than the chart
+   sea, so Day, Dusk and Night keep their measured contrast floors while the chart dimmer
+   repaints only the map layers beneath it. */
 .chart-hud {
   position: absolute;
   inset-block-end: var(--space-3);
-  inset-inline-start: var(--space-3);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--chart-rim);
   border-radius: var(--radius-md);
-  background: var(--chart-sea);
+  background: var(--chart-hud-surface);
   color: var(--chart-text);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -892,6 +895,27 @@
 
 .chart-hud__value--scale {
   inline-size: 13ch;
+}
+
+/* MapLibre's nautical `ScaleControl` (ChartView.tsx) shares the HUD chrome: the same scheme
+   surface, ink and hairline, and the same bottom inset so its bracket lines up with the capsule.
+   The three-class selector outranks MapLibre's own `.maplibregl-ctrl-bottom-left .maplibregl-ctrl`
+   margin rule (0,2,0) regardless of which stylesheet the bundler emits last.  Width is written
+   inline by the control (the bar length IS the scale), so it is deliberately not set here; the
+   read-only ruler is pointer-transparent like the HUD. */
+.chart-view__map .maplibregl-ctrl.maplibregl-ctrl-scale {
+  margin: 0 0 var(--space-3) var(--space-3);
+  padding: 0 var(--space-1);
+  border-color: var(--chart-rim);
+  border-style: solid;
+  border-width: 0 1px 1px;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background-color: var(--chart-hud-surface);
+  color: var(--chart-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+  pointer-events: none;
 }
 
 .chart-view__note {

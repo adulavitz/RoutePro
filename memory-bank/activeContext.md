@@ -1,6 +1,16 @@
 # Active Context
 
 ## Current Focus
+- **HUD layout & nautical scale bar — Phase 8.1 (2026-12-18).** The cursor capsule is centered along
+  the bottom of `.chart-view__map-frame` with slots **Zoom | Lat | Lon | Scale**, its ground is the
+  new scheme-varying `--chart-hud-surface` token (day `#ffffff`, dusk `#0f1b21`, night `#0e1519` —
+  registered in `CHART_TOKEN_ROLES` + `CHROME_ROLES`, mirrored into the docs token sheet), and
+  MapLibre v6's own `ScaleControl({ unit: "nautical" })` is mounted at `bottom-left` and styled from
+  the same three HUD tokens. Evidence: `tsc` 0; `check:tokens` **133/4**; `check:palette` OK
+  (13 scheme roles + 4 fixed); `check:telemetry` OK; CSS structure + bundle audit clean;
+  `npm run build` **87 modules** (CSS 105.81 kB, JS 1,388.31 kB); `tauri:dev` smoke 26 new lines,
+  0 ERROR/WARN. Next: inspect `ContextDrawer` / `AppShell` (`src/components/`) for the left floating
+  setup drawer.
 - **Instrument-panel & telemetry conventions — Phase 8 (2026-12-18).** The four conventions are
   codified in `.cline/rules/ui-standards.md` §7 (+ `MASTER_GUARDRAILS.md` Rule 7 and
   `.cline/rules/tauri-standards.md` Rule 7) and applied to the chart surface and status bar:
@@ -136,6 +146,14 @@
   really on.
 
 ## Recent Changes
+- **HUD layout & nautical scale bar — Phase 8.1 (2026-12-18).** `theme.css` + docs mirror gained
+  `--chart-hud-surface` (3 scheme values); `chartPalette.ts` registry + `CHROME_ROLES`;
+  `ChartView.tsx` mounts `ScaleControl({ unit: "nautical" })` at `bottom-left` and reorders the HUD
+  to Zoom | Lat | Lon | Scale; `App.css` centers `.chart-hud` (`inset-inline-start: 50%` +
+  `translateX(-50%)`), swaps its background to `--chart-hud-surface`, and styles
+  `.chart-view__map .maplibregl-ctrl.maplibregl-ctrl-scale`; `scripts/check-chart-telemetry.mjs`
+  updated (centered HUD, surface token, scale-bar tokens, slot order, control mount);
+  `ui-standards.md` §7.3/§7.4 wording; records in `decisionLog.md` and `progress.md`.
 - **Instrument-panel & telemetry conventions — Phase 8 (2026-12-18).** `ui-standards.md` §7 + the
   Rule 7 bullets; `src/chartTelemetry.ts` (new pure formatter/scale module);
   `scripts/check-chart-telemetry.mjs` + `npm run check:telemetry`; `ChartView.tsx` facts row to

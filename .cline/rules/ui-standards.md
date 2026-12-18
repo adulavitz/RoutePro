@@ -241,21 +241,23 @@ alerts. Four rules apply to every one of them:
    slot width (`ch`) and a fixed line height, so a changing value never jitters or pushes its
    neighbours. The map canvas must never move because a digit changed.
 3. **Floating HUD discipline.** A readout that overlays the map is `pointer-events: none`, stays
-   inset from the map edges (`--space-*`) so an edge grip or drawer handle never covers it, is
-   `aria-hidden` (a live pointer value must never be announced), and coalesces its updates through
-   a single `requestAnimationFrame` that writes `textContent` through refs — no React state per
-   pointer event, so MapLibre's render loop is unaffected. It is a sibling of the MapLibre
-   container, never a child React reconciles against MapLibre's own DOM.
+   inset from the map edges (`--space-*`) — the chart's capsule is centered along the bottom edge,
+   clear of an edge grip or drawer handle — is `aria-hidden` (a live pointer value must never be
+   announced), and coalesces its updates through a single `requestAnimationFrame` that writes
+   `textContent` through refs — no React state per pointer event, so MapLibre's render loop is
+   unaffected. It is a sibling of the MapLibre container, never a child React reconciles against
+   MapLibre's own DOM.
 4. **Scheme-safe chrome.** Status-bar and HUD indicators read `--chart-*` / theme tokens — never a
    raw hex literal and never an uncalibrated glow. A HUD over the chart reads the scheme-switched
-   `--chart-*` roles (`--chart-sea` ground, `--chart-text` ink, `--chart-rim` hairline) so Day,
-   Dusk and Night keep their measured contrast floors; the chart dimmer repaints the map layers
-   only, so HUD chrome stays legible at every dimmer preset.
+   `--chart-*` roles (`--chart-hud-surface` ground, `--chart-text` ink, `--chart-rim` hairline) so
+   Day, Dusk and Night keep their measured contrast floors; the chart dimmer repaints the map
+   layers only, so HUD chrome stays legible at every dimmer preset. MapLibre's nautical
+   `ScaleControl` is the same chrome — the same three tokens, scoped under `.chart-view__map`.
 
 `scripts/check-chart-telemetry.mjs` (`npm run check:telemetry`) enforces the mechanical half of
 this section: the fixed-width formatting in `src/chartTelemetry.ts`, the `tabular-nums` / `ch`
-slots / `pointer-events: none` / `--chart-*` chrome in `App.css`, and the `Badge`-for-warnings
-rule in `ChartView.tsx` / `AppStatusBar.tsx`.
+slots / `pointer-events: none` / `--chart-*` chrome in `App.css` (HUD capsule, nautical scale bar
+and the slot order), and the `Badge`-for-warnings rule in `ChartView.tsx` / `AppStatusBar.tsx`.
 
 ## Enforcement Checklist (pre-flight for any UI change)
 - [ ] No raw styled `<button>` / `<input>` / `<select>` / dialog / card added to a view.

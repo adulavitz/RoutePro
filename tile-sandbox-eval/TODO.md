@@ -272,6 +272,29 @@ cargo test --lib              → 129 passed; 0 failed; 2 ignored
 tauri:dev log → 26 new lines; dashboard window booted — http://localhost:1420/; style built for archive f9ad96db76ef5473 (day); chart z9/87/205 1,283 B; backdrop z4/2/6 267 B; 0 ERROR/WARN/map-error/failed/CSP/external
 ```
 
+## Phase 8.1 — HUD layout & nautical scale bar (2026-12-18)
+
+- [x] **Dedicated HUD surface token (Route A):** `--chart-hud-surface` in `src/styles/theme.css` — day `#ffffff` (`:root`), dusk `#0f1b21`, night `#0e1519` — mirrored into `docs-site/src/css/tokens.css` (`check:tokens` 130 → **133 declarations across 4 blocks**); registered as `hudSurface` in `CHART_TOKEN_ROLES` + `CHROME_ROLES` (`check:palette` **13 scheme roles + 4 fixed tokens**); measured ink 21.00 / 13.94 / 8.98:1 and rim 7.04 / 4.19 / 1.76:1 on the surface
+- [x] **Centered capsule + slot order:** `.chart-hud` at `inset-inline-start: 50%` + `transform: translateX(-50%)` on the bottom `--space-3` inset; markup reads **Zoom | Lat | Lon | Scale**; `tabular-nums`, fixed `ch` slots, `pointer-events: none`, `aria-hidden` unchanged
+- [x] **Nautical scale bar:** MapLibre v6 `ScaleControl({ unit: "nautical" })` mounted at `bottom-left` in `ChartView.tsx` (`ScaleControlOptions.unit`, default `maxWidth: 100`); `.chart-view__map .maplibregl-ctrl.maplibregl-ctrl-scale` styled in `App.css` from `--chart-hud-surface` / `--chart-text` / `--chart-rim` (+ `pointer-events: none`, `--space-3` inset), inline width untouched
+- [x] **Gate updated:** `scripts/check-chart-telemetry.mjs` — centered HUD declarations, surface-token ground, scale-bar rule tokens + no raw colour, Zoom | Lat | Lon | Scale markup order, `ScaleControl` nautical/bottom-left mount
+- [x] Gates: `npx tsc --noEmit` exit 0 · `npm run check:tokens` 133/4 · `npm run check:palette` OK (13 scheme roles + 4 fixed) · `npm run check:telemetry` OK · CSS structure + bundle audit clean (scale selector + 3 surface declarations emitted; no mis-scoped `.ui-` selectors) · `npm run build` exit 0, 87 modules, 586 ms (`index-DVGEEBhb.css` 105.81 kB; `index-BSmFWbni.js` 1,388.31 kB; docs 40 files / 0.88 MB)
+- [x] Native smoke (`npm run tauri:dev`, fresh controlled session after stopping the stale dev tree): 26 new log lines — `dashboard window booted`, `[chart] MapLibre map created`, `view centred` once, `style built for archive f9ad96db76ef5473 (day)`, chart `z9/87/205` (1,283 B), backdrop `z4/2/6` (267 B); **0** ERROR/WARN/map-error/failed/CSP/external
+- [x] Evidence docs: `memory-bank/progress.md` / `decisionLog.md` / `activeContext.md`; `.cline/rules/ui-standards.md` §7.3/§7.4; this page
+- [ ] Operator-owed (Rule 6 — no input automation here): visual pass — centered capsule + slot order, Day/Dusk/Night capsule + scale-bar re-theming, scale-bar width tracking zoom, scale-bar drag-through, narrow-width overlap between capsule (~410 px) and bottom-left scale bar below ~650 px
+- [ ] Not run: `npm run tauri build`; no `src-tauri/`, migration, capability, dependency or UI primitive change
+
+**Phase 8.1 gate log (exact):**
+```text
+npx tsc --noEmit              → exit 0
+npm run check:tokens          → Token parity OK — 133 declarations across 4 token block(s) match
+npm run check:palette         → Chart palette OK — 3 schemes, 13 scheme roles + 4 fixed tokens, 3 dimmer presets, 1.04 tier floor
+npm run check:settings (build)→ Settings parity OK — 6 sections agree across tabs.ts, settings_window.rs, SettingsWindow.tsx and the pane barrel (default: appearance)
+npm run check:telemetry       → Chart telemetry OK — lat 33°17.4′N · lon 118°16.2′W · zoom 09.0 · scale 1:970,000; HUD centered + pointer-events:none + tabular-nums + ch slots + --chart-hud-surface chrome; nautical ScaleControl styled from the same tokens; Badge reserved for warnings.
+npm run build                 → 87 modules transformed, built in 586 ms; index-DVGEEBhb.css 105.81 kB; index-BSmFWbni.js 1,388.31 kB; docs 40 files / 0.88 MB
+tauri:dev log                 → 26 new lines; 0 ERROR/WARN/map-error/failed/CSP/external
+```
+
 ## Gate Log
 
 _Exact command output is appended per phase as it is run._

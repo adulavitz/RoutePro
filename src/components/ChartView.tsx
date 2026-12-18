@@ -11,6 +11,10 @@
  *   • **The protocol is registered before the first tile request** (`chartProtocol.ts`), over IPC —
  *     no custom URI scheme, no sockets, no `http(s)`.
  *
+ *   • **The scale bar is MapLibre's own `ScaleControl`.**  Mounted once at `bottom-left` with
+ *     `unit: "nautical"` (the v6 `ScaleControlOptions.unit`), so the ruler speaks nautical miles;
+ *     it is styled from the HUD tokens in `App.css` and removed with the map by `map.remove()`.
+ *
  *   • **WebGL2 is required.**  v6 throws `GPUInitializationError` when WebGL2 is unavailable (a VM,
  *     a blocked GPU); that is caught here and shown as a sentence instead of a blank canvas.
  *
@@ -26,7 +30,7 @@
  *     change, and calling it here would rebuild the style and re-lay out every symbol on the
  *     first switch.
  */
-import { Map as MapLibreMap, setWorkerUrl, type MapOptions } from "maplibre-gl";
+import { Map as MapLibreMap, ScaleControl, setWorkerUrl, type MapOptions } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 // MapLibre's own stylesheet: the canvas and its controls are laid out by it, and it scopes every
 // rule to `.maplibregl-*`.  A dependency's stylesheet is not a second design system (Rule 7) —
@@ -220,6 +224,11 @@ export function ChartView() {
       return;
     }
     mapRef.current = map;
+    // The nautical distance ruler (MapLibre's own control): mounted once, removed with the map.
+    // `unit: "nautical"` is the v6 option (`ScaleControlOptions.unit`); `maxWidth` keeps its
+    // 100 px default.  Its DOM sits inside the MapLibre container and is styled from the HUD
+    // tokens in `App.css`, so it follows Day / Dusk / Night with no React state of its own.
+    map.addControl(new ScaleControl({ unit: "nautical" }), "bottom-left");
     map.on("error", (event) => {
       const message = event.error instanceof Error ? event.error.message : "unknown map error";
       logError(`[chart] map error: ${message}`);
@@ -530,11 +539,19 @@ export function ChartView() {
           aria-label={chartAriaLabel(active, coverageState, display.scheme)}
         />
         {/* The cursor capsule overlays the map without touching it: it is a sibling of the
-            MapLibre container (React never reconciles against MapLibre's own DOM),
-            `pointer-events: none` so pan/zoom pass straight through, edge-inset so an edge grip
-            or drawer never covers it, and `aria-hidden` because a live pointer value must not
-            be announced. */}
+            MapLibre container (React never reconciles against MapLibre's own DOM), centered
+            along the bottom edge, `pointer-events: none` so pan/zoom pass straight through,
+            inset so an edge grip or drawer never covers it, and `aria-hidden` because a live
+            pointer value must not be announced.  Slots read Zoom | Lat | Lon | Scale, so the
+            cursor pair sits in the middle flanked by the camera readouts. */}
         <div className="chart-hud" aria-hidden="true">
+          <span className="chart-hud__field">
+            <span className="chart-hud__label">Zoom</span>
+            <span className="chart-hud__value chart-hud__value--zoom" ref={hudZoomRef}>
+              {TELEMETRY_PLACEHOLDER}
+            </span>
+          </span>
+          <span className="chart-hud__divider" aria-hidden="true" />
           <span className="chart-hud__field">
             <span className="chart-hud__label">Lat</span>
             <span className="chart-hud__value chart-hud__value--lat" ref={hudLatRef}>
@@ -545,13 +562,6 @@ export function ChartView() {
           <span className="chart-hud__field">
             <span className="chart-hud__label">Lon</span>
             <span className="chart-hud__value chart-hud__value--lon" ref={hudLonRef}>
-              {TELEMETRY_PLACEHOLDER}
-            </span>
-          </span>
-          <span className="chart-hud__divider" aria-hidden="true" />
-          <span className="chart-hud__field">
-            <span className="chart-hud__label">Zoom</span>
-            <span className="chart-hud__value chart-hud__value--zoom" ref={hudZoomRef}>
               {TELEMETRY_PLACEHOLDER}
             </span>
           </span>

@@ -132,6 +132,11 @@
   --chart-halo-dark: rgba(0, 0, 0, 0.85); /* halo under light ink */
   --chart-outline-idle: #475569; /* coverage outline, an installed archive */
   --chart-outline-active: #0284c7; /* coverage outline, the active archive */
+  /* HUD chrome ground (cursor capsule + nautical scale bar) — app chrome, not S-52 symbology:
+     an opaque white plate over the light day sea, so the black `--chart-text` ink measures 21:1
+     whatever chart feature passes beneath it (a translucent plate would make that a variable).
+     Day is `:root`; dusk and night override it beside the twelve chart roles. */
+  --chart-hud-surface: #ffffff;
 }
 
 
@@ -192,8 +197,9 @@
    Only the chart's own stack reads them, and the attribute is independent of
    `data-theme`: a mariner picks Day / Dusk / Night for the chart, not the
    window chrome. Day is the `:root` block above; these override the 12
-   scheme-dependent roles. `--chart-halo-*` and `--chart-outline-*` are
-   scheme-independent and are not repeated here.
+   scheme-dependent chart roles and the HUD chrome ground (`--chart-hud-surface`).
+   `--chart-halo-*` and `--chart-outline-*` are scheme-independent and are not
+   repeated here.
 
    The night depth shades are the S-52 table's own near-blacks, and the night
    rim is CHWHT (#364147) rather than CSTLN (#252d31): the rim is what keeps a
@@ -212,6 +218,7 @@
   --chart-navaid: #8b8b1f;
   --chart-light: #0077f3;
   --chart-text: #dde7ec;
+  --chart-hud-surface: #0f1b21;
 }
 
 [data-chart-scheme="night"] {
@@ -227,6 +234,7 @@
   --chart-navaid: #323206;
   --chart-light: #002655;
   --chart-text: #aab7bf;
+  --chart-hud-surface: #0e1519;
 }
 
 /* ============================================================================

@@ -1357,3 +1357,54 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   assertion was satisfied by the pre-existing dimmer effect, now anchored on
   `hudFrame = requestAnimationFrame(`; gates re-run green (`tsc` 0, `check:telemetry` OK).
 
+## What Works — HUD Layout & Nautical Scale Bar (2026-12-18, Phase 8.1)
+
+- **Dedicated HUD surface token (Route A).** `--chart-hud-surface` joins the `--chart-*` table:
+  day `#ffffff` in `:root`, dusk `#0f1b21` and night `#0e1519` in the scheme blocks, mirrored into
+  `docs-site/src/css/tokens.css` (`check:tokens` 130 → **133 declarations across 4 blocks**).
+  `.chart-hud` reads it as its ground (ink `--chart-text`, hairline `--chart-rim`), so Day is a
+  crisp white plate and Dusk/Night are dark low-glare plates; measured ink 21.00 / 13.94 / 8.98:1
+  and rim 7.04 / 4.19 / 1.76:1 on the surface. Registered in `CHART_TOKEN_ROLES` + `CHROME_ROLES`
+  (`src/chartPalette.ts`) — `check:palette` reports **13 scheme roles + 4 fixed tokens**, and the
+  dimmer leaves the HUD at full calibration.
+- **Capsule centered, slots reordered.** `.chart-hud` is centered along the bottom of
+  `.chart-view__map-frame` (`inset-inline-start: 50%; transform: translateX(-50%)`, bottom inset
+  `--space-3`) and reads **Zoom | Lat | Lon | Scale** — cursor pair in the middle, camera readouts
+  flanking it — with `tabular-nums`, the fixed `ch` slots, `pointer-events: none` and
+  `aria-hidden` unchanged.
+- **Nautical scale bar.** `ChartView` mounts MapLibre v6's own `ScaleControl` at `bottom-left` with
+  `unit: "nautical"` (default `maxWidth: 100`); `App.css` styles
+  `.chart-view__map .maplibregl-ctrl.maplibregl-ctrl-scale` from the same three HUD tokens (1px
+  `--chart-rim` bracket, `--chart-hud-surface` ground, `--chart-text` ink, `--space-3` inset,
+  `pointer-events: none`), leaving the control's inline width untouched because the bar length is
+  the scale.
+- **Gate extended.** `scripts/check-chart-telemetry.mjs` asserts the centered HUD declarations, the
+  `--chart-hud-surface` ground, the scale-bar token rule + no raw colour, the Zoom | Lat | Lon |
+  Scale markup order and the `ScaleControl({ unit: "nautical" })` / `"bottom-left"` mount.
+
+## Verified Gates (2026-12-18, HUD Layout & Nautical Scale Bar / Phase 8.1)
+
+- `npx tsc --noEmit` → exit 0 · `npm run check:tokens` → **133 declarations across 4 token blocks** ·
+  `npm run check:palette` → OK (3 schemes, 13 scheme roles + 4 fixed tokens, 3 dimmer presets,
+  1.04 tier floor) · `npm run check:telemetry` → OK (centered HUD + `--chart-hud-surface` chrome +
+  nautical ScaleControl) · CSS structure check: `theme.css`, `ui.css`, `App.css` brace-balanced,
+  no nested rules outside keyframes · built-bundle audit: scale selector + 3 `--chart-hud-surface`
+  declarations present, no mis-scoped `.ui-` selectors, `.chart-hud` lowered to
+  `:not(:lang(RTL)){left:50%}` + `transform:translate(-50%)`.
+- `npm run build` → exit 0: settings parity 6 sections; docs `[SUCCESS]`, 40 files / 0.88 MB
+  bundled; 87 modules, 586 ms; `index-DVGEEBhb.css` 105.81 kB (+0.51 kB), `index-BSmFWbni.js`
+  1,388.31 kB.
+- Native smoke (`npm run tauri:dev`, fresh controlled session after stopping the stale
+  `npm run tauri dev` tree that held the debug binary — mistakes §24): 26 new log lines — settings
+  loaded, dev server reachable at `localhost:1420`, db schema v3, archive `f9ad96db76ef5473`
+  active, `dashboard window booted`, `[chart] MapLibre map created`, `view centred` once, `style
+  built … (day)`, chart tile `z9/87/205` (1,283 B), backdrop `z4/2/6` (267 B); **0**
+  ERROR/WARN/map-error/failed/CSP/external lines.
+- **Owed (Rule 6 — no input automation here):** operator visual pass — centered capsule + slot
+  order, Day/Dusk/Night capsule + scale bar re-theming, scale-bar width tracking zoom, scale bar
+  not blocking map drags, narrow-width overlap check (~410 px capsule vs bottom-left scale bar
+  below ~650 px, accepted for this commit); packaged `npm run tauri build` not re-run (no Rust
+  change).
+- **Scope:** one new `--chart-*` token (+ docs mirror + palette role); no `src-tauri/`, migration,
+  capability, dependency or UI primitive change.
+
