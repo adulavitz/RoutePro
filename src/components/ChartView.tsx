@@ -611,7 +611,7 @@ export function ChartView({
         }
         // Re-read the status so the style effect always runs for the new archive even if the
         // backend's broadcast was lost.
-        syncChartStatus();
+        void syncChartStatus();
       });
     };
     const schedule = () => {
@@ -691,19 +691,18 @@ export function ChartView({
    * `chart:changed` broadcast was missed or raced the dialog's own refresh.  Also called by the
    * auto-switch path once an activation settles, so the style effect always sees the new archive.
    */
-  function syncChartStatus(): void {
-    void getChartStatus().then(({ value, failure: error }) => {
-      if (error) setFailure(`Chart status unavailable: ${error}`);
-      else if (value) setStatus(value);
-      // A view-kept marker only applies to the archive that actually became active: when the
-      // refreshed status does not show it, drop it so a later activation is framed normally.
-      if (
-        autoSwitchKeepViewRef.current !== null &&
-        value?.active?.archive_id !== autoSwitchKeepViewRef.current
-      ) {
-        autoSwitchKeepViewRef.current = null;
-      }
-    });
+  async function syncChartStatus(): Promise<void> {
+    const { value, failure: error } = await getChartStatus();
+    if (error) setFailure(`Chart status unavailable: ${error}`);
+    else if (value) setStatus(value);
+    // A view-kept marker only applies to the archive that actually became active: when the
+    // refreshed status does not show it, drop it so a later activation is framed normally.
+    if (
+      autoSwitchKeepViewRef.current !== null &&
+      value?.active?.archive_id !== autoSwitchKeepViewRef.current
+    ) {
+      autoSwitchKeepViewRef.current = null;
+    }
   }
 
   async function install(): Promise<void> {
@@ -722,7 +721,7 @@ export function ChartView({
       }
       // Re-read the whole status (active archive AND coverage) so the selector and the catalog's
       // installed list see the new archive even if the chart:changed broadcast was missed.
-      syncChartStatus();
+      void syncChartStatus();
       setFailure(null);
     } finally {
       setBusy(false);

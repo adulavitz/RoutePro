@@ -21,12 +21,26 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  PIPELINE_CONVERT_DONE,
+  PIPELINE_INSTALL_DONE,
+  pipelineDownloadDone,
+  planPipelineStages,
+  uniqueEntryIds,
+  withoutEntryIds,
+} from "../src/chartPipeline.ts";
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const P = (...parts) => path.join(REPO_ROOT, ...parts);
 const read = (file) => fs.readFileSync(P(file), "utf8");
 
 const problems = [];
 const fail = (message) => problems.push(message);
+let pipelineChecks = 0;
+const expectPipeline = (condition, message) => {
+  pipelineChecks += 1;
+  if (!condition) fail(message);
+};
 
 /* 1 — migrations and the schema contract ------------------------------------- */
 
@@ -270,38 +284,65 @@ for (const needle of [
 if (/Command::new\(\s*"(cmd|powershell|sh|bash)"|["']\/C["']|-Command/.test(convertRunner)) {
   fail("chart_convert.rs must run the converter with explicit argv - never a shell");
 }
-const convertModalTsx = read("src/components/ChartConversionModal.tsx");
+const pipelineModalTsx = read("src/components/ChartPipelineModal.tsx");
 for (const needle of [
   'from "./ui"',
   "Modal",
-  "Progress",
-  "Spinner",
   "Toast",
+  "Card",
+  "Button",
+  "installChartCatalogEntries",
+  "cancelChartInstall",
+  "onChartDownloadProgress",
   "convertChartBundles",
   "cancelChartConversion",
   "onChartConversionProgress",
-  "progress.job_id !== jobRef.current",
-  "Install converted",
-  "disabled={!canInstall}",
-  "onConverted",
+  "progress.job_id !== convertJobRef.current",
+  "planPipelineStages",
+  "pipelineDownloadDone(",
+  "PIPELINE_CONVERT_DONE",
+  "PIPELINE_INSTALL_DONE",
+  "Working…",
+  "Next",
+  "Close",
+  "disabled={working}",
+  "dismissible={!working}",
   "onInstalled",
-  "dismissible={runningJob === null && !installing}",
+  "element.scrollTop = element.scrollHeight",
+  "total !== null && total > 0",
+  "if (failedRef.current.size === 0) {",
+  "const allInstalled = value.installed.length === targets.length && failedRef.current.size === 0;",
 ]) {
-  if (!convertModalTsx.includes(needle)) {
-    fail(`ChartConversionModal.tsx must provide ${needle}`);
+  if (!pipelineModalTsx.includes(needle)) {
+    fail(`ChartPipelineModal.tsx must provide ${needle}`);
   }
 }
-const convertModalCode = convertModalTsx
+const conversionSubscribeAt = pipelineModalTsx.indexOf("await onChartConversionProgress(");
+const conversionStartAt = pipelineModalTsx.lastIndexOf("await convertChartBundles(");
+if (
+  conversionSubscribeAt === -1 ||
+  conversionStartAt === -1 ||
+  conversionSubscribeAt > conversionStartAt
+) {
+  fail("ChartPipelineModal.tsx must subscribe to conversion progress before starting conversion");
+}
+if (!pipelineModalTsx.includes("unlistenConversionRef.current = off;")) {
+  fail("ChartPipelineModal.tsx must retain the conversion unlisten handle");
+}
+const pipelineModalCode = pipelineModalTsx
   .replace(/\/\*[\s\S]*?\*\//g, "")
   .replace(/^\s*\/\/.*$/gm, "");
-if (/\bstyle=\{\{/.test(convertModalCode)) {
-  fail("ChartConversionModal.tsx must not use an inline style prop (Rule 7)");
+if (/\bstyle=\{\{/.test(pipelineModalCode)) {
+  fail("ChartPipelineModal.tsx must not use an inline style prop (Rule 7)");
 }
-if (/(#[0-9a-f]{3,8}\b|rgba?\()/i.test(convertModalCode)) {
-  fail("ChartConversionModal.tsx must not contain a raw colour literal - tokens only");
+if (/(#[0-9a-f]{3,8}\b|rgba?\()/i.test(pipelineModalCode)) {
+  fail("ChartPipelineModal.tsx must not contain a raw colour literal - tokens only");
 }
-if (/setInterval|setTimeout/.test(convertModalCode)) {
-  fail("ChartConversionModal.tsx must not poll - the backend streams the log");
+if (/setInterval|setTimeout/.test(pipelineModalCode)) {
+  fail("ChartPipelineModal.tsx must not poll - the backend streams the log");
+}
+if (/\bProgress\b/.test(pipelineModalCode)) {
+  fail("ChartPipelineModal.tsx must use the rolling log, not a fabricated Progress meter");
 }
 const conf = JSON.parse(read("src-tauri/tauri.conf.json"));
 const csp = String(conf.app?.security?.csp ?? "");
@@ -358,7 +399,6 @@ for (const needle of [
   "Checkbox",
   "RadioGroup",
   "Spinner",
-  "Progress",
   "Toast",
   "Badge",
   "Button",
@@ -367,9 +407,6 @@ for (const needle of [
   "importChartCatalog",
   "refreshChartCatalogSource",
   "previewChartCatalogInstall",
-  "installChartCatalogEntries",
-  "cancelChartInstall",
-  "onChartDownloadProgress",
   "activateInstalledChart",
   "import { pickFile }",
   "Dry-run summary",
@@ -377,29 +414,27 @@ for (const needle of [
   "Overwrites",
   "Downloads",
   "Conversion pending",
-  "bytes_downloaded",
-  "bytes_remaining",
-  "eta_seconds",
-  "formatEtaSeconds",
-  "chart-catalog__progress",
-  "dismissible={runningJob === null}",
+  "dismissible={!pipelineOpen}",
   "Select all shown",
   "In current map view",
   "Stale only",
   "Clear all",
-  "label=\"State\"",
-  "label=\"Source\"",
-  "label=\"Kind\"",
+  'label="State"',
+  'label="Source"',
+  'label="Kind"',
   "Check {source.display_name} catalog…",
   ".filter((source) => source.refreshable)",
   "sourceSummary(source)",
-  "Nothing installed",
   "onArchivesChanged",
-  "ChartConversionModal",
+  "ChartPipelineModal",
   "Convert downloaded bundle",
-  "inert={conversionOpen}",
+  "inert={pipelineOpen}",
   "autoConvert",
-  "onInstalled={conversionInstalled}",
+  "openPipeline",
+  "pipelineFinished",
+  "reloadCatalog",
+  "setFailure(null)",
+  "onInstalled={pipelineFinished}",
 ]) {
   if (!modalTsx.includes(needle)) {
     fail(`ChartCatalogModal.tsx must provide ${needle}`);
@@ -417,11 +452,8 @@ if (/(#[0-9a-f]{3,8}\b|rgba?\()/i.test(modalCode)) {
 if (/setInterval|setTimeout/.test(modalCode)) {
   fail("ChartCatalogModal.tsx must not poll — no background cron or auto-updater");
 }
-if (!/total\s*!==\s*null\s*&&\s*total\s*>\s*0/.test(modalCode)) {
-  fail("ChartCatalogModal.tsx must bind Progress to a measured total_bytes guard");
-}
-if (!/sample\.phase === "download" && total !== null && total > 0 \?/.test(modalCode)) {
-  fail("ChartCatalogModal.tsx must render Progress only inside the measured download branch");
+if (/<Progress\b|\bbytes_downloaded\b|\bformatEtaSeconds\b/.test(modalCode)) {
+  fail("ChartCatalogModal.tsx must delegate download/convert progress to ChartPipelineModal");
 }
 const catalogRs = read("src-tauri/src/chart_catalog.rs");
 for (const needle of ["download_count", "conversion_pending", "overwrite", "reason: String", "SOURCE_ADAPTERS", "registered_sources"]) {
@@ -523,6 +555,74 @@ for (const needle of [
   if (!typesTs.includes(needle)) fail(`src/types.ts is missing ${needle}`);
 }
 
+/* 4b — pure pipeline stage planning + exact completion copy ------------------- */
+
+const pipelineEntry = (entry_id, overrides = {}) => ({
+  entry_id,
+  title: entry_id,
+  kind_installable: true,
+  source_supported: true,
+  source_kind: "noaa-enc",
+  payload_form: "s57-enc-zip",
+  download_state: "not-downloaded",
+  conversion_state: "pending",
+  ...overrides,
+});
+const planned = planPipelineStages([
+  pipelineEntry("dl"),
+  pipelineEntry("pending", { download_state: "downloaded" }),
+  pipelineEntry("ready", { download_state: "downloaded", conversion_state: "ready" }),
+  pipelineEntry("stale", { download_state: "stale", conversion_state: "ready" }),
+  pipelineEntry("local", {
+    source_kind: "local-file",
+    payload_form: "pmtiles",
+    download_state: "not-required",
+    conversion_state: "not-required",
+  }),
+  pipelineEntry("unsupported", { source_supported: false }),
+]);
+expectPipeline(
+  JSON.stringify(planned.downloadIds) === JSON.stringify(["dl", "stale"]),
+  `pipeline must download missing and stale bundles only (got ${planned.downloadIds.join(",")})`,
+);
+expectPipeline(
+  JSON.stringify(planned.alreadyDownloadedIds) === JSON.stringify(["pending", "ready"]),
+  `pipeline must count already-downloaded bundles for the summary (got ${planned.alreadyDownloadedIds.join(",")})`,
+);
+expectPipeline(
+  JSON.stringify(planned.convertIds) === JSON.stringify(["pending"]),
+  `pipeline must convert downloaded pending entries only (got ${planned.convertIds.join(",")})`,
+);
+expectPipeline(
+  JSON.stringify(planned.installIds) === JSON.stringify(["ready", "local"]),
+  `pipeline must send already-converted and local entries straight to install (got ${planned.installIds.join(",")})`,
+);
+expectPipeline(
+  withoutEntryIds(["a", "b", "c"], ["b"]).join(",") === "a,c",
+  "pipeline partial-failure filtering must retain valid siblings",
+);
+expectPipeline(
+  withoutEntryIds(planned.convertIds, ["pending"]).length === 0 &&
+    planned.installIds.length === 2,
+  "a failed conversion must not remove pre-ready install siblings",
+);
+expectPipeline(
+  uniqueEntryIds(["a", "b", "a", "c"]).join(",") === "a,b,c",
+  "pipeline stage ids must be de-duplicated",
+);
+expectPipeline(
+  pipelineDownloadDone(3) === "3 chart(s) downloaded, click Next to convert.",
+  "download completion copy must stay exact",
+);
+expectPipeline(
+  PIPELINE_CONVERT_DONE === "Selected chart(s) converted, click Next to install.",
+  "conversion completion copy must stay exact",
+);
+expectPipeline(
+  PIPELINE_INSTALL_DONE === "All chart(s) installed.",
+  "install completion copy must stay exact",
+);
+
 /* 5 — style-slot anchors + catalog layout classes ---------------------------- */
 
 const chartStyle = read("src/chartStyle.ts");
@@ -574,8 +674,7 @@ console.log(
     `; ${COMMANDS.length} commands via safeInvokeDetailed (refresh + cancel + progress + conversion events); no fetch in src; ` +
     "reqwest only in chart_download.rs; only chart_convert.rs spawns the pipeline converter with explicit argv; " +
     "CSP unchanged; " +
-    "ChartCatalogModal binds Progress to measured total_bytes and never polls; " +
-    "ChartConversionModal streams the log and gates Install converted on a verified outcome; " +
+    `ChartCatalogModal delegates to the stepped pipeline and never polls; ChartPipelineModal logs Download → Convert → Install without Progress (${pipelineChecks} planner/copy checks); ` +
     "style slots underlay-raster → chart-base → overlay-radar → overlay-vectors; " +
     "staleness + conversion preferences mirrored.",
 );

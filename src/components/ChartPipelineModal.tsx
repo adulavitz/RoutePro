@@ -1,0 +1,713 @@
+/**
+ * ChartPipelineModal.tsx — the single stepped Download → Convert → Install pipeline.
+ *
+ * One rolling log, one primary action.  The modal starts Download, exposes `Next` after it settles,
+ * runs Convert, exposes `Next` again, then runs Install and exposes `Close` only after the catalog
+ * refresh + chart-status sync have completed.
+ *
+ * Contracts: every backend call goes through the guarded chart door; the conversion listener is
+ * always established before `convertChartBundles` starts; download and conversion progress are
+ * job-scoped; closing/cancelling stops the active job; no polling or timers.
+ */
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import {
+  cancelChartConversion,
+  cancelChartInstall,
+  convertChartBundles,
+  installChartCatalogEntries,
+  onChartConversionProgress,
+  onChartDownloadProgress,
+} from "../chart";
+import {
+  PIPELINE_CONVERT_DONE,
+  PIPELINE_INSTALL_DONE,
+  pipelineDownloadDone,
+  planPipelineStages,
+  uniqueEntryIds,
+  withoutEntryIds,
+  type PipelineStage,
+  type PipelineStagePlan,
+} from "../chartPipeline";
+import { formatBytes } from "../format";
+import { logError, logInfo } from "../logging";
+import type { ChartCatalogEntryInfo, ChartConversionProgress, ChartDownloadProgress } from "../types";
+import { Button, Card, Modal, Toast } from "./ui";
+
+interface PipelineLine {
+  id: number;
+  stream: "runner" | "stdout" | "stderr";
+  text: string;
+}
+
+interface PipelineNotice {
+  variant: "warning" | "danger";
+  text: string;
+}
+
+type Phase = "working" | "ready" | "retry" | "done";
+
+const MAX_LOG_LINES = 500;
+
+function lineClass(stream: string): string {
+  if (stream === "stderr") return " ui-text--danger";
+  if (stream === "runner") return " ui-hint";
+  return "";
+}
+
+function newJobId(stage: string, session: number): string {
+  return `pipe-${stage}-${session}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function primaryLabelFor(phase: Phase): string {
+  if (phase === "working") return "Working…";
+  if (phase === "done") return "Close";
+  return "Next";
+}
+
+function stageHintFor(stage: PipelineStage): string {
+  if (stage === "download") return "Step 1 of 3 — download source bundles";
+  if (stage === "convert") return "Step 2 of 3 — convert downloaded S-57 bundles";
+  return "Step 3 of 3 — install verified archives";
+}
+
+export interface ChartPipelineModalProps {
+  open: boolean;
+  onClose: () => void;
+  /** The selected catalog entries captured when the pipeline opened. */
+  entries: ChartCatalogEntryInfo[];
+  /** Awaited before Close becomes available: catalog reload + chart-status sync. */
+  onInstalled: () => Promise<void> | void;
+}
+
+export function ChartPipelineModal({
+  open,
+  onClose,
+  entries,
+  onInstalled,
+}: ChartPipelineModalProps) {
+  const [stage, setStage] = useState<PipelineStage>("download");
+  const [phase, setPhase] = useState<Phase>("working");
+  const [lines, setLines] = useState<PipelineLine[]>([]);
+  const [notice, setNotice] = useState<PipelineNotice | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+
+  const logRef = useRef<HTMLDivElement>(null);
+  const lineIdRef = useRef(0);
+  const sessionCounterRef = useRef(0);
+  const activeSessionRef = useRef(0);
+  const planRef = useRef<PipelineStagePlan | null>(null);
+  const titlesRef = useRef<Record<string, string>>({});
+  const installJobRef = useRef<string | null>(null);
+  const convertJobRef = useRef<string | null>(null);
+  const unlistenDownloadRef = useRef<(() => void) | null>(null);
+  const unlistenConversionRef = useRef<(() => void) | null>(null);
+  const completedRef = useRef<Set<string>>(new Set());
+  const failedRef = useRef<Set<string>>(new Set());
+  const verifiedConvertedRef = useRef<string[]>([]);
+  const convertTargetsRef = useRef<string[]>([]);
+  const downloadProgressKeyRef = useRef("");
+  const cancelRequestedRef = useRef(false);
+  const onInstalledRef = useRef(onInstalled);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onInstalledRef.current = onInstalled;
+    onCloseRef.current = onClose;
+  });
+
+  const append = useCallback((text: string, stream: PipelineLine["stream"] = "runner") => {
+    lineIdRef.current += 1;
+    const line: PipelineLine = { id: lineIdRef.current, stream, text };
+    setLines((previous) => [...previous, line].slice(-MAX_LOG_LINES));
+  }, []);
+
+  function titleFor(entryId: string): string {
+    return titlesRef.current[entryId] || entryId;
+  }
+
+  function stopDownloadListener(): void {
+    unlistenDownloadRef.current?.();
+    unlistenDownloadRef.current = null;
+  }
+
+  function stopConversionListener(): void {
+    unlistenConversionRef.current?.();
+    unlistenConversionRef.current = null;
+  }
+
+  function refreshInstallTargets(): string[] {
+    const plan = planRef.current;
+    return plan
+      ? withoutEntryIds(
+          uniqueEntryIds([...plan.installIds, ...verifiedConvertedRef.current]),
+          [...failedRef.current, ...completedRef.current],
+        )
+      : [];
+  }
+
+  async function notifyParent(session: number): Promise<void> {
+    try {
+      await onInstalledRef.current();
+    } catch (error) {
+      if (activeSessionRef.current !== session) return;
+      const reason = error instanceof Error ? error.message : String(error);
+      append(`[refresh] ${reason}`, "stderr");
+      setNotice({ variant: "warning", text: `Chart list refresh failed: ${reason}` });
+    }
+  }
+
+  async function listenDownload(session: number): Promise<boolean> {
+    stopDownloadListener();
+    downloadProgressKeyRef.current = "";
+    const off = await onChartDownloadProgress((progress: ChartDownloadProgress) => {
+      if (activeSessionRef.current !== session) return;
+      if (installJobRef.current === null || progress.job_id !== installJobRef.current) return;
+      const key = `${progress.job_id}|${progress.entry_id ?? ""}|${progress.phase}`;
+      if (downloadProgressKeyRef.current === key) return;
+      downloadProgressKeyRef.current = key;
+      const title = progress.entry_id ? titleFor(progress.entry_id) : "Catalog";
+      if (progress.phase === "download") {
+        const total = progress.total_bytes;
+        const size =
+          total !== null && total > 0
+            ? `${formatBytes(progress.bytes_downloaded)} of ${formatBytes(total)}`
+            : formatBytes(progress.bytes_downloaded);
+        append(`${title}: downloading ${size}`, "runner");
+      } else {
+        append(`${title}: ${progress.phase}`, "runner");
+      }
+    });
+    if (activeSessionRef.current !== session) {
+      off();
+      return false;
+    }
+    unlistenDownloadRef.current = off;
+    return true;
+  }
+
+  async function listenConversion(session: number): Promise<boolean> {
+    stopConversionListener();
+    const off = await onChartConversionProgress((progress: ChartConversionProgress) => {
+      if (activeSessionRef.current !== session) return;
+      if (progress.job_id !== convertJobRef.current) return;
+      if (progress.line !== null) {
+        if (progress.phase === "stdout" || progress.phase === "stderr") {
+          append(progress.line, progress.stream === "stderr" ? "stderr" : "stdout");
+        } else {
+          append(`[${progress.phase}] ${progress.line}`, "runner");
+        }
+      }
+      if (progress.phase === "exit") {
+        append(`[exit] ${progress.exit_code ?? "signal"}`, "runner");
+      }
+      if (progress.phase === "receipt") {
+        append(
+          progress.receipt_ok
+            ? "[receipt] verified"
+            : `[receipt] ${progress.receipt_reason ?? "verification failed"}`,
+          "runner",
+        );
+      }
+    });
+    if (activeSessionRef.current !== session) {
+      off();
+      return false;
+    }
+    unlistenConversionRef.current = off;
+    return true;
+  }
+
+  async function startDownload(session: number): Promise<void> {
+    if (activeSessionRef.current !== session) return;
+    const plan = planRef.current;
+    if (!plan) return;
+    setStage("download");
+    setPhase("working");
+    setCancelling(false);
+    setNotice(null);
+
+    const targets = withoutEntryIds(uniqueEntryIds(plan.downloadIds), [
+      ...failedRef.current,
+      ...completedRef.current,
+    ]);
+    if (targets.length === 0) {
+      convertTargetsRef.current = withoutEntryIds(uniqueEntryIds(plan.convertIds), [
+        ...failedRef.current,
+        ...completedRef.current,
+      ]);
+      refreshInstallTargets();
+      append(
+        `No bundle download needed — ${plan.alreadyDownloadedIds.length} already downloaded.`,
+        "runner",
+      );
+      append(pipelineDownloadDone(plan.alreadyDownloadedIds.length), "runner");
+      setPhase("ready");
+      return;
+    }
+
+    const subscribed = await listenDownload(session);
+    if (!subscribed) return;
+    if (cancelRequestedRef.current) {
+      setCancelling(false);
+      setPhase("done");
+      return;
+    }
+    const jobId = newJobId("dl", session);
+    installJobRef.current = jobId;
+    const { value, failure: error } = await installChartCatalogEntries(targets, jobId);
+    if (activeSessionRef.current !== session) return;
+    if (installJobRef.current === jobId) installJobRef.current = null;
+    stopDownloadListener();
+
+    if (error || !value) {
+      const reason = error ?? "The chart download could not be started.";
+      logError(`[chart] pipeline download failed: ${reason}`);
+      append(reason, "stderr");
+      setNotice({ variant: "danger", text: reason });
+      setCancelling(false);
+      setPhase(cancelRequestedRef.current ? "done" : "retry");
+      return;
+    }
+
+    const installedIds = new Set(value.installed.map((item) => item.entry_id));
+    const pendingIds = new Set(value.pending_conversion.map((item) => item.entry_id));
+    for (const item of value.installed) {
+      completedRef.current.add(item.entry_id);
+      append(`${item.title || titleFor(item.entry_id)}: installed`, "runner");
+    }
+    for (const item of value.skipped) {
+      failedRef.current.add(item.entry_id);
+      append(`${item.title || titleFor(item.entry_id)}: skipped — ${item.reason}`, "runner");
+    }
+    for (const item of value.failed) {
+      failedRef.current.add(item.entry_id);
+      append(`${item.title || titleFor(item.entry_id)}: ${item.reason}`, "stderr");
+    }
+    for (const item of value.cancelled) {
+      failedRef.current.add(item.entry_id);
+      append(
+        `${item.title || titleFor(item.entry_id)}: cancelled — the existing archive is unchanged.`,
+        "runner",
+      );
+    }
+    for (const item of value.pending_conversion) {
+      append(
+        `${item.title || titleFor(item.entry_id)}: pending conversion — ${item.reason}`,
+        "runner",
+      );
+    }
+
+    convertTargetsRef.current = withoutEntryIds(
+      uniqueEntryIds([...plan.convertIds, ...pendingIds]),
+      [...failedRef.current, ...completedRef.current],
+    );
+    refreshInstallTargets();
+    if (value.failed.length > 0 || value.cancelled.length > 0) {
+      setNotice({
+        variant: "warning",
+        text: `${value.failed.length + value.cancelled.length} chart(s) did not download — see the log.`,
+      });
+    }
+    if (cancelRequestedRef.current) {
+      if (value.cancelled.length > 0) {
+        append(`Download cancelled — ${value.cancelled.length} chart(s) did not complete.`, "runner");
+      } else {
+        append("Download cancellation acknowledged — the stage settled before the flag took effect.", "runner");
+      }
+      if (value.installed.length > 0) await notifyParent(session);
+      if (activeSessionRef.current !== session) return;
+      setCancelling(false);
+      setPhase("done");
+      return;
+    }
+
+    const downloadedNow = targets.filter(
+      (entryId) => pendingIds.has(entryId) || installedIds.has(entryId),
+    ).length;
+    append(pipelineDownloadDone(plan.alreadyDownloadedIds.length + downloadedNow), "runner");
+    setCancelling(false);
+    setPhase("ready");
+  }
+
+  async function startConvert(session: number): Promise<void> {
+    if (activeSessionRef.current !== session) return;
+    const plan = planRef.current;
+    if (!plan) return;
+    setStage("convert");
+    setPhase("working");
+    setCancelling(false);
+    setNotice(null);
+
+    const targets = withoutEntryIds(uniqueEntryIds(convertTargetsRef.current), [
+      ...failedRef.current,
+      ...completedRef.current,
+    ]);
+    convertTargetsRef.current = targets;
+    refreshInstallTargets();
+    if (targets.length === 0) {
+      append(
+        "No selected bundle needs conversion — the converted archive(s) are already ready.",
+        "runner",
+      );
+      append(PIPELINE_CONVERT_DONE, "runner");
+      setPhase("ready");
+      return;
+    }
+
+    const subscribed = await listenConversion(session);
+    if (!subscribed) return;
+    if (cancelRequestedRef.current) {
+      setCancelling(false);
+      setPhase("done");
+      return;
+    }
+    const jobId = newJobId("conv", session);
+    convertJobRef.current = jobId;
+    const { value, failure: error } = await convertChartBundles(targets, jobId);
+    if (activeSessionRef.current !== session) return;
+    if (convertJobRef.current === jobId) convertJobRef.current = null;
+    stopConversionListener();
+
+    if (error || !value) {
+      const reason = error ?? "The conversion could not be started.";
+      logError(`[chart] pipeline conversion failed: ${reason}`);
+      append(reason, "stderr");
+      setNotice({ variant: "danger", text: reason });
+      setCancelling(false);
+      setPhase(cancelRequestedRef.current ? "done" : "retry");
+      return;
+    }
+
+    const verified: string[] = [];
+    for (const item of value.converted) {
+      if (item.verified) {
+        verified.push(item.entry_id);
+        append(`${item.title || titleFor(item.entry_id)}: converted (receipt verified)`, "runner");
+      } else {
+        failedRef.current.add(item.entry_id);
+        append(`${item.title || titleFor(item.entry_id)}: conversion was not verified`, "stderr");
+      }
+    }
+    for (const item of value.failed) {
+      failedRef.current.add(item.entry_id);
+      append(`${item.title || titleFor(item.entry_id)}: ${item.reason}`, "stderr");
+    }
+    for (const item of value.cancelled) {
+      failedRef.current.add(item.entry_id);
+      append(`${item.title || titleFor(item.entry_id)}: cancelled — ${item.reason}`, "runner");
+    }
+    verifiedConvertedRef.current = uniqueEntryIds([
+      ...verifiedConvertedRef.current,
+      ...verified,
+    ]);
+    refreshInstallTargets();
+    if (value.failed.length > 0 || value.cancelled.length > 0) {
+      setNotice({
+        variant: "warning",
+        text: `${value.failed.length + value.cancelled.length} chart(s) did not convert — see the log.`,
+      });
+    }
+    if (cancelRequestedRef.current) {
+      if (value.cancelled.length > 0) {
+        append(`Conversion cancelled — ${value.cancelled.length} chart(s) did not complete.`, "runner");
+      } else {
+        append("Conversion cancellation acknowledged — the stage settled before the flag took effect.", "runner");
+      }
+      setCancelling(false);
+      setPhase("done");
+      return;
+    }
+
+    if (verified.length > 0 || (value.failed.length === 0 && value.cancelled.length === 0)) {
+      append(PIPELINE_CONVERT_DONE, "runner");
+    } else {
+      append("Conversion finished without a verified receipt — see errors above.", "stderr");
+    }
+    setCancelling(false);
+    setPhase("ready");
+  }
+
+  async function startInstall(session: number): Promise<void> {
+    if (activeSessionRef.current !== session) return;
+    const plan = planRef.current;
+    if (!plan) return;
+    setStage("install");
+    setPhase("working");
+    setCancelling(false);
+    setNotice(null);
+
+    const targets = refreshInstallTargets();
+    if (targets.length === 0) {
+      await notifyParent(session);
+      if (activeSessionRef.current !== session) return;
+      if (failedRef.current.size === 0) {
+        append(PIPELINE_INSTALL_DONE, "runner");
+      } else {
+        append(
+          `Install finished with ${failedRef.current.size} unresolved chart(s) — see the log.`,
+          "stderr",
+        );
+        setNotice({
+          variant: "warning",
+          text: `${failedRef.current.size} chart(s) were not installed — see the log.`,
+        });
+      }
+      setCancelling(false);
+      setPhase("done");
+      return;
+    }
+
+    const subscribed = await listenDownload(session);
+    if (!subscribed) return;
+    if (cancelRequestedRef.current) {
+      setCancelling(false);
+      setPhase("done");
+      return;
+    }
+    const jobId = newJobId("inst", session);
+    installJobRef.current = jobId;
+    const { value, failure: error } = await installChartCatalogEntries(targets, jobId);
+    if (activeSessionRef.current !== session) return;
+    if (installJobRef.current === jobId) installJobRef.current = null;
+    stopDownloadListener();
+
+    if (error || !value) {
+      const reason = error ?? "The converted archives could not be installed.";
+      logError(`[chart] pipeline install failed: ${reason}`);
+      append(reason, "stderr");
+      setNotice({ variant: "danger", text: reason });
+      setCancelling(false);
+      setPhase(cancelRequestedRef.current ? "done" : "retry");
+      return;
+    }
+
+    const accounted = new Set<string>();
+    for (const item of value.installed) {
+      accounted.add(item.entry_id);
+      completedRef.current.add(item.entry_id);
+      append(`${item.title || titleFor(item.entry_id)}: installed`, "runner");
+    }
+    for (const item of value.failed) {
+      accounted.add(item.entry_id);
+      failedRef.current.add(item.entry_id);
+      append(`${item.title || titleFor(item.entry_id)}: ${item.reason}`, "stderr");
+    }
+    for (const item of value.cancelled) {
+      accounted.add(item.entry_id);
+      failedRef.current.add(item.entry_id);
+      append(
+        `${item.title || titleFor(item.entry_id)}: cancelled — the existing archive is unchanged.`,
+        "runner",
+      );
+    }
+    for (const item of value.pending_conversion) {
+      accounted.add(item.entry_id);
+      failedRef.current.add(item.entry_id);
+      append(
+        `${item.title || titleFor(item.entry_id)}: pending conversion — ${item.reason}`,
+        "stderr",
+      );
+    }
+    for (const item of value.skipped) {
+      accounted.add(item.entry_id);
+      failedRef.current.add(item.entry_id);
+      append(`${item.title || titleFor(item.entry_id)}: skipped — ${item.reason}`, "runner");
+    }
+    for (const entryId of targets) {
+      if (accounted.has(entryId)) continue;
+      failedRef.current.add(entryId);
+      append(`${titleFor(entryId)}: no install outcome was reported`, "stderr");
+    }
+
+    await notifyParent(session);
+    if (activeSessionRef.current !== session) return;
+
+    const allInstalled = value.installed.length === targets.length && failedRef.current.size === 0;
+    if (cancelRequestedRef.current && value.cancelled.length > 0) {
+      append(`Install cancelled — ${value.cancelled.length} chart(s) did not complete.`, "runner");
+      setNotice({
+        variant: "warning",
+        text: `${value.cancelled.length} chart(s) were cancelled before install.`,
+      });
+    } else if (allInstalled) {
+      append(PIPELINE_INSTALL_DONE, "runner");
+    } else {
+      const unresolved = Math.max(failedRef.current.size, targets.length - value.installed.length);
+      append(`Install finished with ${unresolved} unresolved chart(s) — see the log.`, "stderr");
+      setNotice({
+        variant: "warning",
+        text: `${unresolved} chart(s) were not installed — see the log.`,
+      });
+    }
+    setCancelling(false);
+    setPhase("done");
+  }
+
+  async function cancelActive(): Promise<void> {
+    const installJob = installJobRef.current;
+    const convertJob = convertJobRef.current;
+    cancelRequestedRef.current = true;
+    setCancelling(true);
+    append("Cancellation requested…", "runner");
+    if (!installJob && !convertJob) {
+      append("The active stage will stop before starting its backend job.", "runner");
+      return;
+    }
+    const errors: string[] = [];
+    if (installJob) {
+      const { failure } = await cancelChartInstall(installJob);
+      if (failure) errors.push(failure);
+    }
+    if (convertJob) {
+      const { failure } = await cancelChartConversion(convertJob);
+      if (failure) errors.push(failure);
+    }
+    if (errors.length > 0) {
+      const reason = errors.join("; ");
+      logError(`[chart] pipeline cancellation failed: ${reason}`);
+      setNotice({ variant: "danger", text: reason });
+      setCancelling(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const session = sessionCounterRef.current + 1;
+    sessionCounterRef.current = session;
+    activeSessionRef.current = session;
+    const plan = planPipelineStages(entries);
+    planRef.current = plan;
+    const titles: Record<string, string> = {};
+    for (const entry of entries) titles[entry.entry_id] = entry.title || entry.entry_id;
+    titlesRef.current = titles;
+    completedRef.current = new Set();
+    failedRef.current = new Set();
+    verifiedConvertedRef.current = [];
+    convertTargetsRef.current = plan.convertIds;
+    downloadProgressKeyRef.current = "";
+    cancelRequestedRef.current = false;
+    setStage("download");
+    setPhase("working");
+    setLines([]);
+    setNotice(null);
+    setCancelling(false);
+    void startDownload(session);
+
+    return () => {
+      if (activeSessionRef.current === session) activeSessionRef.current = 0;
+      stopDownloadListener();
+      stopConversionListener();
+      const installJob = installJobRef.current;
+      const convertJob = convertJobRef.current;
+      installJobRef.current = null;
+      convertJobRef.current = null;
+      if (installJob) {
+        logInfo(`[chart] pipeline modal closed — cancelling install job ${installJob}`);
+        void cancelChartInstall(installJob);
+      }
+      if (convertJob) {
+        logInfo(`[chart] pipeline modal closed — cancelling conversion job ${convertJob}`);
+        void cancelChartConversion(convertJob);
+      }
+    };
+    // `open` opens one pipeline session; callbacks are read through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useLayoutEffect(() => {
+    const element = logRef.current;
+    if (!element) return;
+    element.scrollTop = element.scrollHeight;
+  }, [lines]);
+
+  const working = phase === "working";
+  const primaryLabel = primaryLabelFor(phase);
+
+  function handlePrimary(): void {
+    if (working) return;
+    if (phase === "done") {
+      onCloseRef.current();
+      return;
+    }
+    const session = activeSessionRef.current;
+    if (session === 0) return;
+    if (stage === "download") {
+      if (phase === "retry") void startDownload(session);
+      else void startConvert(session);
+      return;
+    }
+    if (stage === "convert") {
+      if (phase === "retry") void startConvert(session);
+      else void startInstall(session);
+      return;
+    }
+    if (phase === "retry") void startInstall(session);
+  }
+
+  const stageHint = stageHintFor(stage);
+
+  return (
+    <Modal
+      open={open}
+      size="lg"
+      title="Chart pipeline"
+      onClose={onClose}
+      dismissible={!working}
+      footer={
+        <>
+          {working ? (
+            <Button
+              variant="secondary"
+              radius="lg"
+              disabled={cancelling}
+              onClick={() => void cancelActive()}
+            >
+              {cancelling ? "Cancelling…" : "Cancel"}
+            </Button>
+          ) : null}
+          <Button
+            variant="primary"
+            radius="lg"
+            disabled={working}
+            onClick={handlePrimary}
+          >
+            {primaryLabel}
+          </Button>
+        </>
+      }
+    >
+      <div className="ui-stack">
+        {notice ? (
+          <Toast variant={notice.variant} title="Chart pipeline" onDismiss={() => setNotice(null)}>
+            {notice.text}
+          </Toast>
+        ) : null}
+        <p className="ui-hint">{stageHint}</p>
+        <Card variant="sunken" padding="md">
+          <div className="ui-stack ui-stack--tight">
+            <span className="ui-section-sub">Pipeline log</span>
+            <div
+              ref={logRef}
+              className="chart-conversion__log ui-scroll ui-mono"
+              role="log"
+              aria-label="Chart pipeline log"
+            >
+              {lines.length === 0 ? (
+                <span className="ui-hint">Waiting for pipeline output…</span>
+              ) : (
+                lines.map((line) => (
+                  <span key={line.id} className={`chart-conversion__line${lineClass(line.stream)}`}>
+                    {line.text}
+                  </span>
+                ))
+              )}
+            </div>
+          </div>
+        </Card>
+      </div>
+    </Modal>
+  );
+}
+
+export default ChartPipelineModal;

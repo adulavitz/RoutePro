@@ -170,9 +170,9 @@ in SQLite and drives remote catalog checks only on explicit operator action — 
   `--cells`, `--bundle`, `--out`, `--name`, `--entry-id`, `--revision`, `--receipt-out`,
   `--scratch`), streams its stdout/stderr lines, exit status and receipt verification as
   job-scoped `chart:conversion-progress` events (`cancel_chart_conversion` shares the download
-  job registry), and the **Convert ENC bundle** modal (`ChartConversionModal`) shows the rolling
-  log with a Cancel button; **Install converted** stays disabled until the receipt + `.pmtiles`
-  re-verify against the requested entry and revision.  The contractor can also be run by hand, and
+  job registry), and the **Chart pipeline** modal (`ChartPipelineModal`) walks Download → Convert
+  → Install through one rolling log with Cancel; Install is offered only after conversion and the
+  receipt + `.pmtiles` re-verify against the requested entry and revision.  The contractor can also be run by hand, and
   Settings → Appearance's `chart_conversion_auto` toggle (default off — manual, visible log)
   starts conversion right after a bundle download.  The install step validates the receipt
   identity, re-hashes the `.pmtiles`, opens it and swaps it into `chart_archives` in one
