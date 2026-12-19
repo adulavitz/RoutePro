@@ -263,6 +263,7 @@ function Dashboard() {
             display={display}
             onDisplayChange={changeDisplay}
             catalogStaleAfterDays={settings.chart_stale_after_days}
+            autoConvert={settings.chart_conversion_auto}
             onOpenSettings={openSettings}
             onOpenDocs={openDocs}
           />

@@ -2339,3 +2339,34 @@
   passed, 0 failed, 2 ignored** (README.TXT, USERAGREEMENT.TXT and CATALOG.031 skipped at the
   bundle root; nested/root/foo.exe/traversal refused); `npm run check:catalog` OK. Recorded in
   `mistakes.md` §29.
+
+## [2026-12-19] Backend-Driven ENC Conversion with a Live Log Modal
+- **Decision:** `chart_convert.rs` orchestrates the existing pipeline converter
+  (`scripts/chart-pipeline/convert-enc.mjs`) as a Node child process with an explicit argv (script,
+  `--cells`, `--bundle`, `--out`, `--name`, `--entry-id`, `--revision`, `--receipt-out`,
+  `--scratch`) — never a shell — and is the only `chart*.rs` file the gate lets construct a
+  `Command`.  The converter script still owns all conversion arithmetic (Rule 12).
+- **Decision:** Two job-scoped commands — `convert_chart_bundles(entryIds, jobId)` and
+  `cancel_chart_conversion(jobId)` — share the download `ChartJobs` registry (`CancelFlag`), and
+  emit `chart:conversion-progress` events (`starting`/`stdout`/`stderr`/`exit`/`receipt`/`done`/
+  `failed`/`cancelled`, with `job_id` on every record) from a `spawn_blocking` task.
+- **Decision:** The receipt gate is the only success path: `run_conversion` clears any previous
+  converted artifact, then `verify_converted` → `chart_acquire::resolve_converted_archive` must
+  match the requested entry, cell, revision and archive SHA-256/size before `Converted` is
+  reported; `install_chart_catalog_entries` still re-validates the receipt + `.pmtiles` when
+  installing, so "Install converted" cannot bypass it.
+- **Decision:** `chart_conversion_auto` in `AppSettings` (default `false` — manual, visible log
+  during bring-up) is mirrored in `src/types.ts` and toggled in Settings → Appearance; when on,
+  the catalog modal opens the conversion dialog right after a bundle download.
+- **Decision:** `ChartConversionModal` (a stacked `Modal`; the catalog passes `inert`) renders a
+  `Progress` bound to finished-entry counts (measured), the rolling stdout/stderr log, Cancel,
+  the exact converted/failed/cancelled summary, and enables **Install converted** only when the
+  outcome has verified entries and no failure/cancellation, then calls `onInstalled` so
+  `ChartCatalogModal` reloads and `ChartView` re-reads its chart status.
+- **Verification:** `npx tsc --noEmit` exit 0; `npm run check:catalog` OK (9 commands, conversion
+  runner contract, no shell, modal wiring, no polling, style class); `check:telemetry` OK;
+  `check:tokens` 145/4; `check:palette` OK; `check:settings` 6; `check:symbols` 52/52;
+  `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **182 passed, 0 failed,
+  2 ignored** (job-scoped event/cancel test, explicit-argv test, receipt-gate test, target test,
+  settings default test).  Recorded in `mistakes.md` §30.
+

@@ -10,6 +10,7 @@ mod chart_api;
 mod chart_backdrop;
 mod chart_catalog;
 mod chart_catalog_api;
+mod chart_convert;
 mod chart_download;
 mod chart_glyphs;
 mod chart_inventory;
@@ -385,6 +386,8 @@ pub fn run() {
             chart_catalog_api::preview_chart_catalog_install,
             chart_catalog_api::install_chart_catalog_entries,
             chart_catalog_api::cancel_chart_install,
+            chart_catalog_api::convert_chart_bundles,
+            chart_catalog_api::cancel_chart_conversion,
             chart_catalog_api::activate_installed_chart,
         ])
         .run(tauri::generate_context!())

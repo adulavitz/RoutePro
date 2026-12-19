@@ -391,6 +391,20 @@ Two silent surprises while building the Natural Earth backdrop (`scripts/chart-p
 - **Fix:** `extract_bundle` skips any regular `.txt` file at exact depth 2 under `ENC_ROOT/` (`ENC_ROOT/<filename>.txt`, case-insensitive extension) without extracting it; traversal/backslash/symlink/directory checks still apply and everything else is refused. Cell artifacts stay strictly inside `ENC_ROOT/<CELL>/` and `<CELL>.000` is still required.
 - **Detected:** 2026-12-19, live NOAA bundle download for `US4LA1GK`.
 
+## 30. An Argv Shell-Token Check Must Compare Whole Arguments, Not Substrings
+
+- **Pitfall:** the conversion-argv unit test asserted `!arg.contains("/c")`; the script path
+  `scripts/chart-pipeline/convert-enc.mjs` contains the substring `/c` (`scripts` + `/chart…`), so
+  the guard failed on the very value it was protecting.
+- **Fix:** the test checks whole-value shell switches (`eq_ignore_ascii_case("/c")`) and only
+  substring-matches unambiguous tokens (`cmd.exe`, `powershell`, `&&`, `|`); the gate regex for
+  `chart_convert.rs` matches `Command::new("cmd"|"powershell"|"sh"|"bash")`, `"/C"` and `-Command`
+  case-sensitively for the same reason.
+- **Related:** the receipt-gate test tampered the converted archive with different-length bytes,
+  so the size check fired before the checksum check; the tamper now keeps the stated length so
+  the SHA-256 comparison is the branch under test.
+- **Detected:** 2026-12-19, `cargo test --lib` after wiring the conversion commands.
+
 ## 29. NOAA Bundle Root Also Carries the Exchange-Set CATALOG.031
 
 - **Pitfall:** the depth-2 skip rule covered only `.txt` files; the next real bundle (`US4LA1GK`) failed on `ENC_ROOT/CATALOG.031` (the S-57 exchange-set catalog at the bundle root, distinct from the cell's own `ENC_ROOT/<CELL>/CATALOG.031`).

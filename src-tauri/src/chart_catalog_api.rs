@@ -24,6 +24,10 @@ use crate::chart_backdrop::ChartBackdrop;
 use crate::chart_catalog::{
     ChartCatalogFilter, ChartCatalogSummary, ChartCatalogView, ChartInstallOutcome, ChartInstallPlan,
 };
+use crate::chart_convert::{
+    self, ChartConversionFailure, ChartConversionOutcome, ChartConversionProgress,
+    ChartConvertedEntry, ConversionPlanItem,
+};
 use crate::chart_download::{ChartDownloadProgress, ChartJobs};
 use crate::chart_store::{ChartStore, InstallJob};
 use crate::{chart_api::CHART_EVENT, file_ops};
@@ -131,6 +135,131 @@ pub async fn install_chart_catalog_entries(
 /// Requests cancellation of the running install job with this id; returns whether it was active.
 #[tauri::command]
 pub async fn cancel_chart_install(
+    jobs: State<'_, Arc<ChartJobs>>,
+    job_id: String,
+) -> Result<bool, String> {
+    jobs.cancel(&job_id)
+}
+
+/// Converts the selected downloaded NOAA ENC bundles through `scripts/chart-pipeline/convert-enc.mjs`
+/// (explicit argv, no shell), emitting job-scoped stdout/stderr lines, exit status and receipt
+/// verification results on `chart:conversion-progress`.  The job id is registered in the same
+/// `ChartJobs` registry as downloads, so `cancel_chart_conversion` is job-scoped too.
+#[tauri::command]
+pub async fn convert_chart_bundles(
+    app: AppHandle,
+    state: State<'_, Arc<ChartStore>>,
+    jobs: State<'_, Arc<ChartJobs>>,
+    entry_ids: Vec<String>,
+    job_id: String,
+) -> Result<ChartConversionOutcome, String> {
+    let jobs_handle = Arc::clone(jobs.inner());
+    let cancel = jobs_handle.begin(&job_id)?;
+    let task_store = Arc::clone(&state);
+    let task_job_id = job_id.clone();
+    let task_app = app.clone();
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        let emit = move |progress: ChartConversionProgress| {
+            if let Err(err) =
+                task_app.emit(chart_convert::CHART_CONVERSION_EVENT, &progress)
+            {
+                log::warn!("chart: the conversion progress broadcast failed ({err})");
+            }
+        };
+        let plan = task_store.conversion_plan(&entry_ids)?;
+        let entry_count = plan.len();
+        let mut outcome = ChartConversionOutcome {
+            job_id: task_job_id.clone(),
+            converted: Vec::new(),
+            failed: Vec::new(),
+            cancelled: Vec::new(),
+        };
+        for (index, item) in plan.into_iter().enumerate() {
+            match item {
+                ConversionPlanItem::Blocked {
+                    entry_id,
+                    title,
+                    reason,
+                } => {
+                    let mut event = chart_convert::job_event(
+                        &task_job_id,
+                        Some(&entry_id),
+                        "failed",
+                        index,
+                        entry_count,
+                    );
+                    event.line = Some(reason.clone());
+                    emit(event);
+                    outcome.failed.push(ChartConversionFailure {
+                        entry_id,
+                        title,
+                        reason,
+                    });
+                }
+                ConversionPlanItem::Ready(target) => {
+                    let entry_id = target.entry.entry_id.clone();
+                    let title = target.entry.title.clone();
+                    if cancel.is_cancelled() {
+                        let mut event = chart_convert::job_event(
+                            &task_job_id,
+                            Some(&entry_id),
+                            "cancelled",
+                            index,
+                            entry_count,
+                        );
+                        event.line = Some("cancelled by operator".to_string());
+                        emit(event);
+                        outcome.cancelled.push(ChartConversionFailure {
+                            entry_id,
+                            title,
+                            reason: "cancelled by operator".to_string(),
+                        });
+                        continue;
+                    }
+                    match chart_convert::run_conversion(
+                        &target,
+                        &task_job_id,
+                        index,
+                        entry_count,
+                        &cancel,
+                        &emit,
+                    ) {
+                        chart_convert::ConversionRunResult::Converted => {
+                            outcome.converted.push(ChartConvertedEntry {
+                                entry_id,
+                                title,
+                                verified: true,
+                            });
+                        }
+                        chart_convert::ConversionRunResult::Failed(reason) => {
+                            outcome.failed.push(ChartConversionFailure {
+                                entry_id,
+                                title,
+                                reason,
+                            });
+                        }
+                        chart_convert::ConversionRunResult::Cancelled => {
+                            outcome.cancelled.push(ChartConversionFailure {
+                                entry_id,
+                                title,
+                                reason: "cancelled by operator".to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok::<ChartConversionOutcome, String>(outcome)
+    })
+    .await
+    .map_err(|err| format!("the chart conversion task failed ({err})"));
+    jobs_handle.finish(&job_id);
+    task?
+}
+
+/// Requests cancellation of the running conversion job with this id.
+#[tauri::command]
+pub async fn cancel_chart_conversion(
     jobs: State<'_, Arc<ChartJobs>>,
     job_id: String,
 ) -> Result<bool, String> {

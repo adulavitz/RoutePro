@@ -690,12 +690,12 @@ if (!appTsx.includes("themeForScheme(")) {
   fail("App.tsx must derive the UI theme from the chart scheme (themeForScheme)");
 }
 if (
-  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
+  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
     appTsx,
   )
 ) {
   fail(
-    "App.tsx must pass the persisted display state, catalog staleness threshold, and workspace callbacks to ChartView",
+    "App.tsx must pass the persisted display state, catalog staleness threshold, conversion preference and workspace callbacks to ChartView",
   );
 }
 

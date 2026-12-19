@@ -148,6 +148,8 @@ export interface ChartViewProps {
   onDisplayChange: (next: ChartDisplay) => void;
   /** The persisted catalog staleness threshold (days; 0 disables the stale flag). */
   catalogStaleAfterDays: number;
+  /** Persisted `chart_conversion_auto`: start conversion right after a bundle download. */
+  autoConvert: boolean;
   onOpenSettings: (tab: SettingsTab) => void;
   onOpenDocs: () => void;
 }
@@ -156,6 +158,7 @@ export function ChartView({
   display,
   onDisplayChange,
   catalogStaleAfterDays,
+  autoConvert,
   onOpenSettings,
   onOpenDocs,
 }: ChartViewProps) {
@@ -730,6 +733,7 @@ export function ChartView({
           installed={status.coverage}
           captureViewBounds={captureViewBounds}
           chartsDirectory={status.charts_directory}
+          autoConvert={autoConvert}
           onArchivesChanged={syncChartStatus}
         />
       </div>

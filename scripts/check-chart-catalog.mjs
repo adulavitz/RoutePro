@@ -163,6 +163,8 @@ const COMMANDS = [
   "preview_chart_catalog_install",
   "install_chart_catalog_entries",
   "cancel_chart_install",
+  "convert_chart_bundles",
+  "cancel_chart_conversion",
   "activate_installed_chart",
 ];
 const libRs = read("src-tauri/src/lib.rs");
@@ -237,12 +239,69 @@ const noaaFiles = fs
   .filter((name) => /^chart.*\.rs$/.test(name));
 for (const name of noaaFiles) {
   const source = read(`src-tauri/src/${name}`);
-  if (/std::process::Command|Command::new/.test(source)) {
-    fail(`src-tauri/src/${name} must not spawn a process — S-57 conversion stays in scripts/chart-pipeline`);
+  if (name !== "chart_convert.rs" && /std::process::Command|Command::new/.test(source)) {
+    fail(`src-tauri/src/${name} must not spawn a process - only chart_convert.rs may run the pipeline converter`);
   }
   if (name !== "chart_download.rs" && /reqwest/.test(source)) {
-    fail(`src-tauri/src/${name} must not use reqwest — only chart_download.rs may`);
+    fail(`src-tauri/src/${name} must not use reqwest - only chart_download.rs may`);
   }
+}
+
+const convertRunner = read("src-tauri/src/chart_convert.rs");
+for (const needle of [
+  'pub const CHART_CONVERSION_EVENT: &str = "chart:conversion-progress"',
+  "pub fn conversion_args",
+  "pub fn build_conversion_command",
+  "pub fn run_conversion",
+  "pub fn verify_converted",
+  "chart_acquire::resolve_converted_archive",
+  '"--entry-id"',
+  '"--revision"',
+  '"--bundle"',
+  "job_id",
+  "CancelFlag",
+  "exit_code",
+  "receipt_ok",
+]) {
+  if (!convertRunner.includes(needle)) {
+    fail(`chart_convert.rs must provide ${needle}`);
+  }
+}
+if (/Command::new\(\s*"(cmd|powershell|sh|bash)"|["']\/C["']|-Command/.test(convertRunner)) {
+  fail("chart_convert.rs must run the converter with explicit argv - never a shell");
+}
+const convertModalTsx = read("src/components/ChartConversionModal.tsx");
+for (const needle of [
+  'from "./ui"',
+  "Modal",
+  "Progress",
+  "Spinner",
+  "Toast",
+  "convertChartBundles",
+  "cancelChartConversion",
+  "onChartConversionProgress",
+  "progress.job_id !== jobRef.current",
+  "Install converted",
+  "disabled={!canInstall}",
+  "onConverted",
+  "onInstalled",
+  "dismissible={runningJob === null && !installing}",
+]) {
+  if (!convertModalTsx.includes(needle)) {
+    fail(`ChartConversionModal.tsx must provide ${needle}`);
+  }
+}
+const convertModalCode = convertModalTsx
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .replace(/^\s*\/\/.*$/gm, "");
+if (/\bstyle=\{\{/.test(convertModalCode)) {
+  fail("ChartConversionModal.tsx must not use an inline style prop (Rule 7)");
+}
+if (/(#[0-9a-f]{3,8}\b|rgba?\()/i.test(convertModalCode)) {
+  fail("ChartConversionModal.tsx must not contain a raw colour literal - tokens only");
+}
+if (/setInterval|setTimeout/.test(convertModalCode)) {
+  fail("ChartConversionModal.tsx must not poll - the backend streams the log");
 }
 const conf = JSON.parse(read("src-tauri/tauri.conf.json"));
 const csp = String(conf.app?.security?.csp ?? "");
@@ -336,6 +395,11 @@ for (const needle of [
   "sourceSummary(source)",
   "Nothing installed",
   "onArchivesChanged",
+  "ChartConversionModal",
+  "Convert downloaded bundle",
+  "inert={conversionOpen}",
+  "autoConvert",
+  "onInstalled={conversionInstalled}",
 ]) {
   if (!modalTsx.includes(needle)) {
     fail(`ChartCatalogModal.tsx must provide ${needle}`);
@@ -421,6 +485,31 @@ const appearance = read("src/components/settings/AppearancePane.tsx");
 for (const needle of ["Catalog staleness (days)", "chart_stale_after_days"]) {
   if (!appearance.includes(needle)) fail(`AppearancePane.tsx must provide ${needle}`);
 }
+for (const needle of ["chart_conversion_auto", "Convert downloaded bundles automatically"]) {
+  if (!appearance.includes(needle)) fail(`AppearancePane.tsx must provide ${needle}`);
+}
+if (!appTsx.includes("autoConvert={settings.chart_conversion_auto}")) {
+  fail("App.tsx must pass the persisted conversion preference to ChartView");
+}
+if (!chartView.includes("autoConvert={autoConvert}")) {
+  fail("ChartView.tsx must pass autoConvert to ChartCatalogModal");
+}
+for (const needle of [
+  "pub chart_conversion_auto: bool",
+  "chart_conversion_auto: false",
+]) {
+  if (!read("src-tauri/src/settings.rs").includes(needle)) {
+    fail(`settings.rs is missing ${needle} (conversion preference)`);
+  }
+}
+for (const needle of [
+  "chart_conversion_auto: boolean;",
+  "chart_conversion_auto: false,",
+  "export interface ChartConversionProgress",
+  "export interface ChartConversionOutcome",
+]) {
+  if (!typesTs.includes(needle)) fail(`src/types.ts is missing ${needle}`);
+}
 
 /* 5 — style-slot anchors + catalog layout classes ---------------------------- */
 
@@ -445,6 +534,7 @@ for (const selector of [
   ".chart-catalog__list",
   ".chart-catalog__row",
   ".chart-catalog__title",
+  ".chart-conversion__log",
 ]) {
   if (!appCss.includes(selector)) fail(`App.css is missing the ${selector} layout rule`);
 }
@@ -469,11 +559,13 @@ if (problems.length > 0) {
 console.log(
   "Chart catalog OK — V004/V005/V006 registered; kinds " +
     (kindsMatch ? [...kindsMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).join("/") : "?") +
-    "; 7 commands via safeInvokeDetailed (refresh + cancel + progress events); no fetch in src; " +
-    "reqwest only in chart_download.rs; CSP unchanged; " +
+    `; ${COMMANDS.length} commands via safeInvokeDetailed (refresh + cancel + progress + conversion events); no fetch in src; ` +
+    "reqwest only in chart_download.rs; only chart_convert.rs spawns the pipeline converter with explicit argv; " +
+    "CSP unchanged; " +
     "ChartCatalogModal binds Progress to measured total_bytes and never polls; " +
+    "ChartConversionModal streams the log and gates Install converted on a verified outcome; " +
     "style slots underlay-raster → chart-base → overlay-radar → overlay-vectors; " +
-    "staleness preference mirrored.",
+    "staleness + conversion preferences mirrored.",
 );
 
 

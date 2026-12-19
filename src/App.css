@@ -1094,4 +1094,24 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The conversion modal's rolling log: a bounded, scrollable monospace well. */
+.chart-conversion__log {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  padding: var(--space-2);
+  overflow-y: auto;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.chart-conversion__line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 

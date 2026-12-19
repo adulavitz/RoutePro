@@ -53,6 +53,7 @@ use crate::chart_catalog::{
     ChartInstallOutcome, ChartInstallPlan, ChartInstallRefusal, ChartInstallSkip,
     ChartInstalledEntry,
 };
+use crate::chart_convert;
 use crate::chart_download::{
     build_progress, CancelFlag, ChartDownloadProgress, ProgressMetrics,
 };
@@ -991,6 +992,44 @@ impl ChartStore {
             entry_ids,
             &availability,
         ))
+    }
+
+    /// Resolves each selected entry into a conversion target (downloaded NOAA bundle + converted
+    /// inbox paths), or a named blocked item — reads only, never spawns the converter.
+    pub fn conversion_plan(
+        &self,
+        entry_ids: &[String],
+    ) -> Result<Vec<chart_convert::ConversionPlanItem>, String> {
+        let snapshot = chart_inventory::read_catalog(&self.db)?
+            .ok_or_else(|| "no chart catalog has been imported yet".to_string())?;
+        let mut seen = HashSet::new();
+        let mut plan = Vec::new();
+        for entry_id in entry_ids {
+            if !seen.insert(entry_id.clone()) {
+                continue;
+            }
+            let Some(entry) = snapshot
+                .entries
+                .iter()
+                .find(|entry| &entry.entry_id == entry_id)
+            else {
+                plan.push(chart_convert::ConversionPlanItem::Blocked {
+                    entry_id: entry_id.clone(),
+                    title: String::new(),
+                    reason: format!("entry \"{entry_id}\" is not in the imported catalog"),
+                });
+                continue;
+            };
+            match chart_convert::conversion_target(&self.root, entry) {
+                Ok(target) => plan.push(chart_convert::ConversionPlanItem::Ready(target)),
+                Err(reason) => plan.push(chart_convert::ConversionPlanItem::Blocked {
+                    entry_id: entry.entry_id.clone(),
+                    title: entry.title.clone(),
+                    reason,
+                }),
+            }
+        }
+        Ok(plan)
     }
 
     /// Installs the selected catalog entries; partial success is reported per entry.

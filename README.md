@@ -155,13 +155,21 @@ in SQLite and drives remote catalog checks only on explicit operator action — 
   `chart:download-progress` events (`bytes_downloaded`, `total_bytes`, `bytes_remaining`,
   `eta_seconds` — the ETA stays `null` until measured; a Cancel button flips the job's cancel flag),
   verifies size + records SHA-256, extracts only `ENC_ROOT/<CELL>/…` members into
-  `sources/noaa/<CELL>/<revision>/` and records `chart_bundles`.  The app never converts: the existing
-  `scripts/chart-pipeline/convert-enc.mjs` accepts `--bundle <extracted dir> --entry-id <id>
-  --revision <edtn.updn> --out <charts>/converted/<key>.pmtiles --receipt-out <key>.json`, and the
-  install step validates the receipt identity, re-hashes the `.pmtiles`, opens it and swaps it into
-  `chart_archives` in one transaction — or reports `conversion pending` when no receipt exists.
-  CSP is unchanged (`connect-src ipc: http://ipc.localhost`); `reqwest` lives only in
-  `chart_download.rs`.
+  `sources/noaa/<CELL>/<revision>/` and records `chart_bundles`.  **Conversion is backend-driven**
+  (`chart_convert.rs`): `convert_chart_bundles(entryIds, jobId)` runs the existing
+  `scripts/chart-pipeline/convert-enc.mjs` as a Node child with an explicit argv (never a shell:
+  `--cells`, `--bundle`, `--out`, `--name`, `--entry-id`, `--revision`, `--receipt-out`,
+  `--scratch`), streams its stdout/stderr lines, exit status and receipt verification as
+  job-scoped `chart:conversion-progress` events (`cancel_chart_conversion` shares the download
+  job registry), and the **Convert ENC bundle** modal (`ChartConversionModal`) shows the rolling
+  log with a Cancel button; **Install converted** stays disabled until the receipt + `.pmtiles`
+  re-verify against the requested entry and revision.  The contractor can also be run by hand, and
+  Settings → Appearance's `chart_conversion_auto` toggle (default off — manual, visible log)
+  starts conversion right after a bundle download.  The install step validates the receipt
+  identity, re-hashes the `.pmtiles`, opens it and swaps it into `chart_archives` in one
+  transaction — or reports `conversion pending` when no receipt exists.  CSP is unchanged
+  (`connect-src ipc: http://ipc.localhost`); `reqwest` lives only in `chart_download.rs` and only
+  `chart_convert.rs` spawns a process.
 - **Reservations:** `CHART_STYLE_SLOTS` in `src/chartStyle.ts` names the paint-order anchors
   `underlay-raster`, `chart-base`, `overlay-radar`, `overlay-vectors` so satellite imagery,
   bathymetry or radar joins without a layout rewrite.

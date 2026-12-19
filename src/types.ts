@@ -19,6 +19,8 @@ export interface AppSettings {
   chart_brightness: number;
   /** Days before a catalog entry is flagged stale; 0 turns the flag off (mirrors Rust STALE_DAYS_*). */
   chart_stale_after_days: number;
+  /** Auto-start ENC conversion after a bundle download (false = manual, visible log). */
+  chart_conversion_auto: boolean;
   alerts_enabled: boolean;
   alert_provider_switch: boolean;
   alert_link_loss: boolean;
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   chart_scheme: "day",
   chart_brightness: 1,
   chart_stale_after_days: 180,
+  chart_conversion_auto: false,
   alerts_enabled: true,
   alert_provider_switch: true,
   alert_link_loss: true,
@@ -475,6 +478,45 @@ export interface ChartDownloadProgress {
   bytes_remaining: number | null;
   eta_seconds: number | null;
   bytes_per_second: number | null;
+}
+
+/**
+ * One job-scoped conversion sample — `ChartConversionProgress` in `chart_convert.rs`.
+ * Carries raw stdout/stderr lines, the exit status and the receipt verification result.
+ */
+export interface ChartConversionProgress {
+  job_id: string;
+  entry_id: string;
+  phase: string;
+  entry_index: number;
+  entry_count: number;
+  stream: string | null;
+  line: string | null;
+  exit_code: number | null;
+  receipt_ok: boolean | null;
+  receipt_reason: string | null;
+}
+
+/** One entry whose conversion receipt + PMTiles verified — `ChartConvertedEntry`. */
+export interface ChartConvertedEntry {
+  entry_id: string;
+  title: string;
+  verified: boolean;
+}
+
+/** One entry that failed conversion (or was cancelled) — `ChartConversionFailure`. */
+export interface ChartConversionFailure {
+  entry_id: string;
+  title: string;
+  reason: string;
+}
+
+/** The result of one conversion job — `ChartConversionOutcome`. */
+export interface ChartConversionOutcome {
+  job_id: string;
+  converted: ChartConvertedEntry[];
+  failed: ChartConversionFailure[];
+  cancelled: ChartConversionFailure[];
 }
 
 

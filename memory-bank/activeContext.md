@@ -1,6 +1,20 @@
 # Active Context
 
 ## Current Focus
+- **Backend-driven ENC conversion + live log modal (2026-12-19, Phase 15 follow-on).**
+  `chart_convert.rs` runs `scripts/chart-pipeline/convert-enc.mjs` with an explicit argv (never a
+  shell), streams job-scoped `chart:conversion-progress` events from `convert_chart_bundles`,
+  shares the download `ChartJobs` registry so `cancel_chart_conversion` is job-scoped, clears the
+  old artifact and reports `Converted` only after `verify_converted` re-checks the receipt,
+  entry/cell/revision and archive SHA-256.  `ChartConversionModal` (stacked `Modal`, catalog
+  `inert`) shows a measured finished-count `Progress`, the rolling log, Cancel, the exact
+  converted/failed/cancelled summary and enables **Install converted** only on a verified,
+  failure-free outcome, then calls `onInstalled` (catalog reload + `ChartView` status sync).
+  `chart_conversion_auto` (default `false`) in `AppSettings` + Settings → Appearance starts
+  conversion right after a download.  Gates: tsc 0; check:catalog OK (9 commands + runner/modal
+  contract); check:telemetry OK; check:tokens 145/4; check:palette OK; check:settings 6;
+  check:symbols 52/52; cargo check 0 warnings; cargo test --lib **182 passed / 0 failed /
+  2 ignored**.  Recorded in `mistakes.md` §30.
 - **NOAA bundle-root CATALOG.031 skip (2026-12-19).** Live `US4LA1GK` failed on
   `ENC_ROOT/CATALOG.031`; `extract_bundle` now skips depth-2 `ENC_ROOT/*.txt` and
   `ENC_ROOT/CATALOG.031` (case-insensitive) without extracting; cell `ENC_ROOT/<CELL>/CATALOG.031`

@@ -10,7 +10,7 @@
 import type { ColorScheme } from "../../chartPalette";
 import type { Theme } from "../../types";
 import { useEffect, useState } from "react";
-import { Badge, Input, RadioGroup, type RadioOption } from "../ui";
+import { Badge, Input, RadioGroup, Toggle, ToggleList, type RadioOption } from "../ui";
 import { PaneHead, type PaneProps } from "./parts";
 
 const SCHEME_OPTIONS: ReadonlyArray<RadioOption<ColorScheme>> = [
@@ -23,6 +23,7 @@ export function AppearancePane({
   theme,
   chartScheme,
   staleAfterDays,
+  conversionAuto,
   onChange,
   saving,
 }: {
@@ -30,6 +31,8 @@ export function AppearancePane({
   chartScheme: ColorScheme;
   /** The persisted `chart_stale_after_days` preference (0 disables the stale flag). */
   staleAfterDays: number;
+  /** The persisted `chart_conversion_auto` preference (false = manual, visible log). */
+  conversionAuto: boolean;
   onChange: PaneProps["onChange"];
   saving: boolean;
 }) {
@@ -96,6 +99,18 @@ export function AppearancePane({
           }}
           hint="Days before a catalog entry is flagged stale in the chart catalog. 0 turns the flag off; nothing checks it unless the catalog is opened."
         />
+      </div>
+      <div className="ui-field">
+        <span className="ui-label">ENC conversion</span>
+        <ToggleList label="ENC bundle conversion">
+          <Toggle
+            title="Convert downloaded bundles automatically"
+            description="Off: open the conversion modal manually and watch the live log. On: start conversion right after a bundle download (the log stays visible during bring-up)."
+            checked={conversionAuto}
+            disabled={saving}
+            onChange={(next) => onChange({ chart_conversion_auto: next })}
+          />
+        </ToggleList>
       </div>
     </>
   );

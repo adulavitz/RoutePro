@@ -25,6 +25,8 @@ import type {
   ChartCatalogFilter,
   ChartCatalogSummary,
   ChartCatalogView,
+  ChartConversionOutcome,
+  ChartConversionProgress,
   ChartDownloadProgress,
   ChartInstallOutcome,
   ChartInstallPlan,
@@ -259,6 +261,53 @@ export async function onChartDownloadProgress(
     CHART_DOWNLOAD_EVENT,
     (event) => handler(event.payload),
     (message) => logError(`[chart] chart:download-progress subscription failed: ${message}`),
+  );
+}
+
+/* ------------------------------------------------------- chart conversion -- */
+/* Backend-driven ENC bundle conversion (`src-tauri/src/chart_convert.rs`).  Events are scoped by
+   `job_id`; the caller ignores records from other jobs. */
+
+/** Rust's conversion progress/line/exit/receipt broadcast. */
+export const CHART_CONVERSION_EVENT = "chart:conversion-progress";
+
+/** Runs the chart pipeline converter for the selected downloaded bundles. */
+export async function convertChartBundles(
+  entryIds: string[],
+  jobId: string,
+): Promise<DetailedInvoke<ChartConversionOutcome | null>> {
+  if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<ChartConversionOutcome | null>(
+    "convert_chart_bundles",
+    { entryIds, jobId },
+    null,
+  );
+  if (result.failure) logError(`[chart] convert_chart_bundles failed: ${result.failure}`);
+  else if (result.value) {
+    logInfo(
+      `[chart] conversion ${jobId}: ${result.value.converted.length} converted, ${result.value.failed.length} failed, ${result.value.cancelled.length} cancelled`,
+    );
+  }
+  return result;
+}
+
+/** Requests cancellation of the running conversion job. */
+export async function cancelChartConversion(jobId: string): Promise<DetailedInvoke<boolean>> {
+  if (!isTauriRuntime()) return { value: false, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<boolean>("cancel_chart_conversion", { jobId }, false);
+  if (result.failure) logError(`[chart] cancel_chart_conversion failed: ${result.failure}`);
+  else logInfo(`[chart] cancel_chart_conversion(${jobId}) → ${result.value}`);
+  return result;
+}
+
+/** Subscribes to `chart:conversion-progress` (job-scoped; the caller filters by `job_id`). */
+export async function onChartConversionProgress(
+  handler: (progress: ChartConversionProgress) => void,
+): Promise<() => void> {
+  return safeListen<ChartConversionProgress>(
+    CHART_CONVERSION_EVENT,
+    (event) => handler(event.payload),
+    (message) => logError(`[chart] chart:conversion-progress subscription failed: ${message}`),
   );
 }
 

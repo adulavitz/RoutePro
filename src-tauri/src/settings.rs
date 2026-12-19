@@ -63,6 +63,9 @@ pub struct AppSettings {
     pub chart_brightness: f64,
     /// Days before a catalog entry is flagged stale; `0` turns the flag off (never a scheduler).
     pub chart_stale_after_days: i64,
+    /// Automatically start ENC conversion after a bundle download.  Defaults to `false` — manual,
+    /// visible-log conversion during bring-up; `true` opens the conversion run automatically.
+    pub chart_conversion_auto: bool,
     /// Master switch for every audible cue.
     pub alerts_enabled: bool,
     /// Cue on a provider swap.
@@ -91,6 +94,7 @@ impl Default for AppSettings {
             chart_scheme: "day".to_string(),
             chart_brightness: BRIGHTNESS_MAX,
             chart_stale_after_days: STALE_DAYS_DEFAULT,
+            chart_conversion_auto: false,
             alerts_enabled: true,
             alert_provider_switch: true,
             alert_link_loss: true,
@@ -305,5 +309,19 @@ mod tests {
         }
         .normalized();
         assert_eq!(off.chart_stale_after_days, 0, "0 disables the stale flag");
+    }
+
+    #[test]
+    fn chart_conversion_auto_is_manual_by_default_and_round_trips() {
+        assert!(
+            !AppSettings::default().chart_conversion_auto,
+            "conversion starts manual/visible-log during bring-up"
+        );
+        let legacy: AppSettings =
+            serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy JSON");
+        assert!(!legacy.chart_conversion_auto);
+        let auto: AppSettings =
+            serde_json::from_str(r#"{"chart_conversion_auto":true}"#).expect("auto JSON");
+        assert!(auto.normalized().chart_conversion_auto);
     }
 }

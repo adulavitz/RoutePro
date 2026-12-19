@@ -1888,3 +1888,22 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   traversal, backslashes, symlinks and directories.
 - `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **177 passed, 0 failed,
   2 ignored**; `npm run check:catalog` OK.
+
+## Verified Gates (2026-12-19, backend-driven ENC conversion + live log modal)
+- `chart_convert.rs`: pure `conversion_args` (explicit argv, no shell), Node/script resolution,
+  streamed stdout/stderr, `CancelFlag` polling, exit status, `verify_converted` receipt gate;
+  `convert_chart_bundles` / `cancel_chart_conversion` registered in `lib.rs` and routed through
+  `src/chart.ts` (`convertChartBundles`, `cancelChartConversion`, `onChartConversionProgress`)
+  emitting job-scoped `chart:conversion-progress`.
+- `ChartConversionModal` (Progress bound to finished-entry counts, rolling log, Cancel, exact
+  summary, **Install converted** gated on verified + no failures) opened from the pending
+  conversion card / per-row Convert… in `ChartCatalogModal` (catalog `Modal` passes `inert`);
+  `onInstalled` reloads the catalog and calls `onArchivesChanged`; `chart_conversion_auto`
+  (default `false`) in `AppSettings`, `src/types.ts`, Settings → Appearance, `App` → `ChartView`
+  → `ChartCatalogModal`.
+- `npx tsc --noEmit` exit 0; `npm run check:catalog` OK (9 commands, conversion runner/modal
+  contract, no shell, no polling, `.chart-conversion__log`); `npm run check:telemetry` OK;
+  `check:tokens` 145/4; `check:palette` OK; `check:settings` 6; `check:symbols` 52/52;
+  `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **182 passed, 0 failed,
+  2 ignored**.
+

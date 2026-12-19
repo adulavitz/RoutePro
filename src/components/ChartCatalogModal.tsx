@@ -40,6 +40,7 @@ import type {
   ChartInstallPlan,
 } from "../types";
 import { EMPTY_CHART_CATALOG_VIEW } from "../types";
+import { ChartConversionModal } from "./ChartConversionModal";
 import {
   Badge,
   Button,
@@ -81,6 +82,8 @@ export interface ChartCatalogModalProps {
   captureViewBounds: () => ChartBounds | null;
   /** The charts root, shown so an operator can find the converted-archives inbox. */
   chartsDirectory: string;
+  /** Persisted `chart_conversion_auto`: start conversion right after a bundle download. */
+  autoConvert: boolean;
   /**
    * Called after an install that changed the installed archives (or an activation).  Lets the
    * parent re-read its chart status so the installed-archives list and active chart stay in sync.
@@ -186,6 +189,7 @@ export function ChartCatalogModal({
   installed,
   captureViewBounds,
   chartsDirectory,
+  autoConvert,
   onArchivesChanged,
 }: ChartCatalogModalProps) {
   const [view, setView] = useState<ChartCatalogView>(EMPTY_CHART_CATALOG_VIEW);
@@ -212,6 +216,10 @@ export function ChartCatalogModal({
   const [downloads, setDownloads] = useState<Record<string, ChartDownloadProgress>>({});
   const [runningJob, setRunningJob] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [conversionOpen, setConversionOpen] = useState(false);
+  const [conversionIds, setConversionIds] = useState<string[]>([]);
+  const [conversionTitles, setConversionTitles] = useState<Record<string, string>>({});
+  const [pendingConversionIds, setPendingConversionIds] = useState<string[]>([]);
   const [reloadToken, setReloadToken] = useState(0);
   const noticeId = useRef(0);
   const runningJobRef = useRef<string | null>(null);
@@ -256,6 +264,10 @@ export function ChartCatalogModal({
     setDownloads({});
     setRunningJob(null);
     setCancelling(false);
+    setConversionOpen(false);
+    setConversionIds([]);
+    setConversionTitles({});
+    setPendingConversionIds([]);
     setFailure(null);
   }, [open]);
 
@@ -429,6 +441,16 @@ export function ChartCatalogModal({
       for (const item of value.failed) {
         pushNotice("danger", item.title || item.entry_id, item.reason);
       }
+      if (value.pending_conversion.length > 0) {
+        const ids = value.pending_conversion.map((item) => item.entry_id);
+        const titles: Record<string, string> = {};
+        for (const item of value.pending_conversion) {
+          titles[item.entry_id] = item.title || item.entry_id;
+        }
+        setPendingConversionIds(ids);
+        setConversionTitles((previous) => ({ ...previous, ...titles }));
+        if (autoConvert) openConversion(ids);
+      }
       if (installedCount > 0) {
         setSelected(new Set());
         setPlan(null);
@@ -501,6 +523,23 @@ export function ChartCatalogModal({
     setPlan(null);
   }
 
+  function openConversion(entryIds: string[]): void {
+    if (entryIds.length === 0) return;
+    setConversionIds(entryIds);
+    setConversionOpen(true);
+  }
+
+  /** After the conversion modal verified and installed archives: reload + sync the parent. */
+  function conversionInstalled(): void {
+    setPendingConversionIds([]);
+    setConversionIds([]);
+    setConversionOpen(false);
+    setSelected(new Set());
+    setPlan(null);
+    refresh();
+    onArchivesChanged();
+  }
+
   function toggleUseView(next: boolean): void {
     setPlan(null);
     if (!next) {
@@ -550,13 +589,21 @@ export function ChartCatalogModal({
   const scopeLabel =
     stateFilter !== "" ? ` in ${stateFilter}` : region !== "" ? ` in region ${region}` : "";
 
-  return (
+  const conversionTitleMap: Record<string, string> = { ...conversionTitles };
+  for (const entry of view.entries) {
+    if (!(entry.entry_id in conversionTitleMap)) {
+      conversionTitleMap[entry.entry_id] = entry.title;
+    }
+  }
+
+  const catalogModal = (
     <Modal
       open={open}
       size="lg"
       title="Chart catalog"
       onClose={onClose}
       dismissible={runningJob === null}
+      inert={conversionOpen}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy || runningJob !== null}>
@@ -667,6 +714,25 @@ export function ChartCatalogModal({
             {chartsDirectory ? `${chartsDirectory}\\converted` : "charts/converted"} — a converted
             PMTiles plus its receipt is installed from here.
           </p>
+        ) : null}
+
+        {pendingConversionIds.length > 0 ? (
+          <Card variant="sunken" padding="md">
+            <div className="ui-cluster">
+              <span className="ui-hint">
+                {pendingConversionIds.length} downloaded S-57 bundle(s) await conversion before they
+                can be installed.
+              </span>
+              <Button
+                variant="secondary"
+                radius="lg"
+                disabled={busy || runningJob !== null || conversionOpen}
+                onClick={() => openConversion(pendingConversionIds)}
+              >
+                Convert downloaded bundle…
+              </Button>
+            </div>
+          </Card>
         ) : null}
 
         <div className="ui-cluster chart-catalog__head">
@@ -892,6 +958,24 @@ export function ChartCatalogModal({
                     {entry.download_state === "downloaded" ? (
                       <span className="ui-hint">Bundle downloaded</span>
                     ) : null}
+                    {entry.download_state === "downloaded" &&
+                    entry.conversion_state !== "ready" &&
+                    entry.source_supported ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy || runningJob !== null || conversionOpen}
+                        onClick={() => {
+                          setConversionTitles((previous) => ({
+                            ...previous,
+                            [entry.entry_id]: entry.title,
+                          }));
+                          openConversion([entry.entry_id]);
+                        }}
+                      >
+                        Convert…
+                      </Button>
+                    ) : null}
                     {entry.conversion_state === "ready" &&
                     entry.install_state === "not-installed" ? (
                       <span className="ui-hint">Converted · install ready</span>
@@ -1003,6 +1087,20 @@ export function ChartCatalogModal({
         ) : null}
       </div>
     </Modal>
+  );
+
+  return (
+    <>
+      {catalogModal}
+      <ChartConversionModal
+        open={conversionOpen}
+        onClose={() => setConversionOpen(false)}
+        entryIds={conversionIds}
+        entryTitles={conversionTitleMap}
+        onConverted={() => refresh()}
+        onInstalled={conversionInstalled}
+      />
+    </>
   );
 }
 
