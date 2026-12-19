@@ -160,7 +160,7 @@ export async function getChartCatalog(
   return result;
 }
 
-/** Imports (replaces) the catalog from a manifest path the native picker returned. */
+/** Imports (replaces) the local-file catalog from a manifest path the native picker returned. */
 export async function importChartCatalog(path: string): Promise<DetailedInvoke<ChartCatalogSummary | null>> {
   if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
   const result = await safeInvokeDetailed<ChartCatalogSummary | null>(
@@ -171,6 +171,29 @@ export async function importChartCatalog(path: string): Promise<DetailedInvoke<C
   if (result.failure) logError(`[chart] import_chart_catalog failed: ${result.failure}`);
   else if (result.value) {
     logInfo(`[chart] catalog ${result.value.catalog_id} imported — ${result.value.entry_count} entry(ies)`);
+  }
+  return result;
+}
+
+/**
+ * Refreshes one catalog source from its adapter feed (e.g. NOAA ENC) — an explicit operator
+ * action; nothing refreshes on a timer.  Rust fetches, validates and replaces only that source's
+ * rows in one transaction.
+ */
+export async function refreshChartCatalogSource(
+  sourceId: string,
+): Promise<DetailedInvoke<ChartCatalogSummary | null>> {
+  if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<ChartCatalogSummary | null>(
+    "refresh_chart_catalog_source",
+    { sourceId },
+    null,
+  );
+  if (result.failure) logError(`[chart] refresh_chart_catalog_source(${sourceId}) failed: ${result.failure}`);
+  else if (result.value) {
+    logInfo(
+      `[chart] catalog source ${result.value.source_id} refreshed — ${result.value.entry_count} entry(ies)`,
+    );
   }
   return result;
 }

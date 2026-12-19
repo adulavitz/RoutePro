@@ -56,6 +56,18 @@ pub async fn import_chart_catalog(
         .map_err(|err| format!("the catalog import task failed ({err})"))?
 }
 
+/// Refreshes one catalog source from its adapter feed (e.g. NOAA ENC) — explicit, one-shot.
+#[tauri::command]
+pub async fn refresh_chart_catalog_source(
+    state: State<'_, Arc<ChartStore>>,
+    source_id: String,
+) -> Result<ChartCatalogSummary, String> {
+    let store = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || store.refresh_catalog_source(&source_id))
+        .await
+        .map_err(|err| format!("the catalog refresh task failed ({err})"))?
+}
+
 /// The dry-run summary for a selection — writes nothing.
 #[tauri::command]
 pub async fn preview_chart_catalog_install(

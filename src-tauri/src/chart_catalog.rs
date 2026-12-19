@@ -18,16 +18,33 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::chart::ChartBounds;
-use crate::chart_inventory::{ArchiveRow, CatalogEntryRow, CatalogSnapshot};
-use crate::chart_manifest::{installability, source_support};
+use crate::chart_inventory::{ArchiveRow, CatalogEntryRow, CatalogSnapshot, CatalogSourceRow};
+use crate::chart_manifest::installability;
+use crate::chart_source::{adapter_for, source_support};
 
-/// The imported catalog's identity — never the source folder (Rust-only).
+/// One catalog source's identity as the UI sees it — drives the header actions and filters.
 #[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct ChartCatalogSummary {
+pub struct ChartCatalogSourceInfo {
+    pub source_id: String,
+    pub display_name: String,
     pub catalog_id: String,
     pub title: String,
     pub issued_epoch_secs: i64,
-    pub imported_epoch_secs: i64,
+    pub retrieved_epoch_secs: i64,
+    pub source_file_name: String,
+    pub entry_count: usize,
+    /// The adapter can pull/parse a catalog feed on explicit operator request.
+    pub refreshable: bool,
+}
+
+/// The result of one catalog import / refresh — the source's own identity only.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ChartCatalogSummary {
+    pub source_id: String,
+    pub catalog_id: String,
+    pub title: String,
+    pub issued_epoch_secs: i64,
+    pub retrieved_epoch_secs: i64,
     pub source_file_name: String,
     pub entry_count: usize,
 }
@@ -36,7 +53,13 @@ pub struct ChartCatalogSummary {
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct ChartCatalogFilter {
     pub region: Option<String>,
+    /// Matches one of the entry's state codes (case-insensitive, e.g. `TX`).
+    pub state: Option<String>,
     pub scale_band: Option<String>,
+    /// One of `KNOWN_KINDS` (the chart content class).
+    pub kind: Option<String>,
+    /// One of `SOURCE_KINDS` (`local-file`, `noaa-enc`).
+    pub source_id: Option<String>,
     /// `all` (default) | `installed` | `not-installed`.
     pub install_status: Option<String>,
     pub stale_only: Option<bool>,
@@ -48,11 +71,17 @@ pub struct ChartCatalogFilter {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct ChartCatalogEntryInfo {
     pub entry_id: String,
+    pub source_id: String,
     pub kind: String,
     pub kind_installable: bool,
     pub kind_reason: Option<String>,
+    /// Whether this build can acquire/install the entry's source kind + payload form.
+    pub source_supported: bool,
+    pub source_reason: Option<String>,
     pub title: String,
     pub region: String,
+    /// US state / area codes carried by the source.
+    pub states: Vec<String>,
     pub scale_band: String,
     pub bounds: ChartBounds,
     pub min_zoom: u8,
@@ -61,6 +90,10 @@ pub struct ChartCatalogEntryInfo {
     pub bytes: Option<u64>,
     pub has_checksum: bool,
     pub source_kind: String,
+    pub payload_form: String,
+    pub source_revision: String,
+    pub source_updated_epoch_secs: i64,
+    pub source_status: String,
     pub catalog_issued_epoch_secs: i64,
     /// `null` when no issue date was recorded (never a computed 0-day age).
     pub age_days: Option<i64>,
@@ -76,12 +109,14 @@ pub struct ChartCatalogEntryInfo {
 pub struct ChartCatalogFacets {
     pub regions: Vec<String>,
     pub scale_bands: Vec<String>,
+    pub states: Vec<String>,
+    pub kinds: Vec<String>,
 }
 
 /// Everything one catalog query answers, including the clock and threshold the ages used.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct ChartCatalogView {
-    pub catalog: Option<ChartCatalogSummary>,
+    pub sources: Vec<ChartCatalogSourceInfo>,
     pub entries: Vec<ChartCatalogEntryInfo>,
     pub facets: ChartCatalogFacets,
     pub stale_after_days: i64,
@@ -161,6 +196,10 @@ pub fn age_days(issued_epoch_secs: i64, now_epoch_secs: i64) -> Option<i64> {
 }
 
 /// Whether an entry is installed, an update is available, or nothing is installed for it.
+///
+/// Two identity signals, both honest: a checksum pair when both sides carry a hash (local
+/// manifests), otherwise the adapter revision when both sides carry one (NOAA `edtn.updn`).  When
+/// neither side has a comparable identity the entry is simply `installed` — never invent a diff.
 pub fn install_state_for(entry: &CatalogEntryRow, installed: Option<&ArchiveRow>) -> &'static str {
     match installed {
         None => "not-installed",
@@ -171,23 +210,31 @@ pub fn install_state_for(entry: &CatalogEntryRow, installed: Option<&ArchiveRow>
                 && !stored_hash.is_empty()
                 && !manifest_hash.eq_ignore_ascii_case(stored_hash)
             {
-                "update-available"
-            } else {
-                "installed"
+                return "update-available";
             }
+            let entry_revision = entry.source_revision.trim();
+            let stored_revision = row.source_revision.trim();
+            if !entry_revision.is_empty()
+                && !stored_revision.is_empty()
+                && !entry_revision.eq_ignore_ascii_case(stored_revision)
+            {
+                return "update-available";
+            }
+            "installed"
         }
     }
 }
 
-/// The summary record for an imported catalog.
-pub fn summary_from(snapshot: &CatalogSnapshot) -> ChartCatalogSummary {
+/// The summary record for one catalog source after an import/refresh.
+pub fn summary_from(source: &CatalogSourceRow, entry_count: usize) -> ChartCatalogSummary {
     ChartCatalogSummary {
-        catalog_id: snapshot.meta.catalog_id.clone(),
-        title: snapshot.meta.title.clone(),
-        issued_epoch_secs: snapshot.meta.issued_epoch_secs,
-        imported_epoch_secs: snapshot.meta.imported_epoch_secs,
-        source_file_name: snapshot.meta.source_file_name.clone(),
-        entry_count: snapshot.entries.len(),
+        source_id: source.source_id.clone(),
+        catalog_id: source.catalog_id.clone(),
+        title: source.title.clone(),
+        issued_epoch_secs: source.issued_epoch_secs,
+        retrieved_epoch_secs: source.retrieved_epoch_secs,
+        source_file_name: source.source_file_name.clone(),
+        entry_count,
     }
 }
 
@@ -227,7 +274,7 @@ pub fn build_view(
     }
     let Some(snapshot) = snapshot else {
         return Ok(ChartCatalogView {
-            catalog: None,
+            sources: Vec::new(),
             entries: Vec::new(),
             facets: ChartCatalogFacets::default(),
             stale_after_days,
@@ -242,24 +289,83 @@ pub fn build_view(
                 .iter()
                 .map(|entry| entry.scale_band.clone()),
         ),
+        states: distinct_sorted(
+            snapshot
+                .entries
+                .iter()
+                .flat_map(|entry| entry.states.iter().cloned()),
+        ),
+        kinds: distinct_sorted(snapshot.entries.iter().map(|entry| entry.kind.clone())),
     };
-    let region_filter = filter
-        .region
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let scale_filter = filter
-        .scale_band
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
+    let sources: Vec<ChartCatalogSourceInfo> = snapshot
+        .sources
+        .iter()
+        .map(|source| {
+            let adapter = adapter_for(&source.source_id);
+            ChartCatalogSourceInfo {
+                source_id: source.source_id.clone(),
+                display_name: adapter
+                    .map(|value| value.display_name().to_string())
+                    .unwrap_or_else(|| source.source_id.clone()),
+                catalog_id: source.catalog_id.clone(),
+                title: source.title.clone(),
+                issued_epoch_secs: source.issued_epoch_secs,
+                retrieved_epoch_secs: source.retrieved_epoch_secs,
+                source_file_name: source.source_file_name.clone(),
+                entry_count: snapshot
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.source_id == source.source_id)
+                    .count(),
+                refreshable: adapter.is_some_and(|value| value.capabilities().refresh_catalog),
+            }
+        })
+        .collect();
+
+    let text_filter = |value: Option<&str>| -> Option<String> {
+        value
+            .map(str::trim)
+            .filter(|trimmed| !trimmed.is_empty())
+            .map(str::to_string)
+    };
+    let region_filter = text_filter(filter.region.as_deref());
+    let state_filter = text_filter(filter.state.as_deref()).map(|value| value.to_ascii_uppercase());
+    let scale_filter = text_filter(filter.scale_band.as_deref());
+    let kind_filter = text_filter(filter.kind.as_deref());
+    let source_filter = text_filter(filter.source_id.as_deref());
 
     let mut entries = Vec::new();
     for entry in &snapshot.entries {
-        if region_filter.is_some_and(|region| entry.region != region) {
+        if region_filter
+            .as_deref()
+            .is_some_and(|region| entry.region != region)
+        {
             continue;
         }
-        if scale_filter.is_some_and(|band| entry.scale_band != band) {
+        if state_filter.as_ref().is_some_and(|state| {
+            !entry
+                .states
+                .iter()
+                .any(|value| value.eq_ignore_ascii_case(state))
+        }) {
+            continue;
+        }
+        if scale_filter
+            .as_deref()
+            .is_some_and(|band| entry.scale_band != band)
+        {
+            continue;
+        }
+        if kind_filter
+            .as_deref()
+            .is_some_and(|kind| entry.kind != kind)
+        {
+            continue;
+        }
+        if source_filter
+            .as_ref()
+            .is_some_and(|source| &entry.source_id != source)
+        {
             continue;
         }
         if filter
@@ -284,13 +390,18 @@ pub fn build_view(
             continue;
         }
         let kind_reason = installability(&entry.kind).err();
+        let source_reason = source_support(&entry.source_kind, &entry.payload_form).err();
         entries.push(ChartCatalogEntryInfo {
             entry_id: entry.entry_id.clone(),
+            source_id: entry.source_id.clone(),
             kind: entry.kind.clone(),
             kind_installable: kind_reason.is_none(),
             kind_reason,
+            source_supported: source_reason.is_none(),
+            source_reason,
             title: entry.title.clone(),
             region: entry.region.clone(),
+            states: entry.states.clone(),
             scale_band: entry.scale_band.clone(),
             bounds: entry.bounds.clone(),
             min_zoom: entry.min_zoom,
@@ -298,6 +409,10 @@ pub fn build_view(
             bytes: entry.bytes,
             has_checksum: !entry.sha256.trim().is_empty(),
             source_kind: entry.source_kind.clone(),
+            payload_form: entry.payload_form.clone(),
+            source_revision: entry.source_revision.clone(),
+            source_updated_epoch_secs: entry.source_updated_epoch_secs,
+            source_status: entry.source_status.clone(),
             catalog_issued_epoch_secs: entry.catalog_issued_epoch_secs,
             age_days: age,
             install_state: state.to_string(),
@@ -307,7 +422,7 @@ pub fn build_view(
         });
     }
     Ok(ChartCatalogView {
-        catalog: Some(summary_from(&snapshot)),
+        sources,
         entries,
         facets,
         stale_after_days,
@@ -353,7 +468,7 @@ pub fn plan_install(
             });
             continue;
         }
-        if let Err(reason) = source_support(&entry.source_kind) {
+        if let Err(reason) = source_support(&entry.source_kind, &entry.payload_form) {
             blocked.push(ChartInstallRefusal {
                 entry_id: entry.entry_id.clone(),
                 title: entry.title.clone(),
@@ -419,17 +534,19 @@ pub fn plan_install(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chart_inventory::CatalogMetaRow;
+    use crate::chart_inventory::CatalogSourceRow;
 
     const NOW: i64 = 1_800_000_000;
     const DAY: i64 = 86_400;
 
     fn entry(id: &str, kind: &str) -> CatalogEntryRow {
         CatalogEntryRow {
+            source_id: "local-file".to_string(),
             entry_id: id.to_string(),
             kind: kind.to_string(),
             title: format!("Chart {id}"),
             region: "West".to_string(),
+            states: vec!["CA".to_string()],
             scale_band: "harbour".to_string(),
             bounds: ChartBounds {
                 min_longitude: -119.1,
@@ -443,6 +560,10 @@ mod tests {
             sha256: String::new(),
             source_kind: "local-file".to_string(),
             source_ref: format!("payloads/{id}.pmtiles"),
+            source_revision: String::new(),
+            source_updated_epoch_secs: 0,
+            source_status: String::new(),
+            payload_form: "pmtiles".to_string(),
             catalog_issued_epoch_secs: NOW - 30 * DAY,
         }
     }
@@ -462,19 +583,22 @@ mod tests {
             max_zoom: 15,
             bounds: entry("x", "s57-pmtiles").bounds,
             is_active: false,
+            source_revision: String::new(),
         }
     }
 
     fn snapshot(entries: Vec<CatalogEntryRow>) -> CatalogSnapshot {
         CatalogSnapshot {
-            meta: CatalogMetaRow {
+            sources: vec![CatalogSourceRow {
+                source_id: "local-file".to_string(),
                 catalog_id: "cat".to_string(),
                 title: "Catalog".to_string(),
                 issued_epoch_secs: NOW - 30 * DAY,
-                imported_epoch_secs: NOW - DAY,
+                retrieved_epoch_secs: NOW - DAY,
                 source_file_name: "catalog.json".to_string(),
                 source_root: "/tmp/catalog".to_string(),
-            },
+                source_url: String::new(),
+            }],
             entries,
         }
     }
@@ -503,9 +627,29 @@ mod tests {
     }
 
     #[test]
+    fn a_revision_difference_is_an_update_when_no_checksum_is_published() {
+        let mut catalog_entry = entry("noaa-enc:US5HOUCH", "s57-pmtiles");
+        catalog_entry.source_revision = "6.2".to_string();
+        let mut installed = archive("aaaa", "noaa-enc:US5HOUCH");
+        installed.source_revision = "6.1".to_string();
+        assert_eq!(
+            install_state_for(&catalog_entry, Some(&installed)),
+            "update-available"
+        );
+        installed.source_revision = "6.2".to_string();
+        assert_eq!(install_state_for(&catalog_entry, Some(&installed)), "installed");
+        installed.source_revision = String::new();
+        assert_eq!(
+            install_state_for(&catalog_entry, Some(&installed)),
+            "installed",
+            "one empty revision is not a comparable identity"
+        );
+    }
+
+    #[test]
     fn a_missing_catalog_answers_an_empty_view_not_an_error() {
         let view = build_view(None, &[], &ChartCatalogFilter::default(), 180, NOW).expect("view");
-        assert!(view.catalog.is_none());
+        assert!(view.sources.is_empty());
         assert!(view.entries.is_empty());
         assert_eq!(view.stale_after_days, 180);
         assert_eq!(view.now_epoch_secs, NOW);

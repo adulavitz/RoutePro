@@ -23,6 +23,7 @@ import {
   importChartCatalog,
   installChartCatalogEntries,
   previewChartCatalogInstall,
+  refreshChartCatalogSource,
 } from "../chart";
 import { pickFile } from "../fileOps";
 import { formatBytes, formatEpochDate } from "../format";
@@ -77,7 +78,27 @@ export interface ChartCatalogModalProps {
 
 /** Whether an entry can be selected for install. */
 function isSelectable(entry: ChartCatalogEntryInfo): boolean {
-  return entry.kind_installable && entry.source_kind === "local-file" && entry.install_state !== "installed";
+  return (
+    entry.kind_installable &&
+    entry.source_supported &&
+    entry.install_state !== "installed"
+  );
+}
+
+function statesLabel(entry: ChartCatalogEntryInfo): string {
+  return entry.states.length > 0 ? entry.states.join(", ") : "state not stated";
+}
+
+function sourceMetadata(entry: ChartCatalogEntryInfo): string {
+  const parts = [entry.kind, entry.source_kind];
+  if (entry.region) parts.push(`region ${entry.region}`);
+  parts.push(statesLabel(entry));
+  parts.push(entry.scale_band || "scale band not stated");
+  parts.push(`z${entry.min_zoom}–${entry.max_zoom}`);
+  parts.push(sizeLabel(entry.bytes));
+  if (entry.source_revision) parts.push(`rev ${entry.source_revision}`);
+  parts.push(issuedLabel(entry));
+  return parts.join(" · ");
 }
 
 function sizeLabel(bytes: number | null): string {
@@ -121,8 +142,14 @@ export function ChartCatalogModal({
   const [failure, setFailure] = useState<string | null>(null);
   const [regionText, setRegionText] = useState("");
   const [region, setRegion] = useState("");
+  const [stateText, setStateText] = useState("");
+  const [stateFilter, setStateFilter] = useState("");
   const [scaleText, setScaleText] = useState("");
   const [scaleBand, setScaleBand] = useState("");
+  const [kindText, setKindText] = useState("");
+  const [kindFilter, setKindFilter] = useState("");
+  const [sourceText, setSourceText] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<InstallStatusFilter>("all");
   const [staleOnly, setStaleOnly] = useState(false);
   const [useView, setUseView] = useState(false);
@@ -159,7 +186,10 @@ export function ChartCatalogModal({
     setLoading(true);
     const filter: ChartCatalogFilter = {
       region: region || null,
+      state: stateFilter || null,
       scale_band: scaleBand || null,
+      kind: kindFilter || null,
+      source_id: sourceFilter || null,
       install_status: statusFilter,
       stale_only: staleOnly,
       bounds: capturedBounds,
@@ -177,7 +207,45 @@ export function ChartCatalogModal({
       disposed = true;
     };
     // `reloadToken` is the explicit refresh trigger; the filter primitives are the dependencies.
-  }, [open, staleAfterDays, region, scaleBand, statusFilter, staleOnly, capturedBounds, reloadToken]);
+  }, [
+    open,
+    staleAfterDays,
+    region,
+    stateFilter,
+    scaleBand,
+    kindFilter,
+    sourceFilter,
+    statusFilter,
+    staleOnly,
+    capturedBounds,
+    reloadToken,
+  ]);
+
+  async function refreshSource(sourceId: string, displayName: string): Promise<void> {
+    setBusy(true);
+    setFailure(null);
+    try {
+      const { value, failure: error } = await refreshChartCatalogSource(sourceId);
+      if (error || !value) {
+        setFailure(error ?? `${displayName} catalog could not be refreshed.`);
+        return;
+      }
+      pushNotice(
+        "success",
+        `${displayName} catalog refreshed`,
+        `${value.title || value.catalog_id} — ${value.entry_count} entry(ies)` +
+          (value.issued_epoch_secs > 0
+            ? `, catalog dated ${formatEpochDate(value.issued_epoch_secs)}`
+            : ", issue date not recorded") +
+          ".",
+      );
+      setSelected(new Set());
+      setPlan(null);
+      refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function importManifest(): Promise<void> {
     setBusy(true);
@@ -322,14 +390,34 @@ export function ChartCatalogModal({
     { value: "", label: "Any region" },
     ...view.facets.regions.map((value) => ({ value, label: value })),
   ];
+  const stateOptions: ComboboxOption[] = [
+    { value: "", label: "Any state" },
+    ...view.facets.states.map((value) => ({ value, label: value })),
+  ];
   const scaleOptions: ComboboxOption[] = [
     { value: "", label: "Any scale band" },
     ...view.facets.scale_bands.map((value) => ({ value, label: value })),
   ];
+  const kindOptions: ComboboxOption[] = [
+    { value: "", label: "Any kind" },
+    ...view.facets.kinds.map((value) => ({ value, label: value })),
+  ];
+  const sourceOptions: ComboboxOption[] = [
+    { value: "", label: "Any source" },
+    ...view.sources.map((source) => ({
+      value: source.source_id,
+      label: source.display_name,
+    })),
+  ];
+  const showStateFilter = view.facets.states.length > 0 || stateFilter !== "";
+  const showKindFilter = view.facets.kinds.length > 1 || kindFilter !== "";
+  const showSourceFilter = view.sources.length > 1 || sourceFilter !== "";
   const selectableShown = view.entries.filter(isSelectable);
   const allShownSelected =
     selectableShown.length > 0 && selectableShown.every((entry) => selected.has(entry.entry_id));
   const staleEnabled = staleAfterDays > 0;
+  const scopeLabel =
+    stateFilter !== "" ? ` in ${stateFilter}` : region !== "" ? ` in region ${region}` : "";
 
   return (
     <Modal
@@ -380,27 +468,44 @@ export function ChartCatalogModal({
 
         <div className="ui-cluster chart-catalog__head">
           <div className="ui-stack ui-stack--tight chart-catalog__headline">
-            {view.catalog ? (
-              <p className="ui-hint">
-                {view.catalog.title || view.catalog.catalog_id} · {view.catalog.entry_count} entry(ies) ·{" "}
-                {view.catalog.issued_epoch_secs > 0
-                  ? `issued ${formatEpochDate(view.catalog.issued_epoch_secs)}`
-                  : "issue date not recorded"}{" "}
-                · {view.catalog.source_file_name || "manifest"}
-              </p>
+            {view.sources.length > 0 ? (
+              view.sources.map((source) => (
+                <p className="ui-hint" key={source.source_id}>
+                  {source.display_name}: {source.title || source.catalog_id} · {source.entry_count}{" "}
+                  entry(ies) ·{" "}
+                  {source.issued_epoch_secs > 0
+                    ? `issued ${formatEpochDate(source.issued_epoch_secs)}`
+                    : "issue date not recorded"}{" "}
+                  · {source.source_file_name || "feed"}
+                </p>
+              ))
             ) : (
               <p className="ui-hint">
-                No catalog manifest imported yet. Import a local manifest JSON that lists charts and
-                their payload paths.
+                No catalog imported yet. Import a local manifest JSON, or run a remote source check.
               </p>
             )}
             {loading || busy ? (
               <Spinner label={busy ? "Working…" : "Loading catalog…"} size="sm" />
             ) : null}
           </div>
-          <Button variant="secondary" radius="lg" disabled={busy} onClick={() => void importManifest()}>
-            Import manifest…
-          </Button>
+          <div className="ui-cluster">
+            {view.sources
+              .filter((source) => source.refreshable)
+              .map((source) => (
+                <Button
+                  key={source.source_id}
+                  variant="secondary"
+                  radius="lg"
+                  disabled={busy}
+                  onClick={() => void refreshSource(source.source_id, source.display_name)}
+                >
+                  Check {source.display_name} catalog…
+                </Button>
+              ))}
+            <Button variant="secondary" radius="lg" disabled={busy} onClick={() => void importManifest()}>
+              Import manifest…
+            </Button>
+          </div>
         </div>
 
         <div className="chart-catalog__filters">
@@ -419,6 +524,23 @@ export function ChartCatalogModal({
             disabled={busy}
             emptyMessage="No region matches that."
           />
+          {showStateFilter ? (
+            <Combobox
+              label="State"
+              listboxLabel="State"
+              value={stateText}
+              onValueChange={setStateText}
+              onSelect={(value) => {
+                setStateFilter(value);
+                setPlan(null);
+              }}
+              selectedValue={stateFilter || null}
+              options={stateOptions}
+              placeholder="Any state"
+              disabled={busy}
+              emptyMessage="No state matches that."
+            />
+          ) : null}
           <Combobox
             label="Scale band"
             listboxLabel="Scale band"
@@ -434,6 +556,40 @@ export function ChartCatalogModal({
             disabled={busy}
             emptyMessage="No scale band matches that."
           />
+          {showSourceFilter ? (
+            <Combobox
+              label="Source"
+              listboxLabel="Source"
+              value={sourceText}
+              onValueChange={setSourceText}
+              onSelect={(value) => {
+                setSourceFilter(value);
+                setPlan(null);
+              }}
+              selectedValue={sourceFilter || null}
+              options={sourceOptions}
+              placeholder="Any source"
+              disabled={busy}
+              emptyMessage="No source matches that."
+            />
+          ) : null}
+          {showKindFilter ? (
+            <Combobox
+              label="Kind"
+              listboxLabel="Kind"
+              value={kindText}
+              onValueChange={setKindText}
+              onSelect={(value) => {
+                setKindFilter(value);
+                setPlan(null);
+              }}
+              selectedValue={kindFilter || null}
+              options={kindOptions}
+              placeholder="Any kind"
+              disabled={busy}
+              emptyMessage="No kind matches that."
+            />
+          ) : null}
           <div className="ui-field">
             <span className="ui-label">Install status</span>
             <RadioGroup<InstallStatusFilter>
@@ -481,7 +637,7 @@ export function ChartCatalogModal({
           <Checkbox
             checked={allShownSelected}
             onChange={selectAllShown}
-            label={`Select all shown (${selectableShown.length})`}
+            label={`Select all shown${scopeLabel} (${selectableShown.length})`}
             disabled={busy || selectableShown.length === 0}
           />
           <Button
@@ -490,7 +646,7 @@ export function ChartCatalogModal({
             disabled={busy || selected.size === 0}
             onClick={clearSelection}
           >
-            Clear selection
+            Clear all
           </Button>
           <span className="ui-hint">{selected.size} selected</span>
         </div>
@@ -498,9 +654,9 @@ export function ChartCatalogModal({
         <div className="chart-catalog__list ui-scroll" role="group" aria-label="Catalog entries">
           {view.entries.length === 0 ? (
             <p className="ui-hint">
-              {view.catalog
+              {view.sources.length > 0
                 ? "No catalog entries match these filters."
-                : "Import a manifest to list charts here."}
+                : "Import a manifest or check a remote catalog to list charts here."}
             </p>
           ) : (
             view.entries.map((entry) => {
@@ -517,11 +673,7 @@ export function ChartCatalogModal({
                     label={<span className="chart-catalog__title">{entry.title}</span>}
                     ariaLabel={`Select ${entry.title}`}
                   />
-                  <p className="ui-hint">
-                    {entry.kind} · {entry.region || "region not stated"} ·{" "}
-                    {entry.scale_band || "scale band not stated"} · z{entry.min_zoom}–
-                    {entry.max_zoom} · {sizeLabel(entry.bytes)} · {issuedLabel(entry)}
-                  </p>
+                  <p className="ui-hint">{sourceMetadata(entry)}</p>
                   <div className="ui-cluster chart-catalog__flags">
                     {entry.install_state === "installed" ? (
                       <span className="ui-hint">
@@ -535,18 +687,21 @@ export function ChartCatalogModal({
                       <Badge variant="warning">Update available</Badge>
                     ) : null}
                     {isStale ? <Badge variant="warning">Stale</Badge> : null}
-                    {!entry.kind_installable ? (
+                    {!entry.kind_installable || !entry.source_supported ? (
                       <Badge variant="warning">Not installable</Badge>
                     ) : null}
                   </div>
                   {entry.install_state === "update-available" ? (
                     <p className="ui-hint">
-                      The manifest checksum differs from the installed payload — installing
-                      overwrites it.
+                      The catalog identity (checksum or revision) differs from the installed archive
+                      — installing overwrites it.
                     </p>
                   ) : null}
                   {!entry.kind_installable && entry.kind_reason ? (
                     <p className="ui-hint">{entry.kind_reason}</p>
+                  ) : null}
+                  {!entry.source_supported && entry.source_reason ? (
+                    <p className="ui-hint">{entry.source_reason}</p>
                   ) : null}
                 </div>
               );

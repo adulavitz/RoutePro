@@ -2194,3 +2194,35 @@
   OpenRouter provider error; self-review clean. Not run: `npm run tauri build`; operator visual
   pass owed.
 
+
+## [2026-12-19] Multi-Source Chart Catalog, NOAA ENC Adapter and V006
+- **Decision:** V006 rebuilds the catalog as multi-source — `chart_catalog_sources` (one meta row
+  per adapter), `chart_catalog_entries` keyed `(source_id, entry_id)` with US state codes,
+  adapter `source_revision`, update date, status and `payload_form`, `chart_archives.source_revision`
+  and `chart_bundles` — and migrates V005 rows to `source_id = 'local-file'` / `pmtiles` so
+  installed archives keep joining on `catalog_entry_id`. V004/V005 are untouched (Rule 11).
+- **Decision:** Adapter seam in `chart_source.rs` (`ChartSourceAdapter`, `SOURCE_ADAPTERS`,
+  capabilities, `source_support`, NOAA host allowlist, strict date/URL helpers) with `local-file`
+  and `noaa-enc` registered; `kind` stays the chart-content vocabulary (`s57-pmtiles`) and
+  `payload_form` (`pmtiles` | `s57-enc-zip`) is the orthogonal container vocabulary.
+- **Decision:** `chart_source_noaa.rs` parses `ENCProdCat.xml` (legacy `EncProductCatalog`, measured
+  10.5 MB / 7,238 cells) purely with `quick-xml`: Active cells only (Cancelled skipped + counted),
+  bounds from `<cov>` vertices, region codes + state codes + revision `edtn.updn`, band from the
+  cell-name third character, `zipfile_size` as the stated source size, and **no fabricated
+  checksum** (NOAA publishes none). The zip URL must be https on a NOAA host and exactly
+  `/ENCs/<name>.zip`. One bad Active record refuses the whole import.
+- **Decision:** `chart_download.rs` is the single network module (`reqwest` 0.13 blocking +
+  `native-tls`, limited redirects, allowlist checked before and on the final URL, hard response
+  ceiling). The webview stays offline: **no CSP change** (`connect-src ipc: http://ipc.localhost`),
+  and `check:catalog` fails if an https origin is opened or `reqwest` appears outside
+  `chart_download.rs`.
+- **Decision:** `refresh_chart_catalog_source(source_id)` is the only trigger for a catalog fetch —
+  explicit, one-shot, in `spawn_blocking`, replacing only that source's rows in one transaction.
+  No timer, no background loop. `source_supported`/`source_reason` let the UI state honestly that
+  NOAA payload download is not enabled in this checkpoint.
+- **Verification:** `npx tsc --noEmit` exit 0; `check:catalog` OK; `check:symbols` 52/52;
+  `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **167 passed, 0 failed,
+  2 ignored**; `npm run build` exit 0 (145 modules, CSS 110.51 kB, JS 1,472.35 kB); `tauri:dev`
+  smoke 45 lines incl. V006 applied (schema 6) and 52 symbol images, 0 ERROR/WARN. Not verified
+  live: the **Check NOAA ENC catalog…** click-through (no input automation); recorded as owed.
+

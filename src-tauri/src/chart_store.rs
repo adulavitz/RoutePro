@@ -53,9 +53,10 @@ use crate::chart_catalog::{
     ChartInstallPlan, ChartInstallRefusal, ChartInstallSkip, ChartInstalledEntry,
 };
 use crate::chart_inventory::{
-    self, ArchiveRow, CatalogEntryRow, CatalogMetaRow,
+    self, ArchiveRow, CatalogEntryRow, CatalogSourceRow,
 };
 use crate::chart_manifest;
+use crate::chart_source_noaa;
 use crate::db::{sweep_staging, Db};
 use crate::settings::get_current_epoch_secs;
 
@@ -162,6 +163,8 @@ struct StagedInstall {
     file_name: String,
     info: ChartArchiveInfo,
     payload_sha256: String,
+    /// Adapter revision identity carried into the inventory row (`edtn.updn` for NOAA; empty otherwise).
+    source_revision: String,
 }
 
 /// What one catalog entry produced: installed, or skipped because the same archive is present.
@@ -402,6 +405,7 @@ impl ChartStore {
             max_zoom: info.max_zoom,
             bounds: info.bounds.clone(),
             is_active: true,
+            source_revision: String::new(),
         };
         match chart_inventory::seed_archive(&self.db, &row) {
             Ok(true) => log::info!(
@@ -612,6 +616,7 @@ impl ChartStore {
                 file_name,
                 info: verified,
                 payload_sha256: sha,
+                source_revision: String::new(),
             },
             true,
         )?;
@@ -679,6 +684,7 @@ impl ChartStore {
             max_zoom: staged.info.max_zoom,
             bounds: staged.info.bounds.clone(),
             is_active: activated,
+            source_revision: staged.source_revision.clone(),
         };
         let previous_id = previous.as_ref().map(|row| row.archive_id.clone());
         let staged_path = staged.staged.clone();
@@ -754,23 +760,68 @@ impl ChartStore {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let meta = CatalogMetaRow {
+        let source = CatalogSourceRow {
+            source_id: "local-file".to_string(),
             catalog_id: draft.catalog_id.clone(),
             title: draft.title.clone(),
             issued_epoch_secs: draft.issued_epoch_secs,
-            imported_epoch_secs: get_current_epoch_secs(),
+            retrieved_epoch_secs: get_current_epoch_secs(),
             source_file_name,
             source_root: source_root.to_string_lossy().into_owned(),
+            source_url: String::new(),
         };
-        let count = chart_inventory::replace_catalog(&self.db, &meta, &draft.entries)?;
-        let snapshot = chart_inventory::read_catalog(&self.db)?
-            .ok_or_else(|| "the catalog could not be read back after import".to_string())?;
-        let summary = chart_catalog::summary_from(&snapshot);
+        let count = chart_inventory::replace_catalog_for_source(&self.db, &source, &draft.entries)?;
+        let summary = chart_catalog::summary_from(&source, count);
         log::info!(
             "chart: catalog \"{}\" imported — {count} entry(ies)",
             summary.catalog_id
         );
         Ok(summary)
+    }
+
+    /// Refreshes ONE source's catalog from its adapter feed (NOAA ENC) — explicit, one-shot.
+    ///
+    /// No timer, no background task: the command is the only trigger.  The feed is fetched into
+    /// memory under a hard ceiling, parsed pure, and the source's rows are replaced in one
+    /// transaction; other sources keep their rows.
+    pub fn refresh_catalog_source(&self, source_id: &str) -> Result<ChartCatalogSummary, String> {
+        let _busy = self.begin_install()?;
+        match source_id {
+            "noaa-enc" => {
+                let xml = crate::chart_download::fetch_text_capped(
+                    chart_source_noaa::NOAA_CATALOG_URL,
+                    chart_source_noaa::MAX_CATALOG_BYTES,
+                )?;
+                let draft = chart_source_noaa::parse_catalog(&xml)?;
+                let source = CatalogSourceRow {
+                    source_id: chart_source_noaa::NOAA_SOURCE_ID.to_string(),
+                    catalog_id: draft.catalog_id.clone(),
+                    title: draft.title.clone(),
+                    issued_epoch_secs: draft.issued_epoch_secs,
+                    retrieved_epoch_secs: get_current_epoch_secs(),
+                    source_file_name: "ENCProdCat.xml".to_string(),
+                    source_root: String::new(),
+                    source_url: chart_source_noaa::NOAA_CATALOG_URL.to_string(),
+                };
+                let count =
+                    chart_inventory::replace_catalog_for_source(&self.db, &source, &draft.entries)?;
+                let summary = chart_catalog::summary_from(&source, count);
+                log::info!(
+                    "chart: NOAA ENC catalog refreshed — {count} active cell(s), {} cancelled skipped, {} other-status skipped (catalog dt_valid {})",
+                    draft.skipped_cancelled,
+                    draft.skipped_other_status,
+                    summary.issued_epoch_secs
+                );
+                Ok(summary)
+            }
+            "local-file" => Err(
+                "the local-file catalog is imported from a manifest file — use Import manifest…"
+                    .to_string(),
+            ),
+            other => Err(format!(
+                "chart source \"{other}\" has no catalog feed to refresh"
+            )),
+        }
     }
 
     /// The filtered catalog view, joined against the inventory.
@@ -829,7 +880,22 @@ impl ChartStore {
             else {
                 continue; // an unknown id was already pushed into `failed` from the plan
             };
-            match self.install_one_entry(&snapshot.meta, entry, index, &staging_dir) {
+            let Some(source) = snapshot
+                .sources
+                .iter()
+                .find(|source| source.source_id == entry.source_id)
+            else {
+                outcome.failed.push(ChartInstallRefusal {
+                    entry_id: entry.entry_id.clone(),
+                    title: entry.title.clone(),
+                    reason: format!(
+                        "catalog entry {} belongs to source \"{}\", which has no meta row",
+                        entry.entry_id, entry.source_id
+                    ),
+                });
+                continue;
+            };
+            match self.install_one_entry(source, entry, index, &staging_dir) {
                 Ok(EntryResult::Installed(installed)) => outcome.installed.push(installed),
                 Ok(EntryResult::Skipped(skip)) => outcome.skipped.push(skip),
                 Err(reason) => outcome.failed.push(ChartInstallRefusal {
@@ -854,7 +920,7 @@ impl ChartStore {
 
     fn install_one_entry(
         &self,
-        meta: &CatalogMetaRow,
+        meta: &CatalogSourceRow,
         entry: &CatalogEntryRow,
         index: usize,
         staging_dir: &Path,
@@ -913,6 +979,7 @@ impl ChartStore {
                 file_name,
                 info,
                 payload_sha256: verification.sha256,
+                source_revision: entry.source_revision.clone(),
             },
             false,
         )?;
@@ -1299,7 +1366,7 @@ mod tests {
         assert_eq!(status.coverage.len(), 1);
         assert_eq!(
             status.coverage[0].catalog_issued_epoch_secs,
-            view.catalog.as_ref().expect("catalog").issued_epoch_secs
+            view.sources[0].issued_epoch_secs
         );
         assert_eq!(
             found_bytes(tile(&store, 1, 1, 1).expect("tile")),

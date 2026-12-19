@@ -125,23 +125,30 @@ vessel headline, honest progress, a required `onReady`) and `src/components/Prof
 
 ## Chart catalog & inventory (Rules 11/12)
 
-The catalog-first chart manager (Phase 13B) keeps the **catalog** and the **installed archive
-inventory** in SQLite and drives everything from a local manifest — no remote fetch, no timer:
+The catalog-first chart manager (Phase 13B, extended with a multi-source catalog and the NOAA ENC
+adapter) keeps the **catalog sources**, the **offer list** and the **installed archive inventory**
+in SQLite and drives remote catalog checks only on explicit operator action — no timer, no cron:
 
 - **Rust:** `src-tauri/migrations/V004__chart_archives.sql` (inventory + single `is_active` flag;
-  inherits a pre-V004 `active.json` pointer once) and `V005__chart_catalog.sql` (`chart_catalog` +
-  `chart_catalog_entries`, replaced wholesale on import). `chart_manifest.rs` validates a local
-  JSON manifest (kinds `s57-pmtiles` installable; `raster-tiles`/`bathymetry`/`radar` reserved),
-  `chart_inventory.rs` owns the SQL, `chart_catalog.rs` the filtering and dry-run plan,
+  inherits a pre-V004 `active.json` pointer once), `V005__chart_catalog.sql` and
+  `V006__chart_catalog_sources.sql` (multi-source catalog: `chart_catalog_sources`,
+  `chart_catalog_entries` keyed `(source_id, entry_id)` with state codes, adapter revision, status
+  and payload form, `chart_archives.source_revision`, `chart_bundles`). `chart_manifest.rs`
+  validates a local JSON manifest (kinds `s57-pmtiles` installable; `raster-tiles`/`bathymetry`/
+  `radar` reserved; payload forms `pmtiles` / `s57-enc-zip`), `chart_source.rs` is the adapter seam
+  (`local-file`, `noaa-enc`), `chart_source_noaa.rs` is the pure `ENCProdCat.xml` parser/normaliser,
+  `chart_download.rs` holds the single allowlisted HTTP client (Rust only — the CSP stays
+  IPC-only), `chart_inventory.rs` owns the SQL, `chart_catalog.rs` the filtering and dry-run plan,
   `chart_acquire.rs` the containment check, SHA-256/size verification and staging, `chart_store.rs`
-  the atomic install (row + rename in one transaction) and `chart_catalog_api.rs` five commands:
-  `get_chart_catalog`, `import_chart_catalog`, `preview_chart_catalog_install`,
-  `install_chart_catalog_entries`, `activate_installed_chart`.
+  the atomic install (row + rename in one transaction) and `chart_catalog_api.rs` six commands:
+  `get_chart_catalog`, `import_chart_catalog`, `refresh_chart_catalog_source`,
+  `preview_chart_catalog_install`, `install_chart_catalog_entries`, `activate_installed_chart`.
 - **Front end:** `src/chart.ts` is the guarded door; `src/components/ChartCatalogModal.tsx` (opened
-  from `SetupDrawer` → Charts) offers region / scale band / install status / current-map-view /
-  stale-only filters, multi-select + "Select all shown", an explicit **Review selection** dry-run
-  summary and the installed list (`Use`). Staleness is the `chart_stale_after_days` preference in
-  Settings → Appearance (`0` disables it).
+  from `SetupDrawer` → Charts) offers region / state / scale band / source / kind / install status
+  / current-map-view / stale-only filters (state/source/kind appear only when the catalog carries
+  them), multi-select + "Select all shown" + "Clear all", an explicit **Review selection** dry-run
+  summary, the installed list (`Use`) and a capability-driven **Check NOAA ENC catalog…** action.
+  Staleness is the `chart_stale_after_days` preference in Settings → Appearance (`0` disables it).
 - **Reservations:** `CHART_STYLE_SLOTS` in `src/chartStyle.ts` names the paint-order anchors
   `underlay-raster`, `chart-base`, `overlay-radar`, `overlay-vectors` so satellite imagery,
   bathymetry or radar joins without a layout rewrite.

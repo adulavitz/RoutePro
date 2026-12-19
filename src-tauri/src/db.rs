@@ -94,6 +94,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "V005__chart_catalog.sql",
         sql: include_str!("../migrations/V005__chart_catalog.sql"),
     },
+    Migration {
+        version: 6,
+        name: "V006__chart_catalog_sources.sql",
+        sql: include_str!("../migrations/V006__chart_catalog_sources.sql"),
+    },
 ];
 
 /// The shared database handle, managed by Tauri as `Arc<Db>`.
@@ -505,18 +510,87 @@ mod tests {
             "the V004 chart inventory is missing"
         );
         assert!(
-            table_exists(&conn, "chart_catalog"),
-            "the V005 catalog meta table is missing"
+            table_exists(&conn, "chart_catalog_sources"),
+            "the V006 catalog sources table is missing"
         );
         assert!(
             table_exists(&conn, "chart_catalog_entries"),
-            "the V005 catalog entries table is missing"
+            "the V006 catalog entries table is missing"
+        );
+        assert!(
+            table_exists(&conn, "chart_bundles"),
+            "the V006 source-bundle table is missing"
         );
 
         let ledger: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| row.get(0))
             .expect("ledger");
         assert_eq!(ledger, MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn v006_migrates_a_v005_catalog_and_archive_forward() {
+        let mut conn = test_connection();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").expect("pragma");
+        for migration in &MIGRATIONS[..5] {
+            conn.execute_batch(migration.sql).expect("v005 step");
+        }
+        conn.pragma_update(None, "user_version", 5_i64).expect("version");
+        conn.execute_batch(
+            "INSERT INTO chart_catalog
+                 (id, catalog_id, title, issued_epoch_secs, imported_epoch_secs,
+                  source_file_name, source_root)
+             VALUES (1, 'legacy', 'Legacy catalog', 1700000000, 1700000100, 'catalog.json', '/tmp/c');
+             INSERT INTO chart_catalog_entries
+                 (entry_id, kind, title, region, scale_band, min_longitude, min_latitude,
+                  max_longitude, max_latitude, min_zoom, max_zoom, bytes, sha256,
+                  source_kind, source_ref, catalog_issued_epoch_secs)
+             VALUES ('legacy-entry', 's57-pmtiles', 'Legacy chart', 'West', 'harbour',
+                     -119.1, 33.3, -118.8, 33.6, 9, 15, 1000, '', 'local-file',
+                     'payloads/a.pmtiles', 1700000000);
+             INSERT INTO chart_archives
+                 (archive_id, kind, file_name, title, catalog_entry_id, catalog_issued_epoch_secs,
+                  installed_epoch_secs, bytes, payload_sha256, min_zoom, max_zoom,
+                  min_longitude, min_latitude, max_longitude, max_latitude, is_active)
+             VALUES ('aaaa', 's57-pmtiles', 'chart-aaaa.pmtiles', 'Installed', 'legacy-entry',
+                     1700000000, 1700000200, 1000, '', 9, 15, -119.1, 33.3, -118.8, 33.6, 1);",
+        )
+        .expect("seed v005 rows");
+
+        apply_migrations(&mut conn).expect("v006 applies");
+
+        let source: String = conn
+            .query_row(
+                "SELECT source_id FROM chart_catalog_sources WHERE catalog_id = 'legacy'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("legacy source migrated");
+        assert_eq!(source, "local-file");
+        let entry_source: String = conn
+            .query_row(
+                "SELECT source_id FROM chart_catalog_entries WHERE entry_id = 'legacy-entry'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("legacy entry migrated");
+        assert_eq!(entry_source, "local-file");
+        let payload_form: String = conn
+            .query_row(
+                "SELECT payload_form FROM chart_catalog_entries WHERE entry_id = 'legacy-entry'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("payload form default");
+        assert_eq!(payload_form, "pmtiles");
+        let revision: String = conn
+            .query_row(
+                "SELECT source_revision FROM chart_archives WHERE archive_id = 'aaaa'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("archive revision default");
+        assert_eq!(revision, "");
     }
 
     #[test]

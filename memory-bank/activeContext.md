@@ -1,6 +1,20 @@
 # Active Context
 
 ## Current Focus
+- **Multi-source chart catalog + NOAA ENC adapter (2026-12-19, Phase 15 C2).** V006
+  (`V006__chart_catalog_sources.sql`) rebuilt the catalog per source (`chart_catalog_sources`,
+  `chart_catalog_entries` keyed `(source_id, entry_id)` with states/revision/status/payload_form,
+  `chart_archives.source_revision`, `chart_bundles`); `chart_source.rs` adapter seam
+  (`local-file` + `noaa-enc`), `chart_source_noaa.rs` pure `ENCProdCat.xml` parser (Active-only,
+  `<cov>` bounds, state/region + band + `edtn.updn`, NOAA host/URL validation, no fabricated
+  checksum), `chart_download.rs` single allowlisted HTTP client (reqwest 0.13 blocking +
+  native-tls), `refresh_chart_catalog_source` one-shot command, modal source action + conditional
+  State/Source/Kind filters + state/region/rev metadata. Gates: tsc 0 · check:catalog OK ·
+  check:symbols 52/52 · build 145 modules · cargo check 0 warnings · cargo test --lib 167 passed /
+  0 failed / 2 ignored · `tauri:dev` smoke 45 lines incl. V006 applied (schema 6), 0 ERROR/WARN.
+  Report `tile-sandbox-eval/19-phase15-noaa-adapter-delegate-review.md`. Owed: live refresh
+  click-through, C3 downloader/progress/conversion receipt, `npm run tauri build`.
+
 - **Tier-2 symbol pack — 52/52 (2026-12-19, Phase 14 close).** 22 Tier-2 SVGs added under
   `src/assets/symbols/svg/`, `sprite-manifest.json` counts 52/30/22, 27 new `chartStyle.ts` symbol
   layers (57 total) + base-circle exclusions; `check:symbols` requires all 52 core sprites;

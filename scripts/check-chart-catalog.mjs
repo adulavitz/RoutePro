@@ -32,15 +32,18 @@ const fail = (message) => problems.push(message);
 
 const V004 = "src-tauri/migrations/V004__chart_archives.sql";
 const V005 = "src-tauri/migrations/V005__chart_catalog.sql";
-for (const file of [V004, V005]) {
+const V006 = "src-tauri/migrations/V006__chart_catalog_sources.sql";
+for (const file of [V004, V005, V006]) {
   if (!fs.existsSync(P(file))) fail(`${file} is missing`);
 }
 const dbRs = read("src-tauri/src/db.rs");
 for (const needle of [
   'name: "V004__chart_archives.sql"',
   'name: "V005__chart_catalog.sql"',
+  'name: "V006__chart_catalog_sources.sql"',
   'include_str!("../migrations/V004__chart_archives.sql")',
   'include_str!("../migrations/V005__chart_catalog.sql")',
+  'include_str!("../migrations/V006__chart_catalog_sources.sql")',
 ]) {
   if (!dbRs.includes(needle)) {
     fail(`src-tauri/src/db.rs is missing ${needle} (two-place migration change)`);
@@ -79,6 +82,23 @@ if (fs.existsSync(P(V005))) {
     fail("V005.bytes must stay nullable — an unstated size is null, never a fabricated zero");
   }
 }
+if (fs.existsSync(P(V006))) {
+  const sql = read(V006).toUpperCase();
+  for (const needle of [
+    "CREATE TABLE CHART_CATALOG_SOURCES",
+    "PRIMARY KEY (SOURCE_ID, ENTRY_ID)",
+    "SOURCE_REVISION",
+    "PAYLOAD_FORM",
+    "STATES",
+    "ALTER TABLE CHART_ARCHIVES ADD COLUMN SOURCE_REVISION",
+    "CREATE TABLE CHART_BUNDLES",
+  ]) {
+    if (!sql.includes(needle)) fail(`V006__chart_catalog_sources.sql is missing ${needle}`);
+  }
+  if (/CHECK\s*\(\s*SOURCE_KIND\s+IN/i.test(read(V006))) {
+    fail("V006 must not close the source-kind vocabulary with a SQL CHECK — adding an adapter would need a table rebuild");
+  }
+}
 
 /* 2 — vocabulary + preference mirrors ---------------------------------------- */
 
@@ -95,6 +115,28 @@ if (!kindsMatch) {
   const tsKinds = [...tsKindsMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
   if (JSON.stringify(rustKinds) !== JSON.stringify(tsKinds)) {
     fail(`KNOWN_KINDS ${rustKinds.join(",")} and ChartKind ${tsKinds.join(",")} disagree`);
+  }
+}
+const sourcesMatch = /pub const SOURCE_KINDS: \[&str; \d+\] = \[([^\]]+)\];/.exec(manifestRs);
+const tsSourcesMatch = /export type ChartSourceId = ([^;]+);/.exec(typesTs);
+if (!sourcesMatch || !tsSourcesMatch) {
+  fail("SOURCE_KINDS / ChartSourceId mirror is missing");
+} else {
+  const rustSources = [...sourcesMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
+  const tsSources = [...tsSourcesMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
+  if (JSON.stringify(rustSources) !== JSON.stringify(tsSources)) {
+    fail(`SOURCE_KINDS ${rustSources.join(",")} and ChartSourceId ${tsSources.join(",")} disagree`);
+  }
+}
+const formsMatch = /pub const PAYLOAD_FORMS: \[&str; \d+\] = \[([^\]]+)\];/.exec(manifestRs);
+const tsFormsMatch = /export type ChartPayloadForm = ([^;]+);/.exec(typesTs);
+if (!formsMatch || !tsFormsMatch) {
+  fail("PAYLOAD_FORMS / ChartPayloadForm mirror is missing");
+} else {
+  const rustForms = [...formsMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
+  const tsForms = [...tsFormsMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
+  if (JSON.stringify(rustForms) !== JSON.stringify(tsForms)) {
+    fail(`PAYLOAD_FORMS ${rustForms.join(",")} and ChartPayloadForm ${tsForms.join(",")} disagree`);
   }
 }
 for (const needle of [
@@ -117,6 +159,7 @@ for (const needle of ["chart_stale_after_days: number;", "chart_stale_after_days
 const COMMANDS = [
   "get_chart_catalog",
   "import_chart_catalog",
+  "refresh_chart_catalog_source",
   "preview_chart_catalog_install",
   "install_chart_catalog_entries",
   "activate_installed_chart",
@@ -145,14 +188,55 @@ for (const file of [
   "src-tauri/src/chart_acquire.rs",
   "src-tauri/src/chart_store.rs",
   "src-tauri/src/chart_catalog_api.rs",
+  "src-tauri/src/chart_source.rs",
+  "src-tauri/src/chart_source_noaa.rs",
 ]) {
   const source = read(file);
-  if (/reqwest|ureq|TcpStream/.test(source)) {
-    fail(`${file} must not open a network connection — v1 installs local payloads only`);
+  if (/reqwest|ureq|TcpStream|std::net/.test(source)) {
+    fail(`${file} must not open a network connection — the HTTP client lives only in chart_download.rs`);
   }
 }
-if (!manifestRs.includes("remote sources are not enabled in this build")) {
-  fail("chart_manifest.rs must refuse the reserved url source with a named reason");
+const downloadRs = read("src-tauri/src/chart_download.rs");
+for (const needle of ["enforce_noaa_url", "noaa_host_allowed", "fetch_text_capped", "Policy::limited"]) {
+  if (!downloadRs.includes(needle)) {
+    fail(`chart_download.rs must provide ${needle}`);
+  }
+}
+const noaaRs = read("src-tauri/src/chart_source_noaa.rs");
+for (const needle of [
+  "https://charts.noaa.gov/ENCs/ENCProdCat.xml",
+  "pub fn parse_catalog",
+  "MAX_CATALOG_BYTES",
+  "validate_noaa_cell_url",
+]) {
+  if (!noaaRs.includes(needle)) fail(`chart_source_noaa.rs must provide ${needle}`);
+}
+const noaaFiles = fs
+  .readdirSync(P("src-tauri/src"))
+  .filter((name) => /^chart.*\.rs$/.test(name));
+for (const name of noaaFiles) {
+  const source = read(`src-tauri/src/${name}`);
+  if (/std::process::Command|Command::new/.test(source)) {
+    fail(`src-tauri/src/${name} must not spawn a process — S-57 conversion stays in scripts/chart-pipeline`);
+  }
+  if (name !== "chart_download.rs" && /reqwest/.test(source)) {
+    fail(`src-tauri/src/${name} must not use reqwest — only chart_download.rs may`);
+  }
+}
+const conf = JSON.parse(read("src-tauri/tauri.conf.json"));
+const csp = String(conf.app?.security?.csp ?? "");
+if (!csp.includes("connect-src ipc: http://ipc.localhost")) {
+  fail("tauri.conf.json CSP must keep connect-src ipc: http://ipc.localhost");
+}
+if (csp.includes("charts.noaa.gov") || /connect-src[^;]*https:/.test(csp)) {
+  fail("tauri.conf.json CSP must not open an https origin — all network lives in Rust chart_download.rs");
+}
+const sourceRs = read("src-tauri/src/chart_source.rs");
+if (!sourceRs.includes("remote sources are not enabled in this build")) {
+  fail("chart_source.rs must refuse the reserved url source with a named reason");
+}
+for (const needle of ["ChartSourceAdapter", "SOURCE_ADAPTERS", "source_support", "NOAA_ENC_HOSTS"]) {
+  if (!sourceRs.includes(needle)) fail(`chart_source.rs must provide ${needle}`);
 }
 const storeRs = read("src-tauri/src/chart_store.rs");
 if (/write_durably|pointer_part/.test(storeRs)) {
@@ -200,6 +284,7 @@ for (const needle of [
   "Card",
   "getChartCatalog",
   "importChartCatalog",
+  "refreshChartCatalogSource",
   "previewChartCatalogInstall",
   "installChartCatalogEntries",
   "activateInstalledChart",
@@ -210,6 +295,11 @@ for (const needle of [
   "Select all shown",
   "In current map view",
   "Stale only",
+  "Clear all",
+  "label=\"State\"",
+  "label=\"Source\"",
+  "label=\"Kind\"",
+  "Check {source.display_name} catalog…",
 ]) {
   if (!modalTsx.includes(needle)) {
     fail(`ChartCatalogModal.tsx must provide ${needle}`);

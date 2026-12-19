@@ -13,25 +13,29 @@ use crate::chart::ChartBounds;
 use crate::chart_manifest::CatalogEntryDraft;
 use crate::db::Db;
 
-/// The single imported catalog's meta row (one catalog at a time in v1).
+/// One catalog source's meta row (one per adapter that has supplied a catalog).
 #[derive(Clone, Debug, PartialEq)]
-pub struct CatalogMetaRow {
+pub struct CatalogSourceRow {
+    pub source_id: String,
     pub catalog_id: String,
     pub title: String,
     pub issued_epoch_secs: i64,
-    pub imported_epoch_secs: i64,
+    pub retrieved_epoch_secs: i64,
     pub source_file_name: String,
-    /// Absolute folder the manifest was picked from — held in Rust only, never sent over IPC.
+    /// Absolute folder a local manifest was picked from — held in Rust only, never sent over IPC.
     pub source_root: String,
+    pub source_url: String,
 }
 
-/// One catalog entry row.
+/// One catalog entry row (V006: keyed by `(source_id, entry_id)`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogEntryRow {
+    pub source_id: String,
     pub entry_id: String,
     pub kind: String,
     pub title: String,
     pub region: String,
+    pub states: Vec<String>,
     pub scale_band: String,
     pub bounds: ChartBounds,
     pub min_zoom: u8,
@@ -40,13 +44,17 @@ pub struct CatalogEntryRow {
     pub sha256: String,
     pub source_kind: String,
     pub source_ref: String,
+    pub source_revision: String,
+    pub source_updated_epoch_secs: i64,
+    pub source_status: String,
+    pub payload_form: String,
     pub catalog_issued_epoch_secs: i64,
 }
 
-/// The catalog as read back: meta plus every entry, ordered by title then id.
+/// The catalog as read back: every source's meta plus every entry, ordered by title then id.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogSnapshot {
-    pub meta: CatalogMetaRow,
+    pub sources: Vec<CatalogSourceRow>,
     pub entries: Vec<CatalogEntryRow>,
 }
 
@@ -66,6 +74,29 @@ pub struct ArchiveRow {
     pub max_zoom: u8,
     pub bounds: ChartBounds,
     pub is_active: bool,
+    /// Adapter revision identity carried at install (`edtn.updn` for NOAA; empty for a checksum join).
+    pub source_revision: String,
+}
+
+/// State codes are stored as a comma-separated list; empty string means none recorded.
+fn join_states(states: &[String]) -> String {
+    let mut seen: Vec<String> = Vec::new();
+    for state in states {
+        let cleaned = state.trim().to_ascii_uppercase();
+        if !cleaned.is_empty() && !seen.contains(&cleaned) {
+            seen.push(cleaned);
+        }
+    }
+    seen.join(",")
+}
+
+fn split_states(stored: &str) -> Vec<String> {
+    stored
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn archive_from_row(row: &Row<'_>) -> rusqlite::Result<ArchiveRow> {
@@ -88,50 +119,82 @@ fn archive_from_row(row: &Row<'_>) -> rusqlite::Result<ArchiveRow> {
             max_latitude: row.get(14)?,
         },
         is_active: row.get::<_, i64>(15)? != 0,
+        source_revision: row.get(16)?,
     })
 }
 
 const ARCHIVE_COLUMNS: &str = "archive_id, kind, file_name, title, catalog_entry_id, \
     catalog_issued_epoch_secs, installed_epoch_secs, bytes, payload_sha256, min_zoom, max_zoom, \
-    min_longitude, min_latitude, max_longitude, max_latitude, is_active";
+    min_longitude, min_latitude, max_longitude, max_latitude, is_active, source_revision";
 
-/// Replaces the whole catalog (meta + entries) in one transaction — all-or-nothing.
-pub fn replace_catalog(
+fn source_from_row(row: &Row<'_>) -> rusqlite::Result<CatalogSourceRow> {
+    Ok(CatalogSourceRow {
+        source_id: row.get(0)?,
+        catalog_id: row.get(1)?,
+        title: row.get(2)?,
+        issued_epoch_secs: row.get(3)?,
+        retrieved_epoch_secs: row.get(4)?,
+        source_file_name: row.get(5)?,
+        source_root: row.get(6)?,
+        source_url: row.get(7)?,
+    })
+}
+
+/// Replaces ONE source's catalog (meta + entries) in one transaction — all-or-nothing.
+///
+/// Other sources' rows are untouched, so the local manifest and the NOAA ENC catalog coexist.
+pub fn replace_catalog_for_source(
     db: &Db,
-    meta: &CatalogMetaRow,
+    source: &CatalogSourceRow,
     entries: &[CatalogEntryDraft],
 ) -> Result<usize, String> {
     db.with_conn("chart catalog import", |conn| -> Result<usize, rusqlite::Error> {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM chart_catalog_entries", [])?;
-        tx.execute("DELETE FROM chart_catalog", [])?;
         tx.execute(
-            "INSERT INTO chart_catalog
-                 (id, catalog_id, title, issued_epoch_secs, imported_epoch_secs,
-                  source_file_name, source_root)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)",
+            "DELETE FROM chart_catalog_entries WHERE source_id = ?1",
+            params![source.source_id],
+        )?;
+        tx.execute(
+            "INSERT INTO chart_catalog_sources
+                 (source_id, catalog_id, title, issued_epoch_secs, retrieved_epoch_secs,
+                  source_file_name, source_root, source_url)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(source_id) DO UPDATE SET
+                 catalog_id = excluded.catalog_id,
+                 title = excluded.title,
+                 issued_epoch_secs = excluded.issued_epoch_secs,
+                 retrieved_epoch_secs = excluded.retrieved_epoch_secs,
+                 source_file_name = excluded.source_file_name,
+                 source_root = excluded.source_root,
+                 source_url = excluded.source_url",
             params![
-                meta.catalog_id,
-                meta.title,
-                meta.issued_epoch_secs,
-                meta.imported_epoch_secs,
-                meta.source_file_name,
-                meta.source_root,
+                source.source_id,
+                source.catalog_id,
+                source.title,
+                source.issued_epoch_secs,
+                source.retrieved_epoch_secs,
+                source.source_file_name,
+                source.source_root,
+                source.source_url,
             ],
         )?;
         for entry in entries {
             tx.execute(
                 "INSERT INTO chart_catalog_entries
-                     (entry_id, kind, title, region, scale_band,
+                     (source_id, entry_id, kind, title, region, states, scale_band,
                       min_longitude, min_latitude, max_longitude, max_latitude,
                       min_zoom, max_zoom, bytes, sha256, source_kind, source_ref,
+                      source_revision, source_updated_epoch_secs, source_status, payload_form,
                       catalog_issued_epoch_secs)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                         ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
                 params![
+                    source.source_id,
                     entry.entry_id,
                     entry.kind,
                     entry.title,
                     entry.region,
+                    join_states(&entry.states),
                     entry.scale_band,
                     entry.bounds.min_longitude,
                     entry.bounds.min_latitude,
@@ -143,6 +206,10 @@ pub fn replace_catalog(
                     entry.sha256,
                     entry.source_kind,
                     entry.source_ref,
+                    entry.source_revision,
+                    entry.source_updated_epoch_secs,
+                    entry.source_status,
+                    entry.payload_form,
                     entry.catalog_issued_epoch_secs,
                 ],
             )?;
@@ -153,29 +220,36 @@ pub fn replace_catalog(
 }
 
 fn entry_from_row(row: &Row<'_>) -> rusqlite::Result<CatalogEntryRow> {
+    let states: String = row.get(5)?;
     Ok(CatalogEntryRow {
-        entry_id: row.get(0)?,
-        kind: row.get(1)?,
-        title: row.get(2)?,
-        region: row.get(3)?,
-        scale_band: row.get(4)?,
+        source_id: row.get(0)?,
+        entry_id: row.get(1)?,
+        kind: row.get(2)?,
+        title: row.get(3)?,
+        region: row.get(4)?,
+        states: split_states(&states),
+        scale_band: row.get(6)?,
         bounds: ChartBounds {
-            min_longitude: row.get(5)?,
-            min_latitude: row.get(6)?,
-            max_longitude: row.get(7)?,
-            max_latitude: row.get(8)?,
+            min_longitude: row.get(7)?,
+            min_latitude: row.get(8)?,
+            max_longitude: row.get(9)?,
+            max_latitude: row.get(10)?,
         },
-        min_zoom: row.get(9)?,
-        max_zoom: row.get(10)?,
-        bytes: row.get::<_, Option<i64>>(11)?.map(|value| value.max(0) as u64),
-        sha256: row.get(12)?,
-        source_kind: row.get(13)?,
-        source_ref: row.get(14)?,
-        catalog_issued_epoch_secs: row.get(15)?,
+        min_zoom: row.get(11)?,
+        max_zoom: row.get(12)?,
+        bytes: row.get::<_, Option<i64>>(13)?.map(|value| value.max(0) as u64),
+        sha256: row.get(14)?,
+        source_kind: row.get(15)?,
+        source_ref: row.get(16)?,
+        source_revision: row.get(17)?,
+        source_updated_epoch_secs: row.get(18)?,
+        source_status: row.get(19)?,
+        payload_form: row.get(20)?,
+        catalog_issued_epoch_secs: row.get(21)?,
     })
 }
 
-/// Reads the imported catalog (meta + entries), or `None` when nothing has been imported yet.
+/// Reads every catalog source and every entry, or `None` when no source has been imported yet.
 ///
 /// Both statements run inside one deferred read transaction on one connection, so a concurrent
 /// import can never hand a caller new meta with old entries (or the reverse).
@@ -186,35 +260,32 @@ pub fn read_catalog(db: &Db) -> Result<Option<CatalogSnapshot>, String> {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Deferred)
                 .map_err(|err| format!("the catalog read could not begin ({err})"))?;
-            let meta = tx
-                .query_row(
-                    "SELECT catalog_id, title, issued_epoch_secs, imported_epoch_secs,
-                            source_file_name, source_root
-                     FROM chart_catalog WHERE id = 1",
-                    [],
-                    |row| {
-                        Ok(CatalogMetaRow {
-                            catalog_id: row.get(0)?,
-                            title: row.get(1)?,
-                            issued_epoch_secs: row.get(2)?,
-                            imported_epoch_secs: row.get(3)?,
-                            source_file_name: row.get(4)?,
-                            source_root: row.get(5)?,
-                        })
-                    },
-                )
-                .optional()
-                .map_err(|err| err.to_string())?;
-            let Some(meta) = meta else {
-                return Ok(None);
+            let sources = {
+                let mut statement = tx
+                    .prepare(
+                        "SELECT source_id, catalog_id, title, issued_epoch_secs, retrieved_epoch_secs,
+                                source_file_name, source_root, source_url
+                         FROM chart_catalog_sources
+                         ORDER BY source_id",
+                    )
+                    .map_err(|err| err.to_string())?;
+                let rows = statement
+                    .query_map([], source_from_row)
+                    .map_err(|err| err.to_string())?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(|err| err.to_string())?
             };
+            if sources.is_empty() {
+                return Ok(None);
+            }
             let entries = {
                 let mut statement = tx
                     .prepare(
-                        "SELECT entry_id, kind, title, region, scale_band,
+                        "SELECT source_id, entry_id, kind, title, region, states, scale_band,
                                 min_longitude, min_latitude, max_longitude, max_latitude,
                                 min_zoom, max_zoom, bytes, sha256, source_kind, source_ref,
-                                catalog_issued_epoch_secs
+                                source_revision, source_updated_epoch_secs, source_status,
+                                payload_form, catalog_issued_epoch_secs
                          FROM chart_catalog_entries
                          ORDER BY title COLLATE NOCASE, entry_id",
                     )
@@ -225,7 +296,7 @@ pub fn read_catalog(db: &Db) -> Result<Option<CatalogSnapshot>, String> {
                 rows.collect::<rusqlite::Result<Vec<_>>>()
                     .map_err(|err| err.to_string())?
             };
-            Ok(Some(CatalogSnapshot { meta, entries }))
+            Ok(Some(CatalogSnapshot { sources, entries }))
         },
     )
 }
@@ -334,8 +405,9 @@ pub fn insert_archive_tx(tx: &Transaction<'_>, row: &ArchiveRow) -> rusqlite::Re
         "INSERT INTO chart_archives
              (archive_id, kind, file_name, title, catalog_entry_id, catalog_issued_epoch_secs,
               installed_epoch_secs, bytes, payload_sha256, min_zoom, max_zoom,
-              min_longitude, min_latitude, max_longitude, max_latitude, is_active)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+              min_longitude, min_latitude, max_longitude, max_latitude, is_active,
+              source_revision)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT(archive_id) DO UPDATE SET
              kind = excluded.kind,
              file_name = excluded.file_name,
@@ -351,7 +423,8 @@ pub fn insert_archive_tx(tx: &Transaction<'_>, row: &ArchiveRow) -> rusqlite::Re
              min_latitude = excluded.min_latitude,
              max_longitude = excluded.max_longitude,
              max_latitude = excluded.max_latitude,
-             is_active = excluded.is_active",
+             is_active = excluded.is_active,
+             source_revision = excluded.source_revision",
         params![
             row.archive_id,
             row.kind,
@@ -369,6 +442,7 @@ pub fn insert_archive_tx(tx: &Transaction<'_>, row: &ArchiveRow) -> rusqlite::Re
             row.bounds.max_longitude,
             row.bounds.max_latitude,
             if row.is_active { 1_i64 } else { 0_i64 },
+            row.source_revision,
         ],
     )?;
     Ok(())
@@ -440,6 +514,7 @@ mod tests {
             kind: kind.to_string(),
             title: format!("Chart {id}"),
             region: "West".to_string(),
+            states: vec!["CA".to_string()],
             scale_band: "harbour".to_string(),
             bounds: ChartBounds {
                 min_longitude: -119.1,
@@ -453,18 +528,24 @@ mod tests {
             sha256: String::new(),
             source_kind: "local-file".to_string(),
             source_ref: format!("payloads/{id}.pmtiles"),
+            source_revision: String::new(),
+            source_updated_epoch_secs: 0,
+            source_status: String::new(),
+            payload_form: "pmtiles".to_string(),
             catalog_issued_epoch_secs: 1_700_000_000,
         }
     }
 
-    fn meta() -> CatalogMetaRow {
-        CatalogMetaRow {
+    fn source(source_id: &str) -> CatalogSourceRow {
+        CatalogSourceRow {
+            source_id: source_id.to_string(),
             catalog_id: "test".to_string(),
             title: "Test catalog".to_string(),
             issued_epoch_secs: 1_700_000_000,
-            imported_epoch_secs: 1_700_000_100,
+            retrieved_epoch_secs: 1_700_000_100,
             source_file_name: "catalog.json".to_string(),
             source_root: "/tmp/catalog".to_string(),
+            source_url: String::new(),
         }
     }
 
@@ -483,27 +564,50 @@ mod tests {
             max_zoom: 15,
             bounds: entry("x", "s57-pmtiles", None).bounds,
             is_active: active,
+            source_revision: String::new(),
         }
     }
 
     #[test]
-    fn a_catalog_round_trips_and_a_second_import_replaces_it() {
+    fn a_catalog_round_trips_and_a_source_reimport_replaces_only_its_own_rows() {
         let scratch = Scratch::new("catalog");
         let db = Db::open(&scratch.0).expect("db");
         assert!(read_catalog(&db).expect("read").is_none());
 
-        let count = replace_catalog(&db, &meta(), &[entry("a", "s57-pmtiles", Some(100))])
-            .expect("import");
+        let count = replace_catalog_for_source(
+            &db,
+            &source("local-file"),
+            &[entry("a", "s57-pmtiles", Some(100))],
+        )
+        .expect("import");
         assert_eq!(count, 1);
         let snapshot = read_catalog(&db).expect("read").expect("catalog present");
-        assert_eq!(snapshot.meta.catalog_id, "test");
+        assert_eq!(snapshot.sources.len(), 1);
+        assert_eq!(snapshot.sources[0].catalog_id, "test");
         assert_eq!(snapshot.entries.len(), 1);
+        assert_eq!(snapshot.entries[0].source_id, "local-file");
+        assert_eq!(snapshot.entries[0].states, vec!["CA".to_string()]);
         assert_eq!(snapshot.entries[0].bytes, Some(100));
         assert_eq!(snapshot.entries[0].source_ref, "payloads/a.pmtiles");
 
-        replace_catalog(
+        // A second source coexists; replacing local-file again leaves it untouched.
+        replace_catalog_for_source(
             &db,
-            &meta(),
+            &source("noaa-enc"),
+            &[entry("noaa-enc:US5HOUCH", "s57-pmtiles", None)],
+        )
+        .expect("noaa import");
+        replace_catalog_for_source(&db, &source("local-file"), &[])
+            .expect("clear local");
+        let snapshot = read_catalog(&db).expect("read").expect("catalog present");
+        assert_eq!(snapshot.sources.len(), 2);
+        assert_eq!(snapshot.entries.len(), 1);
+        assert_eq!(snapshot.entries[0].source_id, "noaa-enc");
+        assert_eq!(snapshot.entries[0].bytes, None, "a null size stays null");
+
+        replace_catalog_for_source(
+            &db,
+            &source("local-file"),
             &[
                 entry("b", "s57-pmtiles", None),
                 entry("c", "s57-pmtiles", None),
@@ -511,8 +615,7 @@ mod tests {
         )
         .expect("replace");
         let snapshot = read_catalog(&db).expect("read").expect("catalog present");
-        assert_eq!(snapshot.entries.len(), 2);
-        assert_eq!(snapshot.entries[0].bytes, None, "a null size stays null");
+        assert_eq!(snapshot.entries.len(), 3);
     }
 
     #[test]

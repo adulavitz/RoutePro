@@ -10,9 +10,12 @@ mod chart_api;
 mod chart_backdrop;
 mod chart_catalog;
 mod chart_catalog_api;
+mod chart_download;
 mod chart_glyphs;
 mod chart_inventory;
 mod chart_manifest;
+mod chart_source;
+mod chart_source_noaa;
 mod chart_store;
 mod db;
 mod diagnostics;
@@ -371,11 +374,12 @@ pub fn run() {
             chart_api::activate_chart_archive,
             chart_api::read_chart_tile,
             chart_api::read_chart_glyphs,
-            // Chart catalog (src/chart_catalog_api.rs, V004/V005): the imported manifest, the
-            // filtered catalog view, the dry-run preview, the multi-entry install and activation
-            // of an installed archive by id.  All local — no remote fetch in v1.
+            // Chart catalog (src/chart_catalog_api.rs, V004/V005/V006): the imported manifest,
+            // the adapter-refreshed source catalogs, the dry-run preview, the multi-entry install
+            // and activation of an installed archive by id.
             chart_catalog_api::get_chart_catalog,
             chart_catalog_api::import_chart_catalog,
+            chart_catalog_api::refresh_chart_catalog_source,
             chart_catalog_api::preview_chart_catalog_install,
             chart_catalog_api::install_chart_catalog_entries,
             chart_catalog_api::activate_installed_chart,

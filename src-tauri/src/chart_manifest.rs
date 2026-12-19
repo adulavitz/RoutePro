@@ -36,8 +36,17 @@ pub const KNOWN_KINDS: [&str; 4] = ["s57-pmtiles", "raster-tiles", "bathymetry",
 pub const INSTALLABLE_KINDS: [&str; 1] = ["s57-pmtiles"];
 /// Default when a manifest entry omits `kind`.
 pub const DEFAULT_KIND: &str = "s57-pmtiles";
-/// Source kinds a manifest may declare.  `url` is reserved (never fetched in v1).
-pub const SOURCE_KINDS: [&str; 2] = ["local-file", "url"];
+/// Every catalog source kind this build recognises (mirrored as `ChartSourceId` in `src/types.ts`).
+/// `local-file` is the operator-picked manifest; `noaa-enc` is the remote NOAA ENC adapter; `url`
+/// stays reserved for a future generic remote manifest.
+pub const SOURCE_KINDS: [&str; 3] = ["local-file", "noaa-enc", "url"];
+/// Source kinds a local manifest DOCUMENT may declare (the adapter seam owns the rest).
+pub const MANIFEST_SOURCE_KINDS: [&str; 2] = ["local-file", "url"];
+/// How an entry's payload is delivered: a finished PMTiles archive, or an S-57 exchange-set zip
+/// that must be converted before it can be installed.  Mirrored as `ChartPayloadForm`.
+pub const PAYLOAD_FORMS: [&str; 2] = ["pmtiles", "s57-enc-zip"];
+/// Default payload form for a manifest entry.
+pub const DEFAULT_PAYLOAD_FORM: &str = "pmtiles";
 /// Ceiling for one manifest document; a catalog is a lightweight offer list, not a payload.
 pub const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 /// Highest PMTiles zoom this reader supports (mirrors `MAX_SUPPORTED_ZOOM` in `chart.rs`).
@@ -61,6 +70,8 @@ pub struct CatalogEntryDraft {
     pub kind: String,
     pub title: String,
     pub region: String,
+    /// US state / area codes carried by the source (empty for a local manifest).
+    pub states: Vec<String>,
     pub scale_band: String,
     pub bounds: ChartBounds,
     pub min_zoom: u8,
@@ -69,6 +80,14 @@ pub struct CatalogEntryDraft {
     pub sha256: String,
     pub source_kind: String,
     pub source_ref: String,
+    /// Adapter-defined revision identity for update detection without a checksum (`edtn.updn`).
+    pub source_revision: String,
+    /// Epoch seconds the source last updated the chart (0 = not recorded).
+    pub source_updated_epoch_secs: i64,
+    /// Source status string (e.g. NOAA `Active`); empty when the source has none.
+    pub source_status: String,
+    /// `pmtiles` or `s57-enc-zip` (see `PAYLOAD_FORMS`).
+    pub payload_form: String,
     pub catalog_issued_epoch_secs: i64,
 }
 
@@ -125,21 +144,10 @@ pub fn installability(kind: &str) -> Result<(), String> {
 }
 
 /// Whether a source kind can be acquired by this build.  `url` is a reserved schema value only.
-pub fn source_support(source_kind: &str) -> Result<(), String> {
-    if source_kind == "local-file" {
-        return Ok(());
-    }
-    if source_kind == "url" {
-        return Err(
-            "remote sources are not enabled in this build — place the payload beside the manifest \
-             (source kind \"url\" is reserved)"
-                .to_string(),
-        );
-    }
-    Err(format!(
-        "source kind \"{source_kind}\" is not recognised (expected local-file or url)"
-    ))
-}
+///
+/// (Superseded by `chart_source::source_support`, which also validates the payload form and the
+/// adapter's download capability.)
+
 
 /// Trims and bounds a text field; refuses control characters and (when required) an empty value.
 fn clean_text(value: &str, what: &str, max: usize, required: bool) -> Result<String, String> {
@@ -274,7 +282,7 @@ pub fn parse_manifest(raw: &str) -> Result<ManifestDraft, String> {
                 let normalised = raw_kind.trim().to_ascii_lowercase();
                 if normalised.is_empty() {
                     "local-file".to_string()
-                } else if SOURCE_KINDS.contains(&normalised.as_str()) {
+                } else if MANIFEST_SOURCE_KINDS.contains(&normalised.as_str()) {
                     normalised
                 } else {
                     return Err(format!(
@@ -304,6 +312,7 @@ pub fn parse_manifest(raw: &str) -> Result<ManifestDraft, String> {
             kind,
             title,
             region,
+            states: Vec::new(),
             scale_band,
             bounds,
             min_zoom: entry.min_zoom,
@@ -312,6 +321,10 @@ pub fn parse_manifest(raw: &str) -> Result<ManifestDraft, String> {
             sha256,
             source_kind,
             source_ref,
+            source_revision: String::new(),
+            source_updated_epoch_secs: 0,
+            source_status: String::new(),
+            payload_form: DEFAULT_PAYLOAD_FORM.to_string(),
             catalog_issued_epoch_secs: entry_issued,
         });
     }
@@ -448,7 +461,9 @@ mod tests {
             .replace("payloads/a.pmtiles", "https://example.test/a.pmtiles")]);
         let draft = parse_manifest(&raw).expect("url is part of the reserved schema");
         assert_eq!(draft.entries[0].source_kind, "url");
-        let err = source_support("url").expect_err("url is reserved in v1");
+        assert_eq!(draft.entries[0].payload_form, "pmtiles");
+        let err = crate::chart_source::source_support("url", "pmtiles")
+            .expect_err("url is reserved in v1");
         assert!(err.contains("not enabled in this build"), "{err}");
 
         let insecure = manifest(&[entry_json("a", r#","source_kind":"url""#)

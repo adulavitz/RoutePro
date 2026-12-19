@@ -286,13 +286,34 @@ export const EMPTY_CHART_STATUS: ChartStatus = {
 /* Mirrors of `src-tauri/src/chart_catalog.rs`, snake_case field for field (Rule 11).  The catalog
    is a local offer list imported from a manifest; nothing here fetches anything. */
 
-/** The imported catalog's identity — `ChartCatalogSummary` in `chart_catalog.rs`. */
-export interface ChartCatalogSummary {
+/** The catalog source vocabulary — mirrors `SOURCE_KINDS` in `chart_manifest.rs`. */
+export type ChartSourceId = "local-file" | "noaa-enc" | "url";
+
+/** How an entry's payload arrives — mirrors `PAYLOAD_FORMS` in `chart_manifest.rs`. */
+export type ChartPayloadForm = "pmtiles" | "s57-enc-zip";
+
+/** One catalog source's identity — `ChartCatalogSourceInfo` in `chart_catalog.rs`. */
+export interface ChartCatalogSourceInfo {
+  source_id: string;
+  display_name: string;
   catalog_id: string;
   title: string;
-  /** Epoch seconds the manifest says the catalog was issued; 0 = not recorded. */
   issued_epoch_secs: number;
-  imported_epoch_secs: number;
+  retrieved_epoch_secs: number;
+  source_file_name: string;
+  entry_count: number;
+  /** The adapter can pull/parse a catalog feed on explicit operator request. */
+  refreshable: boolean;
+}
+
+/** The result of one catalog import/refresh — `ChartCatalogSummary` in `chart_catalog.rs`. */
+export interface ChartCatalogSummary {
+  source_id: string;
+  catalog_id: string;
+  title: string;
+  /** Epoch seconds the feed says the catalog was issued; 0 = not recorded. */
+  issued_epoch_secs: number;
+  retrieved_epoch_secs: number;
   source_file_name: string;
   entry_count: number;
 }
@@ -300,24 +321,33 @@ export interface ChartCatalogSummary {
 /** The catalog filter — every field optional (mirrors Rust `ChartCatalogFilter`). */
 export interface ChartCatalogFilter {
   region?: string | null;
+  state?: string | null;
   scale_band?: string | null;
+  kind?: string | null;
+  source_id?: string | null;
   install_status?: "all" | "installed" | "not-installed";
   stale_only?: boolean;
   /** Intersects the entry's bounds with the captured map view. */
   bounds?: ChartBounds | null;
 }
 
-/** `not-installed` | `installed` | `update-available` (needs both checksums to differ). */
+/** `not-installed` | `installed` | `update-available` (checksum or adapter revision differs). */
 export type ChartInstallState = "not-installed" | "installed" | "update-available";
 
 /** One catalog entry joined against the inventory — `ChartCatalogEntryInfo`. */
 export interface ChartCatalogEntryInfo {
   entry_id: string;
+  source_id: string;
   kind: ChartKind;
   kind_installable: boolean;
   kind_reason: string | null;
+  /** Whether this build can acquire/install this source kind + payload form. */
+  source_supported: boolean;
+  source_reason: string | null;
   title: string;
   region: string;
+  /** US state / area codes carried by the source. */
+  states: string[];
   scale_band: string;
   bounds: ChartBounds;
   min_zoom: number;
@@ -326,6 +356,10 @@ export interface ChartCatalogEntryInfo {
   bytes: number | null;
   has_checksum: boolean;
   source_kind: string;
+  payload_form: ChartPayloadForm;
+  source_revision: string;
+  source_updated_epoch_secs: number;
+  source_status: string;
   catalog_issued_epoch_secs: number;
   /** null when no issue date was recorded. */
   age_days: number | null;
@@ -339,11 +373,13 @@ export interface ChartCatalogEntryInfo {
 export interface ChartCatalogFacets {
   regions: string[];
   scale_bands: string[];
+  states: string[];
+  kinds: string[];
 }
 
 /** Everything one catalog query answers — `ChartCatalogView`. */
 export interface ChartCatalogView {
-  catalog: ChartCatalogSummary | null;
+  sources: ChartCatalogSourceInfo[];
   entries: ChartCatalogEntryInfo[];
   facets: ChartCatalogFacets;
   stale_after_days: number;
@@ -351,9 +387,9 @@ export interface ChartCatalogView {
 }
 
 export const EMPTY_CHART_CATALOG_VIEW: ChartCatalogView = {
-  catalog: null,
+  sources: [],
   entries: [],
-  facets: { regions: [], scale_bands: [] },
+  facets: { regions: [], scale_bands: [], states: [], kinds: [] },
   stale_after_days: 0,
   now_epoch_secs: 0,
 };

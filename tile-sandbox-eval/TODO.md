@@ -576,6 +576,40 @@ npm run check:symbols
       staged at `tile-sandbox-eval/scratch/chart-la-tx.pmtiles`.
 - [ ] `npm run tauri build` not re-run for Phase 14.
 
+## Phase 15 — Multi-Source Catalog, NOAA ENC Adapter & Downloader (2026-12-19)
+
+**C2 delivered — C3 (downloader/progress/overwrite/conversion receipt) in progress.**
+
+- [x] **V006** `V006__chart_catalog_sources.sql` + `db.rs` registry: `chart_catalog_sources`,
+      rebuilt `chart_catalog_entries` keyed `(source_id, entry_id)` with `states`,
+      `source_revision`, `source_updated_epoch_secs`, `source_status`, `payload_form`;
+      `chart_archives.source_revision`; `chart_bundles`; V005 catalog/archives migrate forward
+      (`source_id = 'local-file'`, payload form `pmtiles`); migration test covers the V005→V006 path.
+- [x] **Adapter seam:** `chart_source.rs` (`ChartSourceAdapter`, `SOURCE_ADAPTERS`, capabilities,
+      `source_support`, NOAA host allowlist, strict date/URL helpers) + `charts.noaa.gov` catalog
+      URL; `chart_source_noaa.rs` pure `ENCProdCat.xml` parser/normaliser (root/header validation,
+      Active-only cells, `<cov>` bounds, state/region metadata, band from cell-name char, revision
+      `edtn.updn`, size from `zipfile_size`, no fabricated checksum) with 5 unit tests.
+- [x] **Explicit refresh:** `refresh_chart_catalog_source` command → one-shot Rust fetch under a
+      32 MiB cap (`chart_download.rs`: reqwest 0.13 blocking + native-tls, limited redirects, NOAA
+      host enforcement before and after redirect) → parse → replace only that source's rows.
+      `check:catalog` scopes `reqwest` to `chart_download.rs`, asserts CSP unchanged (no https
+      origin), V006, vocabulary mirrors (`SOURCE_KINDS`/`PAYLOAD_FORMS`) and the new command.
+- [x] **Catalog UI:** modal header lists every source and shows **Check NOAA ENC catalog…** for
+      refreshable adapters; State/Source/Kind filters render only when the catalog carries them;
+      state/source/kind/source-revision metadata in rows; `source_supported`/`source_reason` block
+      not-yet-enabled sources honestly (`NOAA ENC payload download is not enabled in this build`).
+- [x] **Gates:** tsc 0; check:tokens 145/4; check:palette OK; check:settings 6; check:telemetry OK;
+      check:catalog OK; check:symbols 52/52; build 145 modules; cargo check 0 warnings;
+      cargo test --lib 167 passed / 0 failed / 2 ignored; `tauri:dev` smoke 45 lines incl. V006
+      applied (schema 6), 52 symbol images, 0 ERROR/WARN.
+- [ ] **C3 (next):** streamed NOAA zip download progress/ETA/cancel events, `zip` extraction to the
+      source cache, overwrite-plan semantics, receipt-gated atomic install, `convert-enc.mjs`
+      receipt flags, modal progress bar (`Progress` bound to `total_bytes`) + cancel, `check:catalog`
+      final form, full gates + native smoke.
+- [ ] Not run/owed: live **Check NOAA ENC catalog…** click-through in the native window (no input
+      automation); operator visual pass; `npm run tauri build`.
+
 **Phase 14 Tier-1 gate log (exact):**
 ```text
 npx tsc --noEmit                     → exit 0
