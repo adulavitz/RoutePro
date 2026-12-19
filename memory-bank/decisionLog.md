@@ -2298,3 +2298,24 @@
 - **Verification:** `cargo test --lib` 176 passed / 0 failed / 2 ignored (out-of-range + missing-cov
   cells beside a valid cell); `cargo check --all-targets` exit 0 zero warnings;
   `npm run check:catalog` OK. Recorded in `mistakes.md` §26.
+
+## [2026-12-19] Combobox Polish, NOAA Bundle README Allowlist & Install Feedback Sync
+- **Decision:** `.ui-combobox__list` uses the opaque `--surface-raised` token (Day light / Dusk and
+  Night dark) with `z-index: 600`, and `.ui-combobox:focus-within` lifts the open field to 500;
+  `--surface-overlay` (the modal scrim) is never a listbox surface. `Combobox` suppresses the
+  trailing click that re-opened the list after a pointer commit, restores focus/selection to the
+  field in the next frame, supports hover-synced active options, and keeps Escape/outside-click
+  closing.
+- **Decision:** `extract_bundle` allowlists exactly `ENC_ROOT/README.TXT` (case-insensitive,
+  normalized file path, no `..`/`.`/backslash/symlink, 64 KiB cap) beside the cell artifacts, which
+  stay strictly inside `ENC_ROOT/<CELL>/`; all other roots and traversal attempts are refused.
+- **Decision:** `ChartCatalogModal` only shows the success notice and clears selection/plan when
+  `installed.length > 0`; a zero-install run posts an explicit warning (failed/cancelled/pending/
+  skipped counts), keeps selection/plan on failure or cancel for retry, and clears only the plan
+  when a bundle downloaded (pending conversion). A successful install or activation calls
+  `onArchivesChanged`, which makes `ChartView` re-read `getChartStatus()` so installed archives and
+  the active chart stay in sync.
+- **Verification:** `npx tsc --noEmit` exit 0; `npm run check:catalog` OK (incl. Combobox surface
+  and close-path checks); `check:tokens` 145/4; `check:palette` OK; `cargo check --all-targets`
+  exit 0 zero warnings; `cargo test --lib` **177 passed, 0 failed, 2 ignored** (new README allowlist
+  + traversal/oversize test). Recorded in `mistakes.md` §27.

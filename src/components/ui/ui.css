@@ -1129,18 +1129,27 @@
   position: relative;
 }
 
+/* An open picker must paint above the sibling fields it overlays; lift only the focused field so
+   closed fields keep the normal stacking order. */
+.ui-combobox:focus-within {
+  z-index: 500;
+}
+
 .ui-combobox__list {
   position: absolute;
   top: calc(100% - var(--space-2));
   left: 0;
   right: 0;
-  z-index: 200;
+  z-index: 600;
   max-height: 220px;
   overflow-y: auto;
   margin: 0;
   padding: var(--space-1);
   list-style: none;
-  background: var(--surface-overlay);
+  /* Solid elevated surface — `--surface-raised` is opaque in Day (light) and Dusk/Night (dark).
+     Never `--surface-overlay`: that token is the translucent modal scrim and let controls bleed
+     through the listbox. */
+  background: var(--surface-raised);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-overlay);

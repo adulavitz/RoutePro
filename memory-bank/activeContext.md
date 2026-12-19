@@ -1,6 +1,14 @@
 # Active Context
 
 ## Current Focus
+- **Combobox polish, NOAA README allowlist & install feedback sync (2026-12-19).**
+  `.ui-combobox__list` now uses opaque `--surface-raised` with lifted focused-field stacking;
+  pointer select cannot re-open via trailing click, focus/selection restored; `extract_bundle`
+  allows exactly `ENC_ROOT/README.TXT` (normalized, size-bounded) beside strict `ENC_ROOT/<CELL>/`;
+  modal keeps selection/plan on zero-install failure/cancel, warns “Nothing installed”, and calls
+  `onArchivesChanged` → `ChartView` re-reads `getChartStatus()` when archives changed. Gates:
+  tsc 0 · check:catalog OK · check:tokens 145/4 · check:palette OK · cargo check 0 warnings ·
+  cargo test --lib 177 passed / 0 failed / 2 ignored. Recorded in `mistakes.md` §27.
 - **NOAA per-cell coverage skip (2026-12-19).** Live Check NOAA ENC catalog hit
   `cell US1GLBCR has coverage outside the world`; `chart_source_noaa` now logs/counts missing,
   non-finite, empty or out-of-world `<cov>` per cell (`skipped_no_coverage`) instead of aborting the

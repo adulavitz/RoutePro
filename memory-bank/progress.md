@@ -1866,3 +1866,10 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   header / host failures all-or-nothing.
 - `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **176 passed, 0 failed,
   2 ignored**; `npm run check:catalog` OK.
+
+## Verified Gates (2026-12-19, Combobox polish + NOAA README allowlist + install feedback)
+- `npx tsc --noEmit` exit 0; `npm run check:catalog` OK (combobox opaque `--surface-raised` /
+  no `--surface-overlay`, Combobox close-path assertions, `onArchivesChanged={syncChartStatus}`);
+  `check:tokens` 145/4; `check:palette` OK; `cargo check --all-targets` exit 0 zero warnings;
+  `cargo test --lib` **177 passed, 0 failed, 2 ignored** (NOAA bundle `ENC_ROOT/README.TXT`
+  accepted beside `ENC_ROOT/<CELL>/…`; wrong root/traversal/oversize refused).

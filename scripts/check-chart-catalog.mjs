@@ -334,6 +334,8 @@ for (const needle of [
   "Check {source.display_name} catalog…",
   ".filter((source) => source.refreshable)",
   "sourceSummary(source)",
+  "Nothing installed",
+  "onArchivesChanged",
 ]) {
   if (!modalTsx.includes(needle)) {
     fail(`ChartCatalogModal.tsx must provide ${needle}`);
@@ -381,10 +383,35 @@ for (const needle of [
   "staleAfterDays={catalogStaleAfterDays}",
   "installed={status.coverage}",
   "captureViewBounds={captureViewBounds}",
+  "onArchivesChanged={syncChartStatus}",
   "onOpenCatalog:",
   "activeKind: status.active_kind",
 ]) {
   if (!chartView.includes(needle)) fail(`ChartView.tsx must pass ${needle}`);
+}
+const uiCss = read("src/components/ui/ui.css");
+const comboboxListStart = uiCss.indexOf(".ui-combobox__list");
+if (comboboxListStart === -1) {
+  fail("ui.css is missing .ui-combobox__list");
+} else {
+  const comboboxListBlock = uiCss
+    .slice(comboboxListStart, uiCss.indexOf("}", comboboxListStart) + 1)
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  if (!comboboxListBlock.includes("background: var(--surface-raised)")) {
+    fail(".ui-combobox__list must use the opaque elevated surface token (--surface-raised)");
+  }
+  if (comboboxListBlock.includes("--surface-overlay")) {
+    fail(".ui-combobox__list must not use the translucent --surface-overlay scrim as its surface");
+  }
+}
+const comboboxTsx = read("src/components/ui/Combobox.tsx");
+for (const needle of [
+  "suppressOpenRef",
+  "function openList()",
+  "onMouseEnter={() => setActiveIndex(index)}",
+  'input.focus({ preventScroll: true })',
+]) {
+  if (!comboboxTsx.includes(needle)) fail(`Combobox.tsx must provide ${needle}`);
 }
 const appTsx = read("src/App.tsx");
 if (!appTsx.includes("catalogStaleAfterDays={settings.chart_stale_after_days}")) {

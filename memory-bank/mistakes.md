@@ -377,3 +377,10 @@ Two silent surprises while building the Natural Earth backdrop (`scripts/chart-p
 - **Fix:** `chart_source_noaa.rs` treats missing, non-finite, empty or out-of-world coverage (and non-finite vertices) as a **per-cell skip**: the cell is counted in `skipped_no_coverage` and logged (`chart: NOAA cell <name> skipped — …`). Structural XML, header, name/URL/host and duplicate-cell errors stay all-or-nothing. A catalog with zero usable Active cells still refuses with a named reason.
 - **Verified:** unit test with an out-of-range cell beside a valid cell (and a missing-`<cov>` cell beside a valid cell) → 1 entry, `skipped_no_coverage == 1`; `cargo test --lib` 176 passed / 0 failed / 2 ignored.
 - **Detected:** 2026-12-19, live Check NOAA ENC catalog click-through.
+
+## 27. Combobox Listbox Used the Translucent Modal Scrim as Its Surface
+
+- **Pitfall:** `.ui-combobox__list` set `background: var(--surface-overlay)` — the token for the modal backdrop scrim (`rgba(…, 0.72)`), not a panel surface — so underlying controls bled through the dropdown. Its `z-index: 200` also sat in a plain container without lifting the focused field above siblings.
+- **Fix:** the listbox now uses `--surface-raised` (opaque in Day/light and Dusk/Night/dark) with `z-index: 600`, and `.ui-combobox:focus-within` lifts the open field to `z-index: 500`. `check:catalog` asserts the solid token and rejects `--surface-overlay` in that block.
+- **Related close bug:** committing an option on `mousedown` unmounted the list, and the trailing `click` could land on the input and re-open it. `suppressOpenRef` blocks that one follow-up open, and the next frame refocuses/selects the field.
+- **Detected:** 2026-12-19, UI polish pass.

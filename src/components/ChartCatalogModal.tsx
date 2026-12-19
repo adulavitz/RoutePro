@@ -81,6 +81,11 @@ export interface ChartCatalogModalProps {
   captureViewBounds: () => ChartBounds | null;
   /** The charts root, shown so an operator can find the converted-archives inbox. */
   chartsDirectory: string;
+  /**
+   * Called after an install that changed the installed archives (or an activation).  Lets the
+   * parent re-read its chart status so the installed-archives list and active chart stay in sync.
+   */
+  onArchivesChanged: () => void;
 }
 
 /** Whether an entry can be selected for install/overwrite. */
@@ -181,6 +186,7 @@ export function ChartCatalogModal({
   installed,
   captureViewBounds,
   chartsDirectory,
+  onArchivesChanged,
 }: ChartCatalogModalProps) {
   const [view, setView] = useState<ChartCatalogView>(EMPTY_CHART_CATALOG_VIEW);
   const [loading, setLoading] = useState(false);
@@ -384,15 +390,28 @@ export function ChartCatalogModal({
         setFailure(error ?? "The selected charts could not be installed.");
         return;
       }
-      if (value.installed.length > 0) {
+      const installedCount = value.installed.length;
+      if (installedCount > 0) {
         const overwrote = value.installed.some((item) => item.overwrote);
         pushNotice(
           "success",
           "Charts installed",
-          `${value.installed.length} installed${overwrote ? " (overwrote existing)" : ""}${
+          `${installedCount} installed${overwrote ? " (overwrote existing)" : ""}${
             value.skipped.length > 0 ? `, ${value.skipped.length} skipped` : ""
           }.`,
         );
+      } else {
+        // Zero installed is never a completed run: state it plainly, even when the only outcome
+        // was a skip.  Failed / cancelled / pending items below add their own reasons.
+        const parts: string[] = [];
+        if (value.failed.length > 0) parts.push(`${value.failed.length} failed`);
+        if (value.cancelled.length > 0) parts.push(`${value.cancelled.length} cancelled`);
+        if (value.pending_conversion.length > 0) {
+          parts.push(`${value.pending_conversion.length} awaiting conversion`);
+        }
+        if (value.skipped.length > 0) parts.push(`${value.skipped.length} skipped`);
+        const detail = parts.length > 0 ? parts.join(", ") : "the run produced no installed archives";
+        pushNotice("warning", "Nothing installed", `No tile archive was installed — ${detail}.`);
       }
       for (const item of value.skipped) {
         pushNotice("warning", item.title || item.entry_id, item.reason);
@@ -410,9 +429,19 @@ export function ChartCatalogModal({
       for (const item of value.failed) {
         pushNotice("danger", item.title || item.entry_id, item.reason);
       }
-      setSelected(new Set());
-      setPlan(null);
-      refresh();
+      if (installedCount > 0) {
+        setSelected(new Set());
+        setPlan(null);
+        refresh();
+        onArchivesChanged();
+      } else if (value.pending_conversion.length > 0) {
+        // A bundle was downloaded even though nothing installed, so the plan's download states
+        // are stale: keep the selection but require a fresh Review before the Install button.
+        setPlan(null);
+        refresh();
+      }
+      // Zero installed with only failures/cancellations/skips: keep the selection and the plan so
+      // the operator can retry directly instead of re-selecting and re-reviewing.
     } finally {
       runningJobRef.current = null;
       setRunningJob(null);
@@ -438,6 +467,7 @@ export function ChartCatalogModal({
       }
       pushNotice("success", "Active chart changed", `${value.title} is now the active chart.`);
       refresh();
+      onArchivesChanged();
     } finally {
       setBusy(false);
     }

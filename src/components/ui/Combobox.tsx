@@ -108,6 +108,12 @@ export function Combobox({
   const [activeIndex, setActiveIndex] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  /**
+   * A press on an option commits on `mousedown` and unmounts the list; the trailing `click` can
+   * then land on the input and would immediately re-open the list.  This flag suppresses that
+   * one follow-up open, and clears on the next frame once focus and selection have been settled.
+   */
+  const suppressOpenRef = useRef(false);
 
   const selected = options.find((option) => option.value === selectedValue);
   const query = value.trim().toLowerCase();
@@ -133,17 +139,31 @@ export function Combobox({
     return () => document.removeEventListener("mousedown", handlePointerDown);
   }, [open]);
 
+  function openList(): void {
+    if (suppressOpenRef.current) return;
+    setOpen(true);
+  }
+
   function commit(index: number): void {
     const option = visible[index];
     if (!option) return;
+    suppressOpenRef.current = true;
     onValueChange(option.label);
     onSelect?.(option.value);
     setOpen(false);
     // Select the label just committed, once React has written it: the next keystroke then starts a
     // new search instead of appending to text the operator would have to highlight and delete.
+    // Focus is put back on the field explicitly — a pointer commit that removed the list must
+    // never leave focus on a detached node — and the open-suppression clears after this frame.
     // A frame rather than an effect on `value`, so re-committing the choice already in the field
     // cannot leave a "select on the next change" flag armed against the operator's next keystroke.
-    requestAnimationFrame(() => inputRef.current?.select());
+    requestAnimationFrame(() => {
+      suppressOpenRef.current = false;
+      const input = inputRef.current;
+      if (!input || !input.isConnected) return;
+      input.focus({ preventScroll: true });
+      input.select();
+    });
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
@@ -212,14 +232,14 @@ export function Combobox({
         value={value}
         onChange={(event) => {
           onValueChange(event.target.value);
-          setOpen(true);
+          openList();
           setActiveIndex(0);
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={() => openList()}
         // A click re-opens a list Escape closed.  The field is already focused by then, so `onFocus`
         // cannot fire again and the operator would otherwise have to click away and back to
         // re-engage the picker.
-        onClick={() => setOpen(true)}
+        onClick={() => openList()}
         onKeyDown={handleKeyDown}
       />
 
@@ -246,6 +266,7 @@ export function Combobox({
                   event.preventDefault();
                   commit(index);
                 }}
+                onMouseEnter={() => setActiveIndex(index)}
               >
                 <span className="ui-combobox__label">{option.label}</span>
                 {option.hint ? <span className="ui-hint">{option.hint}</span> : null}

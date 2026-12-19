@@ -483,6 +483,11 @@ pub fn parse_catalog(xml: &str) -> Result<NoaaCatalogDraft, String> {
 /// Ceilings for one extracted NOAA exchange-set bundle.
 const MAX_BUNDLE_ENTRIES: usize = 512;
 const MAX_BUNDLE_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+/// Bundle-root metadata files a real NOAA zip may carry beside the cell folder.  Exact,
+/// normalized paths only — never a prefix, never a directory, never a cell artifact.
+const BUNDLE_ROOT_METADATA: [&str; 1] = ["ENC_ROOT/README.TXT"];
+/// Byte ceiling for one allowlisted bundle-root metadata file.
+const MAX_BUNDLE_METADATA_BYTES: u64 = 64 * 1024;
 
 fn emit_phase(
     ctx: &AcquireContext<'_>,
@@ -663,10 +668,11 @@ pub fn acquire_enc_bundle(
 }
 
 
-/// Extracts a NOAA exchange-set zip into `dest_dir`, accepting only members under
-/// `ENC_ROOT/<cell>/` (plus the two directory entries themselves).  Rejects traversal names,
-/// backslashes, symlinks, an oversize entry count or an oversize uncompressed total.  Checks
-/// `cancel` between members.
+/// Extracts a NOAA exchange-set zip into `dest_dir`, accepting members under `ENC_ROOT/<cell>/`
+/// (plus the two directory entries themselves) and the explicitly allowlisted bundle-root metadata
+/// file (`ENC_ROOT/README.TXT`, exact normalized file path only, size-bounded).  Rejects traversal
+/// names, backslashes, symlinks, an oversize entry count, oversize metadata or an oversize
+/// uncompressed total.  Checks `cancel` between members.
 pub fn extract_bundle(
     zip_path: &Path,
     dest_dir: &Path,
@@ -716,12 +722,26 @@ pub fn extract_bundle(
             ));
         }
         let trimmed = name.trim_end_matches('/');
-        let allowed = trimmed == "ENC_ROOT"
-            || trimmed == cell_root
-            || trimmed.starts_with(&format!("{cell_root}/"));
-        if !allowed {
+        let cell_prefix = format!("{cell_root}/");
+        let is_cell_member =
+            trimmed == "ENC_ROOT" || trimmed == cell_root || trimmed.starts_with(&cell_prefix);
+        let is_root_metadata = BUNDLE_ROOT_METADATA
+            .iter()
+            .any(|allowed| trimmed.eq_ignore_ascii_case(allowed));
+        if !is_cell_member && !is_root_metadata {
             return Err(format!(
-                "the NOAA bundle member \"{name}\" is outside ENC_ROOT/{cell}/ — refusing the archive"
+                "the NOAA bundle member \"{name}\" is outside ENC_ROOT/{cell}/ and is not an allowlisted bundle-root metadata file — refusing the archive"
+            ));
+        }
+        if is_root_metadata && member.is_dir() {
+            return Err(format!(
+                "the NOAA bundle metadata entry \"{name}\" must be a file, not a directory"
+            ));
+        }
+        if is_root_metadata && member.size() > MAX_BUNDLE_METADATA_BYTES {
+            return Err(format!(
+                "the NOAA bundle metadata file \"{name}\" is {} bytes — larger than the {MAX_BUNDLE_METADATA_BYTES} byte ceiling",
+                member.size()
             ));
         }
         if let Some(mode) = member.unix_mode() {
@@ -764,11 +784,21 @@ pub fn extract_bundle(
             )
         })?;
         let remaining_cap = MAX_BUNDLE_UNCOMPRESSED_BYTES.saturating_sub(total_written);
-        let mut limited = (&mut member).take(remaining_cap.saturating_add(1));
+        let member_cap = if is_root_metadata {
+            remaining_cap.min(MAX_BUNDLE_METADATA_BYTES)
+        } else {
+            remaining_cap
+        };
+        let mut limited = (&mut member).take(member_cap.saturating_add(1));
         let written = std::io::copy(&mut limited, &mut out).map_err(|err| {
             format!("the NOAA bundle member {name} could not be extracted ({err})")
         })?;
         total_written = total_written.saturating_add(written);
+        if is_root_metadata && written > MAX_BUNDLE_METADATA_BYTES {
+            return Err(format!(
+                "the NOAA bundle metadata file \"{name}\" exceeds the {MAX_BUNDLE_METADATA_BYTES} byte ceiling — refusing the archive"
+            ));
+        }
         if total_written > MAX_BUNDLE_UNCOMPRESSED_BYTES {
             return Err(format!(
                 "the NOAA bundle expands past the {MAX_BUNDLE_UNCOMPRESSED_BYTES} byte ceiling — refusing the archive"
@@ -993,6 +1023,7 @@ mod tests {
         write_test_zip(
             &good,
             &[
+                ("ENC_ROOT/README.TXT", b"NOAA exchange set readme"),
                 ("ENC_ROOT/US5HOUCH/US5HOUCH.000", b"cell"),
                 ("ENC_ROOT/US5HOUCH/US5HOUCH.001", b"update"),
                 ("ENC_ROOT/US5HOUCH/CATALOG.031", b"catalog"),
@@ -1001,6 +1032,10 @@ mod tests {
         let out = dir.join("out");
         extract_bundle(&good, &out, "US5HOUCH", &cancel).expect("extract");
         assert!(out.join("ENC_ROOT/US5HOUCH/US5HOUCH.000").is_file());
+        assert_eq!(
+            fs::read(out.join("ENC_ROOT/README.TXT")).expect("readme extracted"),
+            b"NOAA exchange set readme"
+        );
         assert!(contains_base_cell_file(
             &out.join("ENC_ROOT").join("US5HOUCH"),
             "US5HOUCH"
@@ -1012,13 +1047,61 @@ mod tests {
             &[("ENC_ROOT/US5OTHER/US5OTHER.000", b"cell")],
         );
         assert!(extract_bundle(&wrong_cell, &dir.join("out2"), "US5HOUCH", &cancel).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
-        let traversal = dir.join("traversal.zip");
+    #[test]
+    fn a_bundle_root_readme_is_allowed_while_escape_attempts_are_refused() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("tmt-zip-readme-{unique}"));
+        fs::create_dir_all(&dir).expect("tmp");
+        let cancel = crate::chart_download::CancelFlag::new();
+
+        let good = dir.join("with-readme.zip");
         write_test_zip(
-            &traversal,
-            &[("ENC_ROOT/US5HOUCH/../../evil.txt", b"x")],
+            &good,
+            &[
+                ("ENC_ROOT/README.TXT", b"NOAA exchange set readme"),
+                ("ENC_ROOT/US5HOUCH/US5HOUCH.000", b"cell"),
+            ],
         );
+        let out = dir.join("out");
+        extract_bundle(&good, &out, "US5HOUCH", &cancel).expect("readme beside the cell is accepted");
+        assert_eq!(
+            fs::read(out.join("ENC_ROOT/README.TXT")).expect("readme extracted"),
+            b"NOAA exchange set readme"
+        );
+
+        // A metadata-looking file outside ENC_ROOT or under another cell is still refused.
+        let other_readme = dir.join("other-readme.zip");
+        write_test_zip(&other_readme, &[("ENC_ROOT/OTHER/README.TXT", b"x")]);
+        assert!(
+            extract_bundle(&other_readme, &dir.join("out-readme"), "US5HOUCH", &cancel).is_err()
+        );
+        let root_escape = dir.join("root-escape.zip");
+        write_test_zip(&root_escape, &[("README.TXT", b"x")]);
+        assert!(
+            extract_bundle(&root_escape, &dir.join("out-root"), "US5HOUCH", &cancel).is_err()
+        );
+
+        // Traversal is refused in cell paths and in the allowlisted metadata path alike.
+        let traversal = dir.join("traversal.zip");
+        write_test_zip(&traversal, &[("ENC_ROOT/US5HOUCH/../../evil.txt", b"x")]);
         assert!(extract_bundle(&traversal, &dir.join("out3"), "US5HOUCH", &cancel).is_err());
+        let readme_traversal = dir.join("readme-traversal.zip");
+        write_test_zip(&readme_traversal, &[("ENC_ROOT/../README.TXT", b"x")]);
+        assert!(
+            extract_bundle(&readme_traversal, &dir.join("out4"), "US5HOUCH", &cancel).is_err()
+        );
+
+        // The allowlisted metadata file is size-bounded.
+        let oversized_readme = vec![b'x'; (MAX_BUNDLE_METADATA_BYTES + 1) as usize];
+        let big_readme = dir.join("big-readme.zip");
+        write_test_zip(&big_readme, &[("ENC_ROOT/README.TXT", &oversized_readme)]);
+        assert!(extract_bundle(&big_readme, &dir.join("out5"), "US5HOUCH", &cancel).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

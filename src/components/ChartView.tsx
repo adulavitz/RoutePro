@@ -563,6 +563,18 @@ export function ChartView({
     };
   }
 
+  /**
+   * Re-reads the backend chart status.  Handed to `ChartCatalogModal` so an install or activation
+   * inside the dialog updates this view's installed-archives list and active chart even if the
+   * `chart:changed` broadcast was missed or raced the dialog's own refresh.
+   */
+  function syncChartStatus(): void {
+    void getChartStatus().then(({ value, failure: error }) => {
+      if (error) setFailure(`Chart status unavailable: ${error}`);
+      else if (value) setStatus(value);
+    });
+  }
+
   async function install(): Promise<void> {
     setBusy(true);
     try {
@@ -718,6 +730,7 @@ export function ChartView({
           installed={status.coverage}
           captureViewBounds={captureViewBounds}
           chartsDirectory={status.charts_directory}
+          onArchivesChanged={syncChartStatus}
         />
       </div>
     </div>
