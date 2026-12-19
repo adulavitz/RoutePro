@@ -1,6 +1,12 @@
 # Active Context
 
 ## Current Focus
+- **NOAA bundle-root .txt skip rule (2026-12-19).** Live `US4LA1GK` failed on
+  `ENC_ROOT/USERAGREEMENT.TXT`; `extract_bundle` now skips any depth-2 `ENC_ROOT/*.txt` regular
+  file without extracting (README.TXT, USERAGREEMENT.TXT, …) while still refusing nested/other
+  roots, `foo.exe`, traversal, backslashes, symlinks and directories; `<CELL>.000` still required.
+  `cargo test --lib` 177 passed / 0 failed / 2 ignored; `check:catalog` OK. Recorded in
+  `mistakes.md` §28.
 - **Combobox polish, NOAA README allowlist & install feedback sync (2026-12-19).**
   `.ui-combobox__list` now uses opaque `--surface-raised` with lifted focused-field stacking;
   pointer select cannot re-open via trailing click, focus/selection restored; `extract_bundle`

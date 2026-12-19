@@ -1873,3 +1873,10 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `check:tokens` 145/4; `check:palette` OK; `cargo check --all-targets` exit 0 zero warnings;
   `cargo test --lib` **177 passed, 0 failed, 2 ignored** (NOAA bundle `ENC_ROOT/README.TXT`
   accepted beside `ENC_ROOT/<CELL>/…`; wrong root/traversal/oversize refused).
+
+## Verified Gates (2026-12-19, NOAA bundle-root .txt skip rule)
+- Live `US4LA1GK` download failed on `ENC_ROOT/USERAGREEMENT.TXT`; `extract_bundle` now skips
+  depth-2 `ENC_ROOT/*.txt` files (not extracted) while refusing nested/other/non-txt roots and
+  traversal/backslash/symlink/directory entries.
+- `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **177 passed, 0 failed,
+  2 ignored**; `npm run check:catalog` OK.

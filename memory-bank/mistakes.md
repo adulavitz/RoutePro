@@ -384,3 +384,9 @@ Two silent surprises while building the Natural Earth backdrop (`scripts/chart-p
 - **Fix:** the listbox now uses `--surface-raised` (opaque in Day/light and Dusk/Night/dark) with `z-index: 600`, and `.ui-combobox:focus-within` lifts the open field to `z-index: 500`. `check:catalog` asserts the solid token and rejects `--surface-overlay` in that block.
 - **Related close bug:** committing an option on `mousedown` unmounted the list, and the trailing `click` could land on the input and re-open it. `suppressOpenRef` blocks that one follow-up open, and the next frame refocuses/selects the field.
 - **Detected:** 2026-12-19, UI polish pass.
+
+## 28. NOAA Bundle Root Carries More Than One Text File
+
+- **Pitfall:** allowing only `ENC_ROOT/README.TXT` by exact filename broke the next real bundle (`US4LA1GK`) on `ENC_ROOT/USERAGREEMENT.TXT`; NOAA ships several root text files beside the cell folder.
+- **Fix:** `extract_bundle` skips any regular `.txt` file at exact depth 2 under `ENC_ROOT/` (`ENC_ROOT/<filename>.txt`, case-insensitive extension) without extracting it; traversal/backslash/symlink/directory checks still apply and everything else is refused. Cell artifacts stay strictly inside `ENC_ROOT/<CELL>/` and `<CELL>.000` is still required.
+- **Detected:** 2026-12-19, live NOAA bundle download for `US4LA1GK`.

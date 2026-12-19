@@ -2319,3 +2319,13 @@
   and close-path checks); `check:tokens` 145/4; `check:palette` OK; `cargo check --all-targets`
   exit 0 zero warnings; `cargo test --lib` **177 passed, 0 failed, 2 ignored** (new README allowlist
   + traversal/oversize test). Recorded in `mistakes.md` §27.
+
+## [2026-12-19] NOAA Bundle-Root .txt Files Are Skipped, Not Allowlisted by Name
+- **Decision:** `extract_bundle` replaces the exact `ENC_ROOT/README.TXT` allowlist with a rule:
+  regular files at exact depth 2 under `ENC_ROOT/` with a case-insensitive `.txt` extension are
+  logged at debug and skipped without extraction; traversal, backslashes, symlinks, directories,
+  nested/other root files and non-`.txt` root files remain refused. Cell extraction stays strictly
+  `ENC_ROOT/<CELL>/…` and `<CELL>.000` is still required.
+- **Verification:** `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **177
+  passed, 0 failed, 2 ignored** (README.TXT + USERAGREEMENT.TXT skipped, nested/`foo.exe`/root/
+  traversal refused); `npm run check:catalog` OK. Recorded in `mistakes.md` §28.

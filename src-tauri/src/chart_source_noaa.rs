@@ -483,11 +483,6 @@ pub fn parse_catalog(xml: &str) -> Result<NoaaCatalogDraft, String> {
 /// Ceilings for one extracted NOAA exchange-set bundle.
 const MAX_BUNDLE_ENTRIES: usize = 512;
 const MAX_BUNDLE_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
-/// Bundle-root metadata files a real NOAA zip may carry beside the cell folder.  Exact,
-/// normalized paths only — never a prefix, never a directory, never a cell artifact.
-const BUNDLE_ROOT_METADATA: [&str; 1] = ["ENC_ROOT/README.TXT"];
-/// Byte ceiling for one allowlisted bundle-root metadata file.
-const MAX_BUNDLE_METADATA_BYTES: u64 = 64 * 1024;
 
 fn emit_phase(
     ctx: &AcquireContext<'_>,
@@ -668,11 +663,12 @@ pub fn acquire_enc_bundle(
 }
 
 
-/// Extracts a NOAA exchange-set zip into `dest_dir`, accepting members under `ENC_ROOT/<cell>/`
-/// (plus the two directory entries themselves) and the explicitly allowlisted bundle-root metadata
-/// file (`ENC_ROOT/README.TXT`, exact normalized file path only, size-bounded).  Rejects traversal
-/// names, backslashes, symlinks, an oversize entry count, oversize metadata or an oversize
-/// uncompressed total.  Checks `cancel` between members.
+/// Extracts a NOAA exchange-set zip into `dest_dir`.  Only members under `ENC_ROOT/<cell>/`
+/// (plus the two directory entries themselves) are extracted; any regular `.txt` file directly
+/// under `ENC_ROOT/` (exact depth 2, e.g. `ENC_ROOT/README.TXT`, `ENC_ROOT/USERAGREEMENT.TXT`) is
+/// skipped without extracting.  Traversal names, backslashes, symlinks, directories posing as
+/// root `.txt` files, other roots, an oversize entry count and an oversize uncompressed total are
+/// refused.  Checks `cancel` between members.
 pub fn extract_bundle(
     zip_path: &Path,
     dest_dir: &Path,
@@ -725,23 +721,19 @@ pub fn extract_bundle(
         let cell_prefix = format!("{cell_root}/");
         let is_cell_member =
             trimmed == "ENC_ROOT" || trimmed == cell_root || trimmed.starts_with(&cell_prefix);
-        let is_root_metadata = BUNDLE_ROOT_METADATA
-            .iter()
-            .any(|allowed| trimmed.eq_ignore_ascii_case(allowed));
-        if !is_cell_member && !is_root_metadata {
+        // Bundle-root text files (`ENC_ROOT/<filename>.txt`, exact depth 2) are metadata NOAA
+        // ships beside the cell (README.TXT, USERAGREEMENT.TXT, …).  They are ignored — never
+        // extracted — while staying subject to the traversal/backslash/symlink/directory checks.
+        let root_text_file = {
+            let parts: Vec<&str> = trimmed.split('/').collect();
+            parts.len() == 2
+                && parts[0] == "ENC_ROOT"
+                && parts[1].len() > 4
+                && parts[1].to_ascii_lowercase().ends_with(".txt")
+        };
+        if !is_cell_member && !root_text_file {
             return Err(format!(
-                "the NOAA bundle member \"{name}\" is outside ENC_ROOT/{cell}/ and is not an allowlisted bundle-root metadata file — refusing the archive"
-            ));
-        }
-        if is_root_metadata && member.is_dir() {
-            return Err(format!(
-                "the NOAA bundle metadata entry \"{name}\" must be a file, not a directory"
-            ));
-        }
-        if is_root_metadata && member.size() > MAX_BUNDLE_METADATA_BYTES {
-            return Err(format!(
-                "the NOAA bundle metadata file \"{name}\" is {} bytes — larger than the {MAX_BUNDLE_METADATA_BYTES} byte ceiling",
-                member.size()
+                "the NOAA bundle member \"{name}\" is outside ENC_ROOT/{cell}/ and is not a bundle-root .txt metadata file — refusing the archive"
             ));
         }
         if let Some(mode) = member.unix_mode() {
@@ -750,6 +742,15 @@ pub fn extract_bundle(
                     "the NOAA bundle member \"{name}\" is a symbolic link — refusing the archive"
                 ));
             }
+        }
+        if root_text_file {
+            if member.is_dir() {
+                return Err(format!(
+                    "the NOAA bundle metadata entry \"{name}\" must be a file, not a directory"
+                ));
+            }
+            log::debug!("chart: skipped NOAA bundle-root text file {name} (not extracted)");
+            continue;
         }
         let relative = member.enclosed_name().ok_or_else(|| {
             format!("the NOAA bundle member \"{name}\" escapes the extraction root")
@@ -784,21 +785,11 @@ pub fn extract_bundle(
             )
         })?;
         let remaining_cap = MAX_BUNDLE_UNCOMPRESSED_BYTES.saturating_sub(total_written);
-        let member_cap = if is_root_metadata {
-            remaining_cap.min(MAX_BUNDLE_METADATA_BYTES)
-        } else {
-            remaining_cap
-        };
-        let mut limited = (&mut member).take(member_cap.saturating_add(1));
+        let mut limited = (&mut member).take(remaining_cap.saturating_add(1));
         let written = std::io::copy(&mut limited, &mut out).map_err(|err| {
             format!("the NOAA bundle member {name} could not be extracted ({err})")
         })?;
         total_written = total_written.saturating_add(written);
-        if is_root_metadata && written > MAX_BUNDLE_METADATA_BYTES {
-            return Err(format!(
-                "the NOAA bundle metadata file \"{name}\" exceeds the {MAX_BUNDLE_METADATA_BYTES} byte ceiling — refusing the archive"
-            ));
-        }
         if total_written > MAX_BUNDLE_UNCOMPRESSED_BYTES {
             return Err(format!(
                 "the NOAA bundle expands past the {MAX_BUNDLE_UNCOMPRESSED_BYTES} byte ceiling — refusing the archive"
@@ -1032,9 +1023,9 @@ mod tests {
         let out = dir.join("out");
         extract_bundle(&good, &out, "US5HOUCH", &cancel).expect("extract");
         assert!(out.join("ENC_ROOT/US5HOUCH/US5HOUCH.000").is_file());
-        assert_eq!(
-            fs::read(out.join("ENC_ROOT/README.TXT")).expect("readme extracted"),
-            b"NOAA exchange set readme"
+        assert!(
+            !out.join("ENC_ROOT/README.TXT").exists(),
+            "bundle-root text metadata is skipped, not extracted"
         );
         assert!(contains_base_cell_file(
             &out.join("ENC_ROOT").join("US5HOUCH"),
@@ -1051,7 +1042,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bundle_root_readme_is_allowed_while_escape_attempts_are_refused() {
+    fn bundle_root_text_files_are_skipped_while_escapes_are_refused() {
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
@@ -1060,22 +1051,29 @@ mod tests {
         fs::create_dir_all(&dir).expect("tmp");
         let cancel = crate::chart_download::CancelFlag::new();
 
-        let good = dir.join("with-readme.zip");
+        let good = dir.join("with-root-text.zip");
         write_test_zip(
             &good,
             &[
                 ("ENC_ROOT/README.TXT", b"NOAA exchange set readme"),
+                ("ENC_ROOT/USERAGREEMENT.TXT", b"user agreement"),
                 ("ENC_ROOT/US5HOUCH/US5HOUCH.000", b"cell"),
             ],
         );
         let out = dir.join("out");
-        extract_bundle(&good, &out, "US5HOUCH", &cancel).expect("readme beside the cell is accepted");
-        assert_eq!(
-            fs::read(out.join("ENC_ROOT/README.TXT")).expect("readme extracted"),
-            b"NOAA exchange set readme"
+        extract_bundle(&good, &out, "US5HOUCH", &cancel)
+            .expect("bundle-root text files beside the cell are accepted");
+        assert!(
+            !out.join("ENC_ROOT/README.TXT").exists(),
+            "README.TXT is skipped, not extracted"
         );
+        assert!(
+            !out.join("ENC_ROOT/USERAGREEMENT.TXT").exists(),
+            "USERAGREEMENT.TXT is skipped, not extracted"
+        );
+        assert!(out.join("ENC_ROOT/US5HOUCH/US5HOUCH.000").is_file());
 
-        // A metadata-looking file outside ENC_ROOT or under another cell is still refused.
+        // Nested, non-.txt and depth-1 root files are still refused.
         let other_readme = dir.join("other-readme.zip");
         write_test_zip(&other_readme, &[("ENC_ROOT/OTHER/README.TXT", b"x")]);
         assert!(
@@ -1086,8 +1084,11 @@ mod tests {
         assert!(
             extract_bundle(&root_escape, &dir.join("out-root"), "US5HOUCH", &cancel).is_err()
         );
+        let non_text = dir.join("foo-exe.zip");
+        write_test_zip(&non_text, &[("ENC_ROOT/foo.exe", b"x")]);
+        assert!(extract_bundle(&non_text, &dir.join("out-exe"), "US5HOUCH", &cancel).is_err());
 
-        // Traversal is refused in cell paths and in the allowlisted metadata path alike.
+        // Traversal is refused in cell paths and in the bundle-root path alike.
         let traversal = dir.join("traversal.zip");
         write_test_zip(&traversal, &[("ENC_ROOT/US5HOUCH/../../evil.txt", b"x")]);
         assert!(extract_bundle(&traversal, &dir.join("out3"), "US5HOUCH", &cancel).is_err());
@@ -1096,12 +1097,6 @@ mod tests {
         assert!(
             extract_bundle(&readme_traversal, &dir.join("out4"), "US5HOUCH", &cancel).is_err()
         );
-
-        // The allowlisted metadata file is size-bounded.
-        let oversized_readme = vec![b'x'; (MAX_BUNDLE_METADATA_BYTES + 1) as usize];
-        let big_readme = dir.join("big-readme.zip");
-        write_test_zip(&big_readme, &[("ENC_ROOT/README.TXT", &oversized_readme)]);
-        assert!(extract_bundle(&big_readme, &dir.join("out5"), "US5HOUCH", &cancel).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }
