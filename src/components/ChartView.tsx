@@ -186,12 +186,20 @@ export function ChartView({
   /** Which archive the map is currently showing — so a repaint never re-centres it. */
   const shownArchiveRef = useRef<string | null>(null);
   /**
-   * The archive a viewport-driven auto-switch asked the backend for.  While set, the evaluator
-   * never stacks a second request, and the style effect keeps the operator's camera when that
-   * archive lands (an auto-switch must not yank the view to the archive's own centre).  Any
-   * archive change clears it, so a missed broadcast cannot disable the feature.
+   * The archive a viewport-driven auto-switch asked the backend for.  While a request is in
+   * flight, the evaluator never stacks a second one; the guard is released when the activation
+   * promise settles (and by any archive change), so a missed `chart:changed` broadcast can never
+   * disable auto-switching.
    */
   const autoSwitchTargetRef = useRef<string | null>(null);
+  /**
+   * The archive an auto-switch should keep the operator's camera for.  Set beside the pending
+   * target, read once by the style effect on the archive change and consumed there (an
+   * auto-switch must not yank the view to the archive's own centre; every other activation —
+   * `Use`, install, app start — frames its archive).  Kept separate from the pending guard so
+   * releasing the guard at settle time cannot turn an auto-switch into a camera jump.
+   */
+  const autoSwitchKeepViewRef = useRef<string | null>(null);
   /**
    * Set before a camera move this view issued itself (`jumpTo` on an explicit activation,
    * `fitBounds` from "Return to chart"), so the single `moveend` it produces is ignored and a
@@ -445,17 +453,12 @@ export function ChartView({
       // re-registered for the new palette (the palette fingerprint skips an unchanged one).
       void applyChartSymbolImages(map, palette, { refresh: true });
       appliedRef.current = paintKey(archiveId, currentDisplay);
-      if (archiveChanged && autoSwitchTargetRef.current !== null) {
-        if (autoSwitchTargetRef.current !== archiveId) {
-          // A different activation won the race — the pending target is stale and must never
-          // block a later switch.
-          autoSwitchTargetRef.current = null;
-        }
-      }
       if (current) {
         if (archiveChanged) {
-          const autoSwitched = autoSwitchTargetRef.current === archiveId;
-          autoSwitchTargetRef.current = null;
+          // View-kept applies only to the archive an auto-switch asked for; the marker is
+          // consumed on every archive change so it can never leak into a later activation.
+          const autoSwitched = autoSwitchKeepViewRef.current === archiveId;
+          autoSwitchKeepViewRef.current = null;
           if (autoSwitched) {
             // Viewport-driven switch: the operator's camera is already over this chart, so keep it
             // exactly where they panned — an auto-switch must not yank the view to the archive's
@@ -557,12 +560,14 @@ export function ChartView({
    * the backend to activate it — the same `activate_installed_chart` command the catalog's `Use`
    * calls, so the server stays the single owner of which archive is active.
    *
-   * The two guard refs are what keep this from fighting the operator or itself:
+   * The guard refs are what keep this from fighting the operator or itself:
    *   • `programmaticMoveRef` — the `moveend` produced by our own `jumpTo` / `fitBounds` is ignored
    *     (one event per programmatic move), so an explicit `Use` never bounces to another chart.
-   *   • `autoSwitchTargetRef` — one switch request in flight; the style effect keeps the camera
-   *     when it lands and clears the flag on any archive change (so a failed or superseded
-   *     activation cannot disable auto-switching).
+   *   • `autoSwitchTargetRef` — one switch request in flight; released when the activation promise
+   *     settles (success or error) and by any archive change, so a missed `chart:changed`
+   *     broadcast can never disable auto-switching.
+   *   • `autoSwitchKeepViewRef` — marks the archive whose landing should keep the operator's
+   *     camera; the style effect consumes it on the archive change.
    */
   useEffect(() => {
     const map = mapRef.current;
@@ -586,18 +591,27 @@ export function ChartView({
       );
       if (!candidate || candidate.archive_id === current?.archive_id) return;
       autoSwitchTargetRef.current = candidate.archive_id;
+      autoSwitchKeepViewRef.current = candidate.archive_id;
       logInfo(
         `[chart] viewport over ${candidate.title || candidate.archive_id} — auto-switching from ${
           current?.archive_id ?? "(none)"
         }`,
       );
       void activateInstalledChart(candidate.archive_id).then(({ value, failure: error }) => {
+        // Release the pending guard whichever way the request settled, so a missed
+        // `chart:changed` broadcast (or a deferred style rebuild) can never wedge auto-switching.
+        if (autoSwitchTargetRef.current === candidate.archive_id) {
+          autoSwitchTargetRef.current = null;
+        }
         if (error || !value) {
-          if (autoSwitchTargetRef.current === candidate.archive_id) {
-            autoSwitchTargetRef.current = null;
+          if (autoSwitchKeepViewRef.current === candidate.archive_id) {
+            autoSwitchKeepViewRef.current = null;
           }
           logError(`[chart] auto-switch to ${candidate.archive_id} failed: ${error ?? "no record"}`);
         }
+        // Re-read the status so the style effect always runs for the new archive even if the
+        // backend's broadcast was lost.
+        syncChartStatus();
       });
     };
     const schedule = () => {
@@ -674,12 +688,21 @@ export function ChartView({
   /**
    * Re-reads the backend chart status.  Handed to `ChartCatalogModal` so an install or activation
    * inside the dialog updates this view's installed-archives list and active chart even if the
-   * `chart:changed` broadcast was missed or raced the dialog's own refresh.
+   * `chart:changed` broadcast was missed or raced the dialog's own refresh.  Also called by the
+   * auto-switch path once an activation settles, so the style effect always sees the new archive.
    */
   function syncChartStatus(): void {
     void getChartStatus().then(({ value, failure: error }) => {
       if (error) setFailure(`Chart status unavailable: ${error}`);
       else if (value) setStatus(value);
+      // A view-kept marker only applies to the archive that actually became active: when the
+      // refreshed status does not show it, drop it so a later activation is framed normally.
+      if (
+        autoSwitchKeepViewRef.current !== null &&
+        value?.active?.archive_id !== autoSwitchKeepViewRef.current
+      ) {
+        autoSwitchKeepViewRef.current = null;
+      }
     });
   }
 
@@ -697,8 +720,9 @@ export function ChartView({
         setFailure(result.reason ?? "The archive could not be activated.");
         return;
       }
-      const info = result.info;
-      if (info) setStatus((previous) => ({ ...previous, active: info, reason: null }));
+      // Re-read the whole status (active archive AND coverage) so the selector and the catalog's
+      // installed list see the new archive even if the chart:changed broadcast was missed.
+      syncChartStatus();
       setFailure(null);
     } finally {
       setBusy(false);

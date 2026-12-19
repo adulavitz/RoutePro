@@ -18,6 +18,7 @@ import {
   installChartCatalogEntries,
   onChartConversionProgress,
 } from "../chart";
+import { logInfo } from "../logging";
 import type { ChartConversionOutcome, ChartConversionProgress } from "../types";
 import { Button, Card, Modal, Progress, Spinner, Toast } from "./ui";
 
@@ -120,6 +121,35 @@ export function ChartConversionModal({
       const line = { id: lineIdRef.current, stream, text };
       setLines((previous) => [...previous, line].slice(-MAX_LOG_LINES));
     };
+    // StrictMode double-invokes mount effects: start only one converter job per open session, and
+    // only after the subscription above has resolved, so the `starting` event, the first output
+    // lines and a fast `exit`/`receipt` are never emitted before a listener exists.
+    const startJob = () => {
+      if (startedRef.current === entryKey) return;
+      startedRef.current = entryKey;
+      const jobId = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      jobRef.current = jobId;
+      setRunningJob(jobId);
+      setCancelling(false);
+      setOutcome(null);
+      setFailure(null);
+      setLines([]);
+      setStatusByEntry({});
+      setInstalling(false);
+      setInstallFailure(null);
+      void convertChartBundles(entryIds, jobId).then(({ value, failure: error }) => {
+        if (jobRef.current !== jobId) return;
+        // Settled (success or failure): the job no longer needs cancelling on close.
+        jobRef.current = null;
+        if (error || !value) {
+          setFailure(error ?? "The conversion could not be started.");
+        } else {
+          setOutcome(value);
+          if (value.converted.length > 0) onConverted();
+        }
+        setRunningJob(null);
+      });
+    };
     void onChartConversionProgress((progress: ChartConversionProgress) => {
       if (!active || progress.job_id !== jobRef.current) return;
       if (progress.line !== null) {
@@ -154,37 +184,23 @@ export function ChartConversionModal({
         };
       });
     }).then((off) => {
-      if (active) unlisten = off;
-      else off();
+      if (!active) {
+        off();
+        return;
+      }
+      unlisten = off;
+      startJob();
     });
-    // StrictMode double-invokes mount effects: start only one converter job per open session and
-    // keep the job id stable while the second subscription attaches.
-    if (startedRef.current !== entryKey) {
-      startedRef.current = entryKey;
-      const jobId = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      jobRef.current = jobId;
-      setRunningJob(jobId);
-      setCancelling(false);
-      setOutcome(null);
-      setFailure(null);
-      setLines([]);
-      setStatusByEntry({});
-      setInstalling(false);
-      setInstallFailure(null);
-      void convertChartBundles(entryIds, jobId).then(({ value, failure: error }) => {
-        if (jobRef.current !== jobId) return;
-        if (error || !value) {
-          setFailure(error ?? "The conversion could not be started.");
-        } else {
-          setOutcome(value);
-          if (value.converted.length > 0) onConverted();
-        }
-        setRunningJob(null);
-      });
-    }
     return () => {
       active = false;
       unlisten?.();
+      // The modal owns the job it started: closing or unmounting while it runs asks the backend
+      // to stop rather than abandoning the converter to keep writing the converted inbox.
+      const running = jobRef.current;
+      if (running !== null) {
+        logInfo(`[chart] conversion modal closed — cancelling conversion job ${running}`);
+        void cancelChartConversion(running);
+      }
     };
     // `entryKey` captures the target set; callbacks are read from the opening render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
