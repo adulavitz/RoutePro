@@ -664,11 +664,12 @@ pub fn acquire_enc_bundle(
 
 
 /// Extracts a NOAA exchange-set zip into `dest_dir`.  Only members under `ENC_ROOT/<cell>/`
-/// (plus the two directory entries themselves) are extracted; any regular `.txt` file directly
-/// under `ENC_ROOT/` (exact depth 2, e.g. `ENC_ROOT/README.TXT`, `ENC_ROOT/USERAGREEMENT.TXT`) is
-/// skipped without extracting.  Traversal names, backslashes, symlinks, directories posing as
-/// root `.txt` files, other roots, an oversize entry count and an oversize uncompressed total are
-/// refused.  Checks `cancel` between members.
+/// (plus the two directory entries themselves) are extracted; regular bundle-root metadata files
+/// directly under `ENC_ROOT/` (exact depth 2: `.txt` files such as `ENC_ROOT/README.TXT` /
+/// `ENC_ROOT/USERAGREEMENT.TXT`, or `ENC_ROOT/CATALOG.031`, case-insensitive) are skipped without
+/// extracting.  Traversal names, backslashes, symlinks, directories posing as root metadata,
+/// other roots, an oversize entry count and an oversize uncompressed total are refused.  Checks
+/// `cancel` between members.
 pub fn extract_bundle(
     zip_path: &Path,
     dest_dir: &Path,
@@ -721,19 +722,22 @@ pub fn extract_bundle(
         let cell_prefix = format!("{cell_root}/");
         let is_cell_member =
             trimmed == "ENC_ROOT" || trimmed == cell_root || trimmed.starts_with(&cell_prefix);
-        // Bundle-root text files (`ENC_ROOT/<filename>.txt`, exact depth 2) are metadata NOAA
-        // ships beside the cell (README.TXT, USERAGREEMENT.TXT, …).  They are ignored — never
-        // extracted — while staying subject to the traversal/backslash/symlink/directory checks.
-        let root_text_file = {
+        // Bundle-root metadata (`ENC_ROOT/<filename>` at exact depth 2): `.txt` files NOAA ships
+        // beside the cell (README.TXT, USERAGREEMENT.TXT, …) and the exchange-set CATALOG.031 are
+        // ignored — never extracted — while staying subject to the traversal/backslash/symlink/
+        // directory checks.
+        let root_metadata_file = {
             let parts: Vec<&str> = trimmed.split('/').collect();
-            parts.len() == 2
-                && parts[0] == "ENC_ROOT"
+            let is_root_filename = parts.len() == 2 && parts[0] == "ENC_ROOT";
+            let is_txt = parts.len() == 2
                 && parts[1].len() > 4
-                && parts[1].to_ascii_lowercase().ends_with(".txt")
+                && parts[1].to_ascii_lowercase().ends_with(".txt");
+            let is_catalog = parts.len() == 2 && parts[1].eq_ignore_ascii_case("CATALOG.031");
+            is_root_filename && (is_txt || is_catalog)
         };
-        if !is_cell_member && !root_text_file {
+        if !is_cell_member && !root_metadata_file {
             return Err(format!(
-                "the NOAA bundle member \"{name}\" is outside ENC_ROOT/{cell}/ and is not a bundle-root .txt metadata file — refusing the archive"
+                "the NOAA bundle member \"{name}\" is outside ENC_ROOT/{cell}/ and is not a bundle-root metadata file — refusing the archive"
             ));
         }
         if let Some(mode) = member.unix_mode() {
@@ -743,13 +747,13 @@ pub fn extract_bundle(
                 ));
             }
         }
-        if root_text_file {
+        if root_metadata_file {
             if member.is_dir() {
                 return Err(format!(
                     "the NOAA bundle metadata entry \"{name}\" must be a file, not a directory"
                 ));
             }
-            log::debug!("chart: skipped NOAA bundle-root text file {name} (not extracted)");
+            log::debug!("chart: skipped NOAA bundle-root metadata file {name} (not extracted)");
             continue;
         }
         let relative = member.enclosed_name().ok_or_else(|| {
@@ -1015,6 +1019,7 @@ mod tests {
             &good,
             &[
                 ("ENC_ROOT/README.TXT", b"NOAA exchange set readme"),
+                ("ENC_ROOT/CATALOG.031", b"root exchange catalog"),
                 ("ENC_ROOT/US5HOUCH/US5HOUCH.000", b"cell"),
                 ("ENC_ROOT/US5HOUCH/US5HOUCH.001", b"update"),
                 ("ENC_ROOT/US5HOUCH/CATALOG.031", b"catalog"),
@@ -1023,9 +1028,14 @@ mod tests {
         let out = dir.join("out");
         extract_bundle(&good, &out, "US5HOUCH", &cancel).expect("extract");
         assert!(out.join("ENC_ROOT/US5HOUCH/US5HOUCH.000").is_file());
+        assert!(out.join("ENC_ROOT/US5HOUCH/CATALOG.031").is_file());
         assert!(
             !out.join("ENC_ROOT/README.TXT").exists(),
             "bundle-root text metadata is skipped, not extracted"
+        );
+        assert!(
+            !out.join("ENC_ROOT/CATALOG.031").exists(),
+            "bundle-root CATALOG.031 is skipped, not extracted"
         );
         assert!(contains_base_cell_file(
             &out.join("ENC_ROOT").join("US5HOUCH"),
@@ -1042,7 +1052,7 @@ mod tests {
     }
 
     #[test]
-    fn bundle_root_text_files_are_skipped_while_escapes_are_refused() {
+    fn bundle_root_metadata_files_are_skipped_while_escapes_are_refused() {
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
@@ -1051,18 +1061,19 @@ mod tests {
         fs::create_dir_all(&dir).expect("tmp");
         let cancel = crate::chart_download::CancelFlag::new();
 
-        let good = dir.join("with-root-text.zip");
+        let good = dir.join("with-root-metadata.zip");
         write_test_zip(
             &good,
             &[
                 ("ENC_ROOT/README.TXT", b"NOAA exchange set readme"),
                 ("ENC_ROOT/USERAGREEMENT.TXT", b"user agreement"),
+                ("ENC_ROOT/CATALOG.031", b"root exchange catalog"),
                 ("ENC_ROOT/US5HOUCH/US5HOUCH.000", b"cell"),
             ],
         );
         let out = dir.join("out");
         extract_bundle(&good, &out, "US5HOUCH", &cancel)
-            .expect("bundle-root text files beside the cell are accepted");
+            .expect("bundle-root metadata files beside the cell are accepted");
         assert!(
             !out.join("ENC_ROOT/README.TXT").exists(),
             "README.TXT is skipped, not extracted"
@@ -1070,6 +1081,10 @@ mod tests {
         assert!(
             !out.join("ENC_ROOT/USERAGREEMENT.TXT").exists(),
             "USERAGREEMENT.TXT is skipped, not extracted"
+        );
+        assert!(
+            !out.join("ENC_ROOT/CATALOG.031").exists(),
+            "CATALOG.031 at the bundle root is skipped, not extracted"
         );
         assert!(out.join("ENC_ROOT/US5HOUCH/US5HOUCH.000").is_file());
 

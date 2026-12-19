@@ -390,3 +390,9 @@ Two silent surprises while building the Natural Earth backdrop (`scripts/chart-p
 - **Pitfall:** allowing only `ENC_ROOT/README.TXT` by exact filename broke the next real bundle (`US4LA1GK`) on `ENC_ROOT/USERAGREEMENT.TXT`; NOAA ships several root text files beside the cell folder.
 - **Fix:** `extract_bundle` skips any regular `.txt` file at exact depth 2 under `ENC_ROOT/` (`ENC_ROOT/<filename>.txt`, case-insensitive extension) without extracting it; traversal/backslash/symlink/directory checks still apply and everything else is refused. Cell artifacts stay strictly inside `ENC_ROOT/<CELL>/` and `<CELL>.000` is still required.
 - **Detected:** 2026-12-19, live NOAA bundle download for `US4LA1GK`.
+
+## 29. NOAA Bundle Root Also Carries the Exchange-Set CATALOG.031
+
+- **Pitfall:** the depth-2 skip rule covered only `.txt` files; the next real bundle (`US4LA1GK`) failed on `ENC_ROOT/CATALOG.031` (the S-57 exchange-set catalog at the bundle root, distinct from the cell's own `ENC_ROOT/<CELL>/CATALOG.031`).
+- **Fix:** `extract_bundle` skips regular depth-2 `ENC_ROOT/` files that are either `.txt` (case-insensitive) or `CATALOG.031` (case-insensitive), without extracting; cell `ENC_ROOT/<CELL>/CATALOG.031` is still extracted, and traversal, backslashes, symlinks, directories, depth-1 files and nested foreign roots stay refused.
+- **Detected:** 2026-12-19, live NOAA bundle download for `US4LA1GK`.

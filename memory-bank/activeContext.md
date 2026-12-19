@@ -1,6 +1,12 @@
 # Active Context
 
 ## Current Focus
+- **NOAA bundle-root CATALOG.031 skip (2026-12-19).** Live `US4LA1GK` failed on
+  `ENC_ROOT/CATALOG.031`; `extract_bundle` now skips depth-2 `ENC_ROOT/*.txt` and
+  `ENC_ROOT/CATALOG.031` (case-insensitive) without extracting; cell `ENC_ROOT/<CELL>/CATALOG.031`
+  still extracts and nested/other roots, depth-1 files, `foo.exe`, traversal, symlinks and
+  directories remain refused. `cargo test --lib` 177 passed / 0 failed / 2 ignored;
+  `check:catalog` OK. Recorded in `mistakes.md` §29.
 - **NOAA bundle-root .txt skip rule (2026-12-19).** Live `US4LA1GK` failed on
   `ENC_ROOT/USERAGREEMENT.TXT`; `extract_bundle` now skips any depth-2 `ENC_ROOT/*.txt` regular
   file without extracting (README.TXT, USERAGREEMENT.TXT, …) while still refusing nested/other

@@ -2329,3 +2329,13 @@
 - **Verification:** `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **177
   passed, 0 failed, 2 ignored** (README.TXT + USERAGREEMENT.TXT skipped, nested/`foo.exe`/root/
   traversal refused); `npm run check:catalog` OK. Recorded in `mistakes.md` §28.
+
+## [2026-12-19] NOAA Bundle-Root Skip Rule Includes CATALOG.031
+- **Decision:** `extract_bundle` broadens the depth-2 bundle-root metadata skip rule from `.txt`
+  only to `.txt` (case-insensitive) or `CATALOG.031` (case-insensitive).  Root metadata files are
+  logged and skipped without extraction; `ENC_ROOT/<CELL>/CATALOG.031` still extracts, and
+  traversal/backslash/symlink/directory/depth-1/nested-foreign-root entries remain refused.
+- **Verification:** `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **177
+  passed, 0 failed, 2 ignored** (README.TXT, USERAGREEMENT.TXT and CATALOG.031 skipped at the
+  bundle root; nested/root/foo.exe/traversal refused); `npm run check:catalog` OK. Recorded in
+  `mistakes.md` §29.

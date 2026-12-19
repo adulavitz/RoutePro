@@ -1880,3 +1880,11 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   traversal/backslash/symlink/directory entries.
 - `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **177 passed, 0 failed,
   2 ignored**; `npm run check:catalog` OK.
+
+## Verified Gates (2026-12-19, NOAA bundle-root CATALOG.031 skip)
+- Live `US4LA1GK` download failed on `ENC_ROOT/CATALOG.031`; `extract_bundle` now skips
+  depth-2 `ENC_ROOT/*.txt` and `ENC_ROOT/CATALOG.031` (case-insensitive) without extracting while
+  keeping cell extraction strict and refusing nested/other roots, depth-1 files, `foo.exe`,
+  traversal, backslashes, symlinks and directories.
+- `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **177 passed, 0 failed,
+  2 ignored**; `npm run check:catalog` OK.
