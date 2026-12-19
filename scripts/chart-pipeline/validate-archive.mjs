@@ -302,14 +302,32 @@ function main() {
     `archive [${bw}, ${bs}, ${be}, ${bn}] vs cells [${union.join(", ")}]`,
   );
 
-  // Seam: with two cells, the smaller extent must sit inside the larger one — that is the area the
-  // archive has to cover without a gap.  The cells' usage bands are reported beside it because the
-  // higher band owns the overlap (checked below).
+  // Seam: find the tightest containing pair among the cells (a harbour cell inside an approach
+  // cell) — that is the area the archive has to cover without a gap.  A multi-cell archive has
+  // several disjoint pairs; picking the overall largest cell (the old rule) fails when the largest
+  // cell is in another region.  The tightest containing pair is the hardest seam either way.
   const area = (e) => (e[2] - e[0]) * (e[3] - e[1]);
   const byArea = [...cellPaths].sort((a, b) => area(a.extent) - area(b.extent));
-  const inner = byArea.length >= 2 ? byArea[0] : null;
-  const outer = byArea.length >= 2 ? byArea[byArea.length - 1] : null;
-  if (inner && outer) {
+  const containing = [];
+  for (const candidate of cellPaths) {
+    for (const container of cellPaths) {
+      if (candidate === container) continue;
+      const [iw, is, ie, inorth] = candidate.extent;
+      const [ow, os, oe, on] = container.extent;
+      if (iw >= ow - eps && is >= os - eps && ie <= oe + eps && inorth <= on + eps) {
+        containing.push({
+          inner: candidate,
+          outer: container,
+          slack: area(container.extent) - area(candidate.extent),
+        });
+      }
+    }
+  }
+  containing.sort((a, b) => a.slack - b.slack);
+  const seamPair = containing[0] ?? null;
+  const inner = seamPair?.inner ?? (byArea.length >= 2 ? byArea[0] : null);
+  const outer = seamPair?.outer ?? (byArea.length >= 2 ? byArea[byArea.length - 1] : null);
+  if (seamPair) {
     const [iw, is, ie, inorth] = inner.extent;
     const [ow, os, oe, on] = outer.extent;
     check(
@@ -317,6 +335,10 @@ function main() {
       iw >= ow - eps && is >= os - eps && ie <= oe + eps && inorth <= on + eps,
       `${inner.cell} [${inner.extent.join(", ")}] (usage band ${inner.band}) within ` +
         `${outer.cell} [${outer.extent.join(", ")}] (usage band ${outer.band})`,
+    );
+  } else if (cellPaths.length >= 2) {
+    console.log(
+      `[SKIP] seam: none of the ${cellPaths.length} cell extents contains another — no containment seam to check`,
     );
   }
 
@@ -467,27 +489,37 @@ function main() {
       .join("  "),
   );
 
-  // 4 — decode a real mid-zoom tile.  The centre tile can sit entirely over water, so the four
-  // neighbours are tried too before concluding the archive has no soundings at this zoom.
+  // 4 — decode a real mid-zoom tile.  The archive centre can sit over open water (the bounding box
+  // of several cells spans the gaps between them), so the metadata centre AND every source cell's
+  // centre are probed; each centre tries its four neighbours before concluding the archive has no
+  // soundings at this zoom.
   const zoom = args.zoom ?? 13;
-  const centerLon = Number(metadata.center?.split(",")[0] ?? (bw + be) / 2);
-  const centerLat = Number(metadata.center?.split(",")[1] ?? (bs + bn) / 2);
-  const [cx, cy] = lonLatToTile(centerLon, centerLat, zoom);
+  const centres = [];
+  if (metadata.center) {
+    const [lon, lat] = metadata.center.split(",").map(Number);
+    if (Number.isFinite(lon) && Number.isFinite(lat)) centres.push([lon, lat]);
+  }
+  for (const { extent: [w, s, e, n] } of cellPaths) centres.push([(w + e) / 2, (s + n) / 2]);
+  centres.push([(bw + be) / 2, (bs + bn) / 2]);
   let decoded = null;
   let chosen = null;
-  for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const tileResult = runBinary(pmtiles, ["tile", archive, String(zoom), String(cx + dx), String(cy + dy)]);
-    if (tileResult.status !== 0 || tileResult.stdout.length === 0) continue;
-    const tile = decodeMvt(tileResult.stdout);
-    const soundings = tile.soundg?.features?.length ?? 0;
-    if (!decoded || soundings > (decoded.soundg?.features?.length ?? 0)) {
-      decoded = tile;
-      chosen = [cx + dx, cy + dy];
+  for (const [centerLon, centerLat] of centres) {
+    const [cx, cy] = lonLatToTile(centerLon, centerLat, zoom);
+    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const tileResult = runBinary(pmtiles, ["tile", archive, String(zoom), String(cx + dx), String(cy + dy)]);
+      if (tileResult.status !== 0 || tileResult.stdout.length === 0) continue;
+      const tile = decodeMvt(tileResult.stdout);
+      const soundings = tile.soundg?.features?.length ?? 0;
+      if (!decoded || soundings > (decoded.soundg?.features?.length ?? 0)) {
+        decoded = tile;
+        chosen = [cx + dx, cy + dy];
+      }
+      if (soundings >= 5) break;
     }
-    if (soundings >= 5) break;
+    if (decoded && (decoded.soundg?.features?.length ?? 0) >= 5) break;
   }
   if (!decoded) {
-    check(`tile z${zoom} decodes`, false, "no readable tile at the archive centre");
+    check(`tile z${zoom} decodes`, false, "no readable tile at any cell centre");
   } else {
     const summary = Object.entries(decoded)
       .map(([name, layer]) => `${name}:${layer.features.length}`)

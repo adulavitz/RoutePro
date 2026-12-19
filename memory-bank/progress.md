@@ -1784,3 +1784,25 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   built by the extended converter is installed); Tier-2 sprites (22) + their style layers; the
   `ocr delegate` review report; `npm run tauri build` not re-run.
 
+
+## Verified Gates (2026-12-19, Phase 14 Tier 2 — 52/52 sprites)
+- `npm run check:symbols` → `Symbol manifest OK — pack routepro-gulf-symbols v1, 81 candidates:
+  core 52 (tier 1 30, tier 2 22), pruned_zero_hit 24, pruned_out_of_region 5; 8 sample cell(s),
+  z14 tile hits; sprites 52 (tier 1 30/30, tier 2 22/22); 57 symbol layer(s), 30 converter
+  layer(s).`
+- `npm run check:tokens` → 145 declarations / 4 blocks; `check:palette` OK (17 scheme + 4 fixed);
+  `check:settings` 6; `check:telemetry` OK; `check:catalog` OK; `npx tsc --noEmit` exit 0.
+- `npm run build` → exit 0; 145 modules; `index-DbXEwMse.css` 110.51 kB; `index-BRW6cqvO.js`
+  1,472.35 kB; docs built (40 files / 0.89 MB).
+- `cargo check --all-targets` → exit 0, zero warnings; `cargo test --lib` → **167 passed, 0 failed,
+  2 ignored** (includes NOAA parser, source vocabulary, date/URL helpers, V006 migration,
+  multi-source catalog, revision update-detection tests).
+- `convert-enc.mjs` (8 LA/TX cells) → **30 layers, 9,017 features, 8,283,333 bytes**, 0 clip
+  warnings. `validate-archive.mjs` → **Archive data gate PASSED** (5/5 soundings matched; zero
+  duplicated features over US5HOUCH; 34 tiles over the harbour cell). Santa Barbara pair
+  re-validated → **PASSED**.
+- `npm run tauri:dev` controlled smoke → 45 log lines incl. `applied V006__chart_catalog_sources.sql
+  (schema version 6)`, `52 symbol image(s) registered at 24px ×2`, 0 ERROR/WARN; tree stopped.
+- Not run: `npm run tauri build`; operator visual pass (Rule 6); `ocr review --audience agent`
+  failed with `provider "OpenRouter" is set but not configured in providers`.
+

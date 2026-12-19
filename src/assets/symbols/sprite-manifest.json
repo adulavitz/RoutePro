@@ -7,9 +7,9 @@
   "pixel_ratio": 2,
   "tint": "chart-palette",
   "counts": {
-    "total": 30,
+    "total": 52,
     "tier_1": 30,
-    "tier_2": 0
+    "tier_2": 22
   },
   "symbols": [
     { "symbol_id": "buoy_lat_port_can", "file": "svg/buoy_lat_port_can.svg", "tier": 1, "pivot": [0.5, 0.5] },
@@ -41,6 +41,28 @@
     { "symbol_id": "pipeline_area", "file": "svg/pipeline_area.svg", "tier": 1, "pivot": [0.5, 0.5] },
     { "symbol_id": "pipeline_overhead", "file": "svg/pipeline_overhead.svg", "tier": 1, "pivot": [0.5, 0.5] },
     { "symbol_id": "safety_fairway", "file": "svg/safety_fairway.svg", "tier": 1, "pivot": [0.5, 0.5] },
-    { "symbol_id": "anchorage_area", "file": "svg/anchorage_area.svg", "tier": 1, "pivot": [0.5, 0.5] }
+    { "symbol_id": "anchorage_area", "file": "svg/anchorage_area.svg", "tier": 1, "pivot": [0.5, 0.5] },
+    { "symbol_id": "wreck_mast_showing", "file": "svg/wreck_mast_showing.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "wreck_distributed_remains", "file": "svg/wreck_distributed_remains.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "obstruction_snag", "file": "svg/obstruction_snag.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "obstruction_fish_haven", "file": "svg/obstruction_fish_haven.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "tss_lane", "file": "svg/tss_lane.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "tss_boundary", "file": "svg/tss_boundary.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "special_mark_leading", "file": "svg/special_mark_leading.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "special_mark_anchorage", "file": "svg/special_mark_anchorage.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "special_mark_pipeline", "file": "svg/special_mark_pipeline.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "special_mark_general", "file": "svg/special_mark_general.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "rock_awash", "file": "svg/rock_awash.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "rock_submerged", "file": "svg/rock_submerged.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "pilot_boarding", "file": "svg/pilot_boarding.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "mooring_dolphin", "file": "svg/mooring_dolphin.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "mooring_buoy", "file": "svg/mooring_buoy.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "mooring_post", "file": "svg/mooring_post.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "daymark", "file": "svg/daymark.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "topmark", "file": "svg/topmark.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "racon", "file": "svg/racon.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "fog_signal", "file": "svg/fog_signal.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "safety_zone", "file": "svg/safety_zone.svg", "tier": 2, "pivot": [0.5, 0.5] },
+    { "symbol_id": "restricted_area", "file": "svg/restricted_area.svg", "tier": 2, "pivot": [0.5, 0.5] }
   ]
 }

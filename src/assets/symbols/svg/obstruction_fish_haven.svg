@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <circle cx="12" cy="12" r="7.4" fill="none" stroke="var(--chart-halo)" stroke-width="3" stroke-dasharray="3.2 2.8" stroke-linecap="round"/>
+  <circle cx="12" cy="12" r="7.1" fill="none" stroke="var(--chart-hazard)" stroke-width="1.6" stroke-dasharray="3.2 2.8"/>
+  <path d="M8.2 12c1.8-2.2 5.2-2.2 7-.6l2.2-1.8v4.8l-2.2-1.8c-1.8 1.6-5.2 1.6-7-.6z" fill="var(--chart-hazard)" stroke="var(--chart-rim)" stroke-width="0.8" stroke-linejoin="round"/>
+</svg>

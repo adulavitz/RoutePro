@@ -285,10 +285,10 @@ function routeAreaLayers(palette: ChartPalette): ChartStyle["layers"] {
 }
 
 /**
- * Point and line symbol layers for the Tier-1 authored sprites.  One layer per sprite: its filter is
- * the S-57 code combination the demand audit mapped to that `symbol_id` — codes the audit pruned
- * (zero measured hits) deliberately have no layer, and the base circle marks keep drawing those
- * features rather than an invented glyph.
+ * Point and line symbol layers for the 52 authored sprites (Tier 1 + Tier 2).  One layer per
+ * sprite/code: its filter is the S-57 code combination the demand audit mapped to that
+ * `symbol_id` — codes the audit pruned (zero measured hits) deliberately have no layer, and the
+ * base circle marks keep drawing those features rather than an invented glyph.
  */
 function symbolMarkLayers(): ChartStyle["layers"] {
   return [
@@ -469,6 +469,139 @@ function symbolMarkLayers(): ChartStyle["layers"] {
     }),
     chartSymbolLayer({ id: "fairway-symbol", sourceLayer: "fairwy", icon: "safety_fairway" }),
     chartSymbolLayer({ id: "anchorage-symbol", sourceLayer: "achare", icon: "anchorage_area" }),
+    // ---- Tier 2 (22 sprites) ----------------------------------------------------------------
+    // Wrecks by CATWRK (3 distributed remains, 4 mast(s) showing).
+    chartSymbolLayer({
+      id: "wrecks-mast-showing",
+      sourceLayer: "wrecks",
+      icon: "wreck_mast_showing",
+      filter: ["==", ["get", "CATWRK"], 4],
+    }),
+    chartSymbolLayer({
+      id: "wrecks-distributed-remains",
+      sourceLayer: "wrecks",
+      icon: "wreck_distributed_remains",
+      filter: ["==", ["get", "CATWRK"], 3],
+    }),
+    // Obstructions by CATOBS (1 snag, 5 fish haven).
+    chartSymbolLayer({
+      id: "obstrn-snag",
+      sourceLayer: "obstrn",
+      icon: "obstruction_snag",
+      filter: ["==", ["get", "CATOBS"], 1],
+    }),
+    chartSymbolLayer({
+      id: "obstrn-fish-haven",
+      sourceLayer: "obstrn",
+      icon: "obstruction_fish_haven",
+      filter: ["==", ["get", "CATOBS"], 5],
+    }),
+    // Traffic separation: lane/zone on TSSLPT and TSEZNE, scheme boundary on TSSBND.
+    chartSymbolLayer({ id: "tsslpt-lane", sourceLayer: "tsslpt", icon: "tss_lane" }),
+    chartSymbolLayer({ id: "tsezne-lane", sourceLayer: "tsezne", icon: "tss_lane" }),
+    chartSymbolLayer({ id: "tssbnd-boundary", sourceLayer: "tssbnd", icon: "tss_boundary" }),
+    // Special marks (BOYSPP and BCNSPP) by CATSPM (16 leading, 40 anchorage, 39 pipeline; the
+    // general sprite covers every other or absent code, so no base circle remains for these).
+    chartSymbolLayer({
+      id: "boyspp-leading",
+      sourceLayer: "boyspp",
+      icon: "special_mark_leading",
+      filter: ["==", ["get", "CATSPM"], 16],
+    }),
+    chartSymbolLayer({
+      id: "bcnsp-leading",
+      sourceLayer: "bcnsp",
+      icon: "special_mark_leading",
+      filter: ["==", ["get", "CATSPM"], 16],
+    }),
+    chartSymbolLayer({
+      id: "boyspp-anchorage",
+      sourceLayer: "boyspp",
+      icon: "special_mark_anchorage",
+      filter: ["==", ["get", "CATSPM"], 40],
+    }),
+    chartSymbolLayer({
+      id: "bcnsp-anchorage",
+      sourceLayer: "bcnsp",
+      icon: "special_mark_anchorage",
+      filter: ["==", ["get", "CATSPM"], 40],
+    }),
+    chartSymbolLayer({
+      id: "boyspp-pipeline",
+      sourceLayer: "boyspp",
+      icon: "special_mark_pipeline",
+      filter: ["==", ["get", "CATSPM"], 39],
+    }),
+    chartSymbolLayer({
+      id: "bcnsp-pipeline",
+      sourceLayer: "bcnsp",
+      icon: "special_mark_pipeline",
+      filter: ["==", ["get", "CATSPM"], 39],
+    }),
+    chartSymbolLayer({
+      id: "boyspp-general",
+      sourceLayer: "boyspp",
+      icon: "special_mark_general",
+      filter: ["!", ["in", ["get", "CATSPM"], ["literal", [16, 39, 40]]]],
+    }),
+    chartSymbolLayer({
+      id: "bcnsp-general",
+      sourceLayer: "bcnsp",
+      icon: "special_mark_general",
+      filter: ["!", ["in", ["get", "CATSPM"], ["literal", [16, 39, 40]]]],
+    }),
+    // Underwater rocks by WATLEV (5 awash, 3 submerged).
+    chartSymbolLayer({
+      id: "uwtroc-awash",
+      sourceLayer: "uwtroc",
+      icon: "rock_awash",
+      filter: ["==", ["get", "WATLEV"], 5],
+    }),
+    chartSymbolLayer({
+      id: "uwtroc-submerged",
+      sourceLayer: "uwtroc",
+      icon: "rock_submerged",
+      filter: ["==", ["get", "WATLEV"], 3],
+    }),
+    // Pilot boarding place, then mooring/warping facilities by CATMOR (1 dolphin, 7 buoy, 5 post).
+    chartSymbolLayer({ id: "pilpnt-boarding", sourceLayer: "pilpnt", icon: "pilot_boarding" }),
+    chartSymbolLayer({
+      id: "morfac-dolphin",
+      sourceLayer: "morfac",
+      icon: "mooring_dolphin",
+      filter: ["==", ["get", "CATMOR"], 1],
+    }),
+    chartSymbolLayer({
+      id: "morfac-buoy",
+      sourceLayer: "morfac",
+      icon: "mooring_buoy",
+      filter: ["==", ["get", "CATMOR"], 7],
+    }),
+    chartSymbolLayer({
+      id: "morfac-post",
+      sourceLayer: "morfac",
+      icon: "mooring_post",
+      filter: ["==", ["get", "CATMOR"], 5],
+    }),
+    // Marks and signals.
+    chartSymbolLayer({ id: "daymar-mark", sourceLayer: "daymar", icon: "daymark" }),
+    chartSymbolLayer({ id: "topmar-mark", sourceLayer: "topmar", icon: "topmark" }),
+    chartSymbolLayer({ id: "rtpbcn-racon", sourceLayer: "rtpbcn", icon: "racon" }),
+    chartSymbolLayer({ id: "fogsig-signal", sourceLayer: "fogsig", icon: "fog_signal" }),
+    // Restricted/safety areas by CATREA (1 offshore safety zone; every other/absent code is the
+    // general restricted area).
+    chartSymbolLayer({
+      id: "resare-safety-zone",
+      sourceLayer: "resare",
+      icon: "safety_zone",
+      filter: ["==", ["get", "CATREA"], 1],
+    }),
+    chartSymbolLayer({
+      id: "resare-restricted",
+      sourceLayer: "resare",
+      icon: "restricted_area",
+      filter: ["!", ["==", ["get", "CATREA"], 1]],
+    }),
   ];
 }
 
@@ -562,6 +695,8 @@ function chartSourceAndLayers(
       type: "circle",
       source: "chart",
       "source-layer": "uwtroc",
+      // Base dot only for rocks the two WATLEV sprites do not cover (3 submerged, 5 awash).
+      filter: ["!", ["in", ["get", "WATLEV"], ["literal", [3, 5]]]],
       paint: {
         "circle-color": palette.hazard,
         "circle-radius": 2.6,
@@ -575,13 +710,15 @@ function chartSourceAndLayers(
       type: "circle",
       source: "chart",
       "source-layer": "obstrn",
-      // Base mark for the obstructions the sprite pack does not symbolise: any CATOBS other than
-      // wellhead (2) and foul area (6/7), i.e. the codes whose sprites the audit pruned or that
-      // arrive before Tier 2.  An OBSTRN with no CATOBS is the generic sprite, not this dot.
+      // Base mark for the obstructions the 52-sprite pack does not symbolise: CATOBS 1 (snag),
+      // 2 (wellhead), 5 (fish haven) and 6/7 (foul area) each have a sprite.  An OBSTRN with no
+      // CATOBS is the generic sprite, not this dot.
       filter: [
         "all",
         ["has", "CATOBS"],
+        ["!=", ["get", "CATOBS"], 1],
         ["!=", ["get", "CATOBS"], 2],
+        ["!=", ["get", "CATOBS"], 5],
         ["!=", ["get", "CATOBS"], 6],
         ["!=", ["get", "CATOBS"], 7],
       ],
@@ -591,18 +728,6 @@ function chartSourceAndLayers(
         "circle-opacity": 0.95,
         "circle-stroke-color": palette.rim,
         "circle-stroke-width": 0.8,
-      },
-    },
-    {
-      id: "bcnsp",
-      type: "circle",
-      source: "chart",
-      "source-layer": "bcnsp",
-      paint: {
-        "circle-color": palette.navaid,
-        "circle-radius": 3,
-        "circle-stroke-color": palette.rim,
-        "circle-stroke-width": 1,
       },
     },
     {

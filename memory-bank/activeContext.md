@@ -1,6 +1,20 @@
 # Active Context
 
 ## Current Focus
+- **Tier-2 symbol pack — 52/52 (2026-12-19, Phase 14 close).** 22 Tier-2 SVGs added under
+  `src/assets/symbols/svg/`, `sprite-manifest.json` counts 52/30/22, 27 new `chartStyle.ts` symbol
+  layers (57 total) + base-circle exclusions; `check:symbols` requires all 52 core sprites;
+  `validate-archive.mjs` now handles multi-cell archives (tightest containing seam pair + every
+  cell-centre tile probe); LA/TX scratch archive `tile-sandbox-eval/scratch/chart-la-tx.pmtiles`
+  built (30 layers, 9,017 features, 8,283,333 bytes) and **PASSED** the archive gate; Santa
+  Barbara pair still passes. Gates: tsc 0 · check:tokens 145/4 · check:palette OK · check:settings
+  6 · check:telemetry OK · check:catalog OK · check:symbols 52/52 · build 145 modules (CSS 110.51
+  kB, JS 1,472.35 kB) · cargo check 0 warnings · cargo test --lib 167 passed / 0 failed / 2 ignored
+  · `tauri:dev` smoke 45 lines incl. `52 symbol image(s) registered at 24px ×2`, V006 applied
+  (schema 6), 0 ERROR/WARN. Delegate review report `tile-sandbox-eval/18-phase14-tier2-delegate-review.md`
+  (`ocr review` failed: OpenRouter provider not configured). Not run: `npm run tauri build`;
+  operator visual pass owed.
+
 - **Symbol sprite pack — Tier 1 (2026-12-18).** 30/30 tier-1 original SVGs committed under
   `src/assets/symbols/svg/` + `sprite-manifest.json`; `src/chartSymbols.ts` rasterizes them
   in-process from the resolved `ChartPalette` (Day/Dusk/Night, dimmer-aware) and registers them

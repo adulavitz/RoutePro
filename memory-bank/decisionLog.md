@@ -2164,3 +2164,33 @@
   obstruction snag/fish haven) and their style layers → 52/52; `ocr delegate` review report; operator
   visual pass; `npm run tauri build`.
 
+
+## [2026-12-19] Tier-2 Symbol Pack (52/52) and Multi-Cell Archive Validator
+- **Decision:** Finish the authored sprite pack at **52/52** by drawing the 22 Tier-2 SVG symbols
+  (`src/assets/symbols/svg/*.svg`, 24×24, `--chart-*` tokens + `--chart-halo` only), adding them to
+  `sprite-manifest.json` (`total 52`, `tier_1 30`, `tier_2 22`) and giving each an S-57-filtered
+  symbol layer in `chartStyle.ts` (27 new layers — `boyspp` + `bcnsp` pairs for the four special
+  marks, `tsslpt`/`tsezne` for the lane, CATWRK/CATOBS/WATLEV/CATMOR/CATREA filters; 57 symbol
+  layers total). The base circles now exclude symbolised codes (`uwtroc` WATLEV 3/5, `obstrn`
+  CATOBS 1/2/5/6/7) and the `bcnsp` circle is removed because the general special-mark sprite
+  covers every remaining code.
+- **Decision:** `npm run check:symbols` now requires a sprite for **every** core symbol (tier 1 and
+  tier 2) and reports `sprites 52 (tier 1 30/30, tier 2 22/22)`; the converter whitelist needed no
+  change because its coverage loop already checked all 52 core rows.
+- **Decision:** Extend `validate-archive.mjs` for multi-cell archives without weakening checks: the
+  seam check finds the **tightest containing pair** (a harbour cell inside an approach cell) instead
+  of comparing the smallest and largest cells globally, and the mid-zoom tile probe tries the
+  metadata centre plus **every source cell centre** (the bounding-box centre of eight Gulf cells is
+  open water). The Santa Barbara pair still PASSES unchanged.
+- **Decision:** Build the LA/TX scratch archive from the eight staged cells as the Tier-2 smoke:
+  `chart-la-tx.pmtiles` — 30 layers, 9,017 features, 8,283,333 bytes, 0 clip warnings; the archive
+  gate PASSED (5/5 soundings, zero duplicate overlap signatures over US5HOUCH).
+- **Verification:** `npx tsc --noEmit` exit 0; `check:tokens` 145/4; `check:palette` OK (17+4);
+  `check:settings` 6; `check:telemetry` OK; `check:symbols` OK 52/52 (57 layers); `check:catalog`
+  OK; `npm run build` exit 0 (145 modules, CSS 110.51 kB, JS 1,472.35 kB); `cargo check
+  --all-targets` exit 0 zero warnings; `cargo test --lib` 167 passed / 0 failed / 2 ignored;
+  `tauri:dev` smoke 45 log lines incl. `52 symbol image(s) registered at 24px ×2`, V006 applied
+  (schema version 6), 0 ERROR/WARN; `ocr review --audience agent` failed with the recorded
+  OpenRouter provider error; self-review clean. Not run: `npm run tauri build`; operator visual
+  pass owed.
+

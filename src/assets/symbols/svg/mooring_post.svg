@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <g fill="var(--chart-halo)" stroke="var(--chart-halo)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M12 5.2v13.4" fill="none"/>
+    <path d="M8 5.4h8" fill="none"/>
+    <path d="M9.6 20.2h4.8" fill="none"/>
+  </g>
+  <path d="M12 5.8v12.4" fill="none" stroke="var(--chart-navaid)" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M8.4 5.6h7.2" fill="none" stroke="var(--chart-navaid)" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M9.8 19.9h4.4" fill="none" stroke="var(--chart-navaid)" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="12" cy="4.8" r="1.4" fill="var(--chart-navaid)" stroke="var(--chart-rim)" stroke-width="0.7"/>
+</svg>

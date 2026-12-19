@@ -155,7 +155,7 @@ out-of-region ice/polar), measured over eight LA/TX NOAA ENC cells (harbour, app
 coastal/offshore) by `scripts/chart-pipeline/audit-symbol-demand.mjs`. Full report:
 `tile-sandbox-eval/17-symbol-demand-audit.md`.
 
-**Tier 1 sprites are authored (30/30):** one original 24×24 SVG per icon under
+**All 52 sprites are authored (tier 1 30/30, tier 2 22/22):** one original 24×24 SVG per icon under
 `src/assets/symbols/svg/` (palette tokens only, no literal colours, `--chart-halo` outline) with
 `sprite-manifest.json` locking `view_box`, `pixel_size` 24, `pixel_ratio` 2 and the `[0.5, 0.5]`
 pivot. `src/chartSymbols.ts` rasterizes the pack in-process per resolved `ChartPalette` (Day/Dusk/
@@ -167,7 +167,9 @@ old circle marks kept as the fallback for pruned or un-normalised codes. The con
 (`scripts/chart-pipeline/convert-enc.mjs`) now carries all 30 audited layers and normalises S-57
 list attributes (`COLOUR`, `STATUS`, `CATOFP`, …) to integer codes through a SQLite projection.
 `npm run check:symbols` enforces sprite parity, palette-only SVGs, style ↔ sprite references and
-converter attribute coverage; tier-2 sprites (22) are still owed.
+converter attribute coverage — the pack is complete at **52/52** (tier 1: 30, tier 2: 22): 57
+symbol layers in `chartStyle.ts` and the LA/TX archive smoke (`tile-sandbox-eval/scratch/chart-la-tx.pmtiles`,
+8,283,333 bytes, 30 layers, 9,017 features) passes `validate-archive.mjs`.
 
 ## Recommended IDE Setup
 

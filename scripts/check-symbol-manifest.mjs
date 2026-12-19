@@ -13,8 +13,8 @@
  *      agrees with the symbols actually present.
  *   4. **Sprite parity.**  `src/assets/symbols/sprite-manifest.json` mirrors the core rows: every
  *      sprite names a core symbol, agrees on tier and pivot, has a file `svg/<symbol_id>.svg`, and
- *      no SVG file exists without a sprite row.  Tier-1 sprites are required (a missing one fails
- *      the gate); tier-2 sprites still owed are counted and reported.
+ *      no SVG file exists without a sprite row.  Every core symbol (tier 1 and tier 2) must have
+ *      a sprite — the pack is 52/52.
  *   5. **Only palette tokens, no literals.**  Every SVG may name `--chart-*` roles declared in
  *      `CHART_TOKEN_ROLES` plus the `--chart-halo` pseudo-token, and may contain no hex/rgb literal.
  *   6. **Style and converter agreement.**  Every `icon: "<symbol_id>"` in `chartStyle.ts` is a
@@ -220,9 +220,9 @@ if (!fs.existsSync(SPRITE_MANIFEST)) {
         fail(`sprite counts.${key} is ${spriteCounts[key]} but the sprites say ${actual}`);
       }
     }
-    for (const row of tier1Core) {
+    for (const row of coreRows) {
       if (!spriteIds.has(row.symbol_id)) {
-        fail(`tier-1 core symbol ${row.symbol_id} has no sprite`);
+        fail(`tier-${row.tier} core symbol ${row.symbol_id} has no sprite`);
       }
     }
   }
@@ -338,7 +338,6 @@ console.log(
     `core ${byStatus.core} (tier 1 ${coreTier1}, tier 2 ${coreTier2}), ` +
     `pruned_zero_hit ${byStatus.pruned_zero_hit}, pruned_out_of_region ${byStatus.pruned_out_of_region}; ` +
     `${manifest.sample_cells.length} sample cell(s), z${manifest.reference_zoom} tile hits; ` +
-    `sprites ${spriteIds.size} (tier 1 ${spriteTier1}/${tier1Core.length}, tier 2 ${spriteTier2}/${tier2Core.length}` +
-    `${spriteTier2 < tier2Core.length ? " — owed" : ""}); ` +
+    `sprites ${spriteIds.size} (tier 1 ${spriteTier1}/${tier1Core.length}, tier 2 ${spriteTier2}/${tier2Core.length}); ` +
     `${styleIcons.length} symbol layer(s), ${whitelist.size} converter layer(s).`,
 );

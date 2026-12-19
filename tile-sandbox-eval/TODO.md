@@ -529,7 +529,7 @@ npm run check:symbols
 
 ## Phase 14 — Original Sprite Pack & Converter Whitelist (2026-12-18)
 
-**Tier 1 delivered — Tier 2 owed.**
+**Tier 1 + Tier 2 delivered — 52/52 sprites.**
 
 - [x] **Token roles** — `--chart-symbol-port` `#00b74f` / `--chart-symbol-starboard` `#ea5471` /
       `--chart-symbol-special` `#e1e139` / `--chart-area` `#a321a3` with dusk/night values, added to
@@ -555,13 +555,26 @@ npm run check:symbols
       `validate-archive` PASSED on the Santa Barbara re-convert (`US5CA1LC,US4CA1ER`).
 - [x] **Native smoke** — `tauri:dev`: 24 new log lines incl. `30 symbol image(s) registered at 24px
       ×2`, 0 ERROR/WARN, tree stopped.
-- [ ] **Tier 2 (next):** 22 sprites (`wreck_mast_showing`, `wreck_distributed_remains`,
-      `obstruction_snag`, `obstruction_fish_haven`, `tss_lane`, `tss_boundary`, `special_mark_*` ×4,
-      `rock_awash`, `rock_submerged`, `pilot_boarding`, `mooring_*` ×3, `daymark`, `topmark`,
-      `racon`, `fog_signal`, `safety_zone`, `restricted_area`) + their style layers, gate flipped to
-      52/52, delegate review report, operator visual pass, `npm run tauri build`.
+- [x] **Tier 2 delivered (2026-12-19):** 22 sprites (`wreck_mast_showing`,
+      `wreck_distributed_remains`, `obstruction_snag`, `obstruction_fish_haven`, `tss_lane`,
+      `tss_boundary`, `special_mark_leading`, `special_mark_anchorage`, `special_mark_pipeline`,
+      `special_mark_general`, `rock_awash`, `rock_submerged`, `pilot_boarding`, `mooring_dolphin`,
+      `mooring_buoy`, `mooring_post`, `daymark`, `topmark`, `racon`, `fog_signal`, `safety_zone`,
+      `restricted_area`) under `src/assets/symbols/svg/` + `sprite-manifest.json` (counts 52 /
+      30 / 22); `chartStyle.ts` gained 27 symbol layers (57 total: `boyspp`/`bcnsp` pairs for the
+      four special marks, `tsslpt`/`tsezne` for the lane, CATWRK/CATOBS/WATLEV/CATMOR/CATREA
+      filters) and the base circles now exclude the symbolised codes (`bcnsp` circle removed);
+      `check:symbols` requires every core symbol to have a sprite → **52/52**.
+- [x] **Multi-cell validator (C1):** `validate-archive.mjs` now finds the tightest containing
+      pair for the seam check and probes every source cell's centre for the mid-zoom tile (the
+      centre of an 8-cell bounding box sits over open water) — Santa Barbara pair still PASSED.
+- [x] **LA/TX scratch archive smoke (C1):** `convert-enc.mjs` over the eight staged cells →
+      **30 layers, 9,017 features, 8,283,333 bytes**, 0 clip warnings; `validate-archive.mjs`
+      **PASSED** (5/5 soundings, zero duplicate overlap signatures over US5HOUCH).
 - [ ] **Operator visual pass** — an archive built by the extended converter installed in the app
-      (the currently installed archive predates the whitelist extension).
+      (the currently installed archive predates the whitelist extension); the LA/TX archive is
+      staged at `tile-sandbox-eval/scratch/chart-la-tx.pmtiles`.
+- [ ] `npm run tauri build` not re-run for Phase 14.
 
 **Phase 14 Tier-1 gate log (exact):**
 ```text
