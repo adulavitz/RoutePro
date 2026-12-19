@@ -149,6 +149,15 @@ in SQLite and drives remote catalog checks only on explicit operator action — 
   them), multi-select + "Select all shown" + "Clear all", an explicit **Review selection** dry-run
   summary, the installed list (`Use`) and a capability-driven **Check NOAA ENC catalog…** action.
   Staleness is the `chart_stale_after_days` preference in Settings → Appearance (`0` disables it).
+- **Viewport-driven chart auto-switching (Step 1, single active archive):** `chartViewSwitch.ts`
+  is the pure `pickChartForView(archives, center, zoom, viewport)` decision — a chart must fit the
+  zoom band; the smallest covering extent (highest scale) wins, the active archive keeps a tie;
+  only when no chart covers the centre does the viewport-intersection fallback pick the largest
+  overlap. `ChartView` debounces `moveend`/`zoomend` (350 ms) and calls the same
+  `activate_installed_chart` the catalog's `Use` calls; an auto-switch keeps the operator's camera
+  (the explicit `Use` still frames the chart), and `programmaticMoveRef` / `autoSwitchTargetRef`
+  stop a programmatic `jumpTo`/`fitBounds` or an in-flight switch from bouncing to another chart.
+  Gate: `npm run check:view`.
 - **Downloader, progress and the S-57 conversion boundary:** selecting a row is install-or-overwrite
   (`update` or explicit `reinstall`); the dry-run names downloads, overwrites and conversion-pending
   entries before anything starts.  A NOAA entry streams its `.zip` into `.staging` with

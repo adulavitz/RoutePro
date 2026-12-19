@@ -2370,3 +2370,35 @@
   2 ignored** (job-scoped event/cancel test, explicit-argv test, receipt-gate test, target test,
   settings default test).  Recorded in `mistakes.md` §30.
 
+
+## [2026-12-19] Viewport-Driven Chart Auto-Switching (Step 1, Single Active Archive)
+- **Decision:** the MapLibre model stays single-active-archive (one source, one style); the view
+  never loads two archives at once.  `src/chartViewSwitch.ts` adds the pure decision
+  `pickChartForView(archives, center, zoom, viewport)`:
+  - a candidate must fit the zoom band (`zoom >= min_zoom && zoom <= max_zoom`);
+  - archives that **contain the centre** win over archives that merely intersect the viewport;
+  - among covering archives the **smallest extent** (cos-latitude-weighted area = highest scale)
+    wins; equal areas keep the currently active archive, then the archive id (deterministic, no
+    oscillation);
+  - only when nothing covers the centre does the viewport fallback apply, and it picks the archive
+    covering the **largest share of the viewport** (a small chart clipping a corner must not take
+    over the screen).
+- **Decision:** `ChartView` subscribes `moveend` + `zoomend` with a 350 ms debounce and, when the
+  pick differs from the active archive, calls the same guarded `activateInstalledChart` the
+  catalog's `Use` uses — the backend remains the single owner of the active archive.
+- **Decision:** two guard refs stop it fighting the operator: `programmaticMoveRef` is set before
+  the `jumpTo` of an explicit activation and before `returnToChart`'s `fitBounds`, and the
+  evaluator consumes it to ignore exactly that one `moveend`; `autoSwitchTargetRef` holds the
+  in-flight target so no second request stacks, makes the style effect keep the operator's camera
+  when the switch lands (an auto-switch does not yank the view to the archive centre — manual `Use`
+  still frames the chart), and is cleared on any archive change or failure so a missed broadcast
+  cannot disable the feature.
+- **Decision:** `scripts/check-chart-view.mjs` (`npm run check:view`) imports the TS module through
+  Node type stripping and asserts the unit cases (single match, out-of-bounds, zoom mismatch,
+  overlapping-band tie-break, viewport fallback, empty list) plus the `ChartView` wiring;
+  `check:catalog` also requires the module import and the debounced listeners.
+- **Verification:** `npx tsc --noEmit` exit 0; `npm run check:catalog` OK; `npm run check:view` OK
+  (19 unit checks); `check:telemetry` OK; `check:tokens` 145/4; `check:palette` OK;
+  `check:settings` 6; `check:symbols` 52/52; `cargo check --all-targets` exit 0 zero warnings;
+  `cargo test --lib` **182 passed, 0 failed, 2 ignored**.
+

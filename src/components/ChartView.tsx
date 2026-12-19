@@ -50,7 +50,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { activateChartArchive, getChartStatus, onChartChanged } from "../chart";
+import { activateChartArchive, activateInstalledChart, getChartStatus, onChartChanged } from "../chart";
 import {
   BRIGHTNESS_MAX,
   resolvePalette,
@@ -80,6 +80,7 @@ import {
 import { applyChartSymbolImages } from "../chartSymbols";
 import { pickFile } from "../fileOps";
 import { logError, logInfo } from "../logging";
+import { pickChartForView } from "../chartViewSwitch";
 import { useStatusActions } from "../status";
 import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartBounds, type ChartStatus } from "../types";
 import type { SettingsTab } from "./settings";
@@ -89,6 +90,13 @@ import { SetupDrawer } from "./SetupDrawer";
 
 // v6: the worker is a module file, so the bundler's `?url` asset has to be handed over explicitly.
 setWorkerUrl(workerUrl);
+
+/**
+ * How long the camera must be still before the viewport → chart decision runs.  A pan emits a
+ * `moveend` per gesture (and `zoomend` beside it); the debounce keeps an inertial pan from
+ * asking for a switch on every intermediate stop.
+ */
+const AUTO_SWITCH_DEBOUNCE_MS = 350;
 
 /** One CSS length custom property in pixels; `0` when it is missing (never an invented literal). */
 function cssPx(element: Element, property: string): number {
@@ -177,6 +185,19 @@ export function ChartView({
   const hudScaleRef = useRef<HTMLSpanElement | null>(null);
   /** Which archive the map is currently showing — so a repaint never re-centres it. */
   const shownArchiveRef = useRef<string | null>(null);
+  /**
+   * The archive a viewport-driven auto-switch asked the backend for.  While set, the evaluator
+   * never stacks a second request, and the style effect keeps the operator's camera when that
+   * archive lands (an auto-switch must not yank the view to the archive's own centre).  Any
+   * archive change clears it, so a missed broadcast cannot disable the feature.
+   */
+  const autoSwitchTargetRef = useRef<string | null>(null);
+  /**
+   * Set before a camera move this view issued itself (`jumpTo` on an explicit activation,
+   * `fitBounds` from "Return to chart"), so the single `moveend` it produces is ignored and a
+   * manual `Use` never bounces straight into another chart.
+   */
+  const programmaticMoveRef = useRef(false);
   /** The paint state the live map already carries — what the paint-only effect compares against. */
   const appliedRef = useRef<string | null>(null);
   /**
@@ -424,13 +445,32 @@ export function ChartView({
       // re-registered for the new palette (the palette fingerprint skips an unchanged one).
       void applyChartSymbolImages(map, palette, { refresh: true });
       appliedRef.current = paintKey(archiveId, currentDisplay);
+      if (archiveChanged && autoSwitchTargetRef.current !== null) {
+        if (autoSwitchTargetRef.current !== archiveId) {
+          // A different activation won the race — the pending target is stale and must never
+          // block a later switch.
+          autoSwitchTargetRef.current = null;
+        }
+      }
       if (current) {
         if (archiveChanged) {
-          map.jumpTo({
-            center: [current.center_longitude, current.center_latitude],
-            zoom: Math.max(current.min_zoom, current.center_zoom),
-          });
-          logInfo(`[chart] view centred on archive ${current.archive_id}`);
+          const autoSwitched = autoSwitchTargetRef.current === archiveId;
+          autoSwitchTargetRef.current = null;
+          if (autoSwitched) {
+            // Viewport-driven switch: the operator's camera is already over this chart, so keep it
+            // exactly where they panned — an auto-switch must not yank the view to the archive's
+            // own centre.
+            logInfo(`[chart] auto-switched to archive ${current.archive_id} (view kept)`);
+          } else {
+            // Explicit activation (Use / install / app start): frame the archive.  Mark the move as
+            // ours so its `moveend` is not read back as an operator pan.
+            programmaticMoveRef.current = true;
+            map.jumpTo({
+              center: [current.center_longitude, current.center_latitude],
+              zoom: Math.max(current.min_zoom, current.center_zoom),
+            });
+            logInfo(`[chart] view centred on archive ${current.archive_id}`);
+          }
         }
         logInfo(`[chart] style built for archive ${current.archive_id} (${scheme})`);
       }
@@ -510,6 +550,69 @@ export function ChartView({
     };
   }, [status.active]);
 
+  /**
+   * Viewport-driven chart auto-switching (Step 1 — the single-active-archive MapLibre model stays:
+   * one source, one archive).  When the camera settles (`moveend` / `zoomend`, debounced) and
+   * `pickChartForView` names an installed archive better fitting the view than the active one, ask
+   * the backend to activate it — the same `activate_installed_chart` command the catalog's `Use`
+   * calls, so the server stays the single owner of which archive is active.
+   *
+   * The two guard refs are what keep this from fighting the operator or itself:
+   *   • `programmaticMoveRef` — the `moveend` produced by our own `jumpTo` / `fitBounds` is ignored
+   *     (one event per programmatic move), so an explicit `Use` never bounces to another chart.
+   *   • `autoSwitchTargetRef` — one switch request in flight; the style effect keeps the camera
+   *     when it lands and clears the flag on any archive change (so a failed or superseded
+   *     activation cannot disable auto-switching).
+   */
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    let timer: number | null = null;
+    const evaluate = () => {
+      timer = null;
+      if (programmaticMoveRef.current) {
+        programmaticMoveRef.current = false;
+        return;
+      }
+      if (autoSwitchTargetRef.current !== null) return;
+      const { coverage, active: current } = status;
+      if (coverage.length === 0) return;
+      const center = map.getCenter();
+      const candidate = pickChartForView(
+        coverage,
+        { longitude: center.lng, latitude: center.lat },
+        map.getZoom(),
+        captureViewBounds(),
+      );
+      if (!candidate || candidate.archive_id === current?.archive_id) return;
+      autoSwitchTargetRef.current = candidate.archive_id;
+      logInfo(
+        `[chart] viewport over ${candidate.title || candidate.archive_id} — auto-switching from ${
+          current?.archive_id ?? "(none)"
+        }`,
+      );
+      void activateInstalledChart(candidate.archive_id).then(({ value, failure: error }) => {
+        if (error || !value) {
+          if (autoSwitchTargetRef.current === candidate.archive_id) {
+            autoSwitchTargetRef.current = null;
+          }
+          logError(`[chart] auto-switch to ${candidate.archive_id} failed: ${error ?? "no record"}`);
+        }
+      });
+    };
+    const schedule = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(evaluate, AUTO_SWITCH_DEBOUNCE_MS);
+    };
+    map.on("moveend", schedule);
+    map.on("zoomend", schedule);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      map.off("moveend", schedule);
+      map.off("zoomend", schedule);
+    };
+  }, [status]);
+
   // Publish the steady chart telemetry — the status bar's strip.  The slice is replaced
   // unconditionally, so a transient centre message never freezes what the chart actually shows;
   // it changes only when the archive or the coverage STATE changes, never per pointer frame (the
@@ -529,6 +632,8 @@ export function ChartView({
     const map = mapRef.current;
     if (!map) return;
     const { min_longitude, min_latitude, max_longitude, max_latitude } = archive.bounds;
+    // Our own move: the evaluator ignores the `moveend` it produces.
+    programmaticMoveRef.current = true;
     map.fitBounds(
       [
         [min_longitude, min_latitude],

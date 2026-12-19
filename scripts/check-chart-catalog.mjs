@@ -453,6 +453,18 @@ for (const needle of [
 ]) {
   if (!chartView.includes(needle)) fail(`ChartView.tsx must pass ${needle}`);
 }
+for (const needle of [
+  'from "../chartViewSwitch"',
+  "pickChartForView(",
+  'map.on("moveend", schedule)',
+  'map.on("zoomend", schedule)',
+  "autoSwitchTargetRef",
+  "programmaticMoveRef",
+]) {
+  if (!chartView.includes(needle)) {
+    fail(`ChartView.tsx must keep the viewport-driven chart auto-switch (${needle})`);
+  }
+}
 const uiCss = read("src/components/ui/ui.css");
 const comboboxListStart = uiCss.indexOf(".ui-combobox__list");
 if (comboboxListStart === -1) {

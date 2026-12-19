@@ -1,6 +1,17 @@
 # Active Context
 
 ## Current Focus
+- **Viewport-driven chart auto-switching, Step 1 (2026-12-19).** `src/chartViewSwitch.ts` is the
+  pure `pickChartForView(archives, center, zoom, viewport)`: zoom band must fit; smallest covering
+  extent (highest scale) wins, active archive wins ties; viewport-intersection fallback picks the
+  largest overlap only when no chart covers the centre.  `ChartView` debounces `moveend`/`zoomend`
+  (350 ms) and calls `activateInstalledChart` through the guarded door; `autoSwitchTargetRef`
+  keeps the operator's camera on an auto-switch and stops duplicate requests, `programmaticMoveRef`
+  makes the evaluator ignore the `moveend` a `jumpTo` (manual `Use` frames the chart) or
+  `fitBounds` produced.  Single-active-archive MapLibre model unchanged.  Gates: tsc 0;
+  check:catalog OK; check:view OK (19 unit checks); check:telemetry OK; check:tokens 145/4;
+  check:palette OK; check:settings 6; check:symbols 52/52; cargo check 0 warnings; cargo test
+  --lib 182 passed / 0 failed / 2 ignored.
 - **Backend-driven ENC conversion + live log modal (2026-12-19, Phase 15 follow-on).**
   `chart_convert.rs` runs `scripts/chart-pipeline/convert-enc.mjs` with an explicit argv (never a
   shell), streams job-scoped `chart:conversion-progress` events from `convert_chart_bundles`,

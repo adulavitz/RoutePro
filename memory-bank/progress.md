@@ -1907,3 +1907,17 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **182 passed, 0 failed,
   2 ignored**.
 
+
+## Verified Gates (2026-12-19, viewport-driven chart auto-switching — Step 1)
+- `src/chartViewSwitch.ts`: pure `pickChartForView` (zoom band filter, centre containment, smallest
+  extent = highest scale, active-first tie-break, viewport-overlap fallback) with helper exports
+  `boundsContainCenter`, `boundsIntersect`, `zoomFitsArchive`, `boundsArea`, `boundsOverlapArea`.
+- `ChartView.tsx`: 350 ms debounced `moveend`/`zoomend` evaluator → `activateInstalledChart`;
+  `autoSwitchTargetRef` keeps the camera on auto-switch and dedupes requests; `programmaticMoveRef`
+  ignores the `moveend` from the explicit-activation `jumpTo` and `returnToChart`'s `fitBounds`.
+- `scripts/check-chart-view.mjs` (`npm run check:view`): 19 unit checks + wiring assertions.
+- `npx tsc --noEmit` exit 0; `npm run check:catalog` OK; `npm run check:view` OK;
+  `check:telemetry` OK; `check:tokens` 145/4; `check:palette` OK; `check:settings` 6;
+  `check:symbols` 52/52; `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib`
+  **182 passed, 0 failed, 2 ignored**.
+
