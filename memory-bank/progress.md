@@ -1859,3 +1859,10 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   current style is loaded, and uses `setStyle(..., { diff: false })` because an inline diff does not
   emit `style.load` (MapLibre source measured); the mid-load style-diff warning path is avoided.
   Recorded in `mistakes.md` §25.
+
+## Verified Gates (2026-12-19, NOAA coverage defect is a per-cell skip)
+- Live click-through failed on `cell US1GLBCR has coverage outside the world`; fixed by counting
+  and logging per-cell coverage defects (`skipped_no_coverage`) while keeping structural XML /
+  header / host failures all-or-nothing.
+- `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **176 passed, 0 failed,
+  2 ignored**; `npm run check:catalog` OK.

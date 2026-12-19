@@ -1,6 +1,11 @@
 # Active Context
 
 ## Current Focus
+- **NOAA per-cell coverage skip (2026-12-19).** Live Check NOAA ENC catalog hit
+  `cell US1GLBCR has coverage outside the world`; `chart_source_noaa` now logs/counts missing,
+  non-finite, empty or out-of-world `<cov>` per cell (`skipped_no_coverage`) instead of aborting the
+  import; structural XML/header/host errors stay fatal. `cargo test --lib` 176 passed / 0 failed /
+  2 ignored; `check:catalog` OK. Recorded in `mistakes.md` §26.
 - **Catalog sources merged before first fetch + MapLibre style-load fix (2026-12-19).**
   `chart_catalog::build_view` merges `SOURCE_ADAPTERS` into `view.sources`, so `noaa-enc` is
   `refreshable: true` with 0 entries even when no `chart_catalog_sources` row exists yet; the modal

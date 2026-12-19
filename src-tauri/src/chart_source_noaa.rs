@@ -55,6 +55,9 @@ pub struct NoaaCatalogDraft {
     pub entries: Vec<CatalogEntryDraft>,
     pub skipped_cancelled: usize,
     pub skipped_other_status: usize,
+    /// Active cells skipped because their `<cov>` polygon was missing, non-finite, empty or
+    /// outside the world — per-cell, so one bad NOAA record cannot abort the whole import.
+    pub skipped_no_coverage: usize,
 }
 
 #[derive(Default)]
@@ -77,6 +80,7 @@ struct CellBuilder {
     max_lat: Option<f64>,
     pending_lat: Option<f64>,
     pending_lon: Option<f64>,
+    coverage_invalid: bool,
 }
 
 impl CellBuilder {
@@ -215,9 +219,12 @@ fn apply_text(
         }
         if let (Some(lat), Some(lon)) = (cell.pending_lat, cell.pending_lon) {
             if !lat.is_finite() || !lon.is_finite() {
-                return Err("the catalog contains a non-finite coverage vertex".to_string());
+                // A non-finite vertex is a per-cell coverage defect; finalize_cell skips the cell
+                // (and counts it) instead of aborting the whole catalog import.
+                cell.coverage_invalid = true;
+            } else {
+                cell.add_vertex(lat, lon);
             }
-            cell.add_vertex(lat, lon);
             cell.pending_lat = None;
             cell.pending_lon = None;
         }
@@ -230,6 +237,7 @@ fn finalize_cell(
     cell: CellBuilder,
     skipped_cancelled: &mut usize,
     skipped_other_status: &mut usize,
+    skipped_no_coverage: &mut usize,
     seen: &mut HashSet<String>,
 ) -> Result<Option<CatalogEntryDraft>, String> {
     let status = cell.status.clone().unwrap_or_default();
@@ -264,24 +272,39 @@ fn finalize_cell(
     if size == 0 {
         return Err(format!("{label} states a zero zipfile_size"));
     }
+    if cell.coverage_invalid {
+        log::warn!("chart: NOAA cell {name} skipped — non-finite coverage vertex");
+        *skipped_no_coverage += 1;
+        return Ok(None);
+    }
     let (Some(min_lon), Some(max_lon), Some(min_lat), Some(max_lat)) =
         (cell.min_lon, cell.max_lon, cell.min_lat, cell.max_lat)
     else {
-        return Err(format!(
-            "{label} has no coverage polygon (<cov>) to derive bounds from"
-        ));
+        log::warn!(
+            "chart: NOAA cell {name} skipped — no coverage polygon (<cov>) to derive bounds from"
+        );
+        *skipped_no_coverage += 1;
+        return Ok(None);
     };
     if ![min_lon, max_lon, min_lat, max_lat]
         .iter()
         .all(|value| value.is_finite())
     {
-        return Err(format!("{label} has a non-finite coverage bound"));
+        log::warn!("chart: NOAA cell {name} skipped — non-finite coverage bound");
+        *skipped_no_coverage += 1;
+        return Ok(None);
     }
     if min_lon < -180.0 || max_lon > 180.0 || min_lat < -90.0 || max_lat > 90.0 {
-        return Err(format!("{label} has coverage outside the world"));
+        log::warn!(
+            "chart: NOAA cell {name} skipped — coverage [{min_lon}, {min_lat}, {max_lon}, {max_lat}] is outside the world"
+        );
+        *skipped_no_coverage += 1;
+        return Ok(None);
     }
     if min_lon >= max_lon || min_lat >= max_lat {
-        return Err(format!("{label} has an empty coverage bounding box"));
+        log::warn!("chart: NOAA cell {name} skipped — empty coverage bounding box");
+        *skipped_no_coverage += 1;
+        return Ok(None);
     }
     let title = cell
         .lname
@@ -351,6 +374,7 @@ pub fn parse_catalog(xml: &str) -> Result<NoaaCatalogDraft, String> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut skipped_cancelled = 0_usize;
     let mut skipped_other_status = 0_usize;
+    let mut skipped_no_coverage = 0_usize;
     let mut root_ok = false;
     let mut cell_count = 0_usize;
 
@@ -389,6 +413,7 @@ pub fn parse_catalog(xml: &str) -> Result<NoaaCatalogDraft, String> {
                             builder,
                             &mut skipped_cancelled,
                             &mut skipped_other_status,
+                            &mut skipped_no_coverage,
                             &mut seen,
                         )? {
                             entries.push(entry);
@@ -438,7 +463,9 @@ pub fn parse_catalog(xml: &str) -> Result<NoaaCatalogDraft, String> {
     let issued_epoch_secs = rfc3339_utc_to_epoch_secs(&dt)
         .map_err(|err| format!("the NOAA catalog header dt_valid: {err}"))?;
     if entries.is_empty() {
-        return Err("the NOAA catalog lists no Active ENC cells".to_string());
+        return Err(
+            "the NOAA catalog lists no Active ENC cells with usable coverage".to_string(),
+        );
     }
     Ok(NoaaCatalogDraft {
         catalog_id: NOAA_SOURCE_ID.to_string(),
@@ -449,6 +476,7 @@ pub fn parse_catalog(xml: &str) -> Result<NoaaCatalogDraft, String> {
         entries,
         skipped_cancelled,
         skipped_other_status,
+        skipped_no_coverage,
     })
 }
 
@@ -845,6 +873,7 @@ mod tests {
         assert_eq!(draft.title, "ENC Product Catalog");
         assert_eq!(draft.skipped_cancelled, 1);
         assert_eq!(draft.skipped_other_status, 0);
+        assert_eq!(draft.skipped_no_coverage, 0);
         assert_eq!(draft.entries.len(), 1);
         let entry = &draft.entries[0];
         assert_eq!(entry.entry_id, "noaa-enc:US5HOUCH");
@@ -882,7 +911,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_root_or_header_date_or_cell_coverage_is_refused() {
+    fn a_missing_root_or_header_date_is_refused() {
         let err = parse_catalog("<OtherCatalog></OtherCatalog>").expect_err("root");
         assert!(err.contains("root element"), "{err}");
 
@@ -890,10 +919,29 @@ mod tests {
             .replace("<dt_valid>2026-12-19T05:57:54Z</dt_valid>", "");
         let err = parse_catalog(&no_date).expect_err("dt_valid");
         assert!(err.contains("dt_valid"), "{err}");
+    }
 
-        let no_cov = catalog(&active_cell("US5HOUCH")).replace("<cov>", "<x>").replace("</cov>", "</x>");
-        let err = parse_catalog(&no_cov).expect_err("coverage");
-        assert!(err.contains("coverage polygon"), "{err}");
+    #[test]
+    fn a_cell_with_out_of_range_coverage_is_skipped_beside_a_valid_cell() {
+        let out_of_range = active_cell("US1GLBCR").replace("<long>-95.2</long>", "<long>200.0</long>");
+        let xml = catalog(&format!("{}\n{}", out_of_range, active_cell("US5HOUCH")));
+        let draft = parse_catalog(&xml).expect("catalog still imports");
+        assert_eq!(draft.skipped_no_coverage, 1);
+        assert_eq!(draft.entries.len(), 1);
+        assert_eq!(draft.entries[0].entry_id, "noaa-enc:US5HOUCH");
+
+        let no_cov = active_cell("US1GLBCA")
+            .replace("<cov>", "<x>")
+            .replace("</cov>", "</x>");
+        let xml = catalog(&format!("{}\n{}", no_cov, active_cell("US5HOUCH")));
+        let draft = parse_catalog(&xml).expect("missing coverage skips the cell");
+        assert_eq!(draft.skipped_no_coverage, 1);
+        assert_eq!(draft.entries.len(), 1);
+
+        // A catalog whose only Active cell is unusable still refuses — with a named reason.
+        let only_bad = catalog(&out_of_range);
+        let err = parse_catalog(&only_bad).expect_err("no usable cell");
+        assert!(err.contains("no Active ENC cells"), "{err}");
     }
 
     #[test]

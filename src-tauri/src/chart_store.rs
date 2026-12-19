@@ -859,9 +859,10 @@ impl ChartStore {
                     chart_inventory::replace_catalog_for_source(&self.db, &source, &draft.entries)?;
                 let summary = chart_catalog::summary_from(&source, count);
                 log::info!(
-                    "chart: NOAA ENC catalog refreshed — {count} active cell(s), {} cancelled skipped, {} other-status skipped (catalog dt_valid {})",
+                    "chart: NOAA ENC catalog refreshed — {count} active cell(s), {} cancelled skipped, {} other-status skipped, {} without usable coverage (catalog dt_valid {})",
                     draft.skipped_cancelled,
                     draft.skipped_other_status,
+                    draft.skipped_no_coverage,
                     summary.issued_epoch_secs
                 );
                 Ok(summary)

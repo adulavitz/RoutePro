@@ -2285,3 +2285,16 @@
   warnings; `cargo test --lib` see progress record; check:tokens 145/4; check:palette OK;
   check:settings 6; check:telemetry OK; check:symbols 52/52.
 - **Recorded pitfall:** `memory-bank/mistakes.md` §25.
+
+## [2026-12-19] NOAA ENC Coverage Defects Are Per-Cell Skips
+- **Decision:** `chart_source_noaa::parse_catalog` no longer aborts the import when an Active cell's
+  `<cov>` polygon is missing, non-finite, empty or outside the world (live catalog cell
+  `US1GLBCR`); the cell is logged and counted in `skipped_no_coverage`, and the rest of the catalog
+  imports. XML/header/host/name/URL/duplicate errors remain all-or-nothing, and a catalog with no
+  usable Active cells still refuses with a named reason.
+- **Rationale:** one malformed coverage record in NOAA's public feed must not block every other
+  cell; the operator sees how many cells were skipped in the refresh log and the UI metadata stays
+  honest (no clamped/invented bounds).
+- **Verification:** `cargo test --lib` 176 passed / 0 failed / 2 ignored (out-of-range + missing-cov
+  cells beside a valid cell); `cargo check --all-targets` exit 0 zero warnings;
+  `npm run check:catalog` OK. Recorded in `mistakes.md` §26.
