@@ -15,7 +15,8 @@
 //   * **`chart:changed` is emitted once per state change**, with the same composed status
 //     `chart_api.rs` broadcasts — one record shape for every window.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use tauri::{AppHandle, Emitter, State};
 
@@ -141,10 +142,69 @@ pub async fn cancel_chart_install(
     jobs.cancel(&job_id)
 }
 
+/// Entry ids with a conversion job in flight, mapped to the job that owns them.  Two jobs must
+/// never run the converter for the same entry at once: both would write the same converted-inbox
+/// key and could publish one run's output beside the other's receipt.
+fn active_conversions() -> &'static Mutex<HashMap<String, String>> {
+    static ACTIVE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    ACTIVE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// One conversion job's claim on its entry ids; dropping it releases every claim it holds.
+#[derive(Debug)]
+struct ConversionClaims {
+    job_id: String,
+    entry_ids: Vec<String>,
+}
+
+impl ConversionClaims {
+    /// Claims every entry id for `job_id`, refusing the whole job when any entry is already held
+    /// by a different job (no partial claim is left behind on refusal).
+    fn acquire(job_id: &str, entry_ids: &[String]) -> Result<Self, String> {
+        let mut active = active_conversions()
+            .lock()
+            .map_err(|_| "the chart conversion registry is unavailable".to_string())?;
+        let mut claimed: Vec<String> = Vec::new();
+        for entry_id in entry_ids {
+            if claimed.contains(entry_id) {
+                continue;
+            }
+            if let Some(owner) = active.get(entry_id) {
+                if owner != job_id {
+                    return Err(format!(
+                        "a conversion for {entry_id} is already running in job {owner} — cancel it or wait for it to finish"
+                    ));
+                }
+            }
+            claimed.push(entry_id.clone());
+        }
+        for entry_id in &claimed {
+            active.insert(entry_id.clone(), job_id.to_string());
+        }
+        Ok(Self {
+            job_id: job_id.to_string(),
+            entry_ids: claimed,
+        })
+    }
+}
+
+impl Drop for ConversionClaims {
+    fn drop(&mut self) {
+        if let Ok(mut active) = active_conversions().lock() {
+            for entry_id in &self.entry_ids {
+                if active.get(entry_id).map(String::as_str) == Some(self.job_id.as_str()) {
+                    active.remove(entry_id);
+                }
+            }
+        }
+    }
+}
+
 /// Converts the selected downloaded NOAA ENC bundles through `scripts/chart-pipeline/convert-enc.mjs`
 /// (explicit argv, no shell), emitting job-scoped stdout/stderr lines, exit status and receipt
 /// verification results on `chart:conversion-progress`.  The job id is registered in the same
-/// `ChartJobs` registry as downloads, so `cancel_chart_conversion` is job-scoped too.
+/// `ChartJobs` registry as downloads, so `cancel_chart_conversion` is job-scoped too, and each
+/// entry id is claimed for the duration of the job so a second job cannot convert it concurrently.
 #[tauri::command]
 pub async fn convert_chart_bundles(
     app: AppHandle,
@@ -155,6 +215,13 @@ pub async fn convert_chart_bundles(
 ) -> Result<ChartConversionOutcome, String> {
     let jobs_handle = Arc::clone(jobs.inner());
     let cancel = jobs_handle.begin(&job_id)?;
+    let claims = match ConversionClaims::acquire(&job_id, &entry_ids) {
+        Ok(claims) => claims,
+        Err(reason) => {
+            jobs_handle.finish(&job_id);
+            return Err(reason);
+        }
+    };
     let task_store = Arc::clone(&state);
     let task_job_id = job_id.clone();
     let task_app = app.clone();
@@ -254,6 +321,7 @@ pub async fn convert_chart_bundles(
     .await
     .map_err(|err| format!("the chart conversion task failed ({err})"));
     jobs_handle.finish(&job_id);
+    drop(claims);
     task?
 }
 
@@ -285,4 +353,31 @@ pub async fn activate_installed_chart(
         log::warn!("chart: the chart:changed broadcast failed ({err})");
     }
     Ok(info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversion_refuses_a_second_job_for_an_entry_already_in_flight() {
+        let entries = vec!["noaa-enc:TESTCLAIMA".to_string()];
+        let first = ConversionClaims::acquire("conv-claim-a", &entries).expect("first claim");
+        let err = ConversionClaims::acquire("conv-claim-b", &entries)
+            .expect_err("a second job must be refused while the entry is in flight");
+        assert!(err.contains("already running"), "{err}");
+        assert!(err.contains("noaa-enc:TESTCLAIMA"), "{err}");
+
+        // Another entry is independent of the claim.
+        let other = vec!["noaa-enc:TESTCLAIMB".to_string()];
+        let independent =
+            ConversionClaims::acquire("conv-claim-c", &other).expect("unrelated entry allowed");
+        assert!(ConversionClaims::acquire("conv-claim-c", &entries).is_err());
+
+        // Releasing the first job frees the entry for a new job.
+        drop(first);
+        let second = ConversionClaims::acquire("conv-claim-b", &entries).expect("released");
+        drop(second);
+        drop(independent);
+    }
 }

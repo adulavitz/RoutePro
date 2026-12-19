@@ -10,7 +10,7 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -208,11 +208,17 @@ pub fn resolve_conversion_script() -> Result<PathBuf, String> {
         .join("chart-pipeline")
         .join("convert-enc.mjs");
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join(&relative));
-    }
-    if let Some(repo_root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
-        candidates.push(repo_root.join(&relative));
+    // Development may run from the repository or any cwd; a release build trusts only the
+    // executable's own folder / resources, so an operator-controlled "Start in" directory can
+    // never inject a converter script and no build-machine path is compiled into the binary.
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd.join(&relative));
+        }
+        if let Some(repo_root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
+            candidates.push(repo_root.join(&relative));
+        }
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -303,15 +309,182 @@ fn cleanup_scratch(path: &Path) {
     }
 }
 
-fn clear_artifact(path: &Path) -> Result<(), String> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(format!(
-            "could not clear the previous converted artifact {} ({err})",
-            path.display()
-        )),
+/// The `.prev` sibling a previous converted file is moved to while a new one is published.
+fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".prev");
+    PathBuf::from(name)
+}
+
+/// Moves an existing converted file aside so a publish can be rolled back; `false` when absent.
+/// A directory where a converted file belongs is refused rather than renamed away.
+fn move_aside(path: &Path, backup: &Path) -> Result<bool, String> {
+    if !path.exists() {
+        return Ok(false);
     }
+    if path.is_dir() {
+        return Err(format!(
+            "the converted inbox entry {} is a directory, not a file — refusing to publish over it",
+            path.display()
+        ));
+    }
+    fs::rename(path, backup).map_err(|err| {
+        format!(
+            "the previous converted file {} could not be moved aside to {} ({err})",
+            path.display(),
+            backup.display()
+        )
+    })?;
+    Ok(true)
+}
+
+/// Puts a moved-aside previous file back; a failed restore is logged, never hidden.
+fn restore_previous(backup: &Path, path: &Path, moved: bool) {
+    if !moved {
+        return;
+    }
+    if let Err(err) = fs::rename(backup, path) {
+        log::warn!(
+            "chart: the previous converted file {} could not be restored from {} ({err})",
+            path.display(),
+            backup.display()
+        );
+    }
+}
+
+/// Removes a superseded backup after a successful publish (best effort, logged).
+fn discard_backup(backup: &Path) {
+    if !backup.exists() {
+        return;
+    }
+    if let Err(err) = fs::remove_file(backup) {
+        log::warn!(
+            "chart: the superseded converted file {} could not be removed ({err})",
+            backup.display()
+        );
+    }
+}
+
+/// Renames the staged pair into the inbox with the previous pair backed up first.  A failure at
+/// either rename withdraws whatever was just published and moves the previous files back, so the
+/// inbox never holds a new archive beside an old receipt.
+fn publish_pair(
+    archive_path: &Path,
+    receipt_path: &Path,
+    staged_archive: &Path,
+    staged_receipt: &Path,
+) -> Result<(), String> {
+    let archive_backup = backup_path(archive_path);
+    let receipt_backup = backup_path(receipt_path);
+    let moved_archive = move_aside(archive_path, &archive_backup)?;
+    let moved_receipt = match move_aside(receipt_path, &receipt_backup) {
+        Ok(moved) => moved,
+        Err(reason) => {
+            restore_previous(&archive_backup, archive_path, moved_archive);
+            return Err(reason);
+        }
+    };
+    if let Err(err) = fs::rename(staged_archive, archive_path) {
+        let reason = format!(
+            "the verified archive could not be published to {} ({err})",
+            archive_path.display()
+        );
+        restore_previous(&archive_backup, archive_path, moved_archive);
+        restore_previous(&receipt_backup, receipt_path, moved_receipt);
+        return Err(reason);
+    }
+    if let Err(err) = fs::rename(staged_receipt, receipt_path) {
+        let reason = format!(
+            "the verified receipt could not be published to {} ({err})",
+            receipt_path.display()
+        );
+        // The archive was already published — withdraw it before restoring the previous pair.
+        if let Err(remove_err) = fs::remove_file(archive_path) {
+            log::warn!(
+                "chart: the unpublished archive {} could not be removed ({remove_err})",
+                archive_path.display()
+            );
+        }
+        restore_previous(&archive_backup, archive_path, moved_archive);
+        restore_previous(&receipt_backup, receipt_path, moved_receipt);
+        return Err(reason);
+    }
+    discard_backup(&archive_backup);
+    discard_backup(&receipt_backup);
+    Ok(())
+}
+
+/// Publishes one verified staged conversion into the converted inbox.
+///
+/// The staged receipt is validated against the catalog entry and the staged archive is re-hashed
+/// before anything in the inbox changes.  The previous inbox pair (if any) is moved aside while
+/// the verified pair is renamed in: if either rename fails, the published file is withdrawn and
+/// the previous pair is restored, so the inbox holds either the new pair, the previous pair, or
+/// nothing — never a new archive beside an old receipt.  All renames stay within the charts root.
+pub fn publish_converted(
+    target: &ConversionTarget,
+    staged_archive: &Path,
+    staged_receipt: &Path,
+) -> Result<(), String> {
+    let receipt = chart_acquire::read_receipt(staged_receipt)?;
+    chart_acquire::validate_receipt(&receipt, &target.entry)?;
+    if !staged_archive.is_file() {
+        return Err(format!(
+            "the converter wrote no archive at {} — the previous converted pair is unchanged",
+            staged_archive.display()
+        ));
+    }
+    chart_acquire::verify_payload(
+        staged_archive,
+        &receipt.archive_sha256,
+        Some(receipt.archive_bytes),
+    )?;
+    if let Some(parent) = target.archive_path.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "the converted inbox {} could not be created ({err})",
+                parent.display()
+            )
+        })?;
+    }
+    publish_pair(
+        &target.archive_path,
+        &target.receipt_path,
+        staged_archive,
+        staged_receipt,
+    )
+}
+
+/// Forwards one converter pipe to the event channel: one lossy UTF-8 line per sample, and a
+/// recorded reason when the stream itself fails (a read error is never silently truncated).
+fn spawn_stream_reader<R: Read + Send + 'static>(
+    pipe: R,
+    stream: &'static str,
+    tx: mpsc::Sender<(String, String)>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(pipe);
+        let mut buffer: Vec<u8> = Vec::new();
+        loop {
+            buffer.clear();
+            match reader.read_until(b'\n', &mut buffer) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let decoded = String::from_utf8_lossy(&buffer);
+                    let line = decoded
+                        .trim_end_matches(|ch| ch == '\r' || ch == '\n')
+                        .to_string();
+                    if tx.send((stream.to_string(), line)).is_err() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    log::warn!("chart: the converter {stream} stream could not be read ({err})");
+                    break;
+                }
+            }
+        }
+    })
 }
 
 fn emit_failure(
@@ -328,8 +501,9 @@ fn emit_failure(
 }
 
 /// Runs the converter for one target: streams stdout/stderr lines, enforces cancellation, then
-/// verifies the receipt + PMTiles against the requested entry and revision.  Old converted
-/// artifacts are cleared first so verification can only pass on this run.
+/// verifies the staged receipt + PMTiles and publishes them into the converted inbox.  The inbox
+/// pair from any previous run is untouched until this run has verified (Rule 11 §6: either both
+/// agree, or the previous pair stands).
 pub fn run_conversion(
     target: &ConversionTarget,
     job_id: &str,
@@ -354,21 +528,20 @@ pub fn run_conversion(
         .join(".staging")
         .join(format!("convert-{job_tag}-{entry_index}"));
     cleanup_scratch(&scratch_dir);
-    if let Some(parent) = target.archive_path.parent() {
-        if let Err(err) = fs::create_dir_all(parent) {
-            let reason = format!(
-                "the converted inbox {} could not be created ({err})",
-                parent.display()
-            );
-            return emit_failure(&base, emit, reason, &scratch_dir);
-        }
-    }
-    if let Err(reason) =
-        clear_artifact(&target.archive_path).and_then(|()| clear_artifact(&target.receipt_path))
-    {
+    if let Err(err) = fs::create_dir_all(&scratch_dir) {
+        let reason = format!(
+            "the conversion staging folder {} could not be created ({err})",
+            scratch_dir.display()
+        );
         return emit_failure(&base, emit, reason, &scratch_dir);
     }
-    let command = match build_conversion_command(target, &scratch_dir) {
+    // The converter writes into staging only; the inbox is touched after verification.
+    let staged_archive = scratch_dir.join("out.pmtiles");
+    let staged_receipt = scratch_dir.join("out.json");
+    let mut staged_target = target.clone();
+    staged_target.archive_path = staged_archive.clone();
+    staged_target.receipt_path = staged_receipt.clone();
+    let command = match build_conversion_command(&staged_target, &scratch_dir) {
         Ok(value) => value,
         Err(reason) => return emit_failure(&base, emit, reason, &scratch_dir),
     };
@@ -389,26 +562,14 @@ pub fn run_conversion(
         }
     };
     let (tx, rx) = mpsc::channel::<(String, String)>();
-    let stdout_reader = child.stdout.take().map(|pipe| {
-        let tx = tx.clone();
-        thread::spawn(move || {
-            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-                if tx.send(("stdout".to_string(), line)).is_err() {
-                    break;
-                }
-            }
-        })
-    });
-    let stderr_reader = child.stderr.take().map(|pipe| {
-        let tx = tx.clone();
-        thread::spawn(move || {
-            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-                if tx.send(("stderr".to_string(), line)).is_err() {
-                    break;
-                }
-            }
-        })
-    });
+    let stdout_reader = child
+        .stdout
+        .take()
+        .map(|pipe| spawn_stream_reader(pipe, "stdout", tx.clone()));
+    let stderr_reader = child
+        .stderr
+        .take()
+        .map(|pipe| spawn_stream_reader(pipe, "stderr", tx.clone()));
     drop(tx);
 
     let mut exit_status = None;
@@ -419,7 +580,9 @@ pub fn run_conversion(
                 Ok(()) => {}
                 Err(err) => log::warn!("chart: the converter process could not be killed ({err})"),
             }
-            let _ = child.wait();
+            if let Err(err) = child.wait() {
+                log::warn!("chart: the cancelled converter process could not be reaped ({err})");
+            }
             cancelled = true;
             break;
         }
@@ -446,16 +609,24 @@ pub fn run_conversion(
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    if let Some(handle) = stdout_reader {
-        let _ = handle.join();
-    }
-    if let Some(handle) = stderr_reader {
-        let _ = handle.join();
-    }
     if cancelled {
+        // Do not join the readers: a killed converter may leave a grandchild (GDAL) holding the
+        // pipe open, and cancellation must stay responsive.  Scratch cleanup is best-effort.
+        drop(stdout_reader);
+        drop(stderr_reader);
+        log::warn!(
+            "chart: conversion job {job_id} cancelled — converter child processes may outlive the kill"
+        );
         emit(base("cancelled"));
         cleanup_scratch(&scratch_dir);
         return ConversionRunResult::Cancelled;
+    }
+    for (stream, handle) in [("stdout", stdout_reader), ("stderr", stderr_reader)] {
+        if let Some(handle) = handle {
+            if handle.join().is_err() {
+                log::warn!("chart: the converter {stream} reader thread ended abnormally");
+            }
+        }
     }
     let status = match exit_status {
         Some(status) => status,
@@ -479,7 +650,11 @@ pub fn run_conversion(
         return emit_failure(&base, emit, reason, &scratch_dir);
     }
     let mut receipt_event = base("receipt");
-    match verify_converted(&target.charts_root, &target.entry) {
+    // The confirmation re-hash is fail-closed: if the published pair does not verify, the job
+    // reports Failed (the published files stay; install re-validates them anyway).
+    match publish_converted(target, &staged_archive, &staged_receipt)
+        .and_then(|()| verify_converted(&target.charts_root, &target.entry))
+    {
         Ok(_path) => {
             receipt_event.receipt_ok = Some(true);
             emit(receipt_event);
@@ -685,6 +860,183 @@ mod tests {
         local.source_kind = "local-file".to_string();
         local.payload_form = "pmtiles".to_string();
         assert!(conversion_target(&root, &local).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Writes an archive and its matching receipt for `entry` (the receipt hashes what was written).
+    fn write_converted_pair(
+        entry: &CatalogEntryRow,
+        archive: &Path,
+        archive_bytes: &[u8],
+        receipt_path: &Path,
+    ) {
+        fs::write(archive, archive_bytes).expect("archive");
+        let sha = chart_acquire::sha256_file(archive).expect("sha");
+        let receipt = chart_acquire::ConversionReceipt {
+            schema_version: 1,
+            entry_id: entry.entry_id.clone(),
+            cell: "US5HOUCH".to_string(),
+            revision: entry.source_revision.clone(),
+            archive_sha256: sha,
+            archive_bytes: archive_bytes.len() as u64,
+            cells: vec!["US5HOUCH".to_string()],
+            built_epoch_secs: 1,
+        };
+        fs::write(receipt_path, serde_json::to_string(&receipt).expect("json")).expect("receipt");
+    }
+
+    #[test]
+    fn failed_reconversion_keeps_previous_inbox_artifact() {
+        let root = temp_dir("republish");
+        let charts = root.join("charts");
+        let inbox = charts.join("converted");
+        fs::create_dir_all(&inbox).expect("inbox");
+        let entry = entry();
+        let key = entry_key(&entry.entry_id).expect("key");
+        let target = ConversionTarget {
+            charts_root: charts.clone(),
+            entry: entry.clone(),
+            cell: "US5HOUCH".to_string(),
+            revision: entry.source_revision.clone(),
+            bundle_dir: root.join("bundle"),
+            archive_path: inbox.join(format!("{key}.pmtiles")),
+            receipt_path: inbox.join(format!("{key}.json")),
+        };
+        write_converted_pair(
+            &entry,
+            &target.archive_path,
+            b"previous-archive",
+            &target.receipt_path,
+        );
+        verify_converted(&charts, &entry).expect("previous converted pair verifies");
+
+        let staging = charts.join(".staging").join("convert-job-0");
+        fs::create_dir_all(&staging).expect("staging");
+        let staged_archive = staging.join("out.pmtiles");
+        let staged_receipt = staging.join("out.json");
+        fs::write(&staged_archive, b"new-archive-bytes").expect("staged archive");
+        // A staged receipt naming a different entry must be refused before the inbox is touched.
+        let mut wrong_entry = chart_acquire::read_receipt(&target.receipt_path).expect("receipt");
+        wrong_entry.entry_id = "noaa-enc:US5OTHER".to_string();
+        fs::write(
+            &staged_receipt,
+            serde_json::to_string(&wrong_entry).expect("json"),
+        )
+        .expect("staged receipt");
+        let err = publish_converted(&target, &staged_archive, &staged_receipt)
+            .expect_err("a mismatched staged receipt is refused");
+        assert!(err.contains("entry"), "{err}");
+        assert_eq!(
+            fs::read(&target.archive_path).expect("previous archive"),
+            b"previous-archive",
+            "a failed re-conversion must not touch the previous inbox archive"
+        );
+        verify_converted(&charts, &entry).expect("previous pair still verifies");
+
+        // A verified staged pair replaces the previous pair.
+        write_converted_pair(
+            &entry,
+            &staged_archive,
+            b"replacement-archive",
+            &staged_receipt,
+        );
+        publish_converted(&target, &staged_archive, &staged_receipt).expect("publish replacement");
+        assert_eq!(
+            fs::read(&target.archive_path).expect("replacement archive"),
+            b"replacement-archive"
+        );
+        verify_converted(&charts, &entry).expect("replacement pair verifies");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn publish_second_rename_failure_restores_previous_inbox_pair() {
+        let root = temp_dir("rollback-receipt");
+        let charts = root.join("charts");
+        let inbox = charts.join("converted");
+        fs::create_dir_all(&inbox).expect("inbox");
+        let entry = entry();
+        let key = entry_key(&entry.entry_id).expect("key");
+        let archive_path = inbox.join(format!("{key}.pmtiles"));
+        let receipt_path = inbox.join(format!("{key}.json"));
+        write_converted_pair(&entry, &archive_path, b"previous-archive", &receipt_path);
+        let previous_receipt = fs::read(&receipt_path).expect("previous receipt");
+
+        let staging = charts.join(".staging").join("convert-job-rb");
+        fs::create_dir_all(&staging).expect("staging");
+        let staged_archive = staging.join("out.pmtiles");
+        let staged_receipt = staging.join("out.json");
+        write_converted_pair(
+            &entry,
+            &staged_archive,
+            b"replacement-archive",
+            &staged_receipt,
+        );
+        // The staged receipt vanishes before its rename: rename #1 publishes the archive, rename
+        // #2 fails, and the previous pair must be withdrawn and restored intact.
+        fs::remove_file(&staged_receipt).expect("remove staged receipt");
+        let err = publish_pair(&archive_path, &receipt_path, &staged_archive, &staged_receipt)
+            .expect_err("a missing staged receipt must fail the publish");
+        assert!(err.contains("receipt"), "{err}");
+        assert_eq!(
+            fs::read(&archive_path).expect("archive"),
+            b"previous-archive",
+            "the previous archive is restored after the failed receipt rename"
+        );
+        assert_eq!(fs::read(&receipt_path).expect("receipt"), previous_receipt);
+        assert!(
+            !backup_path(&archive_path).exists() && !backup_path(&receipt_path).exists(),
+            "the backups are consumed by the restore"
+        );
+        verify_converted(&charts, &entry).expect("the previous pair still verifies");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn publish_move_aside_failure_restores_previous_inbox_archive() {
+        let root = temp_dir("rollback-aside");
+        let charts = root.join("charts");
+        let inbox = charts.join("converted");
+        fs::create_dir_all(&inbox).expect("inbox");
+        let entry = entry();
+        let key = entry_key(&entry.entry_id).expect("key");
+        let target = ConversionTarget {
+            charts_root: charts.clone(),
+            entry: entry.clone(),
+            cell: "US5HOUCH".to_string(),
+            revision: entry.source_revision.clone(),
+            bundle_dir: root.join("bundle"),
+            archive_path: inbox.join(format!("{key}.pmtiles")),
+            receipt_path: inbox.join(format!("{key}.json")),
+        };
+        write_converted_pair(
+            &entry,
+            &target.archive_path,
+            b"previous-archive",
+            &target.receipt_path,
+        );
+        // A directory occupies the receipt's backup slot, so the receipt cannot be moved aside
+        // after the archive already was — the archive must come back.
+        fs::create_dir_all(backup_path(&target.receipt_path)).expect("blocking directory");
+        let staging = charts.join(".staging").join("convert-job-dir");
+        fs::create_dir_all(&staging).expect("staging");
+        let staged_archive = staging.join("out.pmtiles");
+        let staged_receipt = staging.join("out.json");
+        write_converted_pair(
+            &entry,
+            &staged_archive,
+            b"replacement-archive",
+            &staged_receipt,
+        );
+        let err = publish_converted(&target, &staged_archive, &staged_receipt)
+            .expect_err("the blocked backup slot fails the publish");
+        assert!(err.contains("moved aside"), "{err}");
+        assert_eq!(
+            fs::read(&target.archive_path).expect("archive"),
+            b"previous-archive",
+            "the previous archive is restored after a partial move-aside"
+        );
+        verify_converted(&charts, &entry).expect("the previous pair still verifies");
         let _ = fs::remove_dir_all(&root);
     }
 
