@@ -2226,3 +2226,43 @@
   smoke 45 lines incl. V006 applied (schema 6) and 52 symbol images, 0 ERROR/WARN. Not verified
   live: the **Check NOAA ENC catalog…** click-through (no input automation); recorded as owed.
 
+
+## [2026-12-19] NOAA Downloader, Progress/ETA/Cancel, Overwrite Semantics and Conversion Receipt
+- **Decision:** Payload acquisition streams in `chart_download.rs` (`download_to_file`: 64 KiB
+  chunks, SHA-256 while writing, catalog-stated size vs `Content-Length` and received bytes, refusal
+  of an oversize body, partial-file removal on failure/cancel). `EtaState` is a pure EWMA that
+  returns `eta_seconds: None` until two throughput samples span ≥1 s; unknown totals keep
+  `total_bytes`/`bytes_remaining`/`eta_seconds` null. `CancelFlag` + `ChartJobs` registry (validated
+  ids, duplicate refusal, reuse after finish) back `cancel_chart_install`.
+- **Decision:** `chart:download-progress` carries `bytes_downloaded`, `total_bytes`,
+  `bytes_remaining`, `eta_seconds`, `bytes_per_second`, `phase`, `entry_id`, index/count and
+  `job_id`; the modal binds the native `<Progress>` only inside the measured
+  `phase === "download" && total !== null && total > 0` branch, shows `Spinner` + bytes otherwise,
+  formats ETA with `formatEtaSeconds` (`null` → "estimating…"), and disables Close/dismiss while a
+  job runs.
+- **Decision:** `acquire_enc_bundle` downloads to `.staging`, verifies, extracts safely (`zip` crate
+  `deflate`; only `ENC_ROOT/<CELL>/…`, rejects traversal/backslash/symlink/oversize), then replaces
+  `sources/noaa/<CELL>/<revision>/` with the extracted bundle + `bundle.zip` and records
+  `chart_bundles`. `resolve_converted_archive` reads `<charts>/converted/<entry_key>.{json,pmtiles}`,
+  validates the receipt (`schema_version 1`, entry, cell, revision, archive sha/bytes) and re-hashes
+  the archive. Missing receipt → `pending_conversion`, never a fake install.
+- **Decision:** Selecting any installable row is install-or-overwrite: the dry-run reports
+  `overwrites` with `reason` (`update` | `reinstall`), `download_count`, `conversion_pending`;
+  `already_installed` is retired. The install reuses `commit_staged` (one `BEGIN IMMEDIATE`
+  transaction, row + rename, superseded file retired after commit, failure leaves the existing
+  archive intact) and records `source_revision` + `overwrote`.
+- **Decision:** Conversion stays out of the binary (no `std::process::Command` in chart modules —
+  gate). `convert-enc.mjs` accepts `--bundle <extracted dir>` (`findCellFileIn`),
+  `--entry-id`, `--revision`, `--receipt-out` and writes the receipt JSON (sha256 + bytes + cells).
+  CSP stays IPC-only; `reqwest` lives only in `chart_download.rs`; `check:catalog` enforces all of
+  it (7 commands, progress fields, Progress guard, overwrite/pending fields, receipt flags, zip
+  dep).
+- **Verification:** `npx tsc --noEmit` exit 0; `check:catalog` OK; `check:tokens` 145/4;
+  `check:palette` OK; `check:settings` 6; `check:telemetry` OK; `check:symbols` 52/52; `npm run
+  build` exit 0 (145 modules, CSS 110.67 kB, JS 1,476.90 kB); `cargo check --all-targets` exit 0
+  zero warnings; `cargo test --lib` **175 passed, 0 failed, 2 ignored**; converter receipt smoke on
+  the staged US5HOUCH bundle → 16 layers, 925 features, 155,101 bytes + valid receipt; `tauri:dev`
+  controlled smoke 44 log lines (schema version 6, 52 symbol images), 0 ERROR/WARN. Not verified
+  live: click-through of NOAA refresh / Download / Cancel (no input automation); `npm run tauri
+  build`; docs-site update.
+

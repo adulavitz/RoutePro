@@ -25,6 +25,7 @@ import type {
   ChartCatalogFilter,
   ChartCatalogSummary,
   ChartCatalogView,
+  ChartDownloadProgress,
   ChartInstallOutcome,
   ChartInstallPlan,
   ChartStatus,
@@ -32,6 +33,9 @@ import type {
 
 /** Rust's broadcast after a successful activation (`src-tauri/src/chart_api.rs`). */
 export const CHART_EVENT = "chart:changed";
+
+/** Rust's progress sample during a catalog install/download (`chart_catalog_api.rs`). */
+export const CHART_DOWNLOAD_EVENT = "chart:download-progress";
 
 /** Every call needs the native backend; there is no front-end fallback. */
 const OFFLINE_REASON = "The Tauri backend is not connected, so chart archives are unavailable.";
@@ -212,23 +216,50 @@ export async function previewChartCatalogInstall(
   return result;
 }
 
-/** Installs the selected catalog entries; Rust broadcasts `chart:changed` when anything installed. */
+/**
+ * Installs the selected catalog entries; Rust broadcasts `chart:changed` when anything installed
+ * and emits `chart:download-progress` samples tagged with `jobId` while the job runs.
+ */
 export async function installChartCatalogEntries(
   entryIds: string[],
+  jobId: string,
 ): Promise<DetailedInvoke<ChartInstallOutcome | null>> {
   if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
   const result = await safeInvokeDetailed<ChartInstallOutcome | null>(
     "install_chart_catalog_entries",
-    { entryIds },
+    { entryIds, jobId },
     null,
   );
   if (result.failure) logError(`[chart] install_chart_catalog_entries failed: ${result.failure}`);
   else if (result.value) {
     logInfo(
-      `[chart] catalog install: ${result.value.installed.length} installed, ${result.value.skipped.length} skipped, ${result.value.failed.length} failed`,
+      `[chart] catalog install: ${result.value.installed.length} installed, ${result.value.skipped.length} skipped, ${result.value.pending_conversion.length} pending conversion, ${result.value.cancelled.length} cancelled, ${result.value.failed.length} failed`,
     );
   }
   return result;
+}
+
+/** Requests cancellation of the running install job; resolves whether the job was active. */
+export async function cancelChartInstall(jobId: string): Promise<DetailedInvoke<boolean>> {
+  if (!isTauriRuntime()) return { value: false, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<boolean>("cancel_chart_install", { jobId }, false);
+  if (result.failure) logError(`[chart] cancel_chart_install failed: ${result.failure}`);
+  else logInfo(`[chart] cancel_chart_install(${jobId}) → ${result.value}`);
+  return result;
+}
+
+/**
+ * Subscribes to `chart:download-progress`.  Same guarded contract as `safeListen`: outside the
+ * Tauri main frame the handler never fires and a no-op unlisten is returned.
+ */
+export async function onChartDownloadProgress(
+  handler: (progress: ChartDownloadProgress) => void,
+): Promise<() => void> {
+  return safeListen<ChartDownloadProgress>(
+    CHART_DOWNLOAD_EVENT,
+    (event) => handler(event.payload),
+    (message) => logError(`[chart] chart:download-progress subscription failed: ${message}`),
+  );
 }
 
 /** Switches the active archive to an installed one by id — never a path. */

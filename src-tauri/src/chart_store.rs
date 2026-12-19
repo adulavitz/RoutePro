@@ -49,13 +49,18 @@ use serde::{Deserialize, Serialize};
 use crate::chart::{ChartArchive, ChartArchiveInfo, ChartBounds};
 use crate::chart_acquire;
 use crate::chart_catalog::{
-    self, ChartCatalogFilter, ChartCatalogSummary, ChartCatalogView, ChartInstallOutcome,
-    ChartInstallPlan, ChartInstallRefusal, ChartInstallSkip, ChartInstalledEntry,
+    self, CatalogAvailability, ChartCatalogFilter, ChartCatalogSummary, ChartCatalogView,
+    ChartInstallOutcome, ChartInstallPlan, ChartInstallRefusal, ChartInstallSkip,
+    ChartInstalledEntry,
+};
+use crate::chart_download::{
+    build_progress, CancelFlag, ChartDownloadProgress, ProgressMetrics,
 };
 use crate::chart_inventory::{
     self, ArchiveRow, CatalogEntryRow, CatalogSourceRow,
 };
 use crate::chart_manifest;
+use crate::chart_source::{adapter_for, converted_inbox, entry_key, AcquireContext};
 use crate::chart_source_noaa;
 use crate::db::{sweep_staging, Db};
 use crate::settings::get_current_epoch_secs;
@@ -167,10 +172,57 @@ struct StagedInstall {
     source_revision: String,
 }
 
-/// What one catalog entry produced: installed, or skipped because the same archive is present.
+/// What one catalog entry produced: installed/overwritten, skipped, waiting for conversion, or
+/// abandoned by a cancel.
 enum EntryResult {
     Installed(ChartInstalledEntry),
     Skipped(ChartInstallSkip),
+    Pending(ChartInstallRefusal),
+    Cancelled(ChartInstallSkip),
+}
+
+fn cancelled_skip(entry: &CatalogEntryRow) -> ChartInstallSkip {
+    ChartInstallSkip {
+        entry_id: entry.entry_id.clone(),
+        title: entry.title.clone(),
+        archive_id: String::new(),
+        reason: "cancelled by operator".to_string(),
+    }
+}
+
+/// The progress/cancel context for one install job — built by the command from the managed
+/// `ChartJobs` registry and the app handle.
+pub struct InstallJob<'a> {
+    pub job_id: &'a str,
+    pub cancel: &'a CancelFlag,
+    pub emit: &'a dyn Fn(ChartDownloadProgress),
+}
+
+impl InstallJob<'_> {
+    fn emit_phase(
+        &self,
+        entry_id: Option<&str>,
+        phase: &str,
+        index: usize,
+        count: usize,
+        bytes: u64,
+        total: Option<u64>,
+    ) {
+        (self.emit)(build_progress(
+            self.job_id,
+            entry_id,
+            phase,
+            index,
+            count,
+            bytes,
+            total,
+            ProgressMetrics {
+                bytes_remaining: total.map(|value| value.saturating_sub(bytes)),
+                eta_seconds: None,
+                bytes_per_second: None,
+            },
+        ));
+    }
 }
 
 impl ChartStore {
@@ -824,6 +876,86 @@ impl ChartStore {
         }
     }
 
+    /// What the store knows about acquired bundles and converted receipts for the current catalog.
+    fn catalog_availability(
+        &self,
+        snapshot: &chart_inventory::CatalogSnapshot,
+    ) -> Result<CatalogAvailability, String> {
+        let mut availability = CatalogAvailability::default();
+        let bundles = chart_inventory::list_bundles(&self.db)?;
+        for bundle in &bundles {
+            availability.bundles_present.insert(bundle.entry_id.clone());
+            let Some(entry) = snapshot
+                .entries
+                .iter()
+                .find(|entry| entry.entry_id == bundle.entry_id)
+            else {
+                continue;
+            };
+            if bundle.source_id != entry.source_id {
+                continue;
+            }
+            if bundle.revision.trim() != entry.source_revision.trim() {
+                continue;
+            }
+            if bundle.bundle_rel_path.trim().is_empty() {
+                continue;
+            }
+            let Ok(relative) = crate::file_ops::safe_relative_path(&bundle.bundle_rel_path) else {
+                log::warn!(
+                    "chart: bundle {} has an unsafe relative path — ignored",
+                    bundle.entry_id
+                );
+                continue;
+            };
+            let path = self.root.join(relative);
+            let measured = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+            if !path.is_file() || measured != bundle.bundle_bytes {
+                continue;
+            }
+            availability.bundle_current.insert(bundle.entry_id.clone());
+        }
+        let inbox = converted_inbox(&self.root);
+        let mut receipt_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if let Ok(entries) = fs::read_dir(&inbox) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if let Some(stem) = name.strip_suffix(".json") {
+                    receipt_keys.insert(stem.to_string());
+                }
+            }
+        }
+        if !receipt_keys.is_empty() {
+            for entry in &snapshot.entries {
+                if entry.source_kind == "local-file" {
+                    continue;
+                }
+                let Ok(key) = entry_key(&entry.entry_id) else {
+                    continue;
+                };
+                if !receipt_keys.contains(&key) {
+                    continue;
+                }
+                let receipt_path = inbox.join(format!("{key}.json"));
+                let archive_path = inbox.join(format!("{key}.pmtiles"));
+                match chart_acquire::read_receipt(&receipt_path) {
+                    Ok(receipt) => {
+                        if chart_acquire::validate_receipt(&receipt, entry).is_ok()
+                            && archive_path.is_file()
+                        {
+                            availability.conversion_ready.insert(entry.entry_id.clone());
+                        }
+                    }
+                    Err(err) => log::warn!(
+                        "chart: conversion receipt for {} ignored ({err})",
+                        entry.entry_id
+                    ),
+                }
+            }
+        }
+        Ok(availability)
+    }
+
     /// The filtered catalog view, joined against the inventory.
     pub fn catalog_view(
         &self,
@@ -832,9 +964,14 @@ impl ChartStore {
     ) -> Result<ChartCatalogView, String> {
         let snapshot = chart_inventory::read_catalog(&self.db)?;
         let archives = chart_inventory::list_archives(&self.db)?;
+        let availability = match &snapshot {
+            Some(value) => self.catalog_availability(value)?,
+            None => CatalogAvailability::default(),
+        };
         chart_catalog::build_view(
             snapshot,
             &archives,
+            &availability,
             filter,
             stale_after_days,
             get_current_epoch_secs(),
@@ -846,32 +983,45 @@ impl ChartStore {
         let snapshot = chart_inventory::read_catalog(&self.db)?
             .ok_or_else(|| "no chart catalog has been imported yet".to_string())?;
         let archives = chart_inventory::list_archives(&self.db)?;
-        Ok(chart_catalog::plan_install(&snapshot.entries, &archives, entry_ids))
+        let availability = self.catalog_availability(&snapshot)?;
+        Ok(chart_catalog::plan_install(
+            &snapshot.entries,
+            &archives,
+            entry_ids,
+            &availability,
+        ))
     }
 
     /// Installs the selected catalog entries; partial success is reported per entry.
+    ///
+    /// Remote entries acquire their source bundle first (with progress/cancel), then install only
+    /// when a matching converted `.pmtiles` receipt exists — otherwise the outcome reports them as
+    /// `pending_conversion` rather than pretending they were installed.
     pub fn install_catalog_entries(
         &self,
         entry_ids: &[String],
+        job: &InstallJob<'_>,
     ) -> Result<ChartInstallOutcome, String> {
         let _busy = self.begin_install()?;
         let snapshot = chart_inventory::read_catalog(&self.db)?
             .ok_or_else(|| "no chart catalog has been imported yet".to_string())?;
         let archives = chart_inventory::list_archives(&self.db)?;
-        let plan = chart_catalog::plan_install(&snapshot.entries, &archives, entry_ids);
+        let availability = self.catalog_availability(&snapshot)?;
+        let plan =
+            chart_catalog::plan_install(&snapshot.entries, &archives, entry_ids, &availability);
         let mut outcome = ChartInstallOutcome {
             installed: Vec::new(),
-            skipped: plan.already_installed.clone(),
+            skipped: Vec::new(),
             failed: plan.blocked.clone(),
+            pending_conversion: Vec::new(),
+            cancelled: Vec::new(),
             active_archive_id: None,
         };
         let staging_dir = self.root.join(STAGING_DIR);
+        let count = entry_ids.len();
         for (index, entry_id) in entry_ids.iter().enumerate() {
             if entry_ids[..index].contains(entry_id) {
                 continue; // the plan counted a duplicate once
-            }
-            if plan.already_installed.iter().any(|skip| &skip.entry_id == entry_id) {
-                continue;
             }
             if plan.blocked.iter().any(|block| &block.entry_id == entry_id) {
                 continue;
@@ -880,6 +1030,10 @@ impl ChartStore {
             else {
                 continue; // an unknown id was already pushed into `failed` from the plan
             };
+            if job.cancel.is_cancelled() {
+                outcome.cancelled.push(cancelled_skip(entry));
+                continue;
+            }
             let Some(source) = snapshot
                 .sources
                 .iter()
@@ -895,23 +1049,37 @@ impl ChartStore {
                 });
                 continue;
             };
-            match self.install_one_entry(source, entry, index, &staging_dir) {
+            match self.install_one_entry(source, entry, index, count, &staging_dir, job) {
                 Ok(EntryResult::Installed(installed)) => outcome.installed.push(installed),
                 Ok(EntryResult::Skipped(skip)) => outcome.skipped.push(skip),
-                Err(reason) => outcome.failed.push(ChartInstallRefusal {
-                    entry_id: entry.entry_id.clone(),
-                    title: entry.title.clone(),
-                    reason,
-                }),
+                Ok(EntryResult::Pending(refusal)) => outcome.pending_conversion.push(refusal),
+                Ok(EntryResult::Cancelled(skip)) => outcome.cancelled.push(skip),
+                Err(reason) => {
+                    if job.cancel.is_cancelled() {
+                        outcome.cancelled.push(cancelled_skip(entry));
+                        job.emit_phase(Some(&entry.entry_id), "cancelled", index, count, 0, None);
+                    } else {
+                        outcome.failed.push(ChartInstallRefusal {
+                            entry_id: entry.entry_id.clone(),
+                            title: entry.title.clone(),
+                            reason,
+                        });
+                    }
+                }
             }
         }
         outcome.active_archive_id = chart_inventory::active_archive(&self.db)?
             .map(|row| row.archive_id);
-        if !outcome.installed.is_empty() {
+        if !outcome.installed.is_empty()
+            || !outcome.pending_conversion.is_empty()
+            || !outcome.cancelled.is_empty()
+        {
             log::info!(
-                "chart: catalog install finished — {} installed, {} skipped, {} failed",
+                "chart: catalog install finished — {} installed, {} skipped, {} pending conversion, {} cancelled, {} failed",
                 outcome.installed.len(),
                 outcome.skipped.len(),
+                outcome.pending_conversion.len(),
+                outcome.cancelled.len(),
                 outcome.failed.len()
             );
         }
@@ -920,24 +1088,66 @@ impl ChartStore {
 
     fn install_one_entry(
         &self,
-        meta: &CatalogSourceRow,
+        source: &CatalogSourceRow,
         entry: &CatalogEntryRow,
         index: usize,
+        count: usize,
         staging_dir: &Path,
+        job: &InstallJob<'_>,
     ) -> Result<EntryResult, String> {
-        if meta.source_root.trim().is_empty() {
-            return Err(
-                "the catalog has no source folder recorded — re-import the manifest".to_string(),
-            );
+        let adapter = adapter_for(&entry.source_kind)
+            .ok_or_else(|| format!("source kind \"{}\" has no adapter", entry.source_kind))?;
+        let is_remote = entry.source_kind != "local-file";
+        if is_remote {
+            let current = chart_inventory::read_bundle(&self.db, &entry.entry_id)?
+                .filter(|bundle| {
+                    bundle.source_id == entry.source_id
+                        && bundle.revision.trim() == entry.source_revision.trim()
+                        && crate::file_ops::safe_relative_path(&bundle.bundle_rel_path)
+                            .map(|relative| self.root.join(relative).is_file())
+                            .unwrap_or(false)
+                })
+                .is_some();
+            if !current {
+                job.emit_phase(Some(&entry.entry_id), "download", index, count, 0, entry.bytes);
+                let ctx = AcquireContext {
+                    charts_root: &self.root,
+                    job_id: job.job_id,
+                    entry_index: index,
+                    entry_count: count,
+                    cancel: job.cancel,
+                    emit: job.emit,
+                };
+                if let Some(bundle) = adapter.acquire_payload(source, entry, &ctx)? {
+                    chart_inventory::upsert_bundle(&self.db, &bundle)?;
+                    log::info!(
+                        "chart: acquired source bundle for {} ({} bytes, rev {})",
+                        entry.entry_id,
+                        bundle.bundle_bytes,
+                        if bundle.revision.trim().is_empty() { "unversioned" } else { bundle.revision.trim() }
+                    );
+                }
+            }
         }
-        let source = chart_acquire::resolve_local_source(
-            Path::new(&meta.source_root),
-            &entry.source_ref,
-        )?;
-        // The staging file name is derived from the selection index, never from manifest text.
+        if job.cancel.is_cancelled() {
+            return Ok(EntryResult::Cancelled(cancelled_skip(entry)));
+        }
+        job.emit_phase(Some(&entry.entry_id), "install", index, count, entry.bytes.unwrap_or(0), entry.bytes);
+        let resolved = match adapter.resolve_installable(source, entry, &self.root) {
+            Ok(value) => value,
+            Err(reason) if is_remote && reason.starts_with(chart_acquire::NO_RECEIPT_PREFIX) => {
+                return Ok(EntryResult::Pending(ChartInstallRefusal {
+                    entry_id: entry.entry_id.clone(),
+                    title: entry.title.clone(),
+                    reason,
+                }));
+            }
+            Err(reason) => return Err(reason),
+        };
+        // The staging file name is derived from the selection index, never from catalog text.
         let staged = staging_dir.join(format!("catalog-{index}.part"));
-        chart_acquire::stage_copy(&source, &staged)?;
-        let verification = match chart_acquire::verify_payload(&staged, &entry.sha256, entry.bytes) {
+        chart_acquire::stage_copy(&resolved.path, &staged)?;
+        let verification = match chart_acquire::verify_payload(&staged, &resolved.expected_sha256, resolved.expected_bytes) {
             Ok(verification) => verification,
             Err(reason) => {
                 chart_acquire::remove_staged(&staged);
@@ -952,21 +1162,23 @@ impl ChartStore {
             }
         };
         if let Some(existing) = chart_inventory::read_archive(&self.db, &info.archive_id)? {
-            chart_acquire::remove_staged(&staged);
-            return Ok(EntryResult::Skipped(ChartInstallSkip {
-                entry_id: entry.entry_id.clone(),
-                title: entry.title.clone(),
-                archive_id: existing.archive_id.clone(),
-                reason: "the same archive is already installed".to_string(),
-            }));
+            if existing.catalog_entry_id != entry.entry_id {
+                chart_acquire::remove_staged(&staged);
+                return Ok(EntryResult::Skipped(ChartInstallSkip {
+                    entry_id: entry.entry_id.clone(),
+                    title: entry.title.clone(),
+                    archive_id: existing.archive_id.clone(),
+                    reason: format!("the same archive is already installed under catalog entry {}", existing.catalog_entry_id),
+                }));
+            }
         }
         if !verification.checksum_verified {
             log::warn!(
-                "chart: catalog entry {} stated no checksum — the payload was size-checked and \
-                 opened, and is recorded as unverified",
+                "chart: catalog entry {} stated no checksum — the payload was size-checked and opened, and is recorded as unverified",
                 entry.entry_id
             );
         }
+        let overwrote = chart_inventory::archive_by_catalog_entry(&self.db, &entry.entry_id)?.is_some();
         let file_name = format!("{ARCHIVE_PREFIX}{}{ARCHIVE_SUFFIX}", info.archive_id);
         let final_path = self.root.join(&file_name);
         let committed = self.commit_staged(
@@ -983,6 +1195,7 @@ impl ChartStore {
             },
             false,
         )?;
+        job.emit_phase(Some(&entry.entry_id), "done", index, count, committed.info.bytes, Some(committed.info.bytes));
         log::info!(
             "chart: installed {} \"{}\" ({} bytes) from catalog entry {}",
             committed.info.archive_id,
@@ -995,8 +1208,10 @@ impl ChartStore {
             archive_id: committed.info.archive_id,
             title: committed.info.title,
             activated: committed.activated,
+            overwrote,
         }))
     }
+
 }
 
 #[cfg(test)]
@@ -1038,6 +1253,20 @@ mod tests {
         fs::create_dir_all(&data).expect("data dir");
         let db = Arc::new(Db::open(&data).expect("db"));
         ChartStore::open(scratch.join("charts"), db)
+    }
+
+    fn run_install(
+        store: &ChartStore,
+        ids: &[String],
+    ) -> Result<crate::chart_catalog::ChartInstallOutcome, String> {
+        let cancel = CancelFlag::new();
+        let emit = |_progress: ChartDownloadProgress| {};
+        let job = InstallJob {
+            job_id: "test-job",
+            cancel: &cancel,
+            emit: &emit,
+        };
+        store.install_catalog_entries(ids, &job)
     }
 
     fn source_archive(scratch: &Scratch, name: &str, tile: &[u8]) -> PathBuf {
@@ -1356,7 +1585,7 @@ mod tests {
         assert_eq!(plan.blocked.len(), 1);
         assert_eq!(plan.approx_bytes, Some(bytes));
 
-        let outcome = store.install_catalog_entries(&ids).expect("install");
+        let outcome = run_install(&store, &ids).expect("install");
         assert_eq!(outcome.installed.len(), 1);
         assert!(outcome.installed[0].activated, "a first install becomes active");
         assert_eq!(outcome.failed.len(), 1);
@@ -1380,12 +1609,11 @@ mod tests {
         assert_eq!(a.install_state, "installed");
         assert!(a.installed_is_active);
 
-        let again = store
-            .install_catalog_entries(&["a".to_string()])
-            .expect("again");
-        assert!(again.installed.is_empty());
-        assert_eq!(again.skipped.len(), 1);
-        assert_eq!(store.status().archives_on_disk, 1);
+        let again = run_install(&store, &["a".to_string()]).expect("again");
+        assert_eq!(again.installed.len(), 1, "selecting an installed row reinstalls it");
+        assert!(again.installed[0].overwrote);
+        assert!(again.skipped.is_empty());
+        assert_eq!(store.status().archives_on_disk, 1, "the archive file was replaced, not duplicated");
     }
 
     #[test]
@@ -1411,8 +1639,7 @@ mod tests {
         let store = open_store(&scratch);
         store.import_catalog(&manifest).expect("import");
 
-        let first = store
-            .install_catalog_entries(&["a".to_string(), "b".to_string()])
+        let first = run_install(&store, &["a".to_string(), "b".to_string()])
             .expect("install a and b");
         assert_eq!(first.installed.len(), 2);
         assert!(first
@@ -1439,9 +1666,7 @@ mod tests {
             .clone();
 
         // A bad checksum fails only its own entry and leaves no staged copy behind.
-        let bad = store
-            .install_catalog_entries(&["bad".to_string()])
-            .expect("bad run");
+        let bad = run_install(&store, &["bad".to_string()]).expect("bad run");
         assert!(bad.installed.is_empty());
         assert_eq!(bad.failed.len(), 1);
         assert!(
@@ -1490,6 +1715,114 @@ mod tests {
             .expect("plan");
         assert_eq!(plan.overwrites.len(), 1);
         assert_eq!(plan.overwrites[0].existing_archive_id, archive_a);
+    }
+    #[test]
+    fn a_noaa_entry_installs_from_a_matching_converted_receipt_and_overwrites() {
+        let scratch = Scratch::new("noaa-converted");
+        let data = scratch.join("data");
+        fs::create_dir_all(&data).expect("data dir");
+        let db = Arc::new(Db::open(&data).expect("db"));
+        let store = ChartStore::open(scratch.join("charts"), Arc::clone(&db));
+        let fixture = source_archive(&scratch, "conv/noaa-local.pmtiles", CENTRE_TILE);
+        let inbox = store.root().join("converted");
+        fs::create_dir_all(&inbox).expect("inbox");
+        let entry_id = "noaa-enc:US5HOUCH";
+        let key = entry_key(entry_id).expect("key");
+        let archive_path = inbox.join(format!("{key}.pmtiles"));
+        fs::copy(&fixture, &archive_path).expect("copy fixture");
+        let sha = chart_acquire::sha256_file(&archive_path).expect("sha");
+        let bytes = fs::metadata(&archive_path).expect("meta").len();
+        let receipt = chart_acquire::ConversionReceipt {
+            schema_version: 1,
+            entry_id: entry_id.to_string(),
+            cell: "US5HOUCH".to_string(),
+            revision: "6.0".to_string(),
+            archive_sha256: sha.clone(),
+            archive_bytes: bytes,
+            cells: vec!["US5HOUCH".to_string()],
+            built_epoch_secs: get_current_epoch_secs(),
+        };
+        fs::write(
+            inbox.join(format!("{key}.json")),
+            serde_json::to_string(&receipt).expect("json"),
+        )
+        .expect("receipt");
+        let source = CatalogSourceRow {
+            source_id: "noaa-enc".to_string(),
+            catalog_id: "noaa-enc".to_string(),
+            title: "NOAA ENC Product Catalog".to_string(),
+            issued_epoch_secs: get_current_epoch_secs() - 86_400,
+            retrieved_epoch_secs: get_current_epoch_secs(),
+            source_file_name: "ENCProdCat.xml".to_string(),
+            source_root: String::new(),
+            source_url: chart_source_noaa::NOAA_CATALOG_URL.to_string(),
+        };
+        let draft = chart_manifest::CatalogEntryDraft {
+            entry_id: entry_id.to_string(),
+            kind: "s57-pmtiles".to_string(),
+            title: "Texas - Houston Ship Channel".to_string(),
+            region: "17".to_string(),
+            states: vec!["TX".to_string()],
+            scale_band: "harbour".to_string(),
+            bounds: ChartBounds {
+                min_longitude: -95.2,
+                min_latitude: 29.4,
+                max_longitude: -94.6,
+                max_latitude: 29.9,
+            },
+            min_zoom: 9,
+            max_zoom: 15,
+            bytes: Some(71062),
+            sha256: String::new(),
+            source_kind: "noaa-enc".to_string(),
+            source_ref: "https://www.charts.noaa.gov/ENCs/US5HOUCH.zip".to_string(),
+            source_revision: "6.0".to_string(),
+            source_updated_epoch_secs: 0,
+            source_status: "Active".to_string(),
+            payload_form: "s57-enc-zip".to_string(),
+            catalog_issued_epoch_secs: get_current_epoch_secs() - 86_400,
+        };
+        chart_inventory::replace_catalog_for_source(&db, &source, &[draft]).expect("catalog");
+        chart_inventory::upsert_bundle(
+            &db,
+            &chart_inventory::BundleRow {
+                entry_id: entry_id.to_string(),
+                source_id: "noaa-enc".to_string(),
+                revision: "6.0".to_string(),
+                bundle_sha256: "a".repeat(64),
+                bundle_bytes: 1,
+                bundle_rel_path: "sources/noaa/US5HOUCH/6.0/bundle.zip".to_string(),
+                downloaded_epoch_secs: get_current_epoch_secs(),
+            },
+        )
+        .expect("bundle row");
+        let bundle_path = store.root().join("sources/noaa/US5HOUCH/6.0/bundle.zip");
+        fs::create_dir_all(bundle_path.parent().expect("parent")).expect("bundle dir");
+        fs::write(&bundle_path, b"x").expect("bundle file");
+
+        let view = store
+            .catalog_view(&ChartCatalogFilter::default(), 180)
+            .expect("view");
+        let info = view
+            .entries
+            .iter()
+            .find(|entry| entry.entry_id == entry_id)
+            .expect("entry");
+        assert_eq!(info.download_state, "downloaded");
+        assert_eq!(info.conversion_state, "ready");
+        assert!(info.source_supported);
+
+        let ids = vec![entry_id.to_string()];
+        let outcome = run_install(&store, &ids).expect("install");
+        assert_eq!(outcome.installed.len(), 1);
+        assert_eq!(outcome.installed[0].entry_id, entry_id);
+        let row = chart_inventory::archive_by_catalog_entry(&db, entry_id)
+            .expect("row")
+            .expect("installed");
+        assert_eq!(row.source_revision, "6.0");
+        let again = run_install(&store, &ids).expect("overwrite");
+        assert!(again.installed[0].overwrote);
+        assert_eq!(store.status().archives_on_disk, 1);
     }
 }
 

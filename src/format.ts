@@ -118,3 +118,17 @@ export function epochSecsFromDateInput(value: string): number | null {
   return Math.floor(millis / 1000);
 }
 
+/**
+ * An ETA in seconds as a short operator label, or the honest "estimating…" when Rust has not yet
+ * measured enough samples (`null`).  Never rounds a missing value into "0s".
+ */
+export function formatEtaSeconds(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return "estimating…";
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  if (minutes < 60) return `${minutes}m ${rest}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
+}
+

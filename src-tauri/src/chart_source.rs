@@ -12,7 +12,23 @@
 // A future agency (CHS, UKHO, a custom mirror) adds an adapter here and a `source_kind` value; the
 // catalog table stores `source_kind` as text with no SQL CHECK, so no rebuild is needed.
 
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+use crate::chart_download::{CancelFlag, ChartDownloadProgress};
+use crate::chart_inventory::{BundleRow, CatalogEntryRow, CatalogSourceRow};
 use crate::chart_manifest::{PAYLOAD_FORMS, SOURCE_KINDS};
+
+/// Everything an adapter needs while acquiring one entry's payload (progress + cancellation).
+pub struct AcquireContext<'a> {
+    pub charts_root: &'a Path,
+    pub job_id: &'a str,
+    pub entry_index: usize,
+    pub entry_count: usize,
+    pub cancel: &'a CancelFlag,
+    pub emit: &'a dyn Fn(ChartDownloadProgress),
+}
 
 /// What a source adapter can do.  The modal renders its actions from these capabilities rather
 /// than hardcoding an agency name.
@@ -24,12 +40,47 @@ pub struct SourceCapabilities {
     pub download_payload: bool,
 }
 
-/// One catalog source implementation.  The methods each adapter needs at execution time are added
-/// alongside the code that calls them; this trait is the stable identity/capability contract.
+/// The installable file an adapter resolved for one entry, with the identity to verify after the
+/// file is copied into staging.
+#[derive(Clone, Debug)]
+pub struct ResolvedPayload {
+    pub path: PathBuf,
+    pub expected_sha256: String,
+    pub expected_bytes: Option<u64>,
+}
+
+/// One catalog source implementation.  Payload methods have honest defaults so a source with no
+/// downloader (a local manifest) needs only its identity and resolver.
 pub trait ChartSourceAdapter: Send + Sync {
     fn id(&self) -> &'static str;
     fn display_name(&self) -> &'static str;
     fn capabilities(&self) -> SourceCapabilities;
+
+    /// Acquires the entry's source payload into the managed cache when the source needs it.
+    /// Returns the bundle record written for a remote acquisition, or `None` when nothing was
+    /// downloaded (local-file reads beside the manifest).
+    fn acquire_payload(
+        &self,
+        _source: &CatalogSourceRow,
+        _entry: &CatalogEntryRow,
+        _ctx: &AcquireContext<'_>,
+    ) -> Result<Option<BundleRow>, String> {
+        Ok(None)
+    }
+
+    /// Resolves the installable `.pmtiles` file for an entry (a manifest-relative payload for
+    /// `local-file`, or the conversion receipt's archive for `noaa-enc`).
+    fn resolve_installable(
+        &self,
+        _source: &CatalogSourceRow,
+        _entry: &CatalogEntryRow,
+        _charts_root: &Path,
+    ) -> Result<ResolvedPayload, String> {
+        Err(format!(
+            "source \"{}\" has no installable payload resolver",
+            self.id()
+        ))
+    }
 }
 
 pub struct LocalFileAdapter;
@@ -49,6 +100,26 @@ impl ChartSourceAdapter for LocalFileAdapter {
             download_payload: false,
         }
     }
+
+    fn resolve_installable(
+        &self,
+        source: &CatalogSourceRow,
+        entry: &CatalogEntryRow,
+        _charts_root: &Path,
+    ) -> Result<ResolvedPayload, String> {
+        if source.source_root.trim().is_empty() {
+            return Err(
+                "the catalog has no source folder recorded — re-import the manifest".to_string(),
+            );
+        }
+        let path =
+            crate::chart_acquire::resolve_local_source(Path::new(&source.source_root), &entry.source_ref)?;
+        Ok(ResolvedPayload {
+            path,
+            expected_sha256: entry.sha256.clone(),
+            expected_bytes: entry.bytes,
+        })
+    }
 }
 
 pub struct NoaaEncAdapter;
@@ -65,10 +136,32 @@ impl ChartSourceAdapter for NoaaEncAdapter {
     fn capabilities(&self) -> SourceCapabilities {
         SourceCapabilities {
             refresh_catalog: true,
-            // Flipped true by the downloader; until then NOAA rows are catalogued and honestly
-            // named as not installable.
-            download_payload: false,
+            download_payload: true,
         }
+    }
+
+    fn acquire_payload(
+        &self,
+        source: &CatalogSourceRow,
+        entry: &CatalogEntryRow,
+        ctx: &AcquireContext<'_>,
+    ) -> Result<Option<BundleRow>, String> {
+        crate::chart_source_noaa::acquire_enc_bundle(source, entry, ctx).map(Some)
+    }
+
+    fn resolve_installable(
+        &self,
+        _source: &CatalogSourceRow,
+        entry: &CatalogEntryRow,
+        charts_root: &Path,
+    ) -> Result<ResolvedPayload, String> {
+        let (path, receipt) =
+            crate::chart_acquire::resolve_converted_archive(charts_root, entry)?;
+        Ok(ResolvedPayload {
+            path,
+            expected_sha256: receipt.archive_sha256,
+            expected_bytes: Some(receipt.archive_bytes),
+        })
     }
 }
 
@@ -119,12 +212,11 @@ pub fn source_support(source_kind: &str, payload_form: &str) -> Result<(), Strin
                 .to_string(),
         );
     }
-    if !adapter.capabilities().download_payload && adapter.id() == "noaa-enc" {
-        return Err(
-            "NOAA ENC payload download is not enabled in this build — the catalog can be refreshed \
-             and its rows are catalogued, not installed"
-                .to_string(),
-        );
+    if adapter.id() != "local-file" && !adapter.capabilities().download_payload {
+        return Err(format!(
+            "source \"{}\" cannot download payloads in this build",
+            adapter.id()
+        ));
     }
     Ok(())
 }
@@ -240,6 +332,57 @@ pub fn rfc3339_utc_to_epoch_secs(text: &str) -> Result<i64, String> {
     Ok(civil_date_to_epoch_secs(date)? + hours * 3600 + minutes * 60 + seconds)
 }
 
+/// A single safe path component for a managed folder name: ASCII alphanumeric plus `.`, `-`, `_`,
+/// non-empty, at most 64 characters, and never `.`/`..`.
+pub fn safe_component(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return Err("a bundle folder component must be 1–64 characters".to_string());
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err("a bundle folder component must not be a relative path".to_string());
+    }
+    if !trimmed
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_')
+    {
+        return Err(format!(
+            "\"{trimmed}\" contains a character that is not safe in a folder name"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// A deterministic, filesystem-safe key for an entry id: the id with unsafe characters replaced by
+/// `_`, plus the first 8 hex characters of SHA-256(entry id) so two ids that sanitise alike cannot
+/// collide.  The converter script computes the same key (`node:crypto`).
+pub fn entry_key(entry_id: &str) -> Result<String, String> {
+    if entry_id.trim().is_empty() || entry_id.len() > 128 {
+        return Err("an entry id must be 1–128 characters to derive a file key".to_string());
+    }
+    let sanitised: String = entry_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let digest = Sha256::digest(entry_id.as_bytes());
+    let mut suffix = String::with_capacity(8);
+    for byte in digest.iter().take(4) {
+        suffix.push_str(&format!("{byte:02x}"));
+    }
+    Ok(format!("{sanitised}_{suffix}"))
+}
+
+/// The managed inbox where a converted `.pmtiles` plus its receipt are read from.
+pub fn converted_inbox(charts_root: &Path) -> PathBuf {
+    charts_root.join("converted")
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -256,8 +399,23 @@ mod tests {
         assert!(bad_form.contains("payload form"), "{bad_form}");
         let mismatch = source_support("local-file", "s57-enc-zip").expect_err("form/source mismatch");
         assert!(mismatch.contains("cannot deliver"), "{mismatch}");
-        let disabled = source_support("noaa-enc", "s57-enc-zip").expect_err("catalog only in this build");
-        assert!(disabled.contains("not enabled in this build"), "{disabled}");
+        assert!(source_support("noaa-enc", "s57-enc-zip").is_ok());
+        let noaa_wrong_form = source_support("noaa-enc", "pmtiles").expect_err("noaa is not pmtiles");
+        assert!(noaa_wrong_form.contains("S-57 exchange set"), "{noaa_wrong_form}");
+    }
+
+    #[test]
+    fn entry_keys_and_components_are_deterministic_and_safe() {
+        let key = entry_key("noaa-enc:US5HOUCH").expect("key");
+        assert!(key.starts_with("noaa-enc_US5HOUCH_"));
+        assert_eq!(key.len(), "noaa-enc_US5HOUCH_".len() + 8);
+        assert_eq!(key, entry_key("noaa-enc:US5HOUCH").expect("same key"));
+        assert_ne!(key, entry_key("noaa-enc:US5HOUCH2").expect("different key"));
+        assert!(entry_key("").is_err());
+        assert!(safe_component("6.0").is_ok());
+        assert!(safe_component("..").is_err());
+        assert!(safe_component("a/b").is_err());
+        assert!(safe_component("").is_err());
     }
 
     #[test]

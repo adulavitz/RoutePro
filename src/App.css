@@ -1083,4 +1083,15 @@
   gap: var(--space-2);
 }
 
+.chart-catalog__progress {
+  gap: var(--space-3);
+}
+
+.chart-catalog__progress-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
 

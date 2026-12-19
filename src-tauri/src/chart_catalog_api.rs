@@ -24,8 +24,12 @@ use crate::chart_backdrop::ChartBackdrop;
 use crate::chart_catalog::{
     ChartCatalogFilter, ChartCatalogSummary, ChartCatalogView, ChartInstallOutcome, ChartInstallPlan,
 };
-use crate::chart_store::ChartStore;
+use crate::chart_download::{ChartDownloadProgress, ChartJobs};
+use crate::chart_store::{ChartStore, InstallJob};
 use crate::{chart_api::CHART_EVENT, file_ops};
+
+/// Emitted for every download/install progress sample and phase change.
+pub const CHART_DOWNLOAD_EVENT: &str = "chart:download-progress";
 
 /// The filtered catalog view.  `staleAfterDays` comes from the persisted preference; a caller
 /// that omits it gets the default threshold (the same value `AppSettings::default()` carries).
@@ -80,21 +84,40 @@ pub async fn preview_chart_catalog_install(
         .map_err(|err| format!("the catalog preview task failed ({err})"))?
 }
 
-/// Installs the selected catalog entries and broadcasts `chart:changed` when anything installed.
+/// Installs the selected catalog entries, emitting `chart:download-progress` events and honouring
+/// `cancel_chart_install(job_id)`.  Broadcasts `chart:changed` when anything installed.
 #[tauri::command]
 pub async fn install_chart_catalog_entries(
     app: AppHandle,
     state: State<'_, Arc<ChartStore>>,
     backdrop: State<'_, Arc<ChartBackdrop>>,
+    jobs: State<'_, Arc<ChartJobs>>,
     entry_ids: Vec<String>,
+    job_id: String,
 ) -> Result<ChartInstallOutcome, String> {
     let store = Arc::clone(&state);
+    let jobs_handle = Arc::clone(jobs.inner());
+    let cancel = jobs_handle.begin(&job_id)?;
     let task_store = Arc::clone(&store);
-    let outcome = tauri::async_runtime::spawn_blocking(move || {
-        task_store.install_catalog_entries(&entry_ids)
+    let task_job_id = job_id.clone();
+    let task_app = app.clone();
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        let emit = move |progress: ChartDownloadProgress| {
+            if let Err(err) = task_app.emit(CHART_DOWNLOAD_EVENT, &progress) {
+                log::warn!("chart: the download progress broadcast failed ({err})");
+            }
+        };
+        let job = InstallJob {
+            job_id: &task_job_id,
+            cancel: &cancel,
+            emit: &emit,
+        };
+        task_store.install_catalog_entries(&entry_ids, &job)
     })
     .await
-    .map_err(|err| format!("the catalog install task failed ({err})"))??;
+    .map_err(|err| format!("the catalog install task failed ({err})"));
+    jobs_handle.finish(&job_id);
+    let outcome = task??;
 
     if !outcome.installed.is_empty() {
         let status = chart_api::composed_status(&store, backdrop.inner());
@@ -103,6 +126,15 @@ pub async fn install_chart_catalog_entries(
         }
     }
     Ok(outcome)
+}
+
+/// Requests cancellation of the running install job with this id; returns whether it was active.
+#[tauri::command]
+pub async fn cancel_chart_install(
+    jobs: State<'_, Arc<ChartJobs>>,
+    job_id: String,
+) -> Result<bool, String> {
+    jobs.cancel(&job_id)
 }
 
 /// Switches the active archive to an installed one by id — never a path.

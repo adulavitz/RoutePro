@@ -1822,3 +1822,24 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   live catalog structure measured 10.5 MB / 7,238 cells / 7,114 Active / 124 Cancelled); `npm run
   tauri build`; LLM delegate review (`ocr review` failed: OpenRouter provider not configured).
 
+
+## Verified Gates (2026-12-19, Phase 15 C3 — downloader, progress/ETA/cancel, overwrite, receipt)
+- `npx tsc --noEmit` exit 0; `npm run check:catalog` OK (7 commands; `reqwest` only in
+  `chart_download.rs`; CSP unchanged; `Progress` bound to measured `total_bytes`; no timer;
+  overwrite/pending fields; receipt flags); `check:tokens` 145/4; `check:palette` OK;
+  `check:settings` 6; `check:telemetry` OK; `check:symbols` 52/52.
+- `npm run build` → exit 0; 145 modules; CSS 110.67 kB; JS 1,476.90 kB; docs 40 files / 0.89 MB.
+- `cargo check --all-targets` → exit 0 zero warnings; `cargo test --lib` → **175 passed, 0 failed,
+  2 ignored** (new: ETA honesty, job registry cancel, progress DTO, entry-key safety, safe zip
+  extraction incl. traversal/wrong-cell refusal, conversion receipt validation + hash mismatch,
+  NOAA overwrite plan, receipt-gated NOAA install + overwrite, multi-source plan expectations).
+- Converter receipt smoke: `convert-enc.mjs --bundle tile-sandbox-eval/scratch/enc/US5HOUCH
+  --entry-id noaa-enc:US5HOUCH --revision 6.0 --out …/converted-smoke/noaa-enc_US5HOUCH_0156e25b.pmtiles
+  --receipt-out …json` → 16 layers, 925 features, 155,101 bytes, 0 clip warnings; receipt
+  `schema_version 1`, sha `b9f68a1b…`, bytes 155101, cells [US5HOUCH].
+- `npm run tauri:dev` controlled smoke → 44 log lines: `schema version 6`,
+  `52 symbol image(s) registered at 24px ×2`, dashboard booted, style built, first tiles served,
+  0 ERROR/WARN; tree stopped.
+- Not run/owed: interactive Check NOAA ENC catalog / Review → Install / Cancel click-through (no
+  input automation); operator visual pass; `npm run tauri build`; docs-site update.
+

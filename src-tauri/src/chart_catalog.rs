@@ -99,9 +99,24 @@ pub struct ChartCatalogEntryInfo {
     pub age_days: Option<i64>,
     /// `not-installed` | `installed` | `update-available`.
     pub install_state: String,
+    /// `not-required` | `not-downloaded` | `downloaded` | `stale` (the source bundle cache).
+    pub download_state: String,
+    /// `not-required` | `pending` | `ready` (a matching converted `.pmtiles` receipt).
+    pub conversion_state: String,
     pub installed_archive_id: Option<String>,
     pub installed_epoch_secs: Option<i64>,
     pub installed_is_active: bool,
+}
+
+/// What the store knows about acquired bundles and converted receipts for this view/plan.
+#[derive(Default, Clone, Debug)]
+pub struct CatalogAvailability {
+    /// Entry ids whose acquired bundle matches the catalog revision.
+    pub bundle_current: HashSet<String>,
+    /// Entry ids with any acquired bundle recorded (current or stale).
+    pub bundles_present: HashSet<String>,
+    /// Entry ids with a conversion receipt whose revision matches the catalog entry.
+    pub conversion_ready: HashSet<String>,
 }
 
 /// Distinct facet values for the filter controls (computed over the unfiltered catalog).
@@ -123,13 +138,16 @@ pub struct ChartCatalogView {
     pub now_epoch_secs: i64,
 }
 
-/// One catalog entry that installing would overwrite (a different payload for the same entry).
+/// One catalog entry that installing would overwrite (a selected row whose entry already has an
+/// installed archive).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct ChartInstallOverwrite {
     pub entry_id: String,
     pub title: String,
     pub existing_archive_id: String,
     pub existing_title: String,
+    /// `update` (revision/checksum differs) or `reinstall` (same identity, explicit overwrite).
+    pub reason: String,
 }
 
 /// One requested entry that will not be installed, with the reason.
@@ -155,14 +173,17 @@ pub struct ChartInstallPlan {
     pub requested: usize,
     /// Requested entries that pass the kind/source checks (installed or not).
     pub installable: usize,
-    /// Entries that would actually be installed (skips and blocked excluded).
+    /// Entries that would be installed/overwritten in this run.
     pub install_count: usize,
-    /// Sum of the stated sizes for entries that would be installed; `null` when none stated one.
+    /// Entries whose source bundle would be downloaded first.
+    pub download_count: usize,
+    /// Selected remote entries that would download but have no matching converted PMTiles yet.
+    pub conversion_pending: Vec<ChartInstallRefusal>,
+    /// Sum of stated sizes for entries that would download or install locally; `null` when none.
     pub approx_bytes: Option<u64>,
     pub bytes_known_entries: usize,
     pub bytes_unknown_entries: usize,
     pub overwrites: Vec<ChartInstallOverwrite>,
-    pub already_installed: Vec<ChartInstallSkip>,
     pub blocked: Vec<ChartInstallRefusal>,
 }
 
@@ -173,6 +194,7 @@ pub struct ChartInstalledEntry {
     pub archive_id: String,
     pub title: String,
     pub activated: bool,
+    pub overwrote: bool,
 }
 
 /// The result of one multi-entry install run — partial success is reported per entry.
@@ -181,6 +203,10 @@ pub struct ChartInstallOutcome {
     pub installed: Vec<ChartInstalledEntry>,
     pub skipped: Vec<ChartInstallSkip>,
     pub failed: Vec<ChartInstallRefusal>,
+    /// Remote entries whose bundle was acquired but whose converted PMTiles is not ready yet.
+    pub pending_conversion: Vec<ChartInstallRefusal>,
+    /// Entries abandoned because the operator cancelled the job.
+    pub cancelled: Vec<ChartInstallSkip>,
     pub active_archive_id: Option<String>,
 }
 
@@ -256,6 +282,7 @@ fn distinct_sorted(values: impl Iterator<Item = String>) -> Vec<String> {
 pub fn build_view(
     snapshot: Option<CatalogSnapshot>,
     archives: &[ArchiveRow],
+    availability: &CatalogAvailability,
     filter: &ChartCatalogFilter,
     stale_after_days: i64,
     now_epoch_secs: i64,
@@ -391,6 +418,23 @@ pub fn build_view(
         }
         let kind_reason = installability(&entry.kind).err();
         let source_reason = source_support(&entry.source_kind, &entry.payload_form).err();
+        let is_remote = entry.source_kind != "local-file";
+        let download_state = if !is_remote {
+            "not-required"
+        } else if availability.bundle_current.contains(&entry.entry_id) {
+            "downloaded"
+        } else if availability.bundles_present.contains(&entry.entry_id) {
+            "stale"
+        } else {
+            "not-downloaded"
+        };
+        let conversion_state = if !is_remote {
+            "not-required"
+        } else if availability.conversion_ready.contains(&entry.entry_id) {
+            "ready"
+        } else {
+            "pending"
+        };
         entries.push(ChartCatalogEntryInfo {
             entry_id: entry.entry_id.clone(),
             source_id: entry.source_id.clone(),
@@ -416,6 +460,8 @@ pub fn build_view(
             catalog_issued_epoch_secs: entry.catalog_issued_epoch_secs,
             age_days: age,
             install_state: state.to_string(),
+            download_state: download_state.to_string(),
+            conversion_state: conversion_state.to_string(),
             installed_archive_id: installed.map(|row| row.archive_id.clone()),
             installed_epoch_secs: installed.map(|row| row.installed_epoch_secs),
             installed_is_active: installed.is_some_and(|row| row.is_active),
@@ -431,20 +477,27 @@ pub fn build_view(
 }
 
 /// The dry-run summary for a selection — the same classification the install then follows.
+///
+/// Selecting a row that is already installed is an explicit **overwrite** (`reinstall` when the
+/// identity matches, `update` when it differs).  A remote (`noaa-enc`) entry whose conversion
+/// receipt is not ready is classified as `conversion_pending` — it still downloads its source
+/// bundle, and the outcome says so per entry instead of silently skipping it.
 pub fn plan_install(
     entries: &[CatalogEntryRow],
     archives: &[ArchiveRow],
     entry_ids: &[String],
+    availability: &CatalogAvailability,
 ) -> ChartInstallPlan {
     let mut seen: HashSet<String> = HashSet::new();
     let mut requested = 0_usize;
     let mut installable = 0_usize;
     let mut install_count = 0_usize;
+    let mut download_count = 0_usize;
     let mut bytes_sum = 0_u64;
     let mut bytes_known = 0_usize;
     let mut bytes_unknown = 0_usize;
     let mut overwrites = Vec::new();
-    let mut already_installed = Vec::new();
+    let mut conversion_pending = Vec::new();
     let mut blocked = Vec::new();
 
     for entry_id in entry_ids {
@@ -480,40 +533,52 @@ pub fn plan_install(
         let installed = archives
             .iter()
             .find(|row| row.catalog_entry_id == entry.entry_id);
-        match installed {
-            Some(row) if install_state_for(entry, Some(row)) == "installed" => {
-                already_installed.push(ChartInstallSkip {
-                    entry_id: entry.entry_id.clone(),
-                    title: entry.title.clone(),
-                    archive_id: row.archive_id.clone(),
-                    reason: "already installed".to_string(),
-                });
-            }
-            Some(row) => {
-                overwrites.push(ChartInstallOverwrite {
-                    entry_id: entry.entry_id.clone(),
-                    title: entry.title.clone(),
-                    existing_archive_id: row.archive_id.clone(),
-                    existing_title: row.title.clone(),
-                });
-                install_count += 1;
-                match entry.bytes {
-                    Some(bytes) => {
-                        bytes_sum += bytes;
-                        bytes_known += 1;
-                    }
-                    None => bytes_unknown += 1,
+        if let Some(row) = installed {
+            let reason = if install_state_for(entry, Some(row)) == "update-available" {
+                "update"
+            } else {
+                "reinstall"
+            };
+            overwrites.push(ChartInstallOverwrite {
+                entry_id: entry.entry_id.clone(),
+                title: entry.title.clone(),
+                existing_archive_id: row.archive_id.clone(),
+                existing_title: row.title.clone(),
+                reason: reason.to_string(),
+            });
+        }
+        let is_remote = entry.source_kind != "local-file";
+        let bundle_current =
+            !is_remote || availability.bundle_current.contains(&entry.entry_id);
+        let conversion_ready =
+            !is_remote || availability.conversion_ready.contains(&entry.entry_id);
+        if is_remote && !bundle_current {
+            download_count += 1;
+        }
+        let revision_label = if entry.source_revision.trim().is_empty() {
+            "unversioned"
+        } else {
+            entry.source_revision.trim()
+        };
+        if !conversion_ready {
+            conversion_pending.push(ChartInstallRefusal {
+                entry_id: entry.entry_id.clone(),
+                title: entry.title.clone(),
+                reason: format!(
+                    "the S-57 bundle will be downloaded, but no converted PMTiles for revision {revision_label} exists yet — run scripts/chart-pipeline/convert-enc.mjs for this entry",
+                ),
+            });
+        } else {
+            install_count += 1;
+        }
+        let counts_bytes = if is_remote { !bundle_current } else { true };
+        if counts_bytes {
+            match entry.bytes {
+                Some(bytes) => {
+                    bytes_sum += bytes;
+                    bytes_known += 1;
                 }
-            }
-            None => {
-                install_count += 1;
-                match entry.bytes {
-                    Some(bytes) => {
-                        bytes_sum += bytes;
-                        bytes_known += 1;
-                    }
-                    None => bytes_unknown += 1,
-                }
+                None => bytes_unknown += 1,
             }
         }
     }
@@ -522,11 +587,12 @@ pub fn plan_install(
         requested,
         installable,
         install_count,
+        download_count,
+        conversion_pending,
         approx_bytes: if bytes_known > 0 { Some(bytes_sum) } else { None },
         bytes_known_entries: bytes_known,
         bytes_unknown_entries: bytes_unknown,
         overwrites,
-        already_installed,
         blocked,
     }
 }
@@ -648,7 +714,7 @@ mod tests {
 
     #[test]
     fn a_missing_catalog_answers_an_empty_view_not_an_error() {
-        let view = build_view(None, &[], &ChartCatalogFilter::default(), 180, NOW).expect("view");
+        let view = build_view(None, &[], &CatalogAvailability::default(), &ChartCatalogFilter::default(), 180, NOW).expect("view");
         assert!(view.sources.is_empty());
         assert!(view.entries.is_empty());
         assert_eq!(view.stale_after_days, 180);
@@ -673,7 +739,7 @@ mod tests {
         let catalog = snapshot(vec![a, b, c]);
         let archives = vec![installed_a];
 
-        let all = build_view(Some(catalog.clone()), &archives, &ChartCatalogFilter::default(), 180, NOW)
+        let all = build_view(Some(catalog.clone()), &archives, &CatalogAvailability::default(), &ChartCatalogFilter::default(), 180, NOW)
             .expect("all");
         assert_eq!(all.entries.len(), 3);
         assert_eq!(all.facets.regions, vec!["East".to_string(), "West".to_string()]);
@@ -691,7 +757,7 @@ mod tests {
             region: Some("West".to_string()),
             ..Default::default()
         };
-        let west = build_view(Some(catalog.clone()), &archives, &region, 180, NOW).expect("west");
+        let west = build_view(Some(catalog.clone()), &archives, &CatalogAvailability::default(), &region, 180, NOW).expect("west");
         assert_eq!(west.entries.len(), 2);
         assert_eq!(west.facets.regions.len(), 2, "facets stay unfiltered");
 
@@ -699,14 +765,14 @@ mod tests {
             scale_band: Some("approach".to_string()),
             ..Default::default()
         };
-        let approach = build_view(Some(catalog.clone()), &archives, &band, 180, NOW).expect("band");
+        let approach = build_view(Some(catalog.clone()), &archives, &CatalogAvailability::default(), &band, 180, NOW).expect("band");
         assert_eq!(approach.entries.len(), 2);
 
         let installed = ChartCatalogFilter {
             install_status: Some("installed".to_string()),
             ..Default::default()
         };
-        let inst = build_view(Some(catalog.clone()), &archives, &installed, 180, NOW).expect("inst");
+        let inst = build_view(Some(catalog.clone()), &archives, &CatalogAvailability::default(), &installed, 180, NOW).expect("inst");
         assert_eq!(inst.entries.len(), 1);
         assert_eq!(inst.entries[0].entry_id, "a");
 
@@ -714,7 +780,7 @@ mod tests {
             install_status: Some("not-installed".to_string()),
             ..Default::default()
         };
-        let uninst = build_view(Some(catalog.clone()), &archives, &not_installed, 180, NOW)
+        let uninst = build_view(Some(catalog.clone()), &archives, &CatalogAvailability::default(), &not_installed, 180, NOW)
             .expect("uninst");
         assert_eq!(uninst.entries.len(), 2);
 
@@ -722,9 +788,9 @@ mod tests {
             stale_only: Some(true),
             ..Default::default()
         };
-        let old = build_view(Some(catalog.clone()), &archives, &stale, 180, NOW).expect("stale");
+        let old = build_view(Some(catalog.clone()), &archives, &CatalogAvailability::default(), &stale, 180, NOW).expect("stale");
         assert_eq!(old.entries.len(), 2, "a (200d) and c (400d) exceed 180 days");
-        let too_long = build_view(Some(catalog.clone()), &archives, &stale, 0, NOW);
+        let too_long = build_view(Some(catalog.clone()), &archives, &CatalogAvailability::default(), &stale, 0, NOW);
         assert!(too_long.is_err(), "stale-only with a disabled threshold must be refused");
 
         let inside = ChartCatalogFilter {
@@ -736,7 +802,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let hit = build_view(Some(catalog.clone()), &archives, &inside, 180, NOW).expect("hit");
+        let hit = build_view(Some(catalog.clone()), &archives, &CatalogAvailability::default(), &inside, 180, NOW).expect("hit");
         assert_eq!(hit.entries.len(), 3);
 
         let far = ChartCatalogFilter {
@@ -748,7 +814,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let miss = build_view(Some(catalog), &archives, &far, 180, NOW).expect("miss");
+        let miss = build_view(Some(catalog), &archives, &CatalogAvailability::default(), &far, 180, NOW).expect("miss");
         assert!(miss.entries.is_empty());
     }
 
@@ -772,7 +838,7 @@ mod tests {
             .iter()
             .map(|id| id.to_string())
             .collect::<Vec<_>>();
-        let plan = plan_install(&entries, &archives, &ids);
+        let plan = plan_install(&entries, &archives, &ids, &CatalogAvailability::default());
 
         assert_eq!(plan.requested, 6, "duplicate ids count once");
         assert_eq!(plan.blocked.len(), 3);
@@ -780,18 +846,55 @@ mod tests {
         assert!(plan.blocked.iter().any(|item| item.entry_id == "c" && item.reason.contains("not enabled")));
         assert!(plan.blocked.iter().any(|item| item.entry_id == "missing"));
         assert_eq!(plan.installable, 3, "a, e and d pass the kind/source checks");
-        assert_eq!(plan.install_count, 2, "a is an overwrite and d is new; e is already installed");
-        assert_eq!(plan.already_installed.len(), 1);
-        assert_eq!(plan.already_installed[0].entry_id, "e");
-        assert_eq!(plan.overwrites.len(), 1);
+        assert_eq!(
+            plan.install_count, 3,
+            "a is an overwrite, e a reinstall, d is new — selecting an installed row is explicit"
+        );
+        assert_eq!(plan.download_count, 0, "local-file entries download nothing");
+        assert!(plan.conversion_pending.is_empty());
+        assert_eq!(plan.overwrites.len(), 2);
         assert_eq!(plan.overwrites[0].existing_archive_id, "aaaa");
-        assert_eq!(plan.approx_bytes, Some(1000));
-        assert_eq!(plan.bytes_known_entries, 1);
+        assert_eq!(plan.overwrites[0].reason, "update");
+        assert_eq!(plan.overwrites[1].entry_id, "e");
+        assert_eq!(plan.overwrites[1].reason, "reinstall");
+        assert_eq!(plan.approx_bytes, Some(2000));
+        assert_eq!(plan.bytes_known_entries, 2);
         assert_eq!(plan.bytes_unknown_entries, 1, "d states no size");
 
         let none_stated: Vec<String> = vec!["d".to_string()];
-        let plan = plan_install(&entries, &archives, &none_stated);
+        let plan = plan_install(&entries, &archives, &none_stated, &CatalogAvailability::default());
         assert_eq!(plan.approx_bytes, None, "no stated size is null, never a fabricated 0");
+    }
+
+    #[test]
+    fn a_noaa_entry_downloads_and_is_conversion_pending_without_a_receipt() {
+        let mut noaa = entry("noaa-enc:US5HOUCH", "s57-pmtiles");
+        noaa.source_id = "noaa-enc".to_string();
+        noaa.source_kind = "noaa-enc".to_string();
+        noaa.payload_form = "s57-enc-zip".to_string();
+        noaa.source_revision = "6.0".to_string();
+        noaa.sha256 = String::new();
+        let entries = vec![noaa];
+        let ids = vec!["noaa-enc:US5HOUCH".to_string()];
+
+        let pending = plan_install(
+            &entries,
+            &[],
+            &ids,
+            &CatalogAvailability::default(),
+        );
+        assert_eq!(pending.install_count, 0);
+        assert_eq!(pending.download_count, 1);
+        assert_eq!(pending.conversion_pending.len(), 1);
+        assert!(pending.conversion_pending[0].reason.contains("6.0"));
+
+        let mut availability = CatalogAvailability::default();
+        availability.bundle_current.insert("noaa-enc:US5HOUCH".to_string());
+        availability.conversion_ready.insert("noaa-enc:US5HOUCH".to_string());
+        let ready = plan_install(&entries, &[], &ids, &availability);
+        assert_eq!(ready.install_count, 1);
+        assert_eq!(ready.download_count, 0, "a current bundle is not downloaded again");
+        assert!(ready.conversion_pending.is_empty());
     }
 }
 

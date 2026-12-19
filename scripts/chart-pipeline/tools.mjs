@@ -164,9 +164,16 @@ export function meetsGdalFloor(version) {
  * "which cell file did we actually read?" question to get different answers.
  */
 export function findCellFile(scratch, cell) {
-  const root = join(scratch, "enc", cell);
+  return findCellFileIn(join(scratch, "enc", cell), cell);
+}
+
+/**
+ * Finds `<CELL>.000` anywhere under an explicit directory — used by `convert-enc.mjs --bundle`
+ * (the app's extracted source cache) and by `findCellFile` for the scratch tree.
+ */
+export function findCellFileIn(rootDir, cell) {
   const wanted = `${cell}.000`.toUpperCase();
-  const stack = [root];
+  const stack = [rootDir];
   while (stack.length > 0) {
     const dir = stack.pop();
     if (!existsSync(dir)) continue;

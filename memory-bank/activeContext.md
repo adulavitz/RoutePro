@@ -1,6 +1,21 @@
 # Active Context
 
 ## Current Focus
+- **NOAA downloader, progress/ETA/cancel, overwrite semantics & conversion receipt (2026-12-19,
+  Phase 15 C3).** `chart_download.rs` streams NOAA zips with hashing + `chart:download-progress`
+  (`bytes_downloaded`/`total_bytes`/`bytes_remaining`/`eta_seconds`, honest nulls, `EtaState` EWMA,
+  `CancelFlag`/`ChartJobs`); `chart_source_noaa.rs` acquires + safely extracts bundles and records
+  `chart_bundles`; `chart_acquire.rs` validates conversion receipts (`resolve_converted_archive`);
+  plan reports downloads, overwrites (`update`|`reinstall`) and `conversion_pending`; install swaps
+  a receipt-verified `.pmtiles` through `commit_staged` or reports pending; modal has the progress
+  card (`Progress` only with measured total), ETA formatter, Cancel, converted inbox hint; converter
+  `--bundle/--entry-id/--revision/--receipt-out` receipt smoke passed (16 layers, 925 features,
+  155,101 bytes). Gates: tsc 0 · check:catalog OK · check:tokens 145/4 · check:palette OK ·
+  check:settings 6 · check:telemetry OK · check:symbols 52/52 · build 145 modules (CSS 110.67 kB,
+  JS 1,476.90 kB) · cargo check 0 warnings · cargo test --lib 175 passed / 0 failed / 2 ignored ·
+  `tauri:dev` smoke 44 lines, schema 6, 52 symbol images, 0 ERROR/WARN. Reports 19 and 20. Owed:
+  interactive click-through, operator visual pass, `npm run tauri build`, docs-site pass.
+
 - **Multi-source chart catalog + NOAA ENC adapter (2026-12-19, Phase 15 C2).** V006
   (`V006__chart_catalog_sources.sql`) rebuilt the catalog per source (`chart_catalog_sources`,
   `chart_catalog_entries` keyed `(source_id, entry_id)` with states/revision/status/payload_form,

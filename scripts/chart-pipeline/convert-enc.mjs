@@ -37,10 +37,11 @@
  * `MAX_FEATURES` — "features will be written with reduced precision, or discarded"): a tile over
  * the 500 KB default is silently degraded, so it fails this pipeline instead of shipping thin data.
  */
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
-import { REPO_ROOT, cellExtent, cellUsageBand, findCellFile, gdalEnv, resolveGdal, run, scanClipNotices } from "./tools.mjs";
+import { REPO_ROOT, cellExtent, cellUsageBand, findCellFile, findCellFileIn, gdalEnv, resolveGdal, run, scanClipNotices } from "./tools.mjs";
 
 /** Layer whitelist.  Names are the S-57 object classes exactly as `ogrinfo` reports them. */
 const WHITELIST = [
@@ -92,6 +93,10 @@ function parseArgs(argv) {
     else if (key === "--out") args.out = argv[++i];
     else if (key === "--scratch") args.scratch = resolve(argv[++i]);
     else if (key === "--name") args.name = argv[++i];
+    else if (key === "--bundle") args.bundle = resolve(argv[++i]);
+    else if (key === "--entry-id") args.entryId = argv[++i];
+    else if (key === "--revision") args.revision = argv[++i];
+    else if (key === "--receipt-out") args.receiptOut = resolve(argv[++i]);
     else if (key === "--help" || key === "-h") args.help = true;
     else throw new Error(`unknown argument: ${key}`);
   }
@@ -342,9 +347,13 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || !args.cells?.length || !args.out) {
     console.log(
-      "usage: node scripts/chart-pipeline/convert-enc.mjs --cells <CELL>[,<CELL>...] --out <file.pmtiles> [--name <tileset>] [--scratch <dir>]",
+      "usage: node scripts/chart-pipeline/convert-enc.mjs --cells <CELL>[,<CELL>...] --out <file.pmtiles> [--name <tileset>] [--scratch <dir>] [--bundle <extracted-dir>] [--entry-id <id> --revision <edtn.updn> --receipt-out <file.json>]",
     );
     process.exit(args.help ? 0 : 1);
+  }
+  if (args.receiptOut && !args.entryId) {
+    console.error("--receipt-out requires --entry-id");
+    process.exit(1);
   }
 
   const gdal = resolveGdal();
@@ -359,11 +368,15 @@ function main() {
   // Read each cell's own extent and usage band first: overlap precedence depends on the bands, and
   // the measurement comes from the cell's DSID layer rather than its file name.
   const cellMeta = args.cells.map((cell) => {
-    const source = findCellFile(args.scratch, cell);
+    const source = args.bundle
+      ? findCellFileIn(join(args.bundle, "ENC_ROOT", cell), cell)
+      : findCellFile(args.scratch, cell);
     if (!source) {
       console.error(
-        `cell ${cell}: no ${cell}.000 under ${relative(REPO_ROOT, join(args.scratch, "enc", cell))} — download ` +
-          `https://charts.noaa.gov/ENCs/${cell}.zip and extract it there`,
+        args.bundle
+          ? `cell ${cell}: no ${cell}.000 under ${join(args.bundle, "ENC_ROOT", cell)} — extract the NOAA bundle into that folder first`
+          : `cell ${cell}: no ${cell}.000 under ${relative(REPO_ROOT, join(args.scratch, "enc", cell))} — download ` +
+              `https://charts.noaa.gov/ENCs/${cell}.zip and extract it there`,
       );
       process.exit(1);
     }
@@ -521,6 +534,24 @@ function main() {
   const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
   console.log(`features in tiles.gpkg: ${total} across ${Object.keys(counts).length} layer(s)`);
   console.log(`archive: ${relative(REPO_ROOT, outPath)} — ${statSync(outPath).size} bytes`);
+
+  // Optional conversion receipt for the app's S-57 boundary (`chart_acquire::ConversionReceipt`).
+  if (args.receiptOut) {
+    const archiveBytes = readFileSync(outPath);
+    const receipt = {
+      schema_version: 1,
+      entry_id: args.entryId,
+      cell: args.cells.length === 1 ? args.cells[0] : args.cells.join(","),
+      revision: args.revision ?? "",
+      archive_sha256: createHash("sha256").update(archiveBytes).digest("hex"),
+      archive_bytes: archiveBytes.length,
+      cells: args.cells,
+      built_epoch_secs: Math.floor(Date.now() / 1000),
+    };
+    mkdirSync(dirname(args.receiptOut), { recursive: true });
+    writeFileSync(args.receiptOut, `${JSON.stringify(receipt, null, 2)}\n`);
+    console.log(`receipt: ${relative(REPO_ROOT, args.receiptOut)} — entry ${receipt.entry_id} rev ${receipt.revision || "(none)"}`);
+  }
 }
 
 main();

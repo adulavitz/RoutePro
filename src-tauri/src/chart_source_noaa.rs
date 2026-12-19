@@ -17,15 +17,24 @@
 //     orthogonal `s57-enc-zip`; `source_revision` is NOAA's `edtn.updn`.
 
 use std::collections::HashSet;
+use std::fs;
+use std::io::Read;
+use std::path::Path;
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
 use crate::chart::ChartBounds;
+use crate::chart_download::{
+    build_progress, download_to_file, DownloadFailure, ProgressMetrics,
+};
+use crate::chart_inventory::{BundleRow, CatalogEntryRow, CatalogSourceRow};
 use crate::chart_manifest::{CatalogEntryDraft, DEFAULT_KIND};
 use crate::chart_source::{
     civil_date_to_epoch_secs, https_host_and_path, noaa_host_allowed, rfc3339_utc_to_epoch_secs,
+    safe_component, AcquireContext,
 };
+use crate::settings::get_current_epoch_secs;
 
 /// The explicit NOAA catalog endpoint the refresh command fetches.
 pub const NOAA_CATALOG_URL: &str = "https://charts.noaa.gov/ENCs/ENCProdCat.xml";
@@ -443,6 +452,332 @@ pub fn parse_catalog(xml: &str) -> Result<NoaaCatalogDraft, String> {
     })
 }
 
+/// Ceilings for one extracted NOAA exchange-set bundle.
+const MAX_BUNDLE_ENTRIES: usize = 512;
+const MAX_BUNDLE_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+
+fn emit_phase(
+    ctx: &AcquireContext<'_>,
+    entry: &CatalogEntryRow,
+    phase: &str,
+    bytes: u64,
+    total: Option<u64>,
+) {
+    (ctx.emit)(build_progress(
+        ctx.job_id,
+        Some(&entry.entry_id),
+        phase,
+        ctx.entry_index,
+        ctx.entry_count,
+        bytes,
+        total,
+        ProgressMetrics {
+            bytes_remaining: total.map(|value| value.saturating_sub(bytes)),
+            eta_seconds: None,
+            bytes_per_second: None,
+        },
+    ));
+}
+
+fn discard_path(path: &Path) {
+    if !path.exists() {
+        return;
+    }
+    let removed = if path.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    if let Err(err) = removed {
+        log::warn!(
+            "chart: the NOAA staging path {} could not be removed ({err})",
+            path.display()
+        );
+    }
+}
+
+/// Downloads, verifies and extracts one NOAA ENC exchange-set zip into
+/// `<charts>/sources/noaa/<CELL>/<revision>/` and returns its bundle record.
+///
+/// Everything lands in `.staging` first; the verified bundle replaces the previous revision only
+/// after a complete extraction.  A cancelled or failed download leaves no partial file and no
+/// bundle directory behind.
+pub fn acquire_enc_bundle(
+    _source: &CatalogSourceRow,
+    entry: &CatalogEntryRow,
+    ctx: &AcquireContext<'_>,
+) -> Result<BundleRow, String> {
+    let cell = entry
+        .entry_id
+        .strip_prefix("noaa-enc:")
+        .ok_or_else(|| format!("entry {} is not a NOAA ENC cell", entry.entry_id))?;
+    if !valid_cell_name(cell) {
+        return Err(format!("NOAA cell name \"{cell}\" is not valid"));
+    }
+    validate_noaa_cell_url(&entry.source_ref, cell)?;
+    let revision_label = if entry.source_revision.trim().is_empty() {
+        "unversioned"
+    } else {
+        entry.source_revision.trim()
+    };
+    let revision = safe_component(revision_label)?;
+    let cell_component = safe_component(cell)?;
+    let job_tag = safe_component(ctx.job_id)?;
+    let staging_root = ctx.charts_root.join(".staging");
+    fs::create_dir_all(&staging_root).map_err(|err| {
+        format!(
+            "the staging folder {} could not be created ({err})",
+            staging_root.display()
+        )
+    })?;
+    let part = staging_root.join(format!("noaa-{job_tag}-{}.part", ctx.entry_index));
+    let extract_stage = staging_root.join(format!(
+        "noaa-{job_tag}-{}-extract",
+        ctx.entry_index
+    ));
+    discard_path(&extract_stage);
+
+    let downloaded = match download_to_file(
+        &entry.source_ref,
+        &part,
+        entry.bytes,
+        ctx.job_id,
+        &entry.entry_id,
+        ctx.entry_index,
+        ctx.entry_count,
+        ctx.cancel,
+        ctx.emit,
+    ) {
+        Ok(value) => value,
+        Err(DownloadFailure::Cancelled) => {
+            discard_path(&part);
+            return Err("cancelled by operator".to_string());
+        }
+        Err(DownloadFailure::Failed(reason)) => {
+            discard_path(&part);
+            return Err(reason);
+        }
+    };
+
+    emit_phase(
+        ctx,
+        entry,
+        "verify",
+        downloaded.bytes,
+        Some(downloaded.bytes),
+    );
+    if let Err(reason) = extract_bundle(&part, &extract_stage, cell, ctx.cancel) {
+        discard_path(&extract_stage);
+        discard_path(&part);
+        return Err(reason);
+    }
+    emit_phase(
+        ctx,
+        entry,
+        "extract",
+        downloaded.bytes,
+        Some(downloaded.bytes),
+    );
+    let cell_dir = extract_stage.join("ENC_ROOT").join(cell);
+    if !contains_base_cell_file(&cell_dir, cell) {
+        discard_path(&extract_stage);
+        discard_path(&part);
+        return Err(format!(
+            "the NOAA bundle for {cell} contains no {cell}.000 cell file"
+        ));
+    }
+    let final_dir = ctx
+        .charts_root
+        .join("sources")
+        .join("noaa")
+        .join(&cell_component)
+        .join(&revision);
+    if let Some(parent) = final_dir.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "the NOAA source folder {} could not be created ({err})",
+                parent.display()
+            )
+        })?;
+    }
+    if final_dir.exists() {
+        fs::remove_dir_all(&final_dir).map_err(|err| {
+            format!(
+                "the previous NOAA bundle {} could not be replaced ({err})",
+                final_dir.display()
+            )
+        })?;
+    }
+    if let Err(err) = fs::rename(&extract_stage, &final_dir) {
+        discard_path(&extract_stage);
+        discard_path(&part);
+        return Err(format!(
+            "the extracted NOAA bundle could not be moved into place ({err})"
+        ));
+    }
+    let zip_final = final_dir.join("bundle.zip");
+    if let Err(err) = fs::rename(&part, &zip_final) {
+        discard_path(&part);
+        return Err(format!(
+            "the verified NOAA bundle could not be kept beside its extraction ({err})"
+        ));
+    }
+    let bundle_rel_path = format!("sources/noaa/{cell_component}/{revision}/bundle.zip");
+    Ok(BundleRow {
+        entry_id: entry.entry_id.clone(),
+        source_id: NOAA_SOURCE_ID.to_string(),
+        revision: entry.source_revision.trim().to_string(),
+        bundle_sha256: downloaded.sha256,
+        bundle_bytes: downloaded.bytes,
+        bundle_rel_path,
+        downloaded_epoch_secs: get_current_epoch_secs(),
+    })
+}
+
+
+/// Extracts a NOAA exchange-set zip into `dest_dir`, accepting only members under
+/// `ENC_ROOT/<cell>/` (plus the two directory entries themselves).  Rejects traversal names,
+/// backslashes, symlinks, an oversize entry count or an oversize uncompressed total.  Checks
+/// `cancel` between members.
+pub fn extract_bundle(
+    zip_path: &Path,
+    dest_dir: &Path,
+    cell: &str,
+    cancel: &crate::chart_download::CancelFlag,
+) -> Result<(), String> {
+    let file = fs::File::open(zip_path)
+        .map_err(|err| format!("the NOAA bundle {} could not be opened ({err})", zip_path.display()))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|err| format!("the NOAA bundle is not a readable zip ({err})"))?;
+    if archive.len() == 0 {
+        return Err("the NOAA bundle is empty".to_string());
+    }
+    if archive.len() > MAX_BUNDLE_ENTRIES {
+        return Err(format!(
+            "the NOAA bundle has {} entries — more than the {MAX_BUNDLE_ENTRIES} this build accepts",
+            archive.len()
+        ));
+    }
+    let cell_root = format!("ENC_ROOT/{cell}");
+    fs::create_dir_all(dest_dir).map_err(|err| {
+        format!(
+            "the extraction folder {} could not be created ({err})",
+            dest_dir.display()
+        )
+    })?;
+    let mut total_written: u64 = 0;
+    for index in 0..archive.len() {
+        if cancel.is_cancelled() {
+            return Err("cancelled by operator".to_string());
+        }
+        let mut member = archive
+            .by_index(index)
+            .map_err(|err| format!("the NOAA bundle member {index} could not be read ({err})"))?;
+        let name = member
+            .name()
+            .map_err(|err| format!("the NOAA bundle member {index} has an unreadable name ({err})"))?
+            .into_owned();
+        if name.contains('\\') {
+            return Err(format!(
+                "the NOAA bundle member \"{name}\" contains a backslash — refusing the archive"
+            ));
+        }
+        if name.split('/').any(|part| part == ".." || part == ".") {
+            return Err(format!(
+                "the NOAA bundle member \"{name}\" contains a traversal segment — refusing the archive"
+            ));
+        }
+        let trimmed = name.trim_end_matches('/');
+        let allowed = trimmed == "ENC_ROOT"
+            || trimmed == cell_root
+            || trimmed.starts_with(&format!("{cell_root}/"));
+        if !allowed {
+            return Err(format!(
+                "the NOAA bundle member \"{name}\" is outside ENC_ROOT/{cell}/ — refusing the archive"
+            ));
+        }
+        if let Some(mode) = member.unix_mode() {
+            if mode & 0o170000 == 0o120000 {
+                return Err(format!(
+                    "the NOAA bundle member \"{name}\" is a symbolic link — refusing the archive"
+                ));
+            }
+        }
+        let relative = member.enclosed_name().ok_or_else(|| {
+            format!("the NOAA bundle member \"{name}\" escapes the extraction root")
+        })?;
+        let destination = dest_dir.join(&relative);
+        if member.is_dir() {
+            fs::create_dir_all(&destination).map_err(|err| {
+                format!(
+                    "the NOAA bundle folder {} could not be created ({err})",
+                    destination.display()
+                )
+            })?;
+            continue;
+        }
+        let announced = member.size();
+        if total_written.saturating_add(announced) > MAX_BUNDLE_UNCOMPRESSED_BYTES {
+            return Err(format!(
+                "the NOAA bundle expands past the {MAX_BUNDLE_UNCOMPRESSED_BYTES} byte ceiling — refusing the archive"
+            ));
+        }
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).map_err(|err| {
+                format!(
+                    "the NOAA bundle folder {} could not be created ({err})",
+                    parent.display()
+                )
+            })?;
+        }
+        let mut out = fs::File::create(&destination).map_err(|err| {
+            format!(
+                "the NOAA bundle member {name} could not be written ({err})"
+            )
+        })?;
+        let remaining_cap = MAX_BUNDLE_UNCOMPRESSED_BYTES.saturating_sub(total_written);
+        let mut limited = (&mut member).take(remaining_cap.saturating_add(1));
+        let written = std::io::copy(&mut limited, &mut out).map_err(|err| {
+            format!("the NOAA bundle member {name} could not be extracted ({err})")
+        })?;
+        total_written = total_written.saturating_add(written);
+        if total_written > MAX_BUNDLE_UNCOMPRESSED_BYTES {
+            return Err(format!(
+                "the NOAA bundle expands past the {MAX_BUNDLE_UNCOMPRESSED_BYTES} byte ceiling — refusing the archive"
+            ));
+        }
+    }
+    if total_written == 0 {
+        return Err("the NOAA bundle contains no files".to_string());
+    }
+    Ok(())
+}
+
+/// Whether `<dir>` (recursively) holds the cell's `<CELL>.000` base file.
+fn contains_base_cell_file(dir: &Path, cell: &str) -> bool {
+    let wanted = format!("{}.000", cell.to_ascii_uppercase());
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&wanted)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,6 +919,59 @@ mod tests {
         assert_eq!(scale_band_for("US1EEZ1M"), "overview");
         assert_eq!(scale_band_for("US6QQQQQ"), "berthing");
         assert_eq!(scale_band_for("USXQQQQQ"), "");
+    }
+    fn write_test_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        let file = fs::File::create(path).expect("zip file");
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, bytes) in entries {
+            writer.start_file(*name, options).expect("zip entry");
+            std::io::Write::write_all(&mut writer, bytes).expect("zip write");
+        }
+        writer.finish().expect("zip finish");
+    }
+
+    #[test]
+    fn extracting_a_bundle_accepts_only_the_cells_exchange_set() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("tmt-zip-{unique}"));
+        fs::create_dir_all(&dir).expect("tmp");
+        let cancel = crate::chart_download::CancelFlag::new();
+
+        let good = dir.join("good.zip");
+        write_test_zip(
+            &good,
+            &[
+                ("ENC_ROOT/US5HOUCH/US5HOUCH.000", b"cell"),
+                ("ENC_ROOT/US5HOUCH/US5HOUCH.001", b"update"),
+                ("ENC_ROOT/US5HOUCH/CATALOG.031", b"catalog"),
+            ],
+        );
+        let out = dir.join("out");
+        extract_bundle(&good, &out, "US5HOUCH", &cancel).expect("extract");
+        assert!(out.join("ENC_ROOT/US5HOUCH/US5HOUCH.000").is_file());
+        assert!(contains_base_cell_file(
+            &out.join("ENC_ROOT").join("US5HOUCH"),
+            "US5HOUCH"
+        ));
+
+        let wrong_cell = dir.join("wrong.zip");
+        write_test_zip(
+            &wrong_cell,
+            &[("ENC_ROOT/US5OTHER/US5OTHER.000", b"cell")],
+        );
+        assert!(extract_bundle(&wrong_cell, &dir.join("out2"), "US5HOUCH", &cancel).is_err());
+
+        let traversal = dir.join("traversal.zip");
+        write_test_zip(
+            &traversal,
+            &[("ENC_ROOT/US5HOUCH/../../evil.txt", b"x")],
+        );
+        assert!(extract_bundle(&traversal, &dir.join("out3"), "US5HOUCH", &cancel).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 

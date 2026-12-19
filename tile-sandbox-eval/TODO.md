@@ -578,7 +578,7 @@ npm run check:symbols
 
 ## Phase 15 — Multi-Source Catalog, NOAA ENC Adapter & Downloader (2026-12-19)
 
-**C2 delivered — C3 (downloader/progress/overwrite/conversion receipt) in progress.**
+**C2 + C3 delivered — downloader, progress/ETA/cancel, overwrite semantics and conversion receipt (2026-12-19).**
 
 - [x] **V006** `V006__chart_catalog_sources.sql` + `db.rs` registry: `chart_catalog_sources`,
       rebuilt `chart_catalog_entries` keyed `(source_id, entry_id)` with `states`,
@@ -603,10 +603,45 @@ npm run check:symbols
       check:catalog OK; check:symbols 52/52; build 145 modules; cargo check 0 warnings;
       cargo test --lib 167 passed / 0 failed / 2 ignored; `tauri:dev` smoke 45 lines incl. V006
       applied (schema 6), 52 symbol images, 0 ERROR/WARN.
-- [ ] **C3 (next):** streamed NOAA zip download progress/ETA/cancel events, `zip` extraction to the
-      source cache, overwrite-plan semantics, receipt-gated atomic install, `convert-enc.mjs`
-      receipt flags, modal progress bar (`Progress` bound to `total_bytes`) + cancel, `check:catalog`
-      final form, full gates + native smoke.
+- [x] **C3 delivered:**
+      - `chart_download.rs`: `download_to_file` streams a NOAA zip in 64 KiB chunks, hashes while
+        writing, verifies the catalog-stated size against `Content-Length` and received bytes,
+        refuses an oversize body, removes the partial file on failure/cancel; `EtaState` (EWMA,
+        ETA `null` until 2 samples over ≥1 s), `CancelFlag`, `ChartJobs` registry (validated ids,
+        duplicate refusal, reuse after finish); progress DTO carries `bytes_downloaded`,
+        `total_bytes`, `bytes_remaining`, `eta_seconds`, `bytes_per_second`.
+      - `chart_source_noaa.rs`: `acquire_enc_bundle` (download → `.staging` → size/sha256 → `verify`
+        phase → safe zip extraction to `ENC_ROOT/<CELL>/…` only → `extract` phase → replace
+        `sources/noaa/<CELL>/<revision>/` atomically with `bundle.zip`), `extract_bundle` rejects
+        traversal/backslash/symlink/oversize; `entry_key` (sanitised + sha256[..8]).
+      - `chart_acquire.rs`: `ConversionReceipt` read/validate (schema, entry, cell, revision,
+        archive sha/size) + `resolve_converted_archive` returns path+receipt; `NO_RECEIPT_PREFIX`
+        maps a missing receipt to `pending_conversion` in the store.
+      - `chart_catalog.rs`: per-row overwrite semantics (`update` | `reinstall`), `download_count`,
+        `conversion_pending`, `download_state`/`conversion_state`; `already_installed` retired.
+      - `chart_store.rs`: bundle-current check, adapter acquire/resolve, one-transaction
+        `commit_staged` swap with `source_revision`, per-entry `overwrote`, cancellation outcome;
+        `refresh` unchanged (explicit only). `chart_catalog_api.rs`: `install_chart_catalog_entries`
+        takes `jobId`, emits `chart:download-progress`, `cancel_chart_install`; `ChartJobs` managed.
+      - UI: per-row checkboxes allow installed rows; dry-run shows **Downloads**, overwrites with
+        reason, **Conversion pending**; progress card (`Progress` bound to `total_bytes` only,
+        `Spinner` otherwise, ETA via `formatEtaSeconds`, Cancel); converted inbox hint; notices for
+        overwrite/pending/cancelled/failed.
+      - `convert-enc.mjs`: `--bundle <extracted dir>` (via `findCellFileIn`) + `--entry-id`,
+        `--revision`, `--receipt-out` receipt JSON (`schema_version 1`, sha256, bytes, cells).
+      - `check:catalog` final: 7 commands, `reqwest` only in `chart_download.rs`, CSP unchanged, zip
+        dep, progress fields, `Progress` guard, cancel, overwrite/pending fields, receipt flags.
+      - Gates: `tsc` 0; `check:tokens` 145/4; `check:palette` OK; `check:settings` 6;
+        `check:telemetry` OK; `check:symbols` 52/52; `check:catalog` OK; `npm run build` 145 modules
+        (CSS 110.67 kB, JS 1,476.90 kB); `cargo check --all-targets` 0 warnings; `cargo test --lib`
+        **175 passed / 0 failed / 2 ignored**; converter receipt smoke: US5HOUCH bundle → 16 layers,
+        925 features, 155,101 bytes + receipt (sha `b9f68a1b…`); `tauri:dev` controlled smoke (see
+        gate log); delegate review report 20.
+- [ ] Owed / not verified live: **Check NOAA ENC catalog…** click + **Review selection → Install**
+      with a real download and Cancel (no native input automation; the downloader/ETA/cancel paths
+      are unit-tested and the conversion receipt smoke ran end to end on the staged US5HOUCH
+      bundle); operator visual pass; `npm run tauri build`; docs-site update (technical-documentation
+      skill needs an audience/doc-type confirmation).
 - [ ] Not run/owed: live **Check NOAA ENC catalog…** click-through in the native window (no input
       automation); operator visual pass; `npm run tauri build`.
 

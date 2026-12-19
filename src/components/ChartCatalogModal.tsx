@@ -19,20 +19,23 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   activateInstalledChart,
+  cancelChartInstall,
   getChartCatalog,
   importChartCatalog,
   installChartCatalogEntries,
+  onChartDownloadProgress,
   previewChartCatalogInstall,
   refreshChartCatalogSource,
 } from "../chart";
 import { pickFile } from "../fileOps";
-import { formatBytes, formatEpochDate } from "../format";
+import { formatBytes, formatEpochDate, formatEtaSeconds } from "../format";
 import type {
   ChartBounds,
   ChartCatalogEntryInfo,
   ChartCatalogFilter,
   ChartCatalogView,
   ChartCoverage,
+  ChartDownloadProgress,
   ChartInstallPlan,
 } from "../types";
 import { EMPTY_CHART_CATALOG_VIEW } from "../types";
@@ -43,6 +46,7 @@ import {
   Checkbox,
   Combobox,
   Modal,
+  Progress,
   RadioGroup,
   Spinner,
   Toast,
@@ -74,15 +78,42 @@ export interface ChartCatalogModalProps {
   installed: ChartCoverage[];
   /** Reads the live map bounds at the moment the operator ticks "In current map view". */
   captureViewBounds: () => ChartBounds | null;
+  /** The charts root, shown so an operator can find the converted-archives inbox. */
+  chartsDirectory: string;
 }
 
-/** Whether an entry can be selected for install. */
+/** Whether an entry can be selected for install/overwrite. */
 function isSelectable(entry: ChartCatalogEntryInfo): boolean {
-  return (
-    entry.kind_installable &&
-    entry.source_supported &&
-    entry.install_state !== "installed"
-  );
+  return entry.kind_installable && entry.source_supported;
+}
+
+function installButtonLabel(jobRunning: boolean, currentPlan: ChartInstallPlan | null): string {
+  if (jobRunning) return "Working…";
+  if (!currentPlan) return "Install selected";
+  if (currentPlan.install_count > 0) return `Install ${currentPlan.install_count}`;
+  if (currentPlan.download_count > 0) return `Download ${currentPlan.download_count}`;
+  return "Install selected";
+}
+
+function phaseLabel(phase: string): string {
+  switch (phase) {
+    case "download":
+      return "Downloading";
+    case "verify":
+      return "Verifying size and checksum";
+    case "extract":
+      return "Extracting S-57 bundle";
+    case "install":
+      return "Installing tile archive";
+    case "done":
+      return "Installed";
+    case "cancelled":
+      return "Cancelled";
+    case "failed":
+      return "Failed";
+    default:
+      return phase;
+  }
 }
 
 function statesLabel(entry: ChartCatalogEntryInfo): string {
@@ -135,6 +166,7 @@ export function ChartCatalogModal({
   staleAfterDays,
   installed,
   captureViewBounds,
+  chartsDirectory,
 }: ChartCatalogModalProps) {
   const [view, setView] = useState<ChartCatalogView>(EMPTY_CHART_CATALOG_VIEW);
   const [loading, setLoading] = useState(false);
@@ -157,10 +189,34 @@ export function ChartCatalogModal({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [plan, setPlan] = useState<ChartInstallPlan | null>(null);
   const [notices, setNotices] = useState<CatalogNotice[]>([]);
+  const [downloads, setDownloads] = useState<Record<string, ChartDownloadProgress>>({});
+  const [runningJob, setRunningJob] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   const noticeId = useRef(0);
+  const runningJobRef = useRef<string | null>(null);
 
   const refresh = () => setReloadToken((token) => token + 1);
+
+  // Progress events are scoped to the running job; a late event from an older job is ignored.
+  useEffect(() => {
+    if (!open) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void onChartDownloadProgress((progress) => {
+      if (disposed) return;
+      if (runningJobRef.current === null || progress.job_id !== runningJobRef.current) return;
+      const key = progress.entry_id ?? "catalog";
+      setDownloads((previous) => ({ ...previous, [key]: progress }));
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [open]);
 
   function pushNotice(variant: CatalogNotice["variant"], title: string, message: string): void {
     noticeId.current += 1;
@@ -171,11 +227,15 @@ export function ChartCatalogModal({
   // A closed modal forgets its transient state; the catalog itself is read on every open.
   useEffect(() => {
     if (open) return;
+    runningJobRef.current = null;
     setSelected(new Set());
     setPlan(null);
     setUseView(false);
     setCapturedBounds(null);
     setNotices([]);
+    setDownloads({});
+    setRunningJob(null);
+    setCancelling(false);
     setFailure(null);
   }, [open]);
 
@@ -296,24 +356,42 @@ export function ChartCatalogModal({
   }
 
   async function installSelected(): Promise<void> {
-    if (!plan || plan.install_count === 0) return;
+    if (!plan || (plan.install_count === 0 && plan.download_count === 0)) return;
+    const jobId = `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    runningJobRef.current = jobId;
+    setRunningJob(jobId);
+    setCancelling(false);
+    setDownloads({});
     setBusy(true);
     setFailure(null);
     try {
-      const { value, failure: error } = await installChartCatalogEntries([...selected]);
+      const { value, failure: error } = await installChartCatalogEntries([...selected], jobId);
       if (error || !value) {
         setFailure(error ?? "The selected charts could not be installed.");
         return;
       }
       if (value.installed.length > 0) {
+        const overwrote = value.installed.some((item) => item.overwrote);
         pushNotice(
           "success",
           "Charts installed",
-          `${value.installed.length} installed${value.skipped.length > 0 ? `, ${value.skipped.length} skipped` : ""}.`,
+          `${value.installed.length} installed${overwrote ? " (overwrote existing)" : ""}${
+            value.skipped.length > 0 ? `, ${value.skipped.length} skipped` : ""
+          }.`,
         );
       }
       for (const item of value.skipped) {
         pushNotice("warning", item.title || item.entry_id, item.reason);
+      }
+      for (const item of value.pending_conversion) {
+        pushNotice("warning", item.title || item.entry_id, item.reason);
+      }
+      for (const item of value.cancelled) {
+        pushNotice(
+          "warning",
+          item.title || item.entry_id,
+          "Cancelled before it was installed — the existing archive is unchanged.",
+        );
       }
       for (const item of value.failed) {
         pushNotice("danger", item.title || item.entry_id, item.reason);
@@ -322,8 +400,17 @@ export function ChartCatalogModal({
       setPlan(null);
       refresh();
     } finally {
+      runningJobRef.current = null;
+      setRunningJob(null);
+      setCancelling(false);
       setBusy(false);
     }
+  }
+
+  async function cancelRunning(): Promise<void> {
+    if (!runningJob) return;
+    setCancelling(true);
+    await cancelChartInstall(runningJob);
   }
 
   async function activateInstalled(archiveId: string): Promise<void> {
@@ -425,15 +512,16 @@ export function ChartCatalogModal({
       size="lg"
       title="Chart catalog"
       onClose={onClose}
+      dismissible={runningJob === null}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
+          <Button variant="ghost" onClick={onClose} disabled={busy || runningJob !== null}>
             Close
           </Button>
           <Button
             variant="secondary"
             radius="lg"
-            disabled={busy || selected.size === 0}
+            disabled={busy || runningJob !== null || selected.size === 0}
             onClick={() => void reviewSelection()}
           >
             Review selection ({selected.size})
@@ -441,10 +529,15 @@ export function ChartCatalogModal({
           <Button
             variant="primary"
             radius="lg"
-            disabled={busy || !plan || plan.install_count === 0}
+            disabled={
+              busy ||
+              runningJob !== null ||
+              !plan ||
+              (plan.install_count === 0 && plan.download_count === 0)
+            }
             onClick={() => void installSelected()}
           >
-            {plan && plan.install_count > 0 ? `Install ${plan.install_count}` : "Install selected"}
+            {installButtonLabel(runningJob !== null, plan)}
           </Button>
         </>
       }
@@ -465,6 +558,72 @@ export function ChartCatalogModal({
             {notice.message}
           </Toast>
         ))}
+
+        {runningJob ? (
+          <Card variant="sunken" padding="md">
+            <div className="ui-stack ui-stack--tight chart-catalog__progress">
+              <div className="ui-cluster">
+                <span className="ui-section-sub">Transfer</span>
+                <Spinner label="Transfer in progress…" size="sm" />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={cancelling}
+                  onClick={() => void cancelRunning()}
+                >
+                  {cancelling ? "Cancelling…" : "Cancel"}
+                </Button>
+              </div>
+              {Object.entries(downloads).length === 0 ? (
+                <span className="ui-hint">Starting…</span>
+              ) : null}
+              {Object.entries(downloads).map(([key, sample]) => {
+                const total = sample.total_bytes;
+                const entryTitle =
+                  view.entries.find((entry) => entry.entry_id === sample.entry_id)?.title ??
+                  sample.entry_id ??
+                  "Catalog";
+                return (
+                  <div className="chart-catalog__progress-row" key={key}>
+                    <span className="ui-hint">
+                      {entryTitle} · {phaseLabel(sample.phase)}
+                    </span>
+                    {sample.phase === "download" && total !== null && total > 0 ? (
+                      <>
+                        <Progress
+                          value={sample.bytes_downloaded}
+                          max={total}
+                          label={`${entryTitle} download progress`}
+                        />
+                        <span className="ui-hint">
+                          {formatBytes(sample.bytes_downloaded)} of {formatBytes(total)}
+                          {sample.bytes_remaining !== null
+                            ? ` · ${formatBytes(sample.bytes_remaining)} left`
+                            : ""}
+                          {` · ETA ${formatEtaSeconds(sample.eta_seconds)}`}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="ui-hint">
+                        {sample.phase === "download"
+                          ? `${formatBytes(sample.bytes_downloaded)} downloaded`
+                          : phaseLabel(sample.phase)}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        ) : null}
+
+        {view.entries.some((entry) => entry.payload_form === "s57-enc-zip") ? (
+          <p className="ui-hint">
+            Converted archives inbox:{" "}
+            {chartsDirectory ? `${chartsDirectory}\\converted` : "charts/converted"} — a converted
+            PMTiles plus its receipt is installed from here.
+          </p>
+        ) : null}
 
         <div className="ui-cluster chart-catalog__head">
           <div className="ui-stack ui-stack--tight chart-catalog__headline">
@@ -687,6 +846,16 @@ export function ChartCatalogModal({
                       <Badge variant="warning">Update available</Badge>
                     ) : null}
                     {isStale ? <Badge variant="warning">Stale</Badge> : null}
+                    {entry.conversion_state === "pending" ? (
+                      <Badge variant="warning">Conversion pending</Badge>
+                    ) : null}
+                    {entry.download_state === "downloaded" ? (
+                      <span className="ui-hint">Bundle downloaded</span>
+                    ) : null}
+                    {entry.conversion_state === "ready" &&
+                    entry.install_state === "not-installed" ? (
+                      <span className="ui-hint">Converted · install ready</span>
+                    ) : null}
                     {!entry.kind_installable || !entry.source_supported ? (
                       <Badge variant="warning">Not installable</Badge>
                     ) : null}
@@ -750,6 +919,14 @@ export function ChartCatalogModal({
                 </span>
               </div>
               <div className="ui-defrow">
+                <span className="ui-defrow__label">Downloads</span>
+                <span className="ui-defrow__value">
+                  {plan.download_count === 0
+                    ? "none — bundles already downloaded"
+                    : `${plan.download_count} source bundle(s)`}
+                </span>
+              </div>
+              <div className="ui-defrow">
                 <span className="ui-defrow__label">Approximate size</span>
                 <span className="ui-defrow__value">{sizeSummary(plan)}</span>
               </div>
@@ -758,15 +935,17 @@ export function ChartCatalogModal({
                 <span className="ui-defrow__value">
                   {plan.overwrites.length === 0
                     ? "none"
-                    : plan.overwrites.map((item) => item.title).join(", ")}
+                    : plan.overwrites.map((item) => `${item.title} (${item.reason})`).join(", ")}
                 </span>
               </div>
               <div className="ui-defrow">
-                <span className="ui-defrow__label">Already installed</span>
+                <span className="ui-defrow__label">Conversion pending</span>
                 <span className="ui-defrow__value">
-                  {plan.already_installed.length === 0
+                  {plan.conversion_pending.length === 0
                     ? "none"
-                    : plan.already_installed.map((item) => item.title).join(", ")}
+                    : plan.conversion_pending
+                        .map((item) => `${item.title || item.entry_id}: ${item.reason}`)
+                        .join("; ")}
                 </span>
               </div>
               <div className="ui-defrow">

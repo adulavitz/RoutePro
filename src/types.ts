@@ -334,6 +334,12 @@ export interface ChartCatalogFilter {
 /** `not-installed` | `installed` | `update-available` (checksum or adapter revision differs). */
 export type ChartInstallState = "not-installed" | "installed" | "update-available";
 
+/** Where an entry's source bundle stands — mirrors the store's bundle cache. */
+export type ChartDownloadState = "not-required" | "not-downloaded" | "downloaded" | "stale";
+
+/** Whether a converted PMTiles receipt exists for a remote entry. */
+export type ChartConversionState = "not-required" | "pending" | "ready";
+
 /** One catalog entry joined against the inventory — `ChartCatalogEntryInfo`. */
 export interface ChartCatalogEntryInfo {
   entry_id: string;
@@ -364,6 +370,8 @@ export interface ChartCatalogEntryInfo {
   /** null when no issue date was recorded. */
   age_days: number | null;
   install_state: ChartInstallState;
+  download_state: ChartDownloadState;
+  conversion_state: ChartConversionState;
   installed_archive_id: string | null;
   installed_epoch_secs: number | null;
   installed_is_active: boolean;
@@ -400,6 +408,8 @@ export interface ChartInstallOverwrite {
   title: string;
   existing_archive_id: string;
   existing_title: string;
+  /** `update` (revision/checksum differs) or `reinstall` (same identity, explicit overwrite). */
+  reason: "update" | "reinstall";
 }
 
 /** One requested entry that will not be installed — `ChartInstallSkip`. */
@@ -422,11 +432,12 @@ export interface ChartInstallPlan {
   requested: number;
   installable: number;
   install_count: number;
+  download_count: number;
+  conversion_pending: ChartInstallRefusal[];
   approx_bytes: number | null;
   bytes_known_entries: number;
   bytes_unknown_entries: number;
   overwrites: ChartInstallOverwrite[];
-  already_installed: ChartInstallSkip[];
   blocked: ChartInstallRefusal[];
 }
 
@@ -436,6 +447,7 @@ export interface ChartInstalledEntry {
   archive_id: string;
   title: string;
   activated: boolean;
+  overwrote: boolean;
 }
 
 /** The result of one multi-entry install run — `ChartInstallOutcome`. */
@@ -443,7 +455,26 @@ export interface ChartInstallOutcome {
   installed: ChartInstalledEntry[];
   skipped: ChartInstallSkip[];
   failed: ChartInstallRefusal[];
+  pending_conversion: ChartInstallRefusal[];
+  cancelled: ChartInstallSkip[];
   active_archive_id: string | null;
+}
+
+/**
+ * One download/install progress sample — `ChartDownloadProgress` in `chart_download.rs`.
+ * `total_bytes`, `bytes_remaining` and `eta_seconds` are `null` when not measured — never guessed.
+ */
+export interface ChartDownloadProgress {
+  job_id: string;
+  entry_id: string | null;
+  phase: string;
+  entry_index: number;
+  entry_count: number;
+  bytes_downloaded: number;
+  total_bytes: number | null;
+  bytes_remaining: number | null;
+  eta_seconds: number | null;
+  bytes_per_second: number | null;
 }
 
 

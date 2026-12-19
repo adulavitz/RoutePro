@@ -301,6 +301,95 @@ pub fn read_catalog(db: &Db) -> Result<Option<CatalogSnapshot>, String> {
     )
 }
 
+/// One acquired source bundle's record (V006 `chart_bundles`) — provenance for the conversion
+/// boundary, never a chart archive.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BundleRow {
+    pub entry_id: String,
+    pub source_id: String,
+    pub revision: String,
+    pub bundle_sha256: String,
+    pub bundle_bytes: u64,
+    pub bundle_rel_path: String,
+    pub downloaded_epoch_secs: i64,
+}
+
+/// The one acquired bundle for an entry, when present.
+pub fn read_bundle(db: &Db, entry_id: &str) -> Result<Option<BundleRow>, String> {
+    db.with_conn("chart bundle read", |conn| -> rusqlite::Result<Option<BundleRow>> {
+        conn.query_row(
+            "SELECT entry_id, source_id, revision, bundle_sha256, bundle_bytes,
+                    bundle_rel_path, downloaded_epoch_secs
+             FROM chart_bundles WHERE entry_id = ?1",
+            params![entry_id],
+            |row| {
+                Ok(BundleRow {
+                    entry_id: row.get(0)?,
+                    source_id: row.get(1)?,
+                    revision: row.get(2)?,
+                    bundle_sha256: row.get(3)?,
+                    bundle_bytes: row.get::<_, i64>(4)?.max(0) as u64,
+                    bundle_rel_path: row.get(5)?,
+                    downloaded_epoch_secs: row.get(6)?,
+                })
+            },
+        )
+        .optional()
+    })
+}
+
+/// Every acquired bundle, keyed by entry id.
+pub fn list_bundles(db: &Db) -> Result<Vec<BundleRow>, String> {
+    db.with_conn("chart bundle list", |conn| -> rusqlite::Result<Vec<BundleRow>> {
+        let mut statement = conn.prepare(
+            "SELECT entry_id, source_id, revision, bundle_sha256, bundle_bytes,
+                    bundle_rel_path, downloaded_epoch_secs
+             FROM chart_bundles",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(BundleRow {
+                entry_id: row.get(0)?,
+                source_id: row.get(1)?,
+                revision: row.get(2)?,
+                bundle_sha256: row.get(3)?,
+                bundle_bytes: row.get::<_, i64>(4)?.max(0) as u64,
+                bundle_rel_path: row.get(5)?,
+                downloaded_epoch_secs: row.get(6)?,
+            })
+        })?;
+        rows.collect()
+    })
+}
+
+/// Records (or replaces) the acquired bundle for one entry.
+pub fn upsert_bundle(db: &Db, row: &BundleRow) -> Result<(), String> {
+    db.with_conn("chart bundle write", |conn| -> rusqlite::Result<()> {
+        conn.execute(
+            "INSERT INTO chart_bundles
+                 (entry_id, source_id, revision, bundle_sha256, bundle_bytes,
+                  bundle_rel_path, downloaded_epoch_secs)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(entry_id) DO UPDATE SET
+                 source_id = excluded.source_id,
+                 revision = excluded.revision,
+                 bundle_sha256 = excluded.bundle_sha256,
+                 bundle_bytes = excluded.bundle_bytes,
+                 bundle_rel_path = excluded.bundle_rel_path,
+                 downloaded_epoch_secs = excluded.downloaded_epoch_secs",
+            params![
+                row.entry_id,
+                row.source_id,
+                row.revision,
+                row.bundle_sha256,
+                row.bundle_bytes,
+                row.bundle_rel_path,
+                row.downloaded_epoch_secs,
+            ],
+        )?;
+        Ok(())
+    })
+}
+
 /// Every installed archive, ordered by title then id.
 pub fn list_archives(db: &Db) -> Result<Vec<ArchiveRow>, String> {
     db.with_conn("chart inventory read", |conn| -> rusqlite::Result<Vec<ArchiveRow>> {

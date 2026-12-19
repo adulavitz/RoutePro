@@ -149,6 +149,19 @@ in SQLite and drives remote catalog checks only on explicit operator action — 
   them), multi-select + "Select all shown" + "Clear all", an explicit **Review selection** dry-run
   summary, the installed list (`Use`) and a capability-driven **Check NOAA ENC catalog…** action.
   Staleness is the `chart_stale_after_days` preference in Settings → Appearance (`0` disables it).
+- **Downloader, progress and the S-57 conversion boundary:** selecting a row is install-or-overwrite
+  (`update` or explicit `reinstall`); the dry-run names downloads, overwrites and conversion-pending
+  entries before anything starts.  A NOAA entry streams its `.zip` into `.staging` with
+  `chart:download-progress` events (`bytes_downloaded`, `total_bytes`, `bytes_remaining`,
+  `eta_seconds` — the ETA stays `null` until measured; a Cancel button flips the job's cancel flag),
+  verifies size + records SHA-256, extracts only `ENC_ROOT/<CELL>/…` members into
+  `sources/noaa/<CELL>/<revision>/` and records `chart_bundles`.  The app never converts: the existing
+  `scripts/chart-pipeline/convert-enc.mjs` accepts `--bundle <extracted dir> --entry-id <id>
+  --revision <edtn.updn> --out <charts>/converted/<key>.pmtiles --receipt-out <key>.json`, and the
+  install step validates the receipt identity, re-hashes the `.pmtiles`, opens it and swaps it into
+  `chart_archives` in one transaction — or reports `conversion pending` when no receipt exists.
+  CSP is unchanged (`connect-src ipc: http://ipc.localhost`); `reqwest` lives only in
+  `chart_download.rs`.
 - **Reservations:** `CHART_STYLE_SLOTS` in `src/chartStyle.ts` names the paint-order anchors
   `underlay-raster`, `chart-base`, `overlay-radar`, `overlay-vectors` so satellite imagery,
   bathymetry or radar joins without a layout rewrite.

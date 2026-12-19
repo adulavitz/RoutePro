@@ -675,6 +675,7 @@ export function ChartView({
           staleAfterDays={catalogStaleAfterDays}
           installed={status.coverage}
           captureViewBounds={captureViewBounds}
+          chartsDirectory={status.charts_directory}
         />
       </div>
     </div>

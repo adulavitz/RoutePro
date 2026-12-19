@@ -296,6 +296,8 @@ pub fn run() {
                 }
             );
             app.manage(chart_store);
+        // In-flight install/download job cancel flags (chart:download-progress / cancel command).
+        app.manage(std::sync::Arc::new(chart_download::ChartJobs::new()));
 
             // The app-owned low-zoom land backdrop (src/chart_backdrop.rs): a Natural Earth archive
             // shipped as a Tauri resource beside the binary, outside the charts directory so a
@@ -382,6 +384,7 @@ pub fn run() {
             chart_catalog_api::refresh_chart_catalog_source,
             chart_catalog_api::preview_chart_catalog_install,
             chart_catalog_api::install_chart_catalog_entries,
+            chart_catalog_api::cancel_chart_install,
             chart_catalog_api::activate_installed_chart,
         ])
         .run(tauri::generate_context!())

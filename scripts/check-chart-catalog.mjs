@@ -162,6 +162,7 @@ const COMMANDS = [
   "refresh_chart_catalog_source",
   "preview_chart_catalog_install",
   "install_chart_catalog_entries",
+  "cancel_chart_install",
   "activate_installed_chart",
 ];
 const libRs = read("src-tauri/src/lib.rs");
@@ -197,10 +198,30 @@ for (const file of [
   }
 }
 const downloadRs = read("src-tauri/src/chart_download.rs");
-for (const needle of ["enforce_noaa_url", "noaa_host_allowed", "fetch_text_capped", "Policy::limited"]) {
+for (const needle of [
+  "enforce_noaa_url",
+  "noaa_host_allowed",
+  "fetch_text_capped",
+  "Policy::limited",
+  "download_to_file",
+  "ChartJobs",
+  "CancelFlag",
+  "bytes_downloaded",
+  "total_bytes",
+  "bytes_remaining",
+  "eta_seconds",
+  "EtaState",
+  "DownloadFailure::Cancelled",
+]) {
   if (!downloadRs.includes(needle)) {
     fail(`chart_download.rs must provide ${needle}`);
   }
+}
+if (!read("src-tauri/Cargo.toml").includes('zip = { version =')) {
+  fail("Cargo.toml must carry the zip crate used for safe NOAA bundle extraction");
+}
+if (!read("src-tauri/src/chart_catalog_api.rs").includes('CHART_DOWNLOAD_EVENT: &str = "chart:download-progress"')) {
+  fail("chart_catalog_api.rs must declare CHART_DOWNLOAD_EVENT");
 }
 const noaaRs = read("src-tauri/src/chart_source_noaa.rs");
 for (const needle of [
@@ -278,6 +299,7 @@ for (const needle of [
   "Checkbox",
   "RadioGroup",
   "Spinner",
+  "Progress",
   "Toast",
   "Badge",
   "Button",
@@ -287,11 +309,21 @@ for (const needle of [
   "refreshChartCatalogSource",
   "previewChartCatalogInstall",
   "installChartCatalogEntries",
+  "cancelChartInstall",
+  "onChartDownloadProgress",
   "activateInstalledChart",
   "import { pickFile }",
   "Dry-run summary",
   "Approximate size",
   "Overwrites",
+  "Downloads",
+  "Conversion pending",
+  "bytes_downloaded",
+  "bytes_remaining",
+  "eta_seconds",
+  "formatEtaSeconds",
+  "chart-catalog__progress",
+  "dismissible={runningJob === null}",
   "Select all shown",
   "In current map view",
   "Stale only",
@@ -314,11 +346,30 @@ if (/\bstyle=\{\{/.test(modalCode)) {
 if (/(#[0-9a-f]{3,8}\b|rgba?\()/i.test(modalCode)) {
   fail("ChartCatalogModal.tsx must not contain a raw colour literal — tokens only");
 }
-if (/<progress\b|\bProgress\b/.test(modalCode)) {
-  fail("ChartCatalogModal.tsx must not use Progress — an indeterminate Spinner never fabricates a percentage");
-}
 if (/setInterval|setTimeout/.test(modalCode)) {
   fail("ChartCatalogModal.tsx must not poll — no background cron or auto-updater");
+}
+if (!/total\s*!==\s*null\s*&&\s*total\s*>\s*0/.test(modalCode)) {
+  fail("ChartCatalogModal.tsx must bind Progress to a measured total_bytes guard");
+}
+if (!/sample\.phase === "download" && total !== null && total > 0 \?/.test(modalCode)) {
+  fail("ChartCatalogModal.tsx must render Progress only inside the measured download branch");
+}
+const catalogRs = read("src-tauri/src/chart_catalog.rs");
+for (const needle of ["download_count", "conversion_pending", "overwrite", "reason: String"]) {
+  if (!catalogRs.includes(needle)) fail(`chart_catalog.rs must provide ${needle}`);
+}
+for (const file of ["src-tauri/src/chart_catalog.rs", "src/components/ChartCatalogModal.tsx", "src/types.ts"]) {
+  if (read(file).includes("already_installed")) {
+    fail(`${file} still references the retired already_installed skip`);
+  }
+}
+const convertRs = read("scripts/chart-pipeline/convert-enc.mjs");
+for (const needle of ["--receipt-out", "--entry-id", "--revision", "--bundle", "archive_sha256", "schema_version: 1"]) {
+  if (!convertRs.includes(needle)) fail(`convert-enc.mjs must provide ${needle}`);
+}
+if (!read("scripts/chart-pipeline/tools.mjs").includes("export function findCellFileIn")) {
+  fail("tools.mjs must provide findCellFileIn for --bundle");
 }
 const chartView = read("src/components/ChartView.tsx");
 if (!chartView.includes("<ChartCatalogModal")) {
@@ -387,10 +438,11 @@ if (problems.length > 0) {
 }
 
 console.log(
-  "Chart catalog OK — V004/V005 registered; kinds " +
+  "Chart catalog OK — V004/V005/V006 registered; kinds " +
     (kindsMatch ? [...kindsMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).join("/") : "?") +
-    "; 5 commands via safeInvokeDetailed; no fetch in src; " +
-    "ChartCatalogModal uses the approved primitives with Spinner (never Progress); " +
+    "; 7 commands via safeInvokeDetailed (refresh + cancel + progress events); no fetch in src; " +
+    "reqwest only in chart_download.rs; CSP unchanged; " +
+    "ChartCatalogModal binds Progress to measured total_bytes and never polls; " +
     "style slots underlay-raster → chart-base → overlay-radar → overlay-vectors; " +
     "staleness preference mirrored.",
 );

@@ -68,6 +68,9 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 # XML parser for NOAA's ENC Product Catalog (`src/chart_source_noaa.rs`).  Already in the lockfile via
 # `plist` (0.42.0), so this adds no crate download and no second version.
 quick-xml = "0.42"
+# Safe S-57 exchange-set extraction (`src/chart_source_noaa.rs`).  Pure Rust, `deflate` only (the
+# format NOAA publishes); every archive member is path-validated before it is written.
+zip = { version = "9", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
