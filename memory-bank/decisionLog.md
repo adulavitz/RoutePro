@@ -2266,3 +2266,22 @@
   live: click-through of NOAA refresh / Download / Cancel (no input automation); `npm run tauri
   build`; docs-site update.
 
+
+## [2026-12-19] Catalog Source Merge And Map Init/Style-Load Fix
+- **Decision:** `chart_catalog::build_view` merges every registered adapter from `SOURCE_ADAPTERS`
+  into `view.sources` (adapter order, then any stored rows with unknown adapters), so
+  `noaa-enc` is listed with `refreshable: true` and `entry_count: 0` before its first catalog
+  fetch — an unfetched source is never hidden behind the absence of a `chart_catalog_sources` row.
+  The modal's header renders `Check {display_name} catalog…` from that merged list and labels an
+  unfetched source "not fetched yet".
+- **Decision:** Root-caused the duplicate `routepro-tile://` / `MapLibre map created` log lines as
+  React StrictMode's dev-only double-invoked mount effects (last map is removed by cleanup); made
+  `registerChartProtocol` idempotent (one log line). Fixed the real defect behind the MapLibre
+  style-diff warning: the style effect now skips the redundant empty rebuild (creation style is
+  recorded in `appliedRef`) and defers any real `setStyle` until `style.load` when the current
+  style is still loading, removing the listener if the effect re-runs.
+- **Verification:** `npx tsc --noEmit` exit 0; `npm run check:catalog` OK (includes SOURCE_ADAPTERS /
+  registered_sources / refreshable-source render checks); `cargo check --all-targets` exit 0 zero
+  warnings; `cargo test --lib` see progress record; check:tokens 145/4; check:palette OK;
+  check:settings 6; check:telemetry OK; check:symbols 52/52.
+- **Recorded pitfall:** `memory-bank/mistakes.md` §25.

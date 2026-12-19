@@ -37,6 +37,9 @@ type RegisterProtocol = (name: string, loadFn: AddProtocolAction) => void;
 const registerProtocol = (maplibreRuntime as unknown as { addProtocol?: RegisterProtocol })
   .addProtocol;
 
+/** Registered once per page load; repeated calls are a no-op (React StrictMode double-effects). */
+let protocolRegistered = false;
+
 const GLYPHS_PREFIX = "glyphs/";
 
 /** Splits a `routepro-tile://` URL into its path segments, or `null` for anything else. */
@@ -87,8 +90,12 @@ export function registerChartProtocol(): boolean {
     );
     return false;
   }
+  // Idempotent across React StrictMode's double-invoked effects: register once per page load and
+  // log one registration line, never two for a single runtime.
+  if (protocolRegistered) return true;
   registerProtocol(CHART_PROTOCOL, ((params, _abortController) =>
     chartProtocolHandler(params)) as AddProtocolAction);
+  protocolRegistered = true;
   logInfo(`[chart] protocol ${CHART_PROTOCOL}:// registered`);
   return true;
 }

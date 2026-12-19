@@ -1843,3 +1843,19 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - Not run/owed: interactive Check NOAA ENC catalog / Review → Install / Cancel click-through (no
   input automation); operator visual pass; `npm run tauri build`; docs-site update.
 
+
+## Verified Gates (2026-12-19, catalog source merge + StrictMode/style-load fix)
+- `npx tsc --noEmit` exit 0; `npm run check:catalog` OK (7 commands; `reqwest` only in
+  `chart_download.rs`; CSP unchanged; merged adapter source list asserted via `SOURCE_ADAPTERS` /
+  `registered_sources` / refreshable-source render); `check:tokens` 145/4; `check:palette` OK;
+  `check:settings` 6; `check:telemetry` OK; `check:symbols` 52/52.
+- `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib` **175 passed, 0 failed,
+  2 ignored** (the catalog view tests now assert `noaa-enc` is present and `refreshable` with 0
+  entries both with no catalog and with only a local-file catalog row).
+- `tauri:dev` smoke after the fix: 43 log lines — `protocol routepro-tile:// registered` once
+  (idempotent), `MapLibre map created` twice (React StrictMode dev double mount, first map removed
+  by cleanup), `style built for archive … (day)` once, `52 symbol image(s) registered at 24px ×2`,
+  0 ERROR/WARN. The style effect skips the redundant empty rebuild, defers rebuilds until the
+  current style is loaded, and uses `setStyle(..., { diff: false })` because an inline diff does not
+  emit `style.load` (MapLibre source measured); the mid-load style-diff warning path is avoided.
+  Recorded in `mistakes.md` §25.

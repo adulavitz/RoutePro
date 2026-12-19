@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::chart::ChartBounds;
 use crate::chart_inventory::{ArchiveRow, CatalogEntryRow, CatalogSnapshot, CatalogSourceRow};
 use crate::chart_manifest::installability;
-use crate::chart_source::{adapter_for, source_support};
+use crate::chart_source::{adapter_for, source_support, SOURCE_ADAPTERS};
 
 /// One catalog source's identity as the UI sees it — drives the header actions and filters.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -278,6 +278,62 @@ fn distinct_sorted(values: impl Iterator<Item = String>) -> Vec<String> {
     list
 }
 
+/// The catalog sources the UI sees: every registered adapter (so a refreshable source such as
+/// `noaa-enc` can be checked before its first catalog row exists) merged with any stored source
+/// row, plus stored rows whose adapter is unknown so nothing disappears silently.
+fn registered_sources(snapshot: Option<&CatalogSnapshot>) -> Vec<ChartCatalogSourceInfo> {
+    let snapshot_sources: &[CatalogSourceRow] = snapshot
+        .map(|value| value.sources.as_slice())
+        .unwrap_or(&[]);
+    let count_entries = |source_id: &str| -> usize {
+        snapshot
+            .map(|value| {
+                value
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.source_id == source_id)
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    let mut sources: Vec<ChartCatalogSourceInfo> = Vec::new();
+    for adapter in SOURCE_ADAPTERS.iter().copied() {
+        let row = snapshot_sources
+            .iter()
+            .find(|row| row.source_id == adapter.id());
+        sources.push(ChartCatalogSourceInfo {
+            source_id: adapter.id().to_string(),
+            display_name: adapter.display_name().to_string(),
+            catalog_id: row.map(|value| value.catalog_id.clone()).unwrap_or_default(),
+            title: row.map(|value| value.title.clone()).unwrap_or_default(),
+            issued_epoch_secs: row.map(|value| value.issued_epoch_secs).unwrap_or(0),
+            retrieved_epoch_secs: row.map(|value| value.retrieved_epoch_secs).unwrap_or(0),
+            source_file_name: row
+                .map(|value| value.source_file_name.clone())
+                .unwrap_or_default(),
+            entry_count: count_entries(adapter.id()),
+            refreshable: adapter.capabilities().refresh_catalog,
+        });
+    }
+    for row in snapshot_sources {
+        if adapter_for(&row.source_id).is_some() {
+            continue;
+        }
+        sources.push(ChartCatalogSourceInfo {
+            source_id: row.source_id.clone(),
+            display_name: row.source_id.clone(),
+            catalog_id: row.catalog_id.clone(),
+            title: row.title.clone(),
+            issued_epoch_secs: row.issued_epoch_secs,
+            retrieved_epoch_secs: row.retrieved_epoch_secs,
+            source_file_name: row.source_file_name.clone(),
+            entry_count: count_entries(&row.source_id),
+            refreshable: false,
+        });
+    }
+    sources
+}
+
 /// Builds one catalog view: facets from the whole catalog, rows filtered by the operator's choices.
 pub fn build_view(
     snapshot: Option<CatalogSnapshot>,
@@ -301,7 +357,7 @@ pub fn build_view(
     }
     let Some(snapshot) = snapshot else {
         return Ok(ChartCatalogView {
-            sources: Vec::new(),
+            sources: registered_sources(None),
             entries: Vec::new(),
             facets: ChartCatalogFacets::default(),
             stale_after_days,
@@ -324,30 +380,7 @@ pub fn build_view(
         ),
         kinds: distinct_sorted(snapshot.entries.iter().map(|entry| entry.kind.clone())),
     };
-    let sources: Vec<ChartCatalogSourceInfo> = snapshot
-        .sources
-        .iter()
-        .map(|source| {
-            let adapter = adapter_for(&source.source_id);
-            ChartCatalogSourceInfo {
-                source_id: source.source_id.clone(),
-                display_name: adapter
-                    .map(|value| value.display_name().to_string())
-                    .unwrap_or_else(|| source.source_id.clone()),
-                catalog_id: source.catalog_id.clone(),
-                title: source.title.clone(),
-                issued_epoch_secs: source.issued_epoch_secs,
-                retrieved_epoch_secs: source.retrieved_epoch_secs,
-                source_file_name: source.source_file_name.clone(),
-                entry_count: snapshot
-                    .entries
-                    .iter()
-                    .filter(|entry| entry.source_id == source.source_id)
-                    .count(),
-                refreshable: adapter.is_some_and(|value| value.capabilities().refresh_catalog),
-            }
-        })
-        .collect();
+    let sources = registered_sources(Some(&snapshot));
 
     let text_filter = |value: Option<&str>| -> Option<String> {
         value
@@ -713,12 +746,26 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_catalog_answers_an_empty_view_not_an_error() {
+    fn a_missing_catalog_answers_an_empty_view_with_every_registered_source() {
         let view = build_view(None, &[], &CatalogAvailability::default(), &ChartCatalogFilter::default(), 180, NOW).expect("view");
-        assert!(view.sources.is_empty());
-        assert!(view.entries.is_empty());
+        assert_eq!(view.entries.len(), 0);
         assert_eq!(view.stale_after_days, 180);
         assert_eq!(view.now_epoch_secs, NOW);
+        assert_eq!(view.sources.len(), SOURCE_ADAPTERS.len());
+        let noaa = view
+            .sources
+            .iter()
+            .find(|source| source.source_id == "noaa-enc")
+            .expect("the NOAA adapter is listed before its first catalog fetch");
+        assert!(noaa.refreshable, "NOAA ENC must be refreshable with zero rows");
+        assert_eq!(noaa.entry_count, 0);
+        assert!(noaa.title.is_empty());
+        let local = view
+            .sources
+            .iter()
+            .find(|source| source.source_id == "local-file")
+            .expect("the local-file adapter is listed");
+        assert!(!local.refreshable);
     }
 
     #[test]
@@ -743,6 +790,20 @@ mod tests {
             .expect("all");
         assert_eq!(all.entries.len(), 3);
         assert_eq!(all.facets.regions, vec!["East".to_string(), "West".to_string()]);
+        let local = all
+            .sources
+            .iter()
+            .find(|source| source.source_id == "local-file")
+            .expect("local source");
+        assert_eq!(local.entry_count, 3);
+        let noaa = all
+            .sources
+            .iter()
+            .find(|source| source.source_id == "noaa-enc")
+            .expect("registered NOAA adapter merged into the source list");
+        assert!(noaa.refreshable);
+        assert_eq!(noaa.entry_count, 0, "no NOAA rows exist yet");
+        assert!(noaa.title.is_empty());
         assert_eq!(
             all.facets.scale_bands,
             vec!["approach".to_string(), "harbour".to_string()]

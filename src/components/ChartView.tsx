@@ -236,6 +236,11 @@ export function ChartView({
   }, []);
 
   // The map itself: created once, with a source-less style, and removed on unmount.
+  // React StrictMode (dev only) double-invokes mount effects: this effect runs, its cleanup
+  // removes the first map, then it runs again and creates the second — hence two
+  // `MapLibre map created` log lines in `tauri:dev`.  The protocol registration is idempotent
+  // (one log line), and the style effect is guarded against rebuilding mid-load, so the double
+  // mount is cheap and side-effect free beyond the dev-only duplicate lifecycle.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -266,6 +271,11 @@ export function ChartView({
       return;
     }
     mapRef.current = map;
+    // The creation style is `buildChartStyle(null, null, [], palette)` — record it as applied so
+    // the style effect skips a redundant `setStyle` before the first style finishes loading (and
+    // StrictMode's second mount does the same against the fresh map).
+    shownArchiveRef.current = null;
+    appliedRef.current = paintKey(null, displayRef.current);
     map.on("error", (event) => {
       const message = event.error instanceof Error ? event.error.message : "unknown map error";
       logError(`[chart] map error: ${message}`);
@@ -370,6 +380,14 @@ export function ChartView({
   // archive id; the scheme selects the palette).  Only an archive change moves the view (M1): a
   // scheme change repaints the same tiles, and re-centring would throw away wherever the operator
   // had panned to.  The dimmer never enters this effect — it is paint-only, below.
+  //
+  // Two honesty guards:
+  //   • The first effect run finds the empty map the creation effect just built — skip the
+  //     redundant rebuild (there is nothing to repaint yet).
+  //   • MapLibre warns (`Unable to perform style diff: Style is not done loading.. Rebuilding the
+  //     style from scratch.`) when `setStyle` is called mid-load, so a real rebuild waits for
+  //     `style.load` when the current style is still loading; the cleanup removes the listener if
+  //     the effect re-runs first (a newer status/scheme wins).
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -379,23 +397,47 @@ export function ChartView({
     const palette = resolvePalette(readChartPalette(), currentDisplay);
     const current = status.active;
     const archiveId = current?.archive_id ?? null;
-    const archiveChanged = archiveId !== shownArchiveRef.current;
-    shownArchiveRef.current = archiveId;
-    map.setStyle(buildChartStyle(current, status.backdrop, status.coverage, palette));
-    // `setStyle` rebuilds the style without the in-process sprite images, so the pack is
-    // re-registered for the new palette (the palette fingerprint skips an unchanged one).
-    void applyChartSymbolImages(map, palette, { refresh: true });
-    appliedRef.current = paintKey(archiveId, currentDisplay);
-    if (current) {
-      if (archiveChanged) {
-        map.jumpTo({
-          center: [current.center_longitude, current.center_latitude],
-          zoom: Math.max(current.min_zoom, current.center_zoom),
-        });
-        logInfo(`[chart] view centred on archive ${current.archive_id}`);
+    const desiredKey = paintKey(archiveId, currentDisplay);
+    const emptyStyle =
+      archiveId === null &&
+      status.backdrop === null &&
+      status.coverage.length === 0 &&
+      shownArchiveRef.current === null;
+    if (emptyStyle && appliedRef.current === desiredKey) return;
+    let cancelled = false;
+    const apply = () => {
+      if (cancelled) return;
+      const archiveChanged = archiveId !== shownArchiveRef.current;
+      shownArchiveRef.current = archiveId;
+      // `diff: false` forces the full `_updateStyle` path: an inline diff succeeds when the old
+      // style is loaded but MapLibre does not emit `style.load` for it, and the symbol pack waits
+      // for `style.load` (and we already defer until the current style is loaded, so no mid-load
+      // warning either way).  The rebuild is reserved for archive / scheme changes; the dimmer is
+      // paint-only.
+      map.setStyle(buildChartStyle(current, status.backdrop, status.coverage, palette), {
+        diff: false,
+      });
+      // `setStyle` rebuilds the style without the in-process sprite images, so the pack is
+      // re-registered for the new palette (the palette fingerprint skips an unchanged one).
+      void applyChartSymbolImages(map, palette, { refresh: true });
+      appliedRef.current = paintKey(archiveId, currentDisplay);
+      if (current) {
+        if (archiveChanged) {
+          map.jumpTo({
+            center: [current.center_longitude, current.center_latitude],
+            zoom: Math.max(current.min_zoom, current.center_zoom),
+          });
+          logInfo(`[chart] view centred on archive ${current.archive_id}`);
+        }
+        logInfo(`[chart] style built for archive ${current.archive_id} (${scheme})`);
       }
-      logInfo(`[chart] style built for archive ${current.archive_id} (${scheme})`);
-    }
+    };
+    if (map.isStyleLoaded()) apply();
+    else map.once("style.load", apply);
+    return () => {
+      cancelled = true;
+      map.off("style.load", apply);
+    };
   }, [status, display.scheme]);
 
   // The dimmer arrives here as a paint-only update: `applyStylePaint` pushes the colours onto the

@@ -362,3 +362,11 @@ Two silent surprises while building the Natural Earth backdrop (`scripts/chart-p
   `ReferenceError` for a symbol whose import edit has not landed yet — the next reload recovers;
   judge the smoke by the controlled fresh session, not the mid-edit log tail.
 - **Detected:** 2026-12-18, tile sandbox Phase 8.
+
+## 25. React StrictMode + MapLibre: Double Init Is Dev-Only; setStyle Mid-Load Warns
+
+- **Symptom:** `tauri:dev` logged `protocol routepro-tile:// registered` and `MapLibre map created` twice, and DevTools showed `Unable to perform style diff: Style is not done loading.. Rebuilding the style from scratch.`
+- **Root cause 1 (intentional):** `src/main.tsx` mounts the app inside `<React.StrictMode>`; React 19 double-invokes mount effects in development (setup → cleanup → setup). The first map is removed (`map.remove()` in cleanup) and a second is created, so the lifecycle log appears twice in dev only. The protocol registration also logged twice because it ran unconditionally on every setup.
+- **Root cause 2 (defect):** the style effect called `map.setStyle(...)` on its first run with the empty style the map had just been created with, and again as soon as `get_chart_status` resolved — often before the previous style had finished loading. MapLibre warns and rebuilds from scratch when `setStyle` lands mid-load.
+- **Fix:** `registerChartProtocol` is idempotent and logs once per page load; the map-creation effect records the creation style in `appliedRef` so the style effect skips a redundant empty rebuild (including StrictMode's second mount); a real rebuild waits for `style.load` when `!map.isStyleLoaded()` and removes the listener if the effect re-runs. `map.setStyle(style, { diff: false })` is used on purpose: an inline diff succeeds once the old style is loaded but MapLibre does **not** emit `style.load` for it (`Map._updateDiff` -> `Style.setState`), so the symbol pack would wait forever; forcing the full `_updateStyle` path fires `style.load` (measured from `maplibre-gl.mjs` and the native smoke: 52 symbol images registered again). Root cause recorded in a comment at the map effect.
+- **Detected:** 2026-12-19, chart-catalog follow-up.

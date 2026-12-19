@@ -1,6 +1,15 @@
 # Active Context
 
 ## Current Focus
+- **Catalog sources merged before first fetch + MapLibre style-load fix (2026-12-19).**
+  `chart_catalog::build_view` merges `SOURCE_ADAPTERS` into `view.sources`, so `noaa-enc` is
+  `refreshable: true` with 0 entries even when no `chart_catalog_sources` row exists yet; the modal
+  header renders the source line ("not fetched yet") and `Check NOAA ENC catalog…`. Duplicate
+  `routepro-tile://` / `MapLibre map created` logs root-caused as React StrictMode's dev double mount
+  (protocol registration made idempotent; map effect resets `appliedRef`); `setStyle` now skips the
+  redundant empty rebuild and defers real rebuilds until `style.load` (MapLibre style-diff warning
+  removed). Gates: tsc 0; check:catalog OK; cargo check 0 warnings; cargo test --lib 175 passed /
+  0 failed / 2 ignored; native smoke protocol line once. Recorded in `mistakes.md` §25.
 - **NOAA downloader, progress/ETA/cancel, overwrite semantics & conversion receipt (2026-12-19,
   Phase 15 C3).** `chart_download.rs` streams NOAA zips with hashing + `chart:download-progress`
   (`bytes_downloaded`/`total_bytes`/`bytes_remaining`/`eta_seconds`, honest nulls, `EtaState` EWMA,

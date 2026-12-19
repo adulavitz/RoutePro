@@ -332,6 +332,8 @@ for (const needle of [
   "label=\"Source\"",
   "label=\"Kind\"",
   "Check {source.display_name} catalog…",
+  ".filter((source) => source.refreshable)",
+  "sourceSummary(source)",
 ]) {
   if (!modalTsx.includes(needle)) {
     fail(`ChartCatalogModal.tsx must provide ${needle}`);
@@ -356,7 +358,7 @@ if (!/sample\.phase === "download" && total !== null && total > 0 \?/.test(modal
   fail("ChartCatalogModal.tsx must render Progress only inside the measured download branch");
 }
 const catalogRs = read("src-tauri/src/chart_catalog.rs");
-for (const needle of ["download_count", "conversion_pending", "overwrite", "reason: String"]) {
+for (const needle of ["download_count", "conversion_pending", "overwrite", "reason: String", "SOURCE_ADAPTERS", "registered_sources"]) {
   if (!catalogRs.includes(needle)) fail(`chart_catalog.rs must provide ${needle}`);
 }
 for (const file of ["src-tauri/src/chart_catalog.rs", "src/components/ChartCatalogModal.tsx", "src/types.ts"]) {

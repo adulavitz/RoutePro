@@ -33,6 +33,7 @@ import type {
   ChartBounds,
   ChartCatalogEntryInfo,
   ChartCatalogFilter,
+  ChartCatalogSourceInfo,
   ChartCatalogView,
   ChartCoverage,
   ChartDownloadProgress,
@@ -93,6 +94,19 @@ function installButtonLabel(jobRunning: boolean, currentPlan: ChartInstallPlan |
   if (currentPlan.install_count > 0) return `Install ${currentPlan.install_count}`;
   if (currentPlan.download_count > 0) return `Download ${currentPlan.download_count}`;
   return "Install selected";
+}
+
+/** One source's headline line — a registered adapter with no fetched catalog says so plainly. */
+function sourceSummary(source: ChartCatalogSourceInfo): string {
+  const notFetched =
+    source.entry_count === 0 && !source.source_file_name && source.issued_epoch_secs <= 0;
+  if (notFetched) return "not fetched yet";
+  const title = source.title || source.catalog_id || "catalog";
+  const issued =
+    source.issued_epoch_secs > 0
+      ? `issued ${formatEpochDate(source.issued_epoch_secs)}`
+      : "issue date not recorded";
+  return `${title} · ${source.entry_count} entry(ies) · ${issued} · ${source.source_file_name || "feed"}`;
 }
 
 function phaseLabel(phase: string): string {
@@ -630,17 +644,13 @@ export function ChartCatalogModal({
             {view.sources.length > 0 ? (
               view.sources.map((source) => (
                 <p className="ui-hint" key={source.source_id}>
-                  {source.display_name}: {source.title || source.catalog_id} · {source.entry_count}{" "}
-                  entry(ies) ·{" "}
-                  {source.issued_epoch_secs > 0
-                    ? `issued ${formatEpochDate(source.issued_epoch_secs)}`
-                    : "issue date not recorded"}{" "}
-                  · {source.source_file_name || "feed"}
+                  {source.display_name}: {sourceSummary(source)}
                 </p>
               ))
             ) : (
               <p className="ui-hint">
-                No catalog imported yet. Import a local manifest JSON, or run a remote source check.
+                No catalog sources registered. Import a local manifest JSON, or run a remote source
+                check.
               </p>
             )}
             {loading || busy ? (
