@@ -175,11 +175,12 @@ expect(nothingIntersects === null, "a viewport with no intersecting chart answer
 const noArchives = pickChartForView([], { longitude: 0, latitude: 0 }, 11);
 expect(noArchives === null, "no installed archives answers null");
 
-/* 4 — ChartView wiring -------------------------------------------------------- */
+/* 4 — ChartView wiring (Decide/Apply extracted in Phase 2) --------------------- */
 
 const chartView = read("src/components/ChartView.tsx");
+const planModule = read("src/chartDisplayPlan.ts");
+const applyModule = read("src/chartDisplayApply.ts");
 for (const needle of [
-  'import { pickChartForView } from "../chartViewSwitch"',
   "const AUTO_SWITCH_DEBOUNCE_MS = 350",
   'map.on("moveend", schedule)',
   'map.on("zoomend", schedule)',
@@ -191,17 +192,37 @@ for (const needle of [
   "const programmaticMoveRef = useRef(false)",
   "autoSwitchTargetRef.current = candidate.archive_id",
   "activateInstalledChart(candidate.archive_id)",
-  "captureViewBounds(),",
-  "if (!candidate || candidate.archive_id === current?.archive_id) return;",
+  'if (switchDecision.action !== "switch" || switchDecision.targetArchiveId === null) return;',
+  "const candidate = coverage.find((row) => row.archive_id === switchDecision.targetArchiveId);",
   "programmaticMoveRef.current = false;",
-  "auto-switched to archive ${current.archive_id} (view kept)",
   "programmaticMoveRef.current = true;",
+  "planFor(map, displayRef.current",
+  "readAppliedDisplay(map, appliedRef.current)",
+  "applyDisplayPlan(map,",
 ]) {
   if (!chartView.includes(needle)) fail(`ChartView.tsx must provide ${needle}`);
 }
-// Step 1 keeps the single active archive: one MapLibre source, one archive in the style.
-if (!chartView.includes("buildChartStyle(status.active") && !chartView.includes("buildChartStyle(current")) {
-  fail("ChartView.tsx must keep the single-active-archive style (buildChartStyle with one archive)");
+if (!planModule.includes('import { pickChartForView } from "./chartViewSwitch.ts"')) {
+  fail("chartDisplayPlan.ts must fold pickChartForView into Decide (SwitchDecision)");
+}
+for (const needle of ["switchDecision", "blockedBy", "inFlightTarget", "programmaticMove"]) {
+  if (!planModule.includes(needle)) {
+    fail(`chartDisplayPlan.ts must fold the switch guard ${needle} into SwitchDecision`);
+  }
+}
+// Step 1 keeps the single active archive: one MapLibre chart source, one archive in the style —
+// Decide exposes the one "chart" source, Apply builds the style from the one active archive.
+if (!applyModule.includes("buildChartStyle(current, data.backdrop, data.coverage, palette)")) {
+  fail("chartDisplayApply.ts must keep the single-active-archive style (buildChartStyle with one archive)");
+}
+if (!planModule.includes('sources.push("chart")')) {
+  fail("chartDisplayPlan.ts must expose exactly one chart source in the plan");
+}
+for (const needle of [
+  "auto-switched to archive ${current.archive_id} (view kept)",
+  "view centred on archive ${current.archive_id}",
+]) {
+  if (!applyModule.includes(needle)) fail(`chartDisplayApply.ts must keep the log line ${needle}`);
 }
 if (chartView.includes("activateChartArchive(candidate")) {
   fail("auto-switch must call activate_installed_chart by id — never activate by path");

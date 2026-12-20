@@ -485,9 +485,13 @@ for (const needle of [
 ]) {
   if (!chartView.includes(needle)) fail(`ChartView.tsx must pass ${needle}`);
 }
+const planModuleTs = read("src/chartDisplayPlan.ts");
+for (const needle of ['from "./chartViewSwitch.ts"', "pickChartForView("]) {
+  if (!planModuleTs.includes(needle)) {
+    fail(`chartDisplayPlan.ts must fold pickChartForView into the switch decision (${needle})`);
+  }
+}
 for (const needle of [
-  'from "../chartViewSwitch"',
-  "pickChartForView(",
   'map.on("moveend", schedule)',
   'map.on("zoomend", schedule)',
   "autoSwitchTargetRef",

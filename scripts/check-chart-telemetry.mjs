@@ -313,6 +313,10 @@ const SAMPLE_ARCHIVE = {
   content_encoding: "identity",
   clustered: true,
   vector_layers: ["depare", "soundg"],
+  vector_layer_zoom: [
+    { id: "depare", min_zoom: 9, max_zoom: 14 },
+    { id: "soundg", min_zoom: 13, max_zoom: 14 },
+  ],
   has_soundings: true,
   sounding_datum: "MLLW",
 };

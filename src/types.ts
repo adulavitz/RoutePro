@@ -200,6 +200,13 @@ export interface ChartBounds {
   max_latitude: number;
 }
 
+/** One vector layer's zoom band as the archive metadata records it — `ChartLayerZoom` in `chart.rs`. */
+export interface ChartLayerZoom {
+  id: string;
+  min_zoom: number;
+  max_zoom: number;
+}
+
 /** Everything the front end may know about the open archive — `ChartArchiveInfo`. */
 export interface ChartArchiveInfo {
   /** Content-derived identity; also the cache key in the tile URL. */
@@ -222,6 +229,8 @@ export interface ChartArchiveInfo {
   content_encoding: string;
   clustered: boolean;
   vector_layers: string[];
+  /** Per-layer zoom bands from the metadata, in the same order as `vector_layers`. */
+  vector_layer_zoom: ChartLayerZoom[];
   has_soundings: boolean;
   /** Empty when the archive's metadata records no datum — never a guessed one. */
   sounding_datum: string;

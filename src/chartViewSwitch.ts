@@ -81,9 +81,16 @@ export function boundsOverlapArea(a: ChartBounds, b: ChartBounds): number {
 
 const AREA_EPSILON = 1e-9;
 
+/** Code-unit ordering — deterministic across hosts, unlike `localeCompare`. */
+export function compareArchiveId(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
 function activeFirst(a: ChartCoverage, b: ChartCoverage): number {
   if (a.is_active !== b.is_active) return a.is_active ? -1 : 1;
-  return a.archive_id.localeCompare(b.archive_id);
+  return compareArchiveId(a.archive_id, b.archive_id);
 }
 
 /**

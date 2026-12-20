@@ -17,6 +17,7 @@
     "check:symbols": "node scripts/check-symbol-manifest.mjs",
     "check:telemetry": "node scripts/check-chart-telemetry.mjs",
     "check:view": "node scripts/check-chart-view.mjs",
+    "check:display": "node scripts/check-chart-display.mjs",
     "tauri:dev": "node scripts/tauri-dev.mjs",
     "tauri": "tauri"
   },

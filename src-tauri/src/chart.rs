@@ -63,6 +63,16 @@ pub enum TileLookup {
     Missing,
 }
 
+/// One vector layer's own zoom band, as the archive metadata records it (`vector_layers[].minzoom`
+/// and `maxzoom` — the per-layer zoom staggering the converter writes).  Mirrored in
+/// `src/types.ts` (Rule 11).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ChartLayerZoom {
+    pub id: String,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+}
+
 /// Everything the front end may know about an open archive.
 ///
 /// Mirrored field for field in `src/types.ts` (Rule 11).  There is no path here on purpose: the
@@ -98,6 +108,10 @@ pub struct ChartArchiveInfo {
     pub clustered: bool,
     /// Vector layer names from the metadata, in the archive's own order.
     pub vector_layers: Vec<String>,
+    /// Per-layer zoom bands in the same order as `vector_layers` — the metadata's own
+    /// `minzoom`/`maxzoom`, falling back to the archive header's range when an older archive
+    /// records none (never a fabricated 0).
+    pub vector_layer_zoom: Vec<ChartLayerZoom>,
     /// True when the archive carries a `soundg` layer with a `DEPTH` field — a measured fact about
     /// what the style may reference.
     pub has_soundings: bool,
@@ -185,6 +199,19 @@ impl ChartArchive {
             .map_err(|err| format!("{} could not be measured ({err})", path.display()))?
             .len();
         let archive_id = archive_identity(path, bytes, &metadata.title)?;
+        let vector_layer_zoom: Vec<ChartLayerZoom> = metadata
+            .vector_layers
+            .iter()
+            .zip(metadata.layer_zoom.iter())
+            .map(|(id, zoom)| {
+                let (min_zoom, max_zoom) = zoom.unwrap_or((header.min_zoom, header.max_zoom));
+                ChartLayerZoom {
+                    id: id.clone(),
+                    min_zoom,
+                    max_zoom,
+                }
+            })
+            .collect();
 
         let info = ChartArchiveInfo {
             archive_id,
@@ -211,6 +238,7 @@ impl ChartArchive {
             content_encoding: "identity".to_string(),
             clustered: header.clustered(),
             vector_layers: metadata.vector_layers,
+            vector_layer_zoom,
             has_soundings: metadata.has_soundings,
             sounding_datum: metadata.sounding_datum,
             vertical_datum: metadata.vertical_datum,
@@ -378,9 +406,35 @@ fn archive_identity(path: &Path, bytes: u64, title: &str) -> Result<String, Stri
 struct ChartMetadata {
     title: String,
     vector_layers: Vec<String>,
+    /// Per-layer zoom bands aligned with `vector_layers`; `None` when the metadata records none.
+    layer_zoom: Vec<Option<(u8, u8)>>,
     has_soundings: bool,
     sounding_datum: String,
     vertical_datum: String,
+}
+
+/// Reads one `vector_layers[]` entry's own zoom band (`minzoom`/`maxzoom`, JSON numbers).
+///
+/// Returns `None` when either value is absent or the band is unusable after clamping to
+/// `MAX_SUPPORTED_ZOOM` (`min > max`) — the caller then falls back to the archive header's range in
+/// `ChartArchive::open`, so an older archive keeps a real band instead of a fabricated 0.  A
+/// malformed band is recorded (Rule 8), never silently coerced.
+fn parse_layer_zoom(layer: &serde_json::Value, name: &str) -> Option<(u8, u8)> {
+    let raw_min = layer.get("minzoom").and_then(|value| value.as_u64());
+    let raw_max = layer.get("maxzoom").and_then(|value| value.as_u64());
+    let (Some(raw_min), Some(raw_max)) = (raw_min, raw_max) else {
+        return None;
+    };
+    let max_supported = u64::from(MAX_SUPPORTED_ZOOM);
+    let min_zoom = raw_min.min(max_supported) as u8;
+    let max_zoom = raw_max.min(max_supported) as u8;
+    if min_zoom > max_zoom {
+        log::warn!(
+            "chart: layer {name} declares zoom {raw_min}-{raw_max} (clamped {min_zoom}-{max_zoom}) — falling back to the archive range"
+        );
+        return None;
+    }
+    Some((min_zoom, max_zoom))
 }
 
 /// Parses the archive's JSON metadata, refusing anything without a layer list.
@@ -393,12 +447,14 @@ fn parse_metadata(raw: &str) -> Result<ChartMetadata, String> {
         .ok_or_else(|| "the archive metadata has no vector_layers array".to_string())?;
 
     let mut names = Vec::with_capacity(layers.len());
+    let mut layer_zoom: Vec<Option<(u8, u8)>> = Vec::with_capacity(layers.len());
     let mut has_soundings = false;
     for layer in layers {
         let Some(name) = layer.get("id").and_then(|id| id.as_str()) else {
             continue;
         };
         names.push(name.to_string());
+        layer_zoom.push(parse_layer_zoom(layer, name));
         if name == "soundg" && layer.get("fields").and_then(|f| f.get("DEPTH")).is_some() {
             has_soundings = true;
         }
@@ -427,6 +483,7 @@ fn parse_metadata(raw: &str) -> Result<ChartMetadata, String> {
     Ok(ChartMetadata {
         title,
         vector_layers: names,
+        layer_zoom,
         has_soundings,
         sounding_datum: text("sounding_datum"),
         vertical_datum: text("vertical_datum"),
@@ -442,10 +499,19 @@ pub(crate) mod tests {
 
     use pmtiles::PmTilesWriter;
 
-    /// Metadata with two layers, one of them carrying `DEPTH` on `soundg`.
+    /// Metadata with two layers, one of them carrying `DEPTH` on `soundg` (no per-layer zooms).
     pub(crate) const METADATA: &str = r#"{"name":"Test chart","vector_layers":[
         {"id":"depare","fields":{"DRVAL1":"Number"}},
         {"id":"soundg","fields":{"DEPTH":"Number"}}]}"#;
+
+    /// Metadata recording per-layer zoom bands the way GDAL's PMTiles writer emits them, plus one
+    /// layer without a band and one malformed pair to exercise the header fallback.
+    const METADATA_LAYER_ZOOM: &str = r#"{"name":"Zoomed chart","vector_layers":[
+        {"id":"depare","minzoom":0,"maxzoom":2,"fields":{"DRVAL1":"Number"}},
+        {"id":"soundg","minzoom":1,"maxzoom":2,"fields":{"DEPTH":"Number"}},
+        {"id":"lights","minzoom":2,"maxzoom":5,"fields":{}},
+        {"id":"obstrn","minzoom":1,"fields":{}},
+        {"id":"fairwy","minzoom":2,"maxzoom":1,"fields":{}}]}"#;
 
     pub(crate) const CENTRE_TILE: &[u8] = b"MVT-CENTRE-TILE-BYTES";
     pub(crate) const WRAPPED_TILE: &[u8] = b"MVT-WRAPPED-TILE-BYTES";
@@ -551,6 +617,22 @@ pub(crate) mod tests {
         assert_eq!(info.content_type, "application/vnd.mapbox-vector-tile");
         assert_eq!(info.title, "Test chart");
         assert_eq!(info.vector_layers, vec!["depare".to_string(), "soundg".to_string()]);
+        assert_eq!(
+            info.vector_layer_zoom,
+            vec![
+                ChartLayerZoom {
+                    id: "depare".to_string(),
+                    min_zoom: 0,
+                    max_zoom: 2,
+                },
+                ChartLayerZoom {
+                    id: "soundg".to_string(),
+                    min_zoom: 0,
+                    max_zoom: 2,
+                },
+            ],
+            "metadata without per-layer zooms falls back to the archive header range"
+        );
         assert!(info.has_soundings, "soundg.DEPTH makes the archive soundings-bearing");
         assert_eq!(info.file_name, "standard.pmtiles");
         assert_eq!(info.archive_id.len(), 16);
@@ -558,6 +640,53 @@ pub(crate) mod tests {
         // The fixture's metadata records no datum, and the reader must not invent one.
         assert!(info.sounding_datum.is_empty());
         assert!(info.vertical_datum.is_empty());
+    }
+
+    #[test]
+    fn per_layer_zoom_comes_from_metadata_and_falls_back_to_the_header() {
+        let scratch = Scratch::new("layer-zoom");
+        let path = scratch.join("layer-zoom.pmtiles");
+        write_fixture(
+            &path,
+            TileType::Mvt,
+            METADATA_LAYER_ZOOM,
+            &[(1, 1, 1, CENTRE_TILE)],
+            None,
+        );
+        let archive = ChartArchive::open(&path).expect("archive opens");
+        let info = archive.info();
+
+        assert_eq!(
+            info.vector_layer_zoom,
+            vec![
+                ChartLayerZoom {
+                    id: "depare".to_string(),
+                    min_zoom: 0,
+                    max_zoom: 2,
+                },
+                ChartLayerZoom {
+                    id: "soundg".to_string(),
+                    min_zoom: 1,
+                    max_zoom: 2,
+                },
+                ChartLayerZoom {
+                    id: "lights".to_string(),
+                    min_zoom: 2,
+                    max_zoom: 5,
+                },
+                ChartLayerZoom {
+                    id: "obstrn".to_string(),
+                    min_zoom: 0,
+                    max_zoom: 2,
+                },
+                ChartLayerZoom {
+                    id: "fairwy".to_string(),
+                    min_zoom: 0,
+                    max_zoom: 2,
+                },
+            ],
+            "recorded bands are kept; a missing or inverted band falls back to the header range"
+        );
     }
 
     #[test]

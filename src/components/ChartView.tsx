@@ -48,7 +48,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 // rule to `.maplibregl-*`.  A dependency's stylesheet is not a second design system (Rule 7) —
 // nothing here is styled by it.
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { activateChartArchive, activateInstalledChart, getChartStatus, onChartChanged } from "../chart";
 import {
@@ -71,16 +71,25 @@ import {
   nauticalScaleBar,
   type ChartCoverageState,
 } from "../chartTelemetry";
+import { applyChartScheme, buildChartStyle, readChartPalette } from "../chartStyle";
 import {
-  applyChartScheme,
-  applyStylePaint,
-  buildChartStyle,
-  readChartPalette,
-} from "../chartStyle";
-import { applyChartSymbolImages } from "../chartSymbols";
+  applyDisplayPlan,
+  appliedFromPlan,
+  readAppliedDisplay,
+  readViewSnapshot,
+} from "../chartDisplayApply";
+import {
+  chartPlanNotices,
+  diffDisplayPlan,
+  planDisplay,
+  type AppliedDisplay,
+  type DisplayInput,
+  type DisplayPlan,
+  type SwitchGuards,
+} from "../chartDisplayPlan";
+import { coverageStateForView } from "../chartViewState";
 import { pickFile } from "../fileOps";
 import { logError, logInfo } from "../logging";
-import { pickChartForView } from "../chartViewSwitch";
 import { useStatusActions } from "../status";
 import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartBounds, type ChartStatus } from "../types";
 import type { SettingsTab } from "./settings";
@@ -105,34 +114,13 @@ function cssPx(element: Element, property: string): number {
   return Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
-/** The identity of one built paint state — an archive swap or a scheme change resets it. */
-function paintKey(archiveId: string | null, display: ChartDisplay): string {
-  return `${archiveId ?? "none"}|${display.scheme}|${display.brightness}`;
+/** Epoch seconds for the Sense input — the pure modules never read the clock themselves. */
+function nowEpochSecs(): number {
+  return Math.floor(Date.now() / 1000);
 }
 
-/**
- * Derives the coverage state from the live map view.
- *
- * Below the archive's minimum zoom the chart source requests no tiles (its `minzoom` clips them),
- * so the backdrop is already what the operator is looking at; outside its bounds the chart source
- * stops requesting tiles for the same reason (`bounds`).
- */
-function coverageStateFor(map: MapLibreMap, archive: ChartArchiveInfo): ChartCoverageState {
-  if (map.getZoom() < archive.min_zoom) return "below-scale";
-  const view = map.getBounds();
-  const west = view.getWest();
-  const east = view.getEast();
-  // A viewport wider than the globe, or one wrapping the antimeridian (west > east), overlaps a
-  // non-wrapping archive bounds — never report "outside" for it.
-  if (east - west >= 360 || east <= west) return "in";
-  const { min_longitude, min_latitude, max_longitude, max_latitude } = archive.bounds;
-  const intersects =
-    west <= max_longitude &&
-    east >= min_longitude &&
-    view.getSouth() <= max_latitude &&
-    view.getNorth() >= min_latitude;
-  return intersects ? "in" : "outside";
-}
+/** Phase 2 keeps the switch policy fixed: auto-switch on, no operator pin (P1/P2 land later). */
+const DISPLAY_INTENT: DisplayInput["intent"] = { autoSwitch: true, pinnedArchiveId: null };
 
 /** The map's accessible name, including the scheme and the fallback state when there is one. */
 function chartAriaLabel(
@@ -183,8 +171,6 @@ export function ChartView({
   const hudLonRef = useRef<HTMLSpanElement | null>(null);
   const hudZoomRef = useRef<HTMLSpanElement | null>(null);
   const hudScaleRef = useRef<HTMLSpanElement | null>(null);
-  /** Which archive the map is currently showing — so a repaint never re-centres it. */
-  const shownArchiveRef = useRef<string | null>(null);
   /**
    * The archive a viewport-driven auto-switch asked the backend for.  While a request is in
    * flight, the evaluator never stacks a second one; the guard is released when the activation
@@ -207,7 +193,7 @@ export function ChartView({
    */
   const programmaticMoveRef = useRef(false);
   /** The paint state the live map already carries — what the paint-only effect compares against. */
-  const appliedRef = useRef<string | null>(null);
+  const appliedRef = useRef<AppliedDisplay | null>(null);
   /**
    * The style effect reads the dimmer here, so a brightness change never re-runs `setStyle`.
    * Synced in a layout effect (not during render): a ref write is a side effect, and the layout
@@ -227,6 +213,41 @@ export function ChartView({
   const [coverageState, setCoverageState] = useState<ChartCoverageState>("in");
   const [catalogOpen, setCatalogOpen] = useState(false);
   const { postChart } = useStatusActions();
+
+  /**
+   * The Decide input for the live map: the sensed view, the archive status, the display settings
+   * and the switch guards.  `guards` overrides the view's refs where an effect knows better.
+   */
+  function displayInput(
+    map: MapLibreMap,
+    currentDisplay: ChartDisplay,
+    guards?: Partial<SwitchGuards>,
+  ): DisplayInput {
+    return {
+      view: readViewSnapshot(map, nowEpochSecs()),
+      archives: status.coverage,
+      active: status.active,
+      backdrop: status.backdrop,
+      display: currentDisplay,
+      guards: {
+        programmaticMove: guards?.programmaticMove ?? false,
+        inFlightTarget: guards?.inFlightTarget ?? autoSwitchTargetRef.current,
+        keepViewArchiveId: guards?.keepViewArchiveId ?? autoSwitchKeepViewRef.current,
+      },
+      intent: DISPLAY_INTENT,
+      noArchiveReason: status.reason,
+      backdropReason: status.backdrop_reason,
+    };
+  }
+
+  /** Runs the pure Decide stage for the current view/settings/guards. */
+  function planFor(
+    map: MapLibreMap,
+    currentDisplay: ChartDisplay,
+    guards?: Partial<SwitchGuards>,
+  ): DisplayPlan {
+    return planDisplay(displayInput(map, currentDisplay, guards));
+  }
 
   // Full-brightness bailout (`Alt+Shift+B`): a dimmed chart must never be a dead end.  The chord
   // avoids MapLibre's arrow / +/− pan-zoom keys, ignores repeats, and only moves `display` — the
@@ -303,11 +324,16 @@ export function ChartView({
       return;
     }
     mapRef.current = map;
-    // The creation style is `buildChartStyle(null, null, [], palette)` — record it as applied so
-    // the style effect skips a redundant `setStyle` before the first style finishes loading (and
-    // StrictMode's second mount does the same against the fresh map).
-    shownArchiveRef.current = null;
-    appliedRef.current = paintKey(null, displayRef.current);
+    // The creation style is `buildChartStyle(null, null, [], palette)` — record the plan it is the
+    // applied form of, so the style effect skips a redundant `setStyle` before the first style
+    // finishes loading (and StrictMode's second mount does the same against the fresh map).
+    appliedRef.current = appliedFromPlan(
+      planFor(map, displayRef.current, {
+        programmaticMove: false,
+        inFlightTarget: null,
+        keepViewArchiveId: null,
+      }),
+    );
     map.on("error", (event) => {
       const message = event.error instanceof Error ? event.error.message : "unknown map error";
       logError(`[chart] map error: ${message}`);
@@ -408,14 +434,14 @@ export function ChartView({
 
   const active: ChartArchiveInfo | null = status.active;
 
-  // Rebuild the full style when the archive changes or the S-52 scheme does (the URL carries the
-  // archive id; the scheme selects the palette).  Only an archive change moves the view (M1): a
-  // scheme change repaints the same tiles, and re-centring would throw away wherever the operator
-  // had panned to.  The dimmer never enters this effect — it is paint-only, below.
+  // The style is rebuilt only when the pure diff says so — an archive change, a scheme change or a
+  // measured drift (`reconcile`); the dimmer never enters this effect, it is paint-only (below).
+  // Only an archive change moves the view (M1): a scheme change repaints the same tiles, and
+  // re-centring would throw away wherever the operator had panned to.
   //
   // Two honesty guards:
-  //   • The first effect run finds the empty map the creation effect just built — skip the
-  //     redundant rebuild (there is nothing to repaint yet).
+  //   • The first effect run finds the empty map the creation effect just built — its plan key
+  //     matches, so `diffDisplayPlan` asks for no rebuild (there is nothing to repaint yet).
   //   • MapLibre warns (`Unable to perform style diff: Style is not done loading.. Rebuilding the
   //     style from scratch.`) when `setStyle` is called mid-load, so a real rebuild waits for
   //     `style.load` when the current style is still loading; the cleanup removes the listener if
@@ -426,57 +452,30 @@ export function ChartView({
     const scheme = display.scheme;
     const currentDisplay: ChartDisplay = { scheme, brightness: displayRef.current.brightness };
     applyChartScheme(scheme);
+    const plan = planFor(map, currentDisplay);
+    const applied = readAppliedDisplay(map, appliedRef.current);
+    const diff = diffDisplayPlan(applied, plan);
+    if (!diff.needsStyleRebuild) return;
     const palette = resolvePalette(readChartPalette(), currentDisplay);
-    const current = status.active;
-    const archiveId = current?.archive_id ?? null;
-    const desiredKey = paintKey(archiveId, currentDisplay);
-    const emptyStyle =
-      archiveId === null &&
-      status.backdrop === null &&
-      status.coverage.length === 0 &&
-      shownArchiveRef.current === null;
-    if (emptyStyle && appliedRef.current === desiredKey) return;
     let cancelled = false;
     const apply = () => {
       if (cancelled) return;
-      const archiveChanged = archiveId !== shownArchiveRef.current;
-      shownArchiveRef.current = archiveId;
-      // `diff: false` forces the full `_updateStyle` path: an inline diff succeeds when the old
-      // style is loaded but MapLibre does not emit `style.load` for it, and the symbol pack waits
-      // for `style.load` (and we already defer until the current style is loaded, so no mid-load
-      // warning either way).  The rebuild is reserved for archive / scheme changes; the dimmer is
-      // paint-only.
-      map.setStyle(buildChartStyle(current, status.backdrop, status.coverage, palette), {
-        diff: false,
-      });
-      // `setStyle` rebuilds the style without the in-process sprite images, so the pack is
-      // re-registered for the new palette (the palette fingerprint skips an unchanged one).
-      void applyChartSymbolImages(map, palette, { refresh: true });
-      appliedRef.current = paintKey(archiveId, currentDisplay);
-      if (current) {
-        if (archiveChanged) {
-          // View-kept applies only to the archive an auto-switch asked for; the marker is
-          // consumed on every archive change so it can never leak into a later activation.
-          const autoSwitched = autoSwitchKeepViewRef.current === archiveId;
-          autoSwitchKeepViewRef.current = null;
-          if (autoSwitched) {
-            // Viewport-driven switch: the operator's camera is already over this chart, so keep it
-            // exactly where they panned — an auto-switch must not yank the view to the archive's
-            // own centre.
-            logInfo(`[chart] auto-switched to archive ${current.archive_id} (view kept)`);
-          } else {
-            // Explicit activation (Use / install / app start): frame the archive.  Mark the move as
-            // ours so its `moveend` is not read back as an operator pan.
+      const result = applyDisplayPlan(map, {
+        plan,
+        applied,
+        diff,
+        data: { active: status.active, backdrop: status.backdrop, coverage: status.coverage },
+        palette,
+        hooks: {
+          beforeProgrammaticMove: () => {
             programmaticMoveRef.current = true;
-            map.jumpTo({
-              center: [current.center_longitude, current.center_latitude],
-              zoom: Math.max(current.min_zoom, current.center_zoom),
-            });
-            logInfo(`[chart] view centred on archive ${current.archive_id}`);
-          }
-        }
-        logInfo(`[chart] style built for archive ${current.archive_id} (${scheme})`);
-      }
+          },
+        },
+      });
+      appliedRef.current = result.applied;
+      // The keep-view marker is consumed on every archive change so it can never leak into a
+      // later activation.
+      if (result.archiveChanged) autoSwitchKeepViewRef.current = null;
     };
     if (map.isStyleLoaded()) apply();
     else map.once("style.load", apply);
@@ -486,32 +485,41 @@ export function ChartView({
     };
   }, [status, display.scheme]);
 
-  // The dimmer arrives here as a paint-only update: `applyStylePaint` pushes the colours onto the
-  // layers that already exist, so the tiles, the glyph atlas and the camera are untouched.  It is
-  // coalesced to one frame and deferred while the style is loading — mutating mid-load re-enters
-  // MapLibre's run loop.  A scheme change was already built above, so its key matches and this
-  // effect does nothing until the dimmer actually moves.
+  // The dimmer arrives here as a paint-only update: Apply pushes the colours onto the layers that
+  // already exist (`setPaintProperty`), so the tiles, the glyph atlas and the camera stay put.  It
+  // is coalesced to one frame and deferred while the style is loading — mutating mid-load
+  // re-enters MapLibre's run loop.  A scheme or archive change is a rebuild owned by the effect
+  // above; `paintOnly` is false for it, so this effect does nothing until the dimmer moves.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const key = paintKey(status.active?.archive_id ?? null, display);
-    if (appliedRef.current === key) return;
+    const initialDiff = diffDisplayPlan(
+      readAppliedDisplay(map, appliedRef.current),
+      planFor(map, display),
+    );
+    if (!initialDiff.paintOnly) return;
     let cancelled = false;
     let frame = 0;
     const run = () => {
       if (cancelled) return;
+      const plan = planFor(map, displayRef.current);
+      const applied = readAppliedDisplay(map, appliedRef.current);
+      const diff = diffDisplayPlan(applied, plan);
+      if (!diff.paintOnly) return;
       const palette = resolvePalette(readChartPalette(), displayRef.current);
-      applyStylePaint(
-        map,
-        buildChartStyle(status.active, status.backdrop, status.coverage, palette),
-      );
-      // The dimmer multiplies the sprite colours too: the pack is re-rasterized from the resolved
-      // palette when the fingerprint moves, and a no-op palette returns before touching the map.
-      void applyChartSymbolImages(map, palette);
-      appliedRef.current = key;
-      logInfo(
-        `[chart] palette applied scheme=${displayRef.current.scheme} brightness=${displayRef.current.brightness}`,
-      );
+      const result = applyDisplayPlan(map, {
+        plan,
+        applied,
+        diff,
+        data: { active: status.active, backdrop: status.backdrop, coverage: status.coverage },
+        palette,
+        hooks: {
+          beforeProgrammaticMove: () => {
+            programmaticMoveRef.current = true;
+          },
+        },
+      });
+      appliedRef.current = result.applied;
     };
     frame = requestAnimationFrame(() => {
       if (cancelled) return;
@@ -540,7 +548,7 @@ export function ChartView({
       return;
     }
     const update = () => {
-      const next = coverageStateFor(map, archive);
+      const next = coverageStateForView(readViewSnapshot(map, nowEpochSecs()), archive);
       setCoverageState((previous) => (previous === next ? previous : next));
     };
     // MapLibre's `move` fires during panning AND zooming (and on a `jumpTo`/`fitBounds`), so it is
@@ -579,17 +587,16 @@ export function ChartView({
         programmaticMoveRef.current = false;
         return;
       }
-      if (autoSwitchTargetRef.current !== null) return;
       const { coverage, active: current } = status;
-      if (coverage.length === 0) return;
-      const center = map.getCenter();
-      const candidate = pickChartForView(
-        coverage,
-        { longitude: center.lng, latitude: center.lat },
-        map.getZoom(),
-        captureViewBounds(),
-      );
-      if (!candidate || candidate.archive_id === current?.archive_id) return;
+      const plan = planFor(map, displayRef.current, {
+        programmaticMove: false,
+        inFlightTarget: autoSwitchTargetRef.current,
+        keepViewArchiveId: autoSwitchKeepViewRef.current,
+      });
+      const { switchDecision } = plan;
+      if (switchDecision.action !== "switch" || switchDecision.targetArchiveId === null) return;
+      const candidate = coverage.find((row) => row.archive_id === switchDecision.targetArchiveId);
+      if (!candidate) return;
       autoSwitchTargetRef.current = candidate.archive_id;
       autoSwitchKeepViewRef.current = candidate.archive_id;
       logInfo(
@@ -660,29 +667,13 @@ export function ChartView({
 
   /**
    * Reads the live map bounds for the catalog's "In current map view" filter.  Called only when
-   * the operator ticks the box, so the filter states the bounds that were actually captured.  A
-   * wrapped or world-wide viewport answers the whole world (never an inverted box).
+   * the operator ticks the box, so the filter states the bounds that were actually captured — the
+   * clamp / antimeridian rule lives in the Sense stage (`chartViewState.ts`).
    */
   function captureViewBounds(): ChartBounds | null {
     const map = mapRef.current;
     if (!map) return null;
-    const view = map.getBounds();
-    const west = view.getWest();
-    const east = view.getEast();
-    if (east - west >= 360 || east <= west) {
-      return {
-        min_longitude: -180,
-        min_latitude: -85.0511,
-        max_longitude: 180,
-        max_latitude: 85.0511,
-      };
-    }
-    return {
-      min_longitude: Math.max(-180, Math.min(180, west)),
-      min_latitude: Math.max(-90, Math.min(90, view.getSouth())),
-      max_longitude: Math.max(-180, Math.min(180, east)),
-      max_latitude: Math.max(-90, Math.min(90, view.getNorth())),
-    };
+    return readViewSnapshot(map, nowEpochSecs()).bounds;
   }
 
   /**
@@ -727,6 +718,21 @@ export function ChartView({
       setBusy(false);
     }
   }
+
+  // The chart-derived notices (no archive, backdrop unavailable, coverage fallback) come from the
+  // pure Decide module so their copies and ids have one definition; the protocol and failure
+  // toasts stay view-local state.
+  const planNotices = useMemo(
+    () =>
+      chartPlanNotices({
+        active: status.active,
+        noArchiveReason: status.reason,
+        backdrop: status.backdrop,
+        backdropReason: status.backdrop_reason,
+        coverageState,
+      }),
+    [status.active, status.reason, status.backdrop, status.backdrop_reason, coverageState],
+  );
 
   return (
     <div className="chart-view">
@@ -802,26 +808,25 @@ export function ChartView({
               could not be registered and no tiles can be served. The reason is in the log file.
             </Toast>
           )}
-          {!active && status.reason && (
-            <Toast variant="warning" title="No chart archive">
-              {status.reason}
-            </Toast>
-          )}
+          {planNotices
+            .filter((notice) => notice.id === "chart-none")
+            .map((notice) => (
+              <Toast key={notice.id} variant={notice.level} title={notice.title}>
+                {notice.message}
+              </Toast>
+            ))}
           {failure && (
             <Toast variant="danger" title="Chart error" onDismiss={() => setFailure(null)}>
               {failure}
             </Toast>
           )}
-          {status.backdrop === null && status.backdrop_reason && (
-            <Toast variant="warning" title="Offline land backdrop unavailable">
-              {status.backdrop_reason}
-            </Toast>
-          )}
-          {active && coverageState !== "in" && (
-            <Toast variant="info" title="Showing the offline land backdrop">
-              {coverageNotice(active, coverageState)}
-            </Toast>
-          )}
+          {planNotices
+            .filter((notice) => notice.id !== "chart-none")
+            .map((notice) => (
+              <Toast key={notice.id} variant={notice.level} title={notice.title}>
+                {notice.message}
+              </Toast>
+            ))}
         </div>
 
         {/* The left floating setup drawer (`ui-standards.md` §4d): a sibling of the MapLibre

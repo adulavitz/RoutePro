@@ -1,0 +1,493 @@
+#!/usr/bin/env node
+/**
+ * Chart display gate — the pure Sense → Decide → Apply pipeline (`src/chartViewState.ts`,
+ * `src/chartDisplayPlan.ts`) and the wiring of the side-effectful Apply layer
+ * (`src/chartDisplayApply.ts`) into `ChartView.tsx`.
+ *
+ * Phase 2 is behaviour-preserving with a single active source, so this gate exists to keep the
+ * extracted logic honest:
+ *   1. `senseView` clamps bounds and derives the coverage state exactly as the old view did.
+ *   2. `planDisplay` is deterministic/idempotent and mints a structural `planKey` (brightness,
+ *      timestamps and reason strings never enter it).
+ *   3. `diffDisplayPlan` asks for the minimal operation: brightness is paint-only, an archive or
+ *      scheme change is a rebuild, drift is a reconcile.
+ *   4. The invariants I1–I10 and the switch precedence/guards hold across a fixture matrix.
+ *   5. Static purity: no MapLibre value import, DOM, clock, logging, timers or `localeCompare` in
+ *      the Sense/Decide modules; `setStyle`/`jumpTo` live only in Apply; ChartView owns no
+ *      style-building call beyond the initial empty style.
+ *
+ * Run directly: `npm run check:display`.  The TS modules are imported through Node's type
+ * stripping (their runtime imports are extension-qualified for exactly that reason).
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { clampViewBounds, coverageStateForView, senseView } from "../src/chartViewState.ts";
+import { chartPlanNotices, diffDisplayPlan, planDisplay } from "../src/chartDisplayPlan.ts";
+import { zoomFitsArchive } from "../src/chartViewSwitch.ts";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (relative) => fs.readFileSync(path.join(REPO_ROOT, relative), "utf8");
+/** Block and whole-line comments removed, so a comment can never trip a forbidden-token check. */
+const stripComments = (source) =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+const problems = [];
+const fail = (message) => problems.push(message);
+let checks = 0;
+const expect = (condition, message) => {
+  checks += 1;
+  if (!condition) fail(message);
+};
+
+/* 1 — fixtures ---------------------------------------------------------------- */
+
+const bounds = (minLongitude, minLatitude, maxLongitude, maxLatitude) => ({
+  min_longitude: minLongitude,
+  min_latitude: minLatitude,
+  max_longitude: maxLongitude,
+  max_latitude: maxLatitude,
+});
+const view = (overrides = {}) =>
+  senseView({
+    center: { longitude: -93.4, latitude: 29.55 },
+    zoom: 11,
+    west: -93.8,
+    south: 29.3,
+    east: -93.2,
+    north: 29.8,
+    takenAtEpochSecs: 1_800_000_000,
+    ...overrides,
+  });
+const archiveInfo = (id, overrides = {}) => ({
+  archive_id: id,
+  file_name: `${id}.pmtiles`,
+  bytes: 1000,
+  title: `Chart ${id}`,
+  min_zoom: 9,
+  max_zoom: 15,
+  bounds: bounds(-93.6, 29.4, -93.3, 29.7),
+  center_longitude: -93.45,
+  center_latitude: 29.55,
+  center_zoom: 11,
+  tile_type: "mvt",
+  archive_tile_compression: "gzip",
+  content_type: "application/vnd.mapbox-vector-tile",
+  content_encoding: "identity",
+  clustered: true,
+  vector_layers: ["depare", "soundg"],
+  vector_layer_zoom: [
+    { id: "depare", min_zoom: 9, max_zoom: 15 },
+    { id: "soundg", min_zoom: 13, max_zoom: 15 },
+  ],
+  has_soundings: true,
+  sounding_datum: "",
+  vertical_datum: "",
+  addressed_tiles: 10,
+  ...overrides,
+});
+const coverage = (id, overrides = {}) => ({
+  archive_id: id,
+  title: `Chart ${id}`,
+  kind: "s57-pmtiles",
+  bounds: bounds(-93.6, 29.4, -93.3, 29.7),
+  min_zoom: 9,
+  max_zoom: 15,
+  installed_epoch_secs: 100,
+  catalog_issued_epoch_secs: 0,
+  catalog_entry_id: "",
+  source_revision: "",
+  is_active: false,
+  ...overrides,
+});
+const display = (overrides = {}) => ({ scheme: "day", brightness: 1, ...overrides });
+const guards = (overrides = {}) => ({
+  programmaticMove: false,
+  inFlightTarget: null,
+  keepViewArchiveId: null,
+  ...overrides,
+});
+const intent = (overrides = {}) => ({ autoSwitch: true, pinnedArchiveId: null, ...overrides });
+const baseInput = (overrides = {}) => ({
+  view: view(),
+  archives: [coverage("a", { is_active: true })],
+  active: archiveInfo("a"),
+  backdrop: null,
+  display: display(),
+  guards: guards(),
+  intent: intent(),
+  noArchiveReason: null,
+  backdropReason: null,
+  ...overrides,
+});
+const appliedOf = (plan) => ({
+  planKey: plan.planKey,
+  archiveId: plan.activeArchiveId,
+  backdropArchiveId: plan.backdropArchiveId,
+  coverageArchiveIds: plan.coverageArchiveIds,
+  display: plan.display,
+  sourceIds: plan.sources,
+});
+
+/* 2 — Sense: clamping and coverage state --------------------------------------- */
+
+const ordinary = view();
+expect(ordinary.bounds?.min_longitude === -93.8, "senseView must keep an ordinary west edge");
+expect(ordinary.bounds?.max_latitude === 29.8, "senseView must keep an ordinary north edge");
+const wrapped = view({ west: 170, east: -170, south: -10, north: 10 });
+expect(
+  wrapped.bounds?.min_longitude === -180 && wrapped.bounds?.max_longitude === 180,
+  "a wrapped (west > east) viewport must answer the whole world",
+);
+expect(
+  wrapped.bounds?.min_latitude === -85.0511 && wrapped.bounds?.max_latitude === 85.0511,
+  "a wrapped viewport uses the whole-world latitude box",
+);
+const wide = view({ west: -200, east: 200 });
+expect(
+  wide.bounds?.min_longitude === -180 && wide.bounds?.max_longitude === 180,
+  "a viewport wider than the globe must answer the whole world",
+);
+const clamped = clampViewBounds({ west: -190, south: -95, east: 190, north: 95 });
+expect(
+  clamped?.min_longitude === -180 && clamped?.max_longitude === 180 && clamped?.min_latitude === -85.0511 && clamped?.max_latitude === 85.0511,
+  "clampViewBounds applies the whole-world rule to a viewport wider than the globe",
+);
+const narrowClamp = clampViewBounds({ west: -100, south: -95, east: -99, north: 95 });
+expect(
+  narrowClamp?.min_latitude === -90 && narrowClamp?.max_latitude === 90,
+  "clampViewBounds clamps ordinary corners to ±90 latitude",
+);
+const unreadable = view({ west: Number.NaN });
+expect(unreadable.bounds === null && unreadable.extent === null, "a non-finite viewport has no bounds and no extent");
+expect(view({ takenAtEpochSecs: Number.NaN }).takenAtEpochSecs === 0, "a non-finite epoch is normalised to 0");
+const onlyArchive = archiveInfo("a");
+expect(coverageStateForView(view({ zoom: 8 }), onlyArchive) === "below-scale", "zoom below min_zoom is below-scale");
+expect(coverageStateForView(view(), onlyArchive) === "in", "an intersecting view is in coverage");
+expect(
+  coverageStateForView(
+    view({ west: 10, south: 10, east: 11, north: 11, center: { longitude: 10.5, latitude: 10.5 } }),
+    onlyArchive,
+  ) === "outside",
+  "a disjoint view is outside coverage",
+);
+expect(coverageStateForView(wrapped, onlyArchive) === "in", "a wrapped viewport is never reported outside");
+expect(coverageStateForView(view(), null) === "in", "no active archive answers in — there is no chart to be outside of");
+expect(
+  coverageStateForView(unreadable, onlyArchive) === "in",
+  "an unreadable extent answers in, never a fabricated outside",
+);
+
+/* 3 — Decide: determinism, planKey and diff minimal-op ------------------------- */
+
+const planA = planDisplay(baseInput());
+const planB = planDisplay(baseInput());
+expect(JSON.stringify(planA) === JSON.stringify(planB), "planDisplay must be deterministic over the same input");
+expect(planA.planKey === planB.planKey, "planKey must be identical for identical structure");
+expect(
+  planDisplay(baseInput({ display: display({ brightness: 0.4 }) })).planKey === planA.planKey,
+  "planKey must exclude brightness (paint-only)",
+);
+expect(
+  planDisplay(baseInput({ view: view({ takenAtEpochSecs: 42 }) })).planKey === planA.planKey,
+  "planKey must exclude the snapshot timestamp",
+);
+expect(
+  planDisplay(baseInput({ noArchiveReason: "a reason string" })).planKey === planA.planKey,
+  "planKey must exclude reason strings",
+);
+expect(
+  planDisplay(baseInput({ display: display({ scheme: "dusk" }) })).planKey !== planA.planKey,
+  "planKey must change with the scheme",
+);
+expect(
+  planDisplay(baseInput({ archives: [coverage("a", { is_active: true }), coverage("b")] })).planKey !== planA.planKey,
+  "planKey must change when the installed coverage set changes",
+);
+const sameApplied = diffDisplayPlan(appliedOf(planA), planA);
+expect(
+  !sameApplied.planKeyChanged && !sameApplied.needsStyleRebuild && !sameApplied.paintOnly,
+  "an unchanged plan must be a no-op",
+);
+const dimmedPlan = planDisplay(baseInput({ display: display({ brightness: 0.6 }) }));
+const dimDiff = diffDisplayPlan(appliedOf(planA), dimmedPlan);
+expect(dimDiff.paintOnly && !dimDiff.needsStyleRebuild && dimDiff.rebuildReason === null, "brightness alone must be paintOnly");
+expect(!dimDiff.planKeyChanged, "a brightness change does not change the structural plan key");
+const duskPlan = planDisplay(baseInput({ display: display({ scheme: "dusk" }) }));
+const duskDiff = diffDisplayPlan(appliedOf(planA), duskPlan);
+expect(
+  duskDiff.needsStyleRebuild && duskDiff.rebuildReason === "scheme" && !duskDiff.paintOnly,
+  "a scheme change must ask for a scheme rebuild",
+);
+const otherArchivePlan = planDisplay(
+  baseInput({ archives: [coverage("a", { is_active: true }), coverage("b")], active: archiveInfo("b") }),
+);
+const archiveDiff = diffDisplayPlan(appliedOf(planA), otherArchivePlan);
+expect(archiveDiff.needsStyleRebuild && archiveDiff.rebuildReason === "archive", "an archive change must ask for an archive rebuild");
+const driftDiff = diffDisplayPlan({ ...appliedOf(planA), planKey: "" }, planA);
+expect(driftDiff.needsStyleRebuild && driftDiff.rebuildReason === "reconcile", "a missing/drifted plan key must ask for a reconcile rebuild");
+const sourceDrift = diffDisplayPlan({ ...appliedOf(planA), sourceIds: [] }, planA);
+expect(sourceDrift.needsStyleRebuild && sourceDrift.rebuildReason === "reconcile", "measured source drift must ask for a reconcile rebuild");
+const backdropPlan = planDisplay(baseInput({ backdrop: archiveInfo("land", { vector_layers: ["land"], vector_layer_zoom: [] }) }));
+const backdropDiff = diffDisplayPlan(appliedOf(planA), backdropPlan);
+expect(backdropDiff.rebuildReason === "archive", "an appearing backdrop is part of the archive rebuild");
+
+/* 4 — Decide: switch decision precedence, guards and tie-break ---------------- */
+
+const single = planDisplay(baseInput());
+expect(single.switchDecision.action === "keep", "the active archive that fits the view keeps its place");
+expect(single.switchDecision.blockedBy === null, "a keep decision has no blocker");
+const harbour = coverage("harbour", {
+  bounds: bounds(-93.5, 29.5, -93.35, 29.6),
+  min_zoom: 9,
+  max_zoom: 15,
+});
+const nested = planDisplay(baseInput({ archives: [coverage("a", { is_active: true }), harbour] }));
+expect(nested.switchDecision.action === "switch", "a smaller archive covering the centre wins (highest scale)");
+expect(
+  nested.switchDecision.targetArchiveId === "harbour",
+  `the switch must target the smallest covering archive (got ${nested.switchDecision.targetArchiveId})`,
+);
+expect(nested.switchDecision.blockedBy === null, "an unblocked switch has no blocker");
+const zoomMismatch = planDisplay(
+  baseInput({
+    archives: [coverage("a", { is_active: true }), coverage("harbour", { bounds: harbour.bounds, min_zoom: 12, max_zoom: 15 })],
+    view: view({ zoom: 11 }),
+  }),
+);
+expect(zoomMismatch.switchDecision.action === "keep", "a candidate whose zoom band does not fit is never picked");
+expect(
+  planDisplay(baseInput({ guards: guards({ programmaticMove: true }) })).switchDecision.blockedBy === "operator-move",
+  "a programmatic move blocks the switch",
+);
+expect(
+  planDisplay(baseInput({ intent: intent({ pinnedArchiveId: "a" }) })).switchDecision.blockedBy === "pinned",
+  "an operator pin blocks the switch",
+);
+expect(
+  planDisplay(baseInput({ intent: intent({ autoSwitch: false }) })).switchDecision.blockedBy === "auto-switch-disabled",
+  "disabled auto-switch blocks the switch",
+);
+expect(
+  planDisplay(baseInput({ guards: guards({ inFlightTarget: "harbour" }) })).switchDecision.blockedBy === "in-flight",
+  "an in-flight switch blocks a second one",
+);
+const blockedOrder = planDisplay(
+  baseInput({
+    guards: guards({ programmaticMove: true, inFlightTarget: "harbour" }),
+    intent: intent({ autoSwitch: false, pinnedArchiveId: "a" }),
+  }),
+);
+expect(blockedOrder.switchDecision.blockedBy === "operator-move", "a programmatic move is consumed before any other blocker");
+const pinnedOverInFlight = planDisplay(
+  baseInput({ guards: guards({ inFlightTarget: "harbour" }), intent: intent({ pinnedArchiveId: "a" }) }),
+);
+expect(pinnedOverInFlight.switchDecision.blockedBy === "pinned", "an operator pin outranks an in-flight switch");
+expect(
+  planDisplay(baseInput({ guards: guards({ keepViewArchiveId: "a" }) })).switchDecision.keepView,
+  "keepView is true when the active archive is the one the auto-switch asked for",
+);
+expect(
+  !planDisplay(baseInput({ guards: guards({ keepViewArchiveId: "other" }) })).switchDecision.keepView,
+  "keepView is false for any other archive",
+);
+
+/* 5 — Invariants I1–I10 over a fixture matrix ---------------------------------- */
+
+const variants = [
+  ["base", baseInput()],
+  ["with backdrop", baseInput({ backdrop: archiveInfo("land", { vector_layers: ["land"], vector_layer_zoom: [] }) })],
+  ["no active", baseInput({ active: null, archives: [], noArchiveReason: "no chart archive has been installed yet" })],
+  ["two archives", baseInput({ archives: [coverage("a", { is_active: true }), coverage("b"), harbour] })],
+  ["dusk + dimmed", baseInput({ display: display({ scheme: "dusk", brightness: 0.5 }) })],
+  ["band fallback", baseInput({ active: archiveInfo("a", { vector_layer_zoom: [] }) })],
+  ["partial bands", baseInput({ active: archiveInfo("a", { vector_layer_zoom: [{ id: "soundg", min_zoom: 13, max_zoom: 15 }] }) })],
+  ["duplicate ids in", baseInput({ archives: [coverage("a", { is_active: true }), coverage("a", { is_active: true })] })],
+];
+for (const [label, input] of variants) {
+  const plan = planDisplay(input);
+  const active = input.active;
+  const activeId = active ? active.archive_id : null;
+  // I1 — the one active source
+  expect(plan.activeArchiveId === activeId, `${label}/I1: activeArchiveId must equal the active archive`);
+  expect(plan.sources.includes("chart") === (activeId !== null), `${label}/I1: "chart" source iff an active archive exists`);
+  if (activeId !== null) {
+    expect(
+      input.archives.some((row) => row.archive_id === activeId),
+      `${label}/I1: the active archive must be an installed archive`,
+    );
+  }
+  // I2/I3 — layer bands from metadata, inside the archive range
+  if (active) {
+    expect(plan.layerBands.length === active.vector_layers.length, `${label}/I2: one band per vector layer`);
+    expect(
+      plan.layerBands.every((band) => active.vector_layers.includes(band.id)),
+      `${label}/I2: every band names a vector layer of the archive`,
+    );
+    expect(
+      plan.layerBands.every(
+        (band) => band.minZoom >= active.min_zoom && band.maxZoom <= active.max_zoom && band.minZoom <= band.maxZoom,
+      ),
+      `${label}/I3: bands stay inside the archive range`,
+    );
+  } else {
+    expect(plan.layerBands.length === 0, `${label}/I2: no active archive means no bands`);
+  }
+  // I4 — a switch targets an installed, non-active archive that fits the zoom
+  if (plan.switchDecision.action === "switch") {
+    const target = plan.switchDecision.targetArchiveId;
+    const row = input.archives.find((candidate) => candidate.archive_id === target);
+    expect(plan.switchDecision.blockedBy === null, `${label}/I4: an unblocked switch only`);
+    expect(target !== null && target !== activeId, `${label}/I4: the target differs from the active archive`);
+    expect(Boolean(row), `${label}/I4: the target is an installed archive`);
+    if (row) expect(zoomFitsArchive(row, input.view.zoom), `${label}/I4: the target zoom band fits the sensed zoom`);
+  }
+  // I5 — coverage state matches Sense
+  expect(plan.coverageState === coverageStateForView(input.view, active), `${label}/I5: coverage state matches Sense`);
+  // I6 — structural key only
+  expect(typeof plan.planKey === "string" && plan.planKey.length > 0, `${label}/I6: planKey is a non-empty string`);
+  expect(
+    planDisplay({
+      ...input,
+      display: { scheme: input.display.scheme, brightness: input.display.brightness === 1 ? 0.5 : 1 },
+    }).planKey === plan.planKey,
+    `${label}/I6: brightness never enters planKey`,
+  );
+  // I7 — fixed source order
+  const expectedSources = ["chart", "backdrop", "chart-coverage"].filter(
+    (id) =>
+      (id === "chart" && activeId !== null) ||
+      (id === "backdrop" && input.backdrop !== null) ||
+      (id === "chart-coverage" && input.archives.length > 0),
+  );
+  expect(
+    JSON.stringify(plan.sources) === JSON.stringify(expectedSources),
+    `${label}/I7: sources follow chart → backdrop → chart-coverage`,
+  );
+  // I8 — notices unique, ordered and levelled
+  const noticeIds = plan.notices.map((notice) => notice.id);
+  expect(new Set(noticeIds).size === noticeIds.length, `${label}/I8: one notice per id`);
+  const noticeOrder = ["chart-none", "chart-backdrop", "chart-coverage"];
+  expect(
+    noticeIds.every(
+      (id, index) => index === 0 || noticeOrder.indexOf(noticeIds[index - 1]) < noticeOrder.indexOf(id),
+    ),
+    `${label}/I8: notices follow the fixed order`,
+  );
+  expect(
+    plan.notices.every((notice) => ["info", "warning", "danger"].includes(notice.level)),
+    `${label}/I8: every notice carries a real level`,
+  );
+  // I9 — no duplicate ids
+  expect(new Set(plan.coverageArchiveIds).size === plan.coverageArchiveIds.length, `${label}/I9: coverage ids are deduplicated`);
+  expect(new Set(plan.sources).size === plan.sources.length, `${label}/I9: sources are unique`);
+  expect(
+    new Set(plan.layerBands.map((band) => band.id)).size === plan.layerBands.length,
+    `${label}/I9: bands are unique`,
+  );
+  // I10 — unstated stays absent, never fabricated
+  if (!input.noArchiveReason && !active) {
+    expect(!noticeIds.includes("chart-none"), `${label}/I10: no no-archive notice without a measured reason`);
+  }
+}
+
+const fallbackBands = planDisplay(baseInput({ active: archiveInfo("a", { vector_layer_zoom: [] }) })).layerBands;
+expect(
+  fallbackBands.every((band) => band.minZoom === 9 && band.maxZoom === 15),
+  "I10: a missing per-layer band falls back to the archive range, never 0",
+);
+const partialBands = planDisplay(
+  baseInput({ active: archiveInfo("a", { vector_layer_zoom: [{ id: "soundg", min_zoom: 13, max_zoom: 15 }] }) }),
+).layerBands;
+const depareBand = partialBands.find((band) => band.id === "depare");
+const soundgBand = partialBands.find((band) => band.id === "soundg");
+expect(depareBand?.minZoom === 9 && depareBand?.maxZoom === 15, "I10: a layer without a recorded band takes the archive range");
+expect(soundgBand?.minZoom === 13 && soundgBand?.maxZoom === 15, "I2: a recorded band is kept");
+const emptyNotices = chartPlanNotices({ active: archiveInfo("a"), backdrop: archiveInfo("land"), coverageState: "in" });
+expect(emptyNotices.length === 0, "I8: an in-coverage view with a backdrop and an archive carries no notice");
+
+/* 6 — Static purity and wiring ------------------------------------------------ */
+
+const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts"];
+const forbiddenPure = [
+  /from "maplibre-gl"/,
+  /\bdocument\./,
+  /\bwindow\./,
+  /Date\.now/,
+  /Math\.random/,
+  /localeCompare/,
+  /\bconsole\./,
+  /setTimeout/,
+  /setInterval/,
+  /requestAnimationFrame/,
+  /from "\.\.?\/logging"/,
+];
+for (const file of pureFiles) {
+  const source = stripComments(read(file));
+  for (const pattern of forbiddenPure) {
+    if (pattern.test(source)) fail(`${file} must stay pure — matched ${pattern}`);
+  }
+}
+const chartView = read("src/components/ChartView.tsx");
+const applyTs = read("src/chartDisplayApply.ts");
+const planTs = read("src/chartDisplayPlan.ts");
+const chartViewCode = stripComments(chartView);
+const applyCode = stripComments(applyTs);
+const planCode = stripComments(planTs);
+for (const needle of [
+  '"../chartViewState"',
+  '"../chartDisplayPlan"',
+  '"../chartDisplayApply"',
+  "planDisplay(displayInput(",
+  "diffDisplayPlan(applied, plan)",
+  "readAppliedDisplay(map, appliedRef.current)",
+  "applyDisplayPlan(map,",
+  "coverageStateForView(readViewSnapshot(",
+  "chartPlanNotices(",
+  "buildChartStyle(null, null, [],",
+]) {
+  if (!chartView.includes(needle)) fail(`ChartView.tsx must delegate through the Sense/Decide/Apply modules (${needle})`);
+}
+for (const forbidden of ["map.setStyle(", "map.jumpTo(", "pickChartForView", "applyStylePaint(", "applyChartSymbolImages(", "buildChartStyle(current"]) {
+  if (chartViewCode.includes(forbidden)) {
+    fail(`ChartView.tsx must not own ${forbidden} — Apply owns the style mutations, Decide owns the pick`);
+  }
+}
+for (const needle of [
+  "map.setStyle(buildChartStyle(current, data.backdrop, data.coverage, palette)",
+  "diff: false",
+  "applyStylePaint(map, buildChartStyle(data.active, data.backdrop, data.coverage, palette))",
+  "applyChartSymbolImages(map, palette",
+  "map.jumpTo(",
+  "readAppliedDisplay(",
+  "readViewSnapshot(",
+  'logInfo(`[chart] auto-switched to archive ${current.archive_id} (view kept)`)',
+]) {
+  if (!applyTs.includes(needle)) fail(`chartDisplayApply.ts must own the map mutation (${needle})`);
+}
+for (const forbidden of ["pickChartForView", "planDisplay(", "diffDisplayPlan("]) {
+  if (applyCode.includes(forbidden)) fail(`chartDisplayApply.ts must not decide (${forbidden})`);
+}
+for (const forbidden of ["chartStyle", "chartSymbols", "maplibre"]) {
+  if (planCode.includes(forbidden)) fail(`chartDisplayPlan.ts must not reach the map/style layer (${forbidden})`);
+}
+const pushCount = (planTs.match(/sources\.push\(/g) ?? []).length;
+expect(pushCount === 3, `chartDisplayPlan.ts must push exactly the three fixed source ids (found ${pushCount}) — multi-source is not enabled in Phase 2`);
+
+/* Report --------------------------------------------------------------------- */
+
+if (problems.length > 0) {
+  console.error("Chart display FAILED:");
+  for (const problem of problems) console.error(`  • ${problem}`);
+  process.exit(1);
+}
+
+console.log(
+  `Chart display OK — ${checks} checks: senseView clamping/antimeridian + coverage; planDisplay determinism/idempotency; ` +
+    "diff minimal-op (paintOnly brightness, scheme/archive/reconcile rebuilds); switch precedence/guards/keep-view; " +
+    "I1–I10 invariants; Sense/Decide purity; Apply owns setStyle/jumpTo; single chart source preserved.",
+);
+
+
+
