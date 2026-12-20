@@ -8,7 +8,8 @@ import { Button } from "./ui";
  *
  * This is the home the retired in-flow chart bar and note moved into: the archive identity and
  * its full record (kind, datum, layers, palette, data source) as definition rows, the coverage
- * sentence, and the archive actions — `Chart catalog…` (opens the catalog-first manager,
+ * sentence, the single-active-chart scope note (one archive is drawn at a time; the others stay
+ * as coverage outlines), and the archive actions — `Chart catalog…` (opens the catalog-first manager,
  * `ChartCatalogModal`), `Install chart archive file…` (the native picker — installs into the
  * inventory and activates), and `Return to chart`.  The state itself stays in `ChartView` —
  * `ChartArchiveInfo` / coverage / busy are handed down as props, so this section never moves the
@@ -126,6 +127,12 @@ export function SetupChartsSection({
       </div>
 
       {coverage !== "in" ? <p className="ui-hint">{coverageNotice(active, coverage)}</p> : null}
+
+      <p className="ui-hint">
+        One chart archive is drawn at a time — the active archive. Adjacent installed archives are
+        not stitched: they stay on the map as coverage outlines, the view auto-switches to a
+        better-fitting one, and the chart catalog&apos;s Use switches the active chart.
+      </p>
 
       <div className="ui-stack ui-stack--tight">
         <Button variant="secondary" radius="lg" block disabled={busy} onClick={onOpenCatalog}>

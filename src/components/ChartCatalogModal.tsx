@@ -9,6 +9,8 @@
  *   • Everything is read/written through the guarded chart door (`src/chart.ts`) — no SQL, no path
  *     from this file except the manifest the native picker (`pickFile`) returned.
  *   • The dry-run is an explicit step: selection changes invalidate the plan until reviewed again.
+ *     Reviewing renders the reviewed-selection summary (id, revision, staleness, bundle state,
+ *     planned stage) beside the selection row, with the counts below it.
  *   • Facts are plain text; `Badge` is used only for warnings (`Stale`, `Update available`,
  *     the reserved-kind flag).  An unstated size or issue date says so — never a fabricated zero.
  *   • No background refresh, no timer: the catalog is read when the modal opens or a filter /
@@ -24,6 +26,7 @@ import {
   previewChartCatalogInstall,
   refreshChartCatalogSource,
 } from "../chart";
+import { planPipelineStages } from "../chartPipeline";
 import { pickFile } from "../fileOps";
 import { formatBytes, formatEpochDate } from "../format";
 import type {
@@ -142,6 +145,61 @@ function issuedLabel(entry: ChartCatalogEntryInfo): string {
   return `issued ${formatEpochDate(entry.catalog_issued_epoch_secs)} · ${ageLabel(entry.age_days)}`;
 }
 
+/** Whether a bundle is already on disk and still needs conversion (its receipt is not ready). */
+function isDownloadedPendingConversion(entry: ChartCatalogEntryInfo): boolean {
+  return entry.download_state === "downloaded" && entry.conversion_state !== "ready";
+}
+
+/** Whether an entry's catalog issue date is older than the enabled staleness threshold. */
+function isEntryStale(
+  entry: ChartCatalogEntryInfo,
+  staleEnabled: boolean,
+  staleAfterDays: number,
+): boolean {
+  return entry.age_days !== null && staleEnabled && entry.age_days > staleAfterDays;
+}
+
+/** Per-entry review lines rendered before the summary counts speak for the rest. */
+const REVIEW_LIST_LIMIT = 8;
+
+/** Download/conversion state of one reviewed entry, in the operator's words. */
+function reviewedEntryState(
+  entry: ChartCatalogEntryInfo,
+  staleEnabled: boolean,
+  staleAfterDays: number,
+): string {
+  const parts: string[] = [];
+  if (isEntryStale(entry, staleEnabled, staleAfterDays)) {
+    parts.push(`stale — ${ageLabel(entry.age_days)}`);
+  }
+  if (entry.payload_form === "s57-enc-zip") {
+    if (entry.download_state === "downloaded") parts.push("bundle downloaded");
+    else if (entry.download_state === "stale") parts.push("bundle stale");
+    else parts.push("bundle not downloaded");
+    parts.push(entry.conversion_state === "ready" ? "converted" : "conversion pending");
+  } else if (parts.length === 0) {
+    parts.push("direct install — no bundle step");
+  }
+  return parts.join(" · ");
+}
+
+/** What the pipeline will do for one reviewed entry — the same stage planner the modal runs. */
+function reviewedStageLabel(entry: ChartCatalogEntryInfo, plan: ChartInstallPlan): string {
+  const blocked = plan.blocked.find((item) => item.entry_id === entry.entry_id);
+  if (blocked) return `blocked — ${blocked.reason}`;
+  const pending = plan.conversion_pending.find((item) => item.entry_id === entry.entry_id);
+  if (pending) return `conversion pending — ${pending.reason}`;
+  const stages = planPipelineStages([entry]);
+  if (stages.downloadIds.includes(entry.entry_id)) {
+    return entry.payload_form === "s57-enc-zip"
+      ? "download → convert → install"
+      : "download → install";
+  }
+  if (stages.convertIds.includes(entry.entry_id)) return "convert → install";
+  if (stages.installIds.includes(entry.entry_id)) return "install";
+  return "not installable";
+}
+
 function boundsLabel(bounds: ChartBounds): string {
   return `Bounds captured: ${bounds.min_longitude.toFixed(2)}, ${bounds.min_latitude.toFixed(2)} → ${bounds.max_longitude.toFixed(2)}, ${bounds.max_latitude.toFixed(2)}`;
 }
@@ -162,6 +220,7 @@ export function ChartCatalogModal({
   installed,
   captureViewBounds,
   chartsDirectory,
+  autoConvert,
   onArchivesChanged,
 }: ChartCatalogModalProps) {
   const [view, setView] = useState<ChartCatalogView>(EMPTY_CHART_CATALOG_VIEW);
@@ -460,9 +519,16 @@ export function ChartCatalogModal({
   const scopeLabel =
     stateFilter !== "" ? ` in ${stateFilter}` : region !== "" ? ` in region ${region}` : "";
 
+  // A bundle has to be on disk before it can be converted: every remote entry without a receipt
+  // reports `conversion_state: "pending"` (chart_catalog.rs), so `download_state` gates the count.
   const pendingConversionEntries = view.entries.filter(
-    (entry) => entry.conversion_state === "pending" && isSelectable(entry),
+    (entry) => isDownloadedPendingConversion(entry) && isSelectable(entry),
   );
+  // The reviewed selection is the current selection at plan time: every selection and filter
+  // change clears the plan, so this list cannot drift from the counts beside it.
+  const reviewedEntries = plan
+    ? view.entries.filter((entry) => selected.has(entry.entry_id))
+    : [];
 
   const catalogModal = (
     <Modal
@@ -723,123 +789,33 @@ export function ChartCatalogModal({
           >
             Clear all
           </Button>
-          <span className="ui-hint">{selected.size} selected</span>
+          <span className="ui-hint">
+            {selected.size} selected{plan ? " · reviewed" : ""}
+          </span>
         </div>
-
-        <div className="chart-catalog__list ui-scroll" role="group" aria-label="Catalog entries">
-          {view.entries.length === 0 ? (
-            <p className="ui-hint">
-              {view.sources.length > 0
-                ? "No catalog entries match these filters."
-                : "Import a manifest or check a remote catalog to list charts here."}
-            </p>
-          ) : (
-            view.entries.map((entry) => {
-              const checked = selected.has(entry.entry_id);
-              const selectable = isSelectable(entry);
-              const isStale =
-                entry.age_days !== null && staleEnabled && entry.age_days > staleAfterDays;
-              return (
-                <div className="chart-catalog__row" key={entry.entry_id}>
-                  <Checkbox
-                    checked={checked}
-                    onChange={(next) => toggleEntry(entry.entry_id, next)}
-                    disabled={busy || !selectable}
-                    label={<span className="chart-catalog__title">{entry.title}</span>}
-                    ariaLabel={`Select ${entry.title}`}
-                  />
-                  <p className="ui-hint">{sourceMetadata(entry)}</p>
-                  <div className="ui-cluster chart-catalog__flags">
-                    {entry.install_state === "installed" ? (
-                      <span className="ui-hint">
-                        Installed{entry.installed_is_active ? " · active" : ""}
-                        {entry.installed_epoch_secs
-                          ? ` ${formatEpochDate(entry.installed_epoch_secs)}`
-                          : ""}
-                      </span>
-                    ) : null}
-                    {entry.install_state === "update-available" ? (
-                      <Badge variant="warning">Update available</Badge>
-                    ) : null}
-                    {isStale ? <Badge variant="warning">Stale</Badge> : null}
-                    {entry.conversion_state === "pending" ? (
-                      <Badge variant="warning">Conversion pending</Badge>
-                    ) : null}
-                    {entry.download_state === "downloaded" ? (
-                      <span className="ui-hint">Bundle downloaded</span>
-                    ) : null}
-                    {entry.download_state === "downloaded" &&
-                    entry.conversion_state !== "ready" &&
-                    entry.source_supported ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={busy || pipelineOpen}
-                        onClick={() => openPipeline([entry.entry_id])}
-                      >
-                        Convert…
-                      </Button>
-                    ) : null}
-                    {entry.conversion_state === "ready" &&
-                    entry.install_state === "not-installed" ? (
-                      <span className="ui-hint">Converted · install ready</span>
-                    ) : null}
-                    {!entry.kind_installable || !entry.source_supported ? (
-                      <Badge variant="warning">Not installable</Badge>
-                    ) : null}
-                  </div>
-                  {entry.install_state === "update-available" ? (
-                    <p className="ui-hint">
-                      The catalog identity (checksum or revision) differs from the installed archive
-                      — installing overwrites it.
-                    </p>
-                  ) : null}
-                  {!entry.kind_installable && entry.kind_reason ? (
-                    <p className="ui-hint">{entry.kind_reason}</p>
-                  ) : null}
-                  {!entry.source_supported && entry.source_reason ? (
-                    <p className="ui-hint">{entry.source_reason}</p>
-                  ) : null}
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {installed.length > 0 ? (
-          <div className="ui-stack ui-stack--tight">
-            <span className="ui-section-sub">Installed archives ({installed.length})</span>
-            {installed.map((row) => (
-              <div className="chart-catalog__row" key={row.archive_id}>
-                <div className="chart-catalog__rowhead">
-                  <div className="ui-stack ui-stack--tight">
-                    <span className="chart-catalog__title">{row.title}</span>
-                    <span className="ui-hint">
-                      {row.kind} · {row.archive_id} · installed{" "}
-                      {formatEpochDate(row.installed_epoch_secs)}
-                      {row.is_active ? " · active" : ""}
-                    </span>
-                  </div>
-                  {!row.is_active ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => void activateInstalled(row.archive_id)}
-                    >
-                      Use
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : null}
 
         {plan ? (
           <Card variant="sunken" padding="md">
             <div className="ui-stack ui-stack--tight">
               <span className="ui-section-sub">Dry-run summary</span>
+              {reviewedEntries.length > 0 ? (
+                <div className="ui-stack ui-stack--tight">
+                  {reviewedEntries.slice(0, REVIEW_LIST_LIMIT).map((entry) => (
+                    <span className="ui-hint" key={entry.entry_id}>
+                      {entry.title} — {entry.entry_id} · rev{" "}
+                      {entry.source_revision || "not stated"} ·{" "}
+                      {reviewedEntryState(entry, staleEnabled, staleAfterDays)} ·{" "}
+                      {reviewedStageLabel(entry, plan)}
+                    </span>
+                  ))}
+                  {reviewedEntries.length > REVIEW_LIST_LIMIT ? (
+                    <span className="ui-hint">
+                      + {reviewedEntries.length - REVIEW_LIST_LIMIT} more selected — the counts
+                      below cover the whole selection.
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="ui-defrow">
                 <span className="ui-defrow__label">Charts to install</span>
                 <span className="ui-defrow__value">
@@ -889,6 +865,117 @@ export function ChartCatalogModal({
             </div>
           </Card>
         ) : null}
+
+        <div className="chart-catalog__list ui-scroll" role="group" aria-label="Catalog entries">
+          {view.entries.length === 0 ? (
+            <p className="ui-hint">
+              {view.sources.length > 0
+                ? "No catalog entries match these filters."
+                : "Import a manifest or check a remote catalog to list charts here."}
+            </p>
+          ) : (
+            view.entries.map((entry) => {
+              const checked = selected.has(entry.entry_id);
+              const selectable = isSelectable(entry);
+              const isStale = isEntryStale(entry, staleEnabled, staleAfterDays);
+              return (
+                <div className="chart-catalog__row" key={entry.entry_id}>
+                  <Checkbox
+                    checked={checked}
+                    onChange={(next) => toggleEntry(entry.entry_id, next)}
+                    disabled={busy || !selectable}
+                    label={<span className="chart-catalog__title">{entry.title}</span>}
+                    ariaLabel={`Select ${entry.title}`}
+                  />
+                  <p className="ui-hint">{sourceMetadata(entry)}</p>
+                  <div className="ui-cluster chart-catalog__flags">
+                    {entry.install_state === "installed" ? (
+                      <span className="ui-hint">
+                        Installed{entry.installed_is_active ? " · active" : ""}
+                        {entry.installed_epoch_secs
+                          ? ` ${formatEpochDate(entry.installed_epoch_secs)}`
+                          : ""}
+                      </span>
+                    ) : null}
+                    {entry.install_state === "update-available" ? (
+                      <Badge variant="warning">Update available</Badge>
+                    ) : null}
+                    {isStale ? <Badge variant="warning">Stale</Badge> : null}
+                    {isDownloadedPendingConversion(entry) ? (
+                      <Badge variant="warning">Conversion pending</Badge>
+                    ) : null}
+                    {entry.download_state === "downloaded" ? (
+                      <span className="ui-hint">Bundle downloaded</span>
+                    ) : null}
+                    {isDownloadedPendingConversion(entry) && entry.source_supported ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy || pipelineOpen}
+                        onClick={() => openPipeline([entry.entry_id])}
+                      >
+                        Convert…
+                      </Button>
+                    ) : null}
+                    {entry.conversion_state === "ready" &&
+                    entry.install_state === "not-installed" ? (
+                      <span className="ui-hint">Converted · install ready</span>
+                    ) : null}
+                    {!entry.kind_installable || !entry.source_supported ? (
+                      <Badge variant="warning">Not installable</Badge>
+                    ) : null}
+                  </div>
+                  {entry.install_state === "update-available" ? (
+                    <p className="ui-hint">
+                      The catalog identity (checksum or revision) differs from the installed archive
+                      — installing overwrites it.
+                    </p>
+                  ) : null}
+                  {!entry.kind_installable && entry.kind_reason ? (
+                    <p className="ui-hint">{entry.kind_reason}</p>
+                  ) : null}
+                  {!entry.source_supported && entry.source_reason ? (
+                    <p className="ui-hint">{entry.source_reason}</p>
+                  ) : null}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {installed.length > 0 ? (
+          <div className="ui-stack ui-stack--tight">
+            <span className="ui-section-sub">Installed archives ({installed.length})</span>
+            <p className="ui-hint">
+              One archive is drawn at a time — the active chart. Inactive archives stay on the map
+              as coverage outlines; Use switches the active chart.
+            </p>
+            {installed.map((row) => (
+              <div className="chart-catalog__row" key={row.archive_id}>
+                <div className="chart-catalog__rowhead">
+                  <div className="ui-stack ui-stack--tight">
+                    <span className="chart-catalog__title">{row.title}</span>
+                    <span className="ui-hint">
+                      {row.kind} · {row.archive_id} · installed{" "}
+                      {formatEpochDate(row.installed_epoch_secs)}
+                      {row.is_active ? " · active" : ""}
+                    </span>
+                  </div>
+                  {!row.is_active ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void activateInstalled(row.archive_id)}
+                    >
+                      Use
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
     </Modal>
   );
@@ -900,6 +987,7 @@ export function ChartCatalogModal({
         open={pipelineOpen}
         onClose={closePipeline}
         entries={pipelineEntries}
+        autoConvert={autoConvert}
         onInstalled={pipelineFinished}
       />
     </>

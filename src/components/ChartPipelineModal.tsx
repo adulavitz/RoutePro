@@ -3,11 +3,16 @@
  *
  * One rolling log, one primary action.  The modal starts Download, exposes `Next` after it settles,
  * runs Convert, exposes `Next` again, then runs Install and exposes `Close` only after the catalog
- * refresh + chart-status sync have completed.
+ * refresh + chart-status sync have completed.  `autoConvert` (the persisted `chart_conversion_auto`
+ * preference) advances Download → Convert automatically once the download stage settles; Install
+ * always stays a human `Next`.
  *
  * Contracts: every backend call goes through the guarded chart door; the conversion listener is
  * always established before `convertChartBundles` starts; download and conversion progress are
- * job-scoped; closing/cancelling stops the active job; no polling or timers.
+ * job-scoped; closing/cancelling stops the active job; no polling or timers.  The dialog is
+ * dismissible (backdrop / Escape / ✕) only once the run is `done`: while a stage runs or waits
+ * for `Next`, a stray click or Escape cannot cancel or reset it — closing is explicit (Cancel
+ * while a stage runs, Close between stages).
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -76,6 +81,8 @@ export interface ChartPipelineModalProps {
   onClose: () => void;
   /** The selected catalog entries captured when the pipeline opened. */
   entries: ChartCatalogEntryInfo[];
+  /** Persisted `chart_conversion_auto`: advance Download → Convert automatically (never Install). */
+  autoConvert: boolean;
   /** Awaited before Close becomes available: catalog reload + chart-status sync. */
   onInstalled: () => Promise<void> | void;
 }
@@ -84,6 +91,7 @@ export function ChartPipelineModal({
   open,
   onClose,
   entries,
+  autoConvert,
   onInstalled,
 }: ChartPipelineModalProps) {
   const [stage, setStage] = useState<PipelineStage>("download");
@@ -108,6 +116,10 @@ export function ChartPipelineModal({
   const convertTargetsRef = useRef<string[]>([]);
   const downloadProgressKeyRef = useRef("");
   const cancelRequestedRef = useRef(false);
+  /** Session whose download stage is ready to convert (set only when this session settled it). */
+  const downloadReadySessionRef = useRef(0);
+  /** Session that already auto-advanced, so the effect fires once per download session. */
+  const autoAdvancedSessionRef = useRef(0);
   const onInstalledRef = useRef(onInstalled);
   const onCloseRef = useRef(onClose);
 
@@ -242,6 +254,7 @@ export function ChartPipelineModal({
         "runner",
       );
       append(pipelineDownloadDone(plan.alreadyDownloadedIds.length), "runner");
+      downloadReadySessionRef.current = session;
       setPhase("ready");
       return;
     }
@@ -327,6 +340,7 @@ export function ChartPipelineModal({
     ).length;
     append(pipelineDownloadDone(plan.alreadyDownloadedIds.length + downloadedNow), "runner");
     setCancelling(false);
+    downloadReadySessionRef.current = session;
     setPhase("ready");
   }
 
@@ -587,6 +601,8 @@ export function ChartPipelineModal({
     convertTargetsRef.current = plan.convertIds;
     downloadProgressKeyRef.current = "";
     cancelRequestedRef.current = false;
+    downloadReadySessionRef.current = 0;
+    autoAdvancedSessionRef.current = 0;
     setStage("download");
     setPhase("working");
     setLines([]);
@@ -614,6 +630,22 @@ export function ChartPipelineModal({
     // `open` opens one pipeline session; callbacks are read through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // `chart_conversion_auto`: advance Download → Convert once this session's download settled.
+  // The settled marker is per session, so a reopened modal never advances on stale state; the
+  // once-per-session ref keeps it to a single firing, and Install stays a human `Next`.
+  useEffect(() => {
+    if (!open || !autoConvert) return;
+    if (stage !== "download" || phase !== "ready") return;
+    const session = activeSessionRef.current;
+    if (session === 0 || downloadReadySessionRef.current !== session) return;
+    if (autoAdvancedSessionRef.current === session) return;
+    if (cancelRequestedRef.current) return;
+    autoAdvancedSessionRef.current = session;
+    void startConvert(session);
+    // startConvert reads the plan/session through refs; the stage/phase edge is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, autoConvert, stage, phase]);
 
   useLayoutEffect(() => {
     const element = logRef.current;
@@ -653,7 +685,9 @@ export function ChartPipelineModal({
       size="lg"
       title="Chart pipeline"
       onClose={onClose}
-      dismissible={!working}
+      // Backdrop/Escape/✕ only once the run is `done`: switching windows or a stray click while a
+      // stage is running or waiting for `Next` must not cancel the job or reset the session.
+      dismissible={phase === "done"}
       footer={
         <>
           {working ? (
@@ -664,6 +698,11 @@ export function ChartPipelineModal({
               onClick={() => void cancelActive()}
             >
               {cancelling ? "Cancelling…" : "Cancel"}
+            </Button>
+          ) : null}
+          {!working && phase !== "done" ? (
+            <Button variant="ghost" onClick={onClose}>
+              Close
             </Button>
           ) : null}
           <Button

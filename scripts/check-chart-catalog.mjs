@@ -306,7 +306,8 @@ for (const needle of [
   "Next",
   "Close",
   "disabled={working}",
-  "dismissible={!working}",
+  'dismissible={phase === "done"}',
+  "onClick={onClose}",
   "onInstalled",
   "element.scrollTop = element.scrollHeight",
   "total !== null && total > 0",
@@ -429,7 +430,6 @@ for (const needle of [
   "ChartPipelineModal",
   "Convert downloaded bundle",
   "inert={pipelineOpen}",
-  "autoConvert",
   "openPipeline",
   "pipelineFinished",
   "reloadCatalog",
@@ -537,6 +537,31 @@ if (!appTsx.includes("autoConvert={settings.chart_conversion_auto}")) {
 }
 if (!chartView.includes("autoConvert={autoConvert}")) {
   fail("ChartView.tsx must pass autoConvert to ChartCatalogModal");
+}
+// `chart_conversion_auto` must reach the pipeline it claims to drive: the catalog has to
+// destructure the prop and forward it, and ChartPipelineModal has to read it — a bare interface
+// declaration is not a wire (the dead-prop regression this gate missed in fee4f79).
+const catalogProps =
+  /export function ChartCatalogModal\(\{([\s\S]*?)\}: ChartCatalogModalProps\)/.exec(modalTsx);
+if (!catalogProps || !/\bautoConvert\b/.test(catalogProps[1])) {
+  fail("ChartCatalogModal.tsx must destructure autoConvert from its props (not leave a dead field)");
+}
+if (!modalTsx.includes("autoConvert={autoConvert}")) {
+  fail("ChartCatalogModal.tsx must forward autoConvert={autoConvert} to ChartPipelineModal");
+}
+const pipelineProps =
+  /export function ChartPipelineModal\(\{([\s\S]*?)\}: ChartPipelineModalProps\)/.exec(
+    pipelineModalTsx,
+  );
+if (!pipelineProps || !/\bautoConvert\b/.test(pipelineProps[1])) {
+  fail("ChartPipelineModal.tsx must destructure autoConvert from its props");
+}
+const pipelineAutoConvertRefs = (pipelineModalCode.match(/\bautoConvert\b/g) ?? []).length;
+if (pipelineAutoConvertRefs < 3) {
+  fail(
+    "ChartPipelineModal.tsx must read autoConvert beyond its declaration and destructuring " +
+      `(found ${pipelineAutoConvertRefs} reference(s))`,
+  );
 }
 for (const needle of [
   "pub chart_conversion_auto: bool",
