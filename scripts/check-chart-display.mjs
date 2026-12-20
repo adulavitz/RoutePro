@@ -632,6 +632,11 @@ for (const needle of [
   "zoomBandFor(",
   "scaleLock: { enabled: scaleLock.enabled, zoomBand: zoomBandFor(active) }",
   "onScaleLockChange: toggleScaleLock",
+  "const MAX_TILE_CACHE_SIZE = 512",
+  "const MAX_TILE_CACHE_ZOOM_LEVELS = 4",
+  "maxTileCacheSize: MAX_TILE_CACHE_SIZE",
+  "maxTileCacheZoomLevels: MAX_TILE_CACHE_ZOOM_LEVELS",
+  "cancelPendingTileRequestsWhileZooming: true",
   "buildChartStyle(null, null, [],",
 ]) {
   if (!chartView.includes(needle)) fail(`ChartView.tsx must delegate through the Sense/Decide/Apply modules (${needle})`);

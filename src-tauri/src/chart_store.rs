@@ -34,6 +34,10 @@
 //   * **The copy is what is served.**  The freshly renamed file is opened again before it becomes
 //     the active snapshot: what is served is what was verified.
 //
+//   * **A bounded reader cache.**  At most four open `PmTilesReader` handles (the Phase 1 spike
+//     budget); activating a cached archive reuses the open reader, capacity pressure evicts the
+//     least-recently-used handle, and an overwrite/reload drops the stale handle before reopening.
+//
 //   * **Every branch is recorded** (Rule 8): a refusal, a retired file that could not be moved, a
 //     missing installed file, a payload with no stated checksum — each is a log line with its reason.
 
@@ -41,7 +45,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, RwLockWriteGuard};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -131,11 +135,97 @@ pub struct ChartStatus {
     pub backdrop_reason: Option<String>,
 }
 
-/// The store: one root directory, the shared database, one active snapshot.
+/// Capacity of the open-reader LRU (the Phase 1 spike budget: four concurrent `PmTilesReader`
+/// handles measured at ≈ +131 KB private commit).
+pub const OPEN_READER_CAPACITY: usize = 4;
+
+/// One cached open archive handle, keyed by its content-derived archive id.
+struct OpenReader {
+    archive_id: String,
+    archive: Arc<ChartArchive>,
+}
+
+/// Bounded least-recently-used cache of open chart archives.
+///
+/// `entries[0]` is the least recently used; `get` and `insert` move the entry to the end, so the
+/// eviction order is the access order.  An evicted handle closes with its last in-flight `Arc`
+/// clone — a tile read already under way is never interrupted (snapshots, not locks).
+struct OpenReaderLru {
+    capacity: usize,
+    entries: Vec<OpenReader>,
+}
+
+impl OpenReaderLru {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: Vec::new(),
+        }
+    }
+
+    /// Returns the cached handle for `archive_id`, promoting it to most-recently-used on a hit.
+    fn get(&mut self, archive_id: &str) -> Option<Arc<ChartArchive>> {
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| entry.archive_id == archive_id)?;
+        let entry = self.entries.remove(index);
+        let archive = Arc::clone(&entry.archive);
+        self.entries.push(entry);
+        Some(archive)
+    }
+
+    /// Inserts (or replaces) a handle as most-recently-used; returns the evicted least-recently-used
+    /// entry when the capacity is exceeded.
+    fn insert(&mut self, archive: Arc<ChartArchive>) -> Option<OpenReader> {
+        let archive_id = archive.info().archive_id.clone();
+        self.entries.retain(|entry| entry.archive_id != archive_id);
+        self.entries.push(OpenReader {
+            archive_id,
+            archive,
+        });
+        if self.entries.len() > self.capacity {
+            return Some(self.entries.remove(0));
+        }
+        None
+    }
+
+    /// Drops the cached handle for `archive_id`; returns it when it was present.
+    fn invalidate(&mut self, archive_id: &str) -> Option<Arc<ChartArchive>> {
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| entry.archive_id == archive_id)?;
+        Some(self.entries.remove(index).archive)
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn ids(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .map(|entry| entry.archive_id.clone())
+            .collect()
+    }
+}
+
+/// The open-reader state under one lock: which archive is active and the bounded LRU of open
+/// readers (the active archive is one of the cached entries).
+struct ReaderState {
+    active_id: Option<String>,
+    readers: OpenReaderLru,
+}
+
+/// The store: one root directory, the shared database, one active archive + a bounded open-reader
+/// LRU (capacity [`OPEN_READER_CAPACITY`]).
 pub struct ChartStore {
     root: PathBuf,
     db: Arc<Db>,
-    active: RwLock<Option<Arc<ChartArchive>>>,
+    readers: RwLock<ReaderState>,
     /// A stale-archive tile request is expected exactly once per swap (a tile already in flight).
     stale_logged: AtomicBool,
     /// One line the first time an archive answers a tile over IPC — proof the protocol reached
@@ -244,7 +334,10 @@ impl ChartStore {
         let store = Self {
             root,
             db,
-            active: RwLock::new(None),
+            readers: RwLock::new(ReaderState {
+                active_id: None,
+                readers: OpenReaderLru::new(OPEN_READER_CAPACITY),
+            }),
             stale_logged: AtomicBool::new(false),
             tile_served_logged: AtomicBool::new(false),
             install_in_progress: AtomicBool::new(false),
@@ -260,26 +353,61 @@ impl ChartStore {
         &self.root
     }
 
-    /// Clones the active archive handle out of the lock — the only thing done while holding it.
-    pub fn snapshot(&self) -> Option<Arc<ChartArchive>> {
-        match self.active.read() {
-            Ok(guard) => guard.clone(),
+    fn lock_readers(&self) -> RwLockWriteGuard<'_, ReaderState> {
+        match self.readers.write() {
+            Ok(guard) => guard,
             Err(err) => {
-                log::error!("chart: the active-archive lock was poisoned ({err})");
-                err.into_inner().clone()
+                log::error!("chart: the reader-cache lock was poisoned ({err})");
+                err.into_inner()
             }
         }
     }
 
-    fn publish_snapshot(&self, archive: ChartArchive) {
-        match self.active.write() {
-            Ok(mut guard) => {
-                *guard = Some(Arc::new(archive));
+    /// Clones the active archive handle out of the reader cache (promoting it to
+    /// most-recently-used) — the only thing done while holding the lock.
+    pub fn snapshot(&self) -> Option<Arc<ChartArchive>> {
+        let mut state = self.lock_readers();
+        let active_id = state.active_id.clone()?;
+        state.readers.get(&active_id)
+    }
+
+    fn publish_snapshot(&self, archive: Arc<ChartArchive>) {
+        let archive_id = archive.info().archive_id.clone();
+        let mut state = self.lock_readers();
+        let evicted = state.readers.insert(archive);
+        state.active_id = Some(archive_id);
+        if let Some(evicted) = evicted {
+            log::info!(
+                "chart: evicted open reader {} from the {OPEN_READER_CAPACITY}-reader LRU",
+                evicted.archive_id
+            );
+        }
+    }
+
+    /// The cached handle for `archive_id` when its file on disk still matches the recorded size; a
+    /// vanished or resized file invalidates the stale handle so the caller reopens it.
+    fn cached_reader(&self, archive_id: &str, path: &Path) -> Option<Arc<ChartArchive>> {
+        let cached = self.lock_readers().readers.get(archive_id)?;
+        match fs::metadata(path) {
+            Ok(meta) if meta.len() == cached.info().bytes => Some(cached),
+            _ => {
+                self.invalidate_reader(archive_id, "the archive file changed or vanished on disk");
+                None
             }
-            Err(err) => {
-                log::error!("chart: the active-archive lock was poisoned ({err})");
-                err.into_inner().replace(Arc::new(archive));
-            }
+        }
+    }
+
+    /// Drops the cached handle for `archive_id` (and clears the active pointer when it named the
+    /// invalidated reader) — used on overwrite/reload so no stale `PmTilesReader` survives.
+    fn invalidate_reader(&self, archive_id: &str, reason: &str) {
+        let mut state = self.lock_readers();
+        let removed = state.readers.invalidate(archive_id).is_some();
+        if state.active_id.as_deref() == Some(archive_id) {
+            state.active_id = None;
+        }
+        drop(state);
+        if removed {
+            log::info!("chart: dropped cached reader {archive_id} ({reason})");
         }
     }
 
@@ -494,6 +622,7 @@ impl ChartStore {
         let path = self.root.join(&row.file_name);
         match ChartArchive::open(&path) {
             Ok(archive) => {
+                let archive = Arc::new(archive);
                 if archive.info().archive_id != row.archive_id {
                     log::warn!(
                         "chart: {} is recorded as {} but identifies as {} — using the file on disk",
@@ -585,12 +714,15 @@ impl ChartStore {
         let row = chart_inventory::read_archive(&self.db, archive_id)?
             .ok_or_else(|| format!("no installed chart archive has the id \"{archive_id}\""))?;
         let path = self.root.join(&row.file_name);
-        let archive = ChartArchive::open(&path).map_err(|err| {
-            format!(
-                "the installed archive {} could not be opened ({err})",
-                row.file_name
-            )
-        })?;
+        let archive = match self.cached_reader(archive_id, &path) {
+            Some(cached) => cached,
+            None => Arc::new(ChartArchive::open(&path).map_err(|err| {
+                format!(
+                    "the installed archive {} could not be opened ({err})",
+                    row.file_name
+                )
+            })?),
+        };
         if archive.info().archive_id != row.archive_id {
             return Err(format!(
                 "the installed archive {} no longer matches its record ({})",
@@ -786,6 +918,13 @@ impl ChartStore {
             }
         }
 
+        // Drop any open handle for the superseded archive and for the archive being reloaded, so
+        // the reader cache can never keep serving a stale PmTilesReader after this commit.
+        if let Some(prev_id) = &previous_id {
+            self.invalidate_reader(prev_id, "superseded by an install");
+        }
+        self.invalidate_reader(&staged.info.archive_id, "reloaded after an install");
+
         // Re-open what will actually be served.
         let archive = ChartArchive::open(&final_path).map_err(|err| {
             format!(
@@ -795,7 +934,7 @@ impl ChartStore {
         })?;
         let info = archive.info().clone();
         if activated {
-            self.publish_snapshot(archive);
+            self.publish_snapshot(Arc::new(archive));
             self.stale_logged.store(false, Ordering::SeqCst);
             self.tile_served_logged.store(false, Ordering::SeqCst);
         }
@@ -1337,6 +1476,267 @@ mod tests {
             TileLookup::Found(bytes) => bytes,
             TileLookup::Missing => panic!("expected the tile to be present"),
         }
+    }
+
+    /// A fixture archive with distinct content (lengths differ, so the content-derived ids do too).
+    fn fixture_archive(scratch: &Scratch, tag: &str) -> Arc<ChartArchive> {
+        let body = format!("tile-{tag}-{}", "x".repeat(tag.len()));
+        let path = source_archive(scratch, &format!("{tag}.pmtiles"), body.as_bytes());
+        Arc::new(ChartArchive::open(&path).expect("fixture archive opens"))
+    }
+
+    fn cached_ids(store: &ChartStore) -> Vec<String> {
+        store.lock_readers().readers.ids()
+    }
+
+    #[test]
+    fn lru_hit_promotion_protects_the_used_reader_from_eviction() {
+        let scratch = Scratch::new("lru-hit");
+        let archives: Vec<Arc<ChartArchive>> = ["a", "bb", "ccc", "dddd", "eeeee"]
+            .iter()
+            .map(|tag| fixture_archive(&scratch, tag))
+            .collect();
+        let ids: Vec<String> = archives
+            .iter()
+            .map(|archive| archive.info().archive_id.clone())
+            .collect();
+        let mut lru = OpenReaderLru::new(OPEN_READER_CAPACITY);
+        for archive in &archives[..4] {
+            assert!(
+                lru.insert(archive.clone()).is_none(),
+                "no eviction below capacity"
+            );
+        }
+        assert_eq!(lru.ids(), ids[..4].to_vec(), "insertion order runs LRU → MRU");
+        assert!(lru.get(&ids[0]).is_some(), "a cached id is a hit");
+        assert_eq!(
+            lru.ids(),
+            vec![
+                ids[1].clone(),
+                ids[2].clone(),
+                ids[3].clone(),
+                ids[0].clone()
+            ],
+            "a hit promotes the reader to most-recently-used"
+        );
+        let evicted = lru
+            .insert(archives[4].clone())
+            .expect("the fifth reader evicts one");
+        assert_eq!(
+            evicted.archive_id, ids[1],
+            "the least recently used reader is evicted — not the promoted hit"
+        );
+        assert!(lru.get(&ids[1]).is_none(), "the evicted reader is gone");
+        assert!(lru.get(&ids[0]).is_some(), "the promoted reader survived");
+    }
+
+    #[test]
+    fn lru_capacity_four_evicts_in_access_order() {
+        let scratch = Scratch::new("lru-order");
+        let archives: Vec<Arc<ChartArchive>> = ["a", "bb", "ccc", "dddd", "eeeee", "ffffff"]
+            .iter()
+            .map(|tag| fixture_archive(&scratch, tag))
+            .collect();
+        let ids: Vec<String> = archives
+            .iter()
+            .map(|archive| archive.info().archive_id.clone())
+            .collect();
+        assert_eq!(
+            OPEN_READER_CAPACITY, 4,
+            "the Phase 1 spike budget is four open readers"
+        );
+        let mut lru = OpenReaderLru::new(OPEN_READER_CAPACITY);
+        for archive in &archives[..4] {
+            assert!(lru.insert(archive.clone()).is_none());
+        }
+        assert_eq!(lru.len(), 4);
+        let first_evicted = lru
+            .insert(archives[4].clone())
+            .expect("evicts the oldest reader");
+        assert_eq!(first_evicted.archive_id, ids[0]);
+        assert_eq!(
+            lru.ids(),
+            vec![
+                ids[1].clone(),
+                ids[2].clone(),
+                ids[3].clone(),
+                ids[4].clone()
+            ]
+        );
+        let second_evicted = lru
+            .insert(archives[5].clone())
+            .expect("evicts the next oldest reader");
+        assert_eq!(second_evicted.archive_id, ids[1]);
+        assert_eq!(
+            lru.ids(),
+            vec![
+                ids[2].clone(),
+                ids[3].clone(),
+                ids[4].clone(),
+                ids[5].clone()
+            ]
+        );
+        assert_eq!(lru.len(), 4, "capacity never grows past four");
+    }
+
+    #[test]
+    fn lru_invalidate_and_reload_replace_stale_handles() {
+        let scratch = Scratch::new("lru-reload");
+        let archive = fixture_archive(&scratch, "reload");
+        let id = archive.info().archive_id.clone();
+        let mut lru = OpenReaderLru::new(OPEN_READER_CAPACITY);
+        lru.insert(archive.clone());
+        assert!(lru.get(&id).is_some());
+        lru.invalidate(&id).expect("the cached handle is dropped");
+        assert!(
+            lru.get(&id).is_none(),
+            "an invalidated reader cannot be fetched"
+        );
+        assert!(lru.ids().is_empty());
+
+        lru.insert(archive.clone());
+        let first = lru.get(&id).expect("cached handle");
+        let reopened = Arc::new(
+            ChartArchive::open(&scratch.join("reload.pmtiles")).expect("reload from disk"),
+        );
+        assert!(
+            lru.insert(reopened.clone()).is_none(),
+            "replacing the same id never evicts another slot"
+        );
+        assert_eq!(
+            lru.len(),
+            1,
+            "a reload replaces the handle instead of adding a second slot"
+        );
+        let second = lru.get(&id).expect("reloaded handle");
+        assert!(
+            !Arc::ptr_eq(&first, &second),
+            "the reloaded archive is a fresh PmTilesReader"
+        );
+        assert!(
+            Arc::ptr_eq(&reopened, &second),
+            "the cache holds the reloaded handle"
+        );
+    }
+
+    #[test]
+    fn store_keeps_at_most_four_open_readers_and_evicts_the_oldest() {
+        let scratch = Scratch::new("store-lru");
+        let store = open_store(&scratch);
+        let mut ids = Vec::new();
+        for tag in ["a", "bb", "ccc", "dddd", "eeeee"] {
+            let body = format!("tile-{tag}-{}", "x".repeat(tag.len()));
+            let source = source_archive(&scratch, &format!("{tag}.pmtiles"), body.as_bytes());
+            let info = store.activate_external(&source).expect("activation");
+            ids.push(info.archive_id);
+        }
+        assert_eq!(
+            cached_ids(&store),
+            vec![
+                ids[1].clone(),
+                ids[2].clone(),
+                ids[3].clone(),
+                ids[4].clone()
+            ],
+            "five activations leave four open readers, the oldest evicted"
+        );
+
+        // Reactivating the evicted archive is a miss: it reopens and evicts the current LRU.
+        store
+            .activate_installed(&ids[0])
+            .expect("reactivate the evicted archive");
+        assert_eq!(
+            cached_ids(&store),
+            vec![
+                ids[2].clone(),
+                ids[3].clone(),
+                ids[4].clone(),
+                ids[0].clone()
+            ],
+            "a cache miss inserts as MRU and evicts the least recently used reader"
+        );
+
+        // Reactivating a cached archive is a hit: the same open reader is reused and promoted.
+        let before = store
+            .lock_readers()
+            .readers
+            .get(&ids[3])
+            .expect("cached handle");
+        store
+            .activate_installed(&ids[3])
+            .expect("activate a cached archive");
+        let after = store.snapshot().expect("active handle");
+        assert!(
+            Arc::ptr_eq(&before, &after),
+            "reactivating a cached archive reuses the same open reader"
+        );
+        assert_eq!(
+            cached_ids(&store),
+            vec![
+                ids[2].clone(),
+                ids[4].clone(),
+                ids[0].clone(),
+                ids[3].clone()
+            ],
+            "a cache hit promotes the reader to MRU"
+        );
+    }
+
+    #[test]
+    fn activating_an_archive_whose_file_vanished_invalidates_the_stale_reader() {
+        let scratch = Scratch::new("store-vanish");
+        let source = source_archive(&scratch, "picked.pmtiles", CENTRE_TILE);
+        let store = open_store(&scratch);
+        let info = store.activate_external(&source).expect("activation");
+        let row = chart_inventory::read_archive(&store.db, &info.archive_id)
+            .expect("read")
+            .expect("inventory row");
+        fs::remove_file(store.root().join(&row.file_name)).expect("remove archived file");
+        let err = store
+            .activate_installed(&info.archive_id)
+            .expect_err("a vanished file is refused");
+        assert!(err.contains("could not be opened"), "{err}");
+        assert!(
+            !cached_ids(&store).contains(&info.archive_id),
+            "the stale cached reader was dropped before the reopen failed"
+        );
+    }
+
+    #[test]
+    fn reinstalling_an_archive_replaces_its_cached_reader() {
+        let scratch = Scratch::new("store-reload");
+        let catalog_dir = scratch.join("catalog");
+        let payload = source_archive(&scratch, "catalog/payloads/a.pmtiles", CENTRE_TILE);
+        let sha = chart_acquire::sha256_file(&payload).expect("sha");
+        let bytes = fs::metadata(&payload).expect("meta").len();
+        let manifest = write_manifest(
+            &catalog_dir,
+            &manifest_entry("a", "s57-pmtiles", "payloads/a.pmtiles", bytes, &sha),
+        );
+        let store = open_store(&scratch);
+        store.import_catalog(&manifest).expect("import");
+        let ids = vec!["a".to_string()];
+        run_install(&store, &ids).expect("install");
+        let id = store.status().active.expect("active").archive_id;
+        let before = store.snapshot().expect("cached active handle");
+        assert_eq!(cached_ids(&store), vec![id.clone()]);
+
+        run_install(&store, &ids).expect("reinstall");
+        let after = store.snapshot().expect("reloaded active handle");
+        assert_eq!(
+            after.info().archive_id,
+            id,
+            "the reinstall kept the archive identity"
+        );
+        assert!(
+            !Arc::ptr_eq(&before, &after),
+            "the overwrite dropped the stale reader and reopened the archive"
+        );
+        assert_eq!(
+            cached_ids(&store),
+            vec![id],
+            "the reload replaced the cached handle instead of adding a slot"
+        );
     }
 
     #[test]

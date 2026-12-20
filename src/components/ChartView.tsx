@@ -112,6 +112,14 @@ setWorkerUrl(workerUrl);
  */
 const AUTO_SWITCH_DEBOUNCE_MS = 350;
 
+/**
+ * MapLibre tile-cache budget (Step 3).  The Phase 1 spike measured two sources × ~20 visible
+ * tiles × 4 zoom levels ≈ 160 live tiles, so 512 entries leave pan headroom without unbounded
+ * history; pending requests are cancelled on a zoom change instead of queued.
+ */
+const MAX_TILE_CACHE_SIZE = 512;
+const MAX_TILE_CACHE_ZOOM_LEVELS = 4;
+
 /** One CSS length custom property in pixels; `0` when it is missing (never an invented literal). */
 function cssPx(element: Element, property: string): number {
   const raw = getComputedStyle(element).getPropertyValue(property);
@@ -351,6 +359,11 @@ export function ChartView({
       center: [0, 0],
       zoom: 1,
       attributionControl: false,
+      // Tile-cache budget (Rule 9/Step 3): bounded history for the two-source peak and no stale
+      // queued tile requests after a zoom change.
+      maxTileCacheSize: MAX_TILE_CACHE_SIZE,
+      maxTileCacheZoomLevels: MAX_TILE_CACHE_ZOOM_LEVELS,
+      cancelPendingTileRequestsWhileZooming: true,
       // A tripwire, not a detour: CSP is what blocks an external request, this only records one.
       transformRequest: (url: string) => {
         if (/^https?:/i.test(url)) logExternalRequest(url);
