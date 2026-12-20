@@ -514,12 +514,20 @@ if (comboboxListStart === -1) {
 }
 const comboboxTsx = read("src/components/ui/Combobox.tsx");
 for (const needle of [
-  "suppressOpenRef",
+  "function initialActiveIndex()",
   "function openList()",
+  "function optionForTypedText()",
   "onMouseEnter={() => setActiveIndex(index)}",
+  "onClick={() => commit(index)}",
   'input.focus({ preventScroll: true })',
+  "useLayoutEffect(() => {",
 ]) {
   if (!comboboxTsx.includes(needle)) fail(`Combobox.tsx must provide ${needle}`);
+}
+// The list anchors on the current selection and every close is synchronous: no suppression flag,
+// frame callback or timer may gate the dismissal or the next open.
+if (/suppressOpenRef|requestAnimationFrame|setTimeout|setInterval/.test(comboboxTsx)) {
+  fail("Combobox.tsx must close synchronously — no suppress flag, frame callback or timer");
 }
 const appTsx = read("src/App.tsx");
 if (!appTsx.includes("catalogStaleAfterDays={settings.chart_stale_after_days}")) {
@@ -724,7 +732,12 @@ if (!read("src/App.css").includes(".chart-catalog__installed")) {
   const installedCssBlock = phase0Css
     .slice(installedCssStart, phase0Css.indexOf("}", installedCssStart) + 1)
     .replace(/\/\*[\s\S]*?\*\//g, "");
-  for (const needle of ["font-weight: var(--weight-bold)", "color: var(--accent-bright)"]) {
+  for (const needle of [
+    "font-weight: var(--weight-bold)",
+    "color: var(--accent-bright)",
+    "margin-inline-start: auto",
+    "text-align: right",
+  ]) {
     if (!installedCssBlock.includes(needle)) {
       fail(`.chart-catalog__installed must declare ${needle} (tokens only)`);
     }

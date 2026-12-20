@@ -40,8 +40,8 @@
 
   /* --- Text ------------------------------------------------------------- */
   --text: #e2e8f0; /* primary copy (slate-200)                          */
-  --text-dim: #94a3b8; /* secondary copy (slate-400)                      */
-  --text-faint: #64748b; /* hints / meta (slate-500)                      */
+  --text-dim: #cbd5e1; /* secondary copy (slate-300)                     */
+  --text-faint: #94a3b8; /* hints / meta (slate-400)                      */
 
   /* --- Operational blues ------------------------------------------------ */
   --accent: #0284c7; /* primary fill, selected state, focus border      */
@@ -150,8 +150,8 @@
   --border-subtle: rgba(148, 163, 184, 0.6);
 
   --text: #0f172a;
-  --text-dim: #475569;
-  --text-faint: #64748b;
+  --text-dim: #334155;
+  --text-faint: #475569;
 
   --accent: #0369a1;
   --accent-hover: #0284c7;

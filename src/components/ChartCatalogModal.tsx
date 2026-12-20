@@ -914,15 +914,16 @@ export function ChartCatalogModal({
               const isInstalled = entry.installed_archive_id !== null;
               return (
                 <div className="chart-catalog__row" key={entry.entry_id}>
-                  <Checkbox
-                    checked={checked}
-                    onChange={(next) => toggleEntry(entry.entry_id, next)}
-                    disabled={busy || !selectable}
-                    label={<span className="chart-catalog__title">{entry.title}</span>}
-                    ariaLabel={`Select ${entry.title}`}
-                  />
-                  <p className="ui-hint">{sourceMetadata(entry)}</p>
-                  <div className="ui-cluster chart-catalog__flags">
+                  <div className="chart-catalog__rowhead">
+                    <div className="ui-stack ui-stack--tight">
+                      <Checkbox
+                        checked={checked}
+                        onChange={(next) => toggleEntry(entry.entry_id, next)}
+                        disabled={busy || !selectable}
+                        label={<span className="chart-catalog__title">{entry.title}</span>}
+                        ariaLabel={`Select ${entry.title}`}
+                      />
+                    </div>
                     {isInstalled ? (
                       <span className="chart-catalog__installed">
                         Installed{entry.installed_is_active ? " · active" : ""}
@@ -931,6 +932,9 @@ export function ChartCatalogModal({
                           : ""}
                       </span>
                     ) : null}
+                  </div>
+                  <p className="ui-hint">{sourceMetadata(entry)}</p>
+                  <div className="ui-cluster chart-catalog__flags">
                     {entry.install_state === "update-available" ? (
                       <Badge variant="warning">Update available</Badge>
                     ) : null}

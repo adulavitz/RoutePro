@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { cx } from "./cx";
 import { FieldHeader } from "./FieldHeader";
 
@@ -19,6 +27,12 @@ import { FieldHeader } from "./FieldHeader";
  * **Dismissing never traps the field.**  Escape closes the list alone; focus stays in a field that
  * a single click re-opens (no click-away required), and a committed choice is selected as it lands,
  * so the next keystroke starts a new search instead of appending to the label.
+ *
+ * **The list always anchors on the choice.**  Opening a picker highlights the current selection
+ * (never row 0 by accident), so pressing Enter re-commits what the field shows instead of a
+ * "clear"/"any" row the operator never aimed at; Enter with the list closed commits a typed value
+ * that names an option exactly.  Every close — select, Escape, outside press — is synchronous:
+ * no frame callback or timer is waiting to finish a dismissal.
  *
  * The FILTER is here; the DATA is not.  Options arrive already resolved (`{ value, label, hint }`),
  * so a caller can feed it a roster, a list of icons or anything else.  `help` adds a disclosure
@@ -106,14 +120,10 @@ export function Combobox({
 
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  /** Bumped on every commit so the layout effect selects the freshly written label. */
+  const [selectRequest, setSelectRequest] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  /**
-   * A press on an option commits on `mousedown` and unmounts the list; the trailing `click` can
-   * then land on the input and would immediately re-open the list.  This flag suppresses that
-   * one follow-up open, and clears on the next frame once focus and selection have been settled.
-   */
-  const suppressOpenRef = useRef(false);
 
   const selected = options.find((option) => option.value === selectedValue);
   const query = value.trim().toLowerCase();
@@ -128,6 +138,18 @@ export function Combobox({
     setActiveIndex((current) => (current >= visible.length ? 0 : current));
   }, [visible.length]);
 
+  // After a commit, select the committed label once React has written it: the next keystroke then
+  // starts a new search instead of appending to text the operator would have to delete.  A layout
+  // effect keyed on the commit counter — not a timer or frame callback — so the selection lands in
+  // the same frame the value does.
+  useLayoutEffect(() => {
+    if (selectRequest === 0) return;
+    const input = inputRef.current;
+    if (!input || !input.isConnected) return;
+    input.focus({ preventScroll: true });
+    input.select();
+  }, [selectRequest]);
+
   // A press anywhere else closes the list.  `mousedown`, so the press that lands on an option is
   // handled by the option's own handler rather than being swallowed by this listener.
   useEffect(() => {
@@ -139,31 +161,36 @@ export function Combobox({
     return () => document.removeEventListener("mousedown", handlePointerDown);
   }, [open]);
 
+  /** The current selection's row in the visible list, or the first row when there is none. */
+  function initialActiveIndex(): number {
+    if (selectedValue == null) return 0;
+    const index = visible.findIndex((option) => option.value === selectedValue);
+    return index >= 0 ? index : 0;
+  }
+
   function openList(): void {
-    if (suppressOpenRef.current) return;
+    setActiveIndex(initialActiveIndex());
     setOpen(true);
+  }
+
+  /** The option a typed fragment names exactly (by value or label), when there is one. */
+  function optionForTypedText(): ComboboxOption | null {
+    const typed = value.trim().toLowerCase();
+    if (typed === "") return null;
+    return (
+      options.find((option) => option.value.toLowerCase() === typed) ??
+      options.find((option) => option.label.toLowerCase() === typed) ??
+      null
+    );
   }
 
   function commit(index: number): void {
     const option = visible[index];
     if (!option) return;
-    suppressOpenRef.current = true;
     onValueChange(option.label);
     onSelect?.(option.value);
     setOpen(false);
-    // Select the label just committed, once React has written it: the next keystroke then starts a
-    // new search instead of appending to text the operator would have to highlight and delete.
-    // Focus is put back on the field explicitly — a pointer commit that removed the list must
-    // never leave focus on a detached node — and the open-suppression clears after this frame.
-    // A frame rather than an effect on `value`, so re-committing the choice already in the field
-    // cannot leave a "select on the next change" flag armed against the operator's next keystroke.
-    requestAnimationFrame(() => {
-      suppressOpenRef.current = false;
-      const input = inputRef.current;
-      if (!input || !input.isConnected) return;
-      input.focus({ preventScroll: true });
-      input.select();
-    });
+    setSelectRequest((count) => count + 1);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
@@ -171,8 +198,7 @@ export function Combobox({
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!open) {
-        setOpen(true);
-        setActiveIndex(0);
+        openList();
         return;
       }
       const count = visible.length;
@@ -191,9 +217,18 @@ export function Combobox({
       setActiveIndex(Math.max(0, visible.length - 1));
       return;
     }
-    if (event.key === "Enter" && open) {
+    if (event.key === "Enter") {
+      if (open) {
+        event.preventDefault();
+        commit(activeIndex);
+        return;
+      }
+      // A closed list still honours a typed value that is an option: Enter commits it instead of
+      // discarding the operator's typing (or reopening the list to row 0).
+      const typed = optionForTypedText();
+      if (!typed) return;
       event.preventDefault();
-      commit(activeIndex);
+      commit(visible.findIndex((option) => option.value === typed.value));
       return;
     }
     if (event.key === "Escape" && open) {
@@ -260,12 +295,11 @@ export function Combobox({
                   "ui-combobox__option",
                   index === activeIndex && "ui-combobox__option--active",
                 )}
-                // `mousedown` rather than `click`: the field can lose focus first, and a list that
-                // closed before the press resolved would swallow the choice.
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  commit(index);
-                }}
+                // The press keeps focus in the field (`preventDefault` on mousedown) and the
+                // choice commits on `click` — the same press that started on the option ends on
+                // it, so no trailing click can land on the input and re-open the list.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => commit(index)}
                 onMouseEnter={() => setActiveIndex(index)}
               >
                 <span className="ui-combobox__label">{option.label}</span>

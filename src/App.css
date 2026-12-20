@@ -1079,13 +1079,18 @@
   overflow-wrap: anywhere;
 }
 
-/* The installed scan cue: bold accent text so an installed chart reads at a glance while scrolling
-   the catalog list.  `--accent-bright` is the accent-text token and remaps to dark blue in the
-   light theme (theme.css), so the cue stays legible in both themes without a second colour. */
+/* The installed scan cue: bold accent text, right-aligned in the row head so it reads as a stable
+   column while scrolling the catalog list.  `--accent-bright` is the accent-text token and remaps
+   to dark blue in the light theme (theme.css), so the cue stays legible in both themes without a
+   second colour. */
 .chart-catalog__installed {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
   font-size: var(--text-sm);
   font-weight: var(--weight-bold);
   color: var(--accent-bright);
+  text-align: right;
+  white-space: nowrap;
 }
 
 .chart-catalog__flags {
