@@ -18,7 +18,9 @@ when it looks right.
   `chart-view__*` (the Tile Manager chart surface: the full-bleed map frame, the absolute map
   canvas and the overlay notice stack — the facts bar and note are retired), `chart-hud*` (the
   floating cursor capsule), `chart-scale*` (the frameless adaptive nautical ruler),
-  `chart-catalog__*` (the chart catalog dialog's head, filters, selection row and entry list) and
+  `chart-catalog__*` (the chart catalog dialog's head, filters, selection row, entry list and the
+  `chart-catalog__installed` scan cue — bold accent text for an installed chart, a plain-text fact,
+  not a `Badge`) and
   `chart-conversion__*` (the ENC conversion dialog's rolling monospace log well),
   and — for the opt-in surfaces in §4d —
   `app-shell__*`, `nav-rail__*`, `context-drawer__*` (incl. the `--left` / `--overlay` / width

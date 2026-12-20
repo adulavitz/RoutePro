@@ -1921,3 +1921,26 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `check:symbols` 52/52; `cargo check --all-targets` exit 0 zero warnings; `cargo test --lib`
   **182 passed, 0 failed, 2 ignored**.
 
+## Verified Gates (2026-12-20, Phase 0 — catalog Installed clarity + single stale definition)
+- `chart_catalog.rs`: pure `stale_state(age_days, threshold_days)` (age only; `0` disables, `None`
+  never stale, strict `>` boundary) beside `install_state_for`; `stale: bool` published on
+  `ChartCatalogEntryInfo`; `build_view` uses the helper for `stale_only`; new test
+  `stale_state_is_age_only_and_bounded` (None / threshold 0 / negative / boundary `==` / `>` /
+  future date) plus `stale` assertions in the view-filter test.
+- `chart_store.rs`: `ChartCoverage` carries `catalog_entry_id` + `source_revision` copied from the
+  inventory row in `status()`; the catalog-install test asserts the entry join and the empty local
+  revision.
+- `src/types.ts` mirrors both fields and `stale: boolean`; `ChartCatalogModal.tsx` renders the Rust
+  `stale` fact (no TS predicate), the bold `.chart-catalog__installed` scan cue, the demoted
+  `Bundle downloaded` note, distinct Stale / Update available copy, and Installed-archives facts
+  (`installedFacts` / `installedCatalogEntry`) with honest not-stated text for direct-file installs
+  and out-of-view entries.  `src/App.css` adds `.chart-catalog__installed` (tokens only);
+  `.cline/rules/ui-standards.md` §1 names the cue.
+- `scripts/check-chart-catalog.mjs` §4b locks the single stale definition, the mirrors, the class
+  tokens and the copy.
+- Gates: `cargo test --lib` **187 passed, 0 failed, 2 ignored** (isolated `CARGO_TARGET_DIR`; the
+  running dev app holds `src-tauri/target` — os error 32); `npx tsc --noEmit` 0; `npm run
+  check:catalog` OK; `npm run check:telemetry` OK; `npm run check:view` OK (19 unit checks);
+  `npm run build` OK; `git diff --check` clean.  Owed (Rule 6): operator visual pass of the catalog
+  dialog in Day and Dusk/Night.
+

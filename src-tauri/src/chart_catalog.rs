@@ -97,6 +97,10 @@ pub struct ChartCatalogEntryInfo {
     pub catalog_issued_epoch_secs: i64,
     /// `null` when no issue date was recorded (never a computed 0-day age).
     pub age_days: Option<i64>,
+    /// Age-based staleness only (`stale_state`): the catalog issue date is older than the enabled
+    /// threshold.  A newer published edition is `install_state == "update-available"` — a separate
+    /// fact from a different source (checksum / adapter revision), never conflated with age.
+    pub stale: bool,
     /// `not-installed` | `installed` | `update-available`.
     pub install_state: String,
     /// `not-required` | `not-downloaded` | `downloaded` | `stale` (the source bundle cache).
@@ -219,6 +223,18 @@ pub fn age_days(issued_epoch_secs: i64, now_epoch_secs: i64) -> Option<i64> {
         return None;
     }
     Some((now_epoch_secs - issued_epoch_secs).div_euclid(86_400))
+}
+
+/// Whether an age counts as stale against a threshold — **the** definition of `stale`.
+///
+/// Stale is age-only: the catalog issue date is more than `threshold_days` old.  A newer
+/// published edition is `install_state_for`'s `update-available` (checksum or revision drift),
+/// a separate fact; the two are never merged.  `0` disables the flag, an unrecorded issue date
+/// (`None`) is never stale, and the boundary is strictly greater than (`age == threshold` is not
+/// stale).  Shared by the `stale_only` filter and the published `stale` field so Rust and the UI
+/// cannot drift.
+pub fn stale_state(age_days: Option<i64>, threshold_days: i64) -> bool {
+    matches!(age_days, Some(days) if threshold_days > 0 && days > threshold_days)
 }
 
 /// Whether an entry is installed, an update is available, or nothing is installed for it.
@@ -446,7 +462,8 @@ pub fn build_view(
             continue;
         }
         let age = age_days(entry.catalog_issued_epoch_secs, now_epoch_secs);
-        if filter.stale_only.unwrap_or(false) && !age.is_some_and(|days| days > stale_after_days) {
+        let stale = stale_state(age, stale_after_days);
+        if filter.stale_only.unwrap_or(false) && !stale {
             continue;
         }
         let kind_reason = installability(&entry.kind).err();
@@ -492,6 +509,7 @@ pub fn build_view(
             source_status: entry.source_status.clone(),
             catalog_issued_epoch_secs: entry.catalog_issued_epoch_secs,
             age_days: age,
+            stale,
             install_state: state.to_string(),
             download_state: download_state.to_string(),
             conversion_state: conversion_state.to_string(),
@@ -710,6 +728,20 @@ mod tests {
     }
 
     #[test]
+    fn stale_state_is_age_only_and_bounded() {
+        // Never stale without a recorded issue date, or when the flag is disabled (0 or less).
+        assert!(!stale_state(None, 180), "an unrecorded issue date is never stale");
+        assert!(!stale_state(Some(500), 0), "threshold 0 disables the stale flag");
+        assert!(!stale_state(Some(500), -1), "a negative threshold cannot enable staleness");
+        // Strict boundary: the threshold day itself is not stale; one day past it is.
+        assert!(!stale_state(Some(180), 180), "age == threshold is not stale");
+        assert!(stale_state(Some(181), 180), "age > threshold is stale");
+        assert!(!stale_state(Some(0), 180));
+        assert!(!stale_state(Some(-2), 180), "a future issue date is not stale");
+        assert!(stale_state(Some(181), 1));
+    }
+
+    #[test]
     fn update_available_needs_both_checksums_to_differ() {
         let mut catalog_entry = entry("a", "s57-pmtiles");
         let mut installed = archive("aaaa", "a");
@@ -811,8 +843,13 @@ mod tests {
         let a_info = all.entries.iter().find(|info| info.entry_id == "a").expect("a");
         assert_eq!(a_info.install_state, "update-available");
         assert_eq!(a_info.age_days, Some(200));
+        assert!(a_info.stale, "200 days at a 180-day threshold is stale (age only)");
+        let b_info = all.entries.iter().find(|info| info.entry_id == "b").expect("b");
+        assert_eq!(b_info.age_days, Some(10));
+        assert!(!b_info.stale, "10 days at a 180-day threshold is not stale");
         let c_info = all.entries.iter().find(|info| info.entry_id == "c").expect("c");
         assert!(!c_info.kind_installable, "reserved kinds are listed but not installable");
+        assert!(c_info.stale, "400 days is stale regardless of install state");
 
         let region = ChartCatalogFilter {
             region: Some("West".to_string()),

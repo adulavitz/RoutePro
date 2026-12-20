@@ -1079,6 +1079,15 @@
   overflow-wrap: anywhere;
 }
 
+/* The installed scan cue: bold accent text so an installed chart reads at a glance while scrolling
+   the catalog list.  `--accent-bright` is the accent-text token and remaps to dark blue in the
+   light theme (theme.css), so the cue stays legible in both themes without a second colour. */
+.chart-catalog__installed {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--accent-bright);
+}
+
 .chart-catalog__flags {
   gap: var(--space-2);
 }

@@ -13,6 +13,12 @@
  *     planned stage) beside the selection row, with the counts below it.
  *   • Facts are plain text; `Badge` is used only for warnings (`Stale`, `Update available`,
  *     the reserved-kind flag).  An unstated size or issue date says so — never a fabricated zero.
+ *   • **Two distinct warning facts, never merged.** `Stale` is age-only: the catalog issue date is
+ *     older than the enabled threshold (`stale`, computed once in Rust `stale_state`).
+ *     `Update available` is identity drift: the published checksum or adapter revision differs
+ *     from the installed archive (`install_state === "update-available"`).  An installed chart
+ *     carries a bold `chart-catalog__installed` scan cue with its install date; the
+ *     `Bundle downloaded` note is demoted out of the scan line once an archive is installed.
  *   • No background refresh, no timer: the catalog is read when the modal opens or a filter /
  *     action changes, and staleness is a visible fact only while the operator looks at it.
  *   • `Spinner` marks in-flight work; `Progress` is never given a make-believe percentage.
@@ -150,26 +156,16 @@ function isDownloadedPendingConversion(entry: ChartCatalogEntryInfo): boolean {
   return entry.download_state === "downloaded" && entry.conversion_state !== "ready";
 }
 
-/** Whether an entry's catalog issue date is older than the enabled staleness threshold. */
-function isEntryStale(
-  entry: ChartCatalogEntryInfo,
-  staleEnabled: boolean,
-  staleAfterDays: number,
-): boolean {
-  return entry.age_days !== null && staleEnabled && entry.age_days > staleAfterDays;
-}
-
 /** Per-entry review lines rendered before the summary counts speak for the rest. */
 const REVIEW_LIST_LIMIT = 8;
 
-/** Download/conversion state of one reviewed entry, in the operator's words. */
-function reviewedEntryState(
-  entry: ChartCatalogEntryInfo,
-  staleEnabled: boolean,
-  staleAfterDays: number,
-): string {
+/**
+ * Download/conversion state of one reviewed entry, in the operator's words.  Staleness is the
+ * backend's single `stale` fact (age only); `update-available` drift is reported by the plan.
+ */
+function reviewedEntryState(entry: ChartCatalogEntryInfo): string {
   const parts: string[] = [];
-  if (isEntryStale(entry, staleEnabled, staleAfterDays)) {
+  if (entry.stale) {
     parts.push(`stale — ${ageLabel(entry.age_days)}`);
   }
   if (entry.payload_form === "s57-enc-zip") {
@@ -202,6 +198,44 @@ function reviewedStageLabel(entry: ChartCatalogEntryInfo, plan: ChartInstallPlan
 
 function boundsLabel(bounds: ChartBounds): string {
   return `Bounds captured: ${bounds.min_longitude.toFixed(2)}, ${bounds.min_latitude.toFixed(2)} → ${bounds.max_longitude.toFixed(2)}, ${bounds.max_latitude.toFixed(2)}`;
+}
+
+/** The catalog entry an installed archive came from, when it is in the current catalog view. */
+function installedCatalogEntry(
+  row: ChartCoverage,
+  entries: readonly ChartCatalogEntryInfo[],
+): ChartCatalogEntryInfo | null {
+  if (!row.catalog_entry_id) return null;
+  return entries.find((entry) => entry.entry_id === row.catalog_entry_id) ?? null;
+}
+
+/**
+ * The identity, age and check facts an installed archive can honestly state.
+ *
+ * A direct file install (`catalog_entry_id === ""`) has no catalog entry, so it claims no catalog
+ * age and no update check; a catalog-linked archive whose published entry is not in the current
+ * (possibly filtered) catalog view says so rather than guessing.  Age comes from the backend's
+ * joined `age_days`; the installed row never invents a staleness of its own.
+ */
+function installedFacts(row: ChartCoverage, joined: ChartCatalogEntryInfo | null): string {
+  const parts: string[] = [];
+  if (!row.catalog_entry_id) {
+    parts.push("installed from a file — no catalog entry, so no catalog age or update check");
+  } else {
+    parts.push(`catalog entry ${row.catalog_entry_id}`);
+  }
+  parts.push(row.source_revision ? `rev ${row.source_revision}` : "revision not recorded");
+  parts.push(
+    row.catalog_issued_epoch_secs > 0
+      ? `catalog issued ${formatEpochDate(row.catalog_issued_epoch_secs)}`
+      : "catalog issue date not recorded",
+  );
+  if (joined) {
+    parts.push(ageLabel(joined.age_days));
+  } else if (row.catalog_entry_id) {
+    parts.push("published entry not in the current catalog view — age and update check not stated");
+  }
+  return parts.join(" · ");
 }
 
 function sizeSummary(plan: ChartInstallPlan): string {
@@ -766,7 +800,7 @@ export function ChartCatalogModal({
               label="Stale only"
               hint={
                 staleEnabled
-                  ? `Issued more than ${staleAfterDays} day(s) ago.`
+                  ? `Catalog issue date older than ${staleAfterDays} day(s) — age only, not a newer-edition check.`
                   : "Set a staleness threshold in Settings → Appearance to enable this filter."
               }
               disabled={busy || !staleEnabled}
@@ -804,7 +838,7 @@ export function ChartCatalogModal({
                     <span className="ui-hint" key={entry.entry_id}>
                       {entry.title} — {entry.entry_id} · rev{" "}
                       {entry.source_revision || "not stated"} ·{" "}
-                      {reviewedEntryState(entry, staleEnabled, staleAfterDays)} ·{" "}
+                      {reviewedEntryState(entry)} ·{" "}
                       {reviewedStageLabel(entry, plan)}
                     </span>
                   ))}
@@ -877,7 +911,7 @@ export function ChartCatalogModal({
             view.entries.map((entry) => {
               const checked = selected.has(entry.entry_id);
               const selectable = isSelectable(entry);
-              const isStale = isEntryStale(entry, staleEnabled, staleAfterDays);
+              const isInstalled = entry.installed_archive_id !== null;
               return (
                 <div className="chart-catalog__row" key={entry.entry_id}>
                   <Checkbox
@@ -889,8 +923,8 @@ export function ChartCatalogModal({
                   />
                   <p className="ui-hint">{sourceMetadata(entry)}</p>
                   <div className="ui-cluster chart-catalog__flags">
-                    {entry.install_state === "installed" ? (
-                      <span className="ui-hint">
+                    {isInstalled ? (
+                      <span className="chart-catalog__installed">
                         Installed{entry.installed_is_active ? " · active" : ""}
                         {entry.installed_epoch_secs
                           ? ` ${formatEpochDate(entry.installed_epoch_secs)}`
@@ -900,11 +934,13 @@ export function ChartCatalogModal({
                     {entry.install_state === "update-available" ? (
                       <Badge variant="warning">Update available</Badge>
                     ) : null}
-                    {isStale ? <Badge variant="warning">Stale</Badge> : null}
+                    {entry.stale ? <Badge variant="warning">Stale</Badge> : null}
                     {isDownloadedPendingConversion(entry) ? (
                       <Badge variant="warning">Conversion pending</Badge>
                     ) : null}
-                    {entry.download_state === "downloaded" ? (
+                    {/* Demoted out of the primary scan line once an archive is installed: the
+                        bundle fact only matters while there is still nothing installed from it. */}
+                    {!isInstalled && entry.download_state === "downloaded" ? (
                       <span className="ui-hint">Bundle downloaded</span>
                     ) : null}
                     {isDownloadedPendingConversion(entry) && entry.source_supported ? (
@@ -927,8 +963,14 @@ export function ChartCatalogModal({
                   </div>
                   {entry.install_state === "update-available" ? (
                     <p className="ui-hint">
-                      The catalog identity (checksum or revision) differs from the installed archive
-                      — installing overwrites it.
+                      Update available — the published checksum or revision differs from the
+                      installed archive; installing overwrites it.
+                    </p>
+                  ) : null}
+                  {entry.stale ? (
+                    <p className="ui-hint">
+                      Stale — the catalog issue date is older than {staleAfterDays} day(s); age
+                      only, not a newer-edition check.
                     </p>
                   ) : null}
                   {!entry.kind_installable && entry.kind_reason ? (
@@ -950,30 +992,42 @@ export function ChartCatalogModal({
               One archive is drawn at a time — the active chart. Inactive archives stay on the map
               as coverage outlines; Use switches the active chart.
             </p>
-            {installed.map((row) => (
-              <div className="chart-catalog__row" key={row.archive_id}>
-                <div className="chart-catalog__rowhead">
-                  <div className="ui-stack ui-stack--tight">
-                    <span className="chart-catalog__title">{row.title}</span>
-                    <span className="ui-hint">
-                      {row.kind} · {row.archive_id} · installed{" "}
-                      {formatEpochDate(row.installed_epoch_secs)}
-                      {row.is_active ? " · active" : ""}
-                    </span>
+            {installed.map((row) => {
+              const joined = installedCatalogEntry(row, view.entries);
+              return (
+                <div className="chart-catalog__row" key={row.archive_id}>
+                  <div className="chart-catalog__rowhead">
+                    <div className="ui-stack ui-stack--tight">
+                      <span className="chart-catalog__title">{row.title}</span>
+                      <span className="ui-hint">
+                        {row.kind} · {row.archive_id} · installed{" "}
+                        {formatEpochDate(row.installed_epoch_secs)}
+                        {row.is_active ? " · active" : ""}
+                      </span>
+                      <span className="ui-hint">{installedFacts(row, joined)}</span>
+                    </div>
+                    {!row.is_active ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void activateInstalled(row.archive_id)}
+                      >
+                        Use
+                      </Button>
+                    ) : null}
                   </div>
-                  {!row.is_active ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => void activateInstalled(row.archive_id)}
-                    >
-                      Use
-                    </Button>
+                  {joined?.stale || joined?.install_state === "update-available" ? (
+                    <div className="ui-cluster chart-catalog__flags">
+                      {joined.stale ? <Badge variant="warning">Stale</Badge> : null}
+                      {joined.install_state === "update-available" ? (
+                        <Badge variant="warning">Update available</Badge>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : null}
       </div>

@@ -103,6 +103,11 @@ pub struct ChartCoverage {
     pub installed_epoch_secs: i64,
     /// 0 when the archive was installed without a catalog issue time — never a guessed date.
     pub catalog_issued_epoch_secs: i64,
+    /// The catalog entry this archive was installed from; empty for a direct file install, which
+    /// therefore never claims a catalog age or an update check.
+    pub catalog_entry_id: String,
+    /// Adapter revision identity recorded at install (`edtn.updn` for NOAA); empty when unrecorded.
+    pub source_revision: String,
     pub is_active: bool,
 }
 
@@ -326,6 +331,8 @@ impl ChartStore {
                 max_zoom: row.max_zoom,
                 installed_epoch_secs: row.installed_epoch_secs,
                 catalog_issued_epoch_secs: row.catalog_issued_epoch_secs,
+                catalog_entry_id: row.catalog_entry_id.clone(),
+                source_revision: row.source_revision.clone(),
                 is_active: row.is_active,
             });
         }
@@ -1636,6 +1643,14 @@ mod tests {
         assert_eq!(
             status.coverage[0].catalog_issued_epoch_secs,
             view.sources[0].issued_epoch_secs
+        );
+        assert_eq!(
+            status.coverage[0].catalog_entry_id, "a",
+            "the installed archive carries the catalog entry it came from (the join key)"
+        );
+        assert_eq!(
+            status.coverage[0].source_revision, "",
+            "a local manifest install records no adapter revision — never a fabricated one"
         );
         assert_eq!(
             found_bytes(tile(&store, 1, 1, 1).expect("tile")),

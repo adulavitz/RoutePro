@@ -1,6 +1,19 @@
 # Active Context
 
 ## Current Focus
+- **Catalog Installed clarity + single stale definition (2026-12-20, Phase 0 of Sense→Decide→Apply).**
+  `chart_catalog.rs` owns `stale_state(age_days, threshold_days)` (age only, `0` disables, `None`
+  never stale, strict `>`), publishes `stale: bool` on `ChartCatalogEntryInfo` and `build_view`
+  uses the same helper for `stale_only`; `ChartCoverage` gained `catalog_entry_id` +
+  `source_revision` so the Installed archives list joins to catalog age/drift facts (direct-file
+  installs state "no catalog entry" honestly).  `ChartCatalogModal` drops its own TS predicate, adds
+  the bold `.chart-catalog__installed` scan cue, demotes `Bundle downloaded` once installed, and
+  separates `Stale` (catalog issue date older than N days — age only) from `Update available`
+  (published checksum/revision differs).  Standing priority recorded in `decisionLog.md`: this
+  chart stack is a display backdrop for a voyage-planning module — visual display outranks
+  interactive features when they compete.  Gates: cargo test --lib 187/0/2; tsc 0; check:catalog
+  OK; check:telemetry OK; check:view OK (19); npm run build OK; git diff --check clean.  No Phase 1+
+  map/style work started; `chartStyle.ts` and `convert-enc.mjs` untouched.
 - **Viewport-driven chart auto-switching, Step 1 (2026-12-19).** `src/chartViewSwitch.ts` is the
   pure `pickChartForView(archives, center, zoom, viewport)`: zoom band must fit; smallest covering
   extent (highest scale) wins, active archive wins ties; viewport-intersection fallback picks the

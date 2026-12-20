@@ -650,6 +650,87 @@ expectPipeline(
 
 /* 5 — style-slot anchors + catalog layout classes ---------------------------- */
 
+/* 4b — Phase 0: one stale definition, coverage linkage, scan cue + copy --------- */
+
+// One Rust definition of staleness, next to `install_state_for` (drift): `stale_state` is age-only
+// and the published `stale` field is what the UI renders — no second predicate in TypeScript.
+for (const needle of [
+  "pub fn stale_state(age_days: Option<i64>, threshold_days: i64) -> bool",
+  "matches!(age_days, Some(days) if threshold_days > 0 && days > threshold_days)",
+  "let stale = stale_state(age, stale_after_days);",
+  "if filter.stale_only.unwrap_or(false) && !stale {",
+  "pub stale: bool,",
+  "fn stale_state_is_age_only_and_bounded()",
+]) {
+  if (!catalogRs.includes(needle)) {
+    fail(`chart_catalog.rs must provide the single stale definition (${needle})`);
+  }
+}
+if (/age_days\.is_some_and\(\|days\| days > stale_after_days\)/.test(catalogRs)) {
+  fail("chart_catalog.rs must not keep a second age-only stale comparison beside stale_state");
+}
+// Installed-archive linkage: `ChartCoverage` carries the catalog entry + recorded revision so the
+// Installed archives list can join to catalog facts (direct-file installs stay empty, honestly).
+for (const needle of [
+  "pub catalog_entry_id: String,",
+  "pub source_revision: String,",
+  "catalog_entry_id: row.catalog_entry_id.clone(),",
+  "source_revision: row.source_revision.clone(),",
+]) {
+  if (!storeRs.includes(needle)) {
+    fail(`chart_store.rs ChartCoverage must provide ${needle}`);
+  }
+}
+const coverageTs = /export interface ChartCoverage \{([\s\S]*?)\n\}/.exec(typesTs);
+if (!coverageTs) {
+  fail("src/types.ts must declare the ChartCoverage mirror");
+} else {
+  for (const needle of ["catalog_entry_id: string;", "source_revision: string;"]) {
+    if (!coverageTs[1].includes(needle)) {
+      fail(`src/types.ts ChartCoverage is missing the ${needle} mirror`);
+    }
+  }
+}
+const entryTs = /export interface ChartCatalogEntryInfo \{([\s\S]*?)\n\}/.exec(typesTs);
+if (!entryTs || !entryTs[1].includes("stale: boolean;")) {
+  fail("src/types.ts ChartCatalogEntryInfo must mirror the Rust `stale: boolean` fact");
+}
+// UI: no duplicate TS predicate; the scan cue uses the token-driven class; copy keeps Stale
+// (age only) and Update available (checksum/revision drift) distinct.
+for (const needle of [
+  "entry.stale",
+  "isInstalled = entry.installed_archive_id !== null",
+  'className="chart-catalog__installed"',
+  "!isInstalled && entry.download_state === \"downloaded\"",
+  "age only, not a newer-edition check",
+  "Update available — the published checksum or revision differs from the",
+  "installedCatalogEntry(",
+  "installedFacts(",
+  "installed from a file — no catalog entry, so no catalog age or update check",
+  "published entry not in the current catalog view — age and update check not stated",
+]) {
+  if (!modalTsx.includes(needle)) {
+    fail(`ChartCatalogModal.tsx must provide ${needle}`);
+  }
+}
+if (modalTsx.includes("isEntryStale")) {
+  fail("ChartCatalogModal.tsx must not carry its own stale predicate — use the Rust `stale` fact");
+}
+if (!read("src/App.css").includes(".chart-catalog__installed")) {
+  fail("App.css is missing the .chart-catalog__installed scan-cue rule");
+} else {
+  const phase0Css = read("src/App.css");
+  const installedCssStart = phase0Css.indexOf(".chart-catalog__installed");
+  const installedCssBlock = phase0Css
+    .slice(installedCssStart, phase0Css.indexOf("}", installedCssStart) + 1)
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const needle of ["font-weight: var(--weight-bold)", "color: var(--accent-bright)"]) {
+    if (!installedCssBlock.includes(needle)) {
+      fail(`.chart-catalog__installed must declare ${needle} (tokens only)`);
+    }
+  }
+}
+
 const chartStyle = read("src/chartStyle.ts");
 for (const needle of [
   'underlayRaster: "underlay-raster"',
@@ -701,7 +782,8 @@ console.log(
     "CSP unchanged; " +
     `ChartCatalogModal delegates to the stepped pipeline and never polls; ChartPipelineModal logs Download → Convert → Install without Progress (${pipelineChecks} planner/copy checks); ` +
     "style slots underlay-raster → chart-base → overlay-radar → overlay-vectors; " +
-    "staleness + conversion preferences mirrored.",
+    "staleness + conversion preferences mirrored; one Rust stale_state definition, Installed scan cue, " +
+    "coverage linkage (catalog_entry_id/source_revision) mirrored.",
 );
 
 

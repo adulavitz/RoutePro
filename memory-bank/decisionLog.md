@@ -2402,3 +2402,39 @@
   `check:settings` 6; `check:symbols` 52/52; `cargo check --all-targets` exit 0 zero warnings;
   `cargo test --lib` **182 passed, 0 failed, 2 ignored**.
 
+## [2026-12-20] Catalog Installed Clarity + Single Stale Definition (Phase 0, Sense→Decide→Apply)
+
+- **Standing priority (recorded, no code impact):** this chart stack is a **display backdrop for a
+  voyage-planning module**.  Proper visual/graphical display takes precedence over interactive
+  features (object inspection, popovers, click-through) whenever the two compete; no later phase may
+  trade chart display fidelity for an interaction affordance.
+- **Decision (one staleness definition):** `chart_catalog.rs` owns `stale_state(age_days,
+  threshold_days)` — age-only (catalog issue date older than the threshold), `0` disables, `None`
+  never stale, strict `>` boundary — beside `install_state_for` (checksum/revision drift →
+  `update-available`).  `build_view` uses it for `stale_only` and publishes `stale: bool` on
+  `ChartCatalogEntryInfo` (mirrored in `src/types.ts`); the TypeScript `isEntryStale` predicate was
+  removed so the UI renders the Rust fact instead of a second definition.
+- **Decision (installed-row linkage):** `ChartCoverage` gains `catalog_entry_id` and
+  `source_revision` (both already on `chart_archives`, `V006`); `status()` copies them from the
+  inventory row.  The Installed archives list joins `catalog_entry_id` to the current catalog view
+  for `age_days` / `stale` / `install_state`; a direct file install (`catalog_entry_id == ""`) says
+  "installed from a file — no catalog entry, so no catalog age or update check", and a linked entry
+  outside the current (possibly filtered) view says the age/update check is not stated — never a
+  fabricated staleness.
+- **Decision (scan cue + copy):** `Installed` is a bold accent-text cue (`chart-catalog__installed`,
+  `--weight-bold` + `--accent-bright`, token-only; dark blue in the light theme) with the install
+  date, shown for any entry with an installed archive (`installed_archive_id != null`, so an
+  installed chart with an update still reads as installed).  `Bundle downloaded` is demoted off the
+  scan line once an installed archive exists.  Copy separates the two warnings: `Stale` = catalog
+  issue date older than N days (age only, not a newer-edition check); `Update available` = published
+  checksum or revision differs from the installed archive.
+- **Gate:** `scripts/check-chart-catalog.mjs` §4b asserts the single `stale_state` definition (and
+  the absence of the old inline comparison), the `ChartCoverage`/`ChartCatalogEntryInfo` mirrors,
+  the `chart-catalog__installed` class tokens, the removed TS predicate, and the copy needles.
+- **Verification:** `cargo test --lib` **187 passed, 0 failed, 2 ignored** (including
+  `stale_state_is_age_only_and_bounded`; run with an isolated `CARGO_TARGET_DIR` because the running
+  dev app holds `src-tauri/target` — os error 32; the temp target dir was removed); `npx tsc
+  --noEmit` exit 0; `npm run check:catalog` OK; `npm run check:telemetry` OK; `npm run check:view`
+  OK (19 unit checks); `npm run build` OK; `git diff --check` clean.  Owed (Rule 6): interactive
+  visual pass of the catalog dialog in Day and Dusk/Night — no browser harness was used.
+

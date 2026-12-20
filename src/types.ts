@@ -242,6 +242,10 @@ export interface ChartCoverage {
   installed_epoch_secs: number;
   /** Epoch seconds the catalog said it was issued; 0 = not recorded. */
   catalog_issued_epoch_secs: number;
+  /** Catalog entry this archive was installed from — empty for a direct file install. */
+  catalog_entry_id: string;
+  /** Adapter revision recorded at install (`edtn.updn` for NOAA); empty when unrecorded. */
+  source_revision: string;
   /** Exactly one row is the active archive; the others are installed, outlined alternatives. */
   is_active: boolean;
 }
@@ -372,6 +376,12 @@ export interface ChartCatalogEntryInfo {
   catalog_issued_epoch_secs: number;
   /** null when no issue date was recorded. */
   age_days: number | null;
+  /**
+   * Age-only staleness — mirrors `stale_state` in `src-tauri/src/chart_catalog.rs`: the catalog
+   * issue date is older than the enabled threshold.  `update-available` (checksum/revision drift)
+   * is a separate fact; `stale` is never true with a disabled threshold or no recorded date.
+   */
+  stale: boolean;
   install_state: ChartInstallState;
   download_state: ChartDownloadState;
   conversion_state: ChartConversionState;
