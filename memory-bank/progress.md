@@ -1944,3 +1944,61 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `npm run build` OK; `git diff --check` clean.  Owed (Rule 6): operator visual pass of the catalog
   dialog in Day and Dusk/Night.
 
+## Verified Gates (2026-12-20, commit `5451ca1` — catalog polish: combobox, installed cue, contrast)
+- **Combobox (`src/components/ui/Combobox.tsx`):** the list anchors its active row on the current
+  selection (`initialActiveIndex`) so Enter re-commits what the field shows instead of the
+  "Any state" row 0; Enter with the list closed commits a typed value naming an option exactly
+  (`optionForTypedText`); options commit on `click` with `mousedown` only preventing focus loss,
+  so `suppressOpenRef` + `requestAnimationFrame` are gone and select / Escape / outside-click close
+  synchronously; post-commit text selection runs in a `useLayoutEffect` keyed on a commit counter.
+- **Installed cue:** `.chart-catalog__installed` moved into the catalog row head, right-aligned
+  (`flex: 0 0 auto; margin-inline-start: auto; text-align: right; white-space: nowrap`) with
+  existing tokens only (`--weight-bold`, `--accent-bright`).
+- **Small-text contrast:** `--text-dim` / `--text-faint` raised in both themes (dark
+  `#cbd5e1` / `#94a3b8`, light `#334155` / `#475569`), mirrored in `docs-site/src/css/tokens.css`;
+  measured muted tiers now ≥ 4.5:1 on card, sunken and canvas in both themes (dark faint 3.07 →
+  5.71 on card; light faint 4.76 → 7.58 on card, 4.34 → 6.92 on canvas).
+- **Gates:** `git diff --check` clean; `npx tsc --noEmit` 0; `check:catalog` OK; `check:telemetry`
+  OK; `check:view` OK (19); `check:tokens` OK (145/4); `check:palette` OK; `npm run build` OK.
+  Review: `ocr review` still fails on OpenRouter config; `ocr delegate preview` (6/6 files) +
+  rule pass applied manually.
+
+## Verified Gates (2026-12-20, commit `ed30c96` — Phase 2 Sense/Decide/Apply + `vector_layer_zoom`)
+- **Per-layer zoom metadata:** `ChartLayerZoom { id, min_zoom, max_zoom }` + `vector_layer_zoom`
+  on `ChartMetadata` and `ChartArchiveInfo` (`src-tauri/src/chart.rs`); `parse_metadata` reads
+  `vector_layers[].minzoom/maxzoom` as JSON numbers (clamped to `MAX_SUPPORTED_ZOOM`, `min <= max`,
+  `log::warn!` on a malformed band); `ChartArchive::open` falls back to the archive header range,
+  never 0.  Mirror in `src/types.ts` (Rule 11); `check-chart-telemetry` fixture extended.
+  New test `per_layer_zoom_comes_from_metadata_and_falls_back_to_the_header`.
+- **Extraction (behaviour-preserving, single active source):** `src/chartViewState.ts` (Sense),
+  `src/chartDisplayPlan.ts` (Decide + Diff, `SwitchDecision`, structural `planKey`, `pending/
+  programmatic/pinned/disabled` guards folded, `layerBands` from `vector_layer_zoom`),
+  `src/chartDisplayApply.ts` (Apply: `readViewSnapshot`, `readAppliedDisplay`,
+  `applyDisplayPlan`); `ChartView.tsx` delegates; `chartViewSwitch.ts` tie-break uses code-unit
+  `compareArchiveId` (no `localeCompare`).
+- **Gate:** `scripts/check-chart-display.mjs` (`npm run check:display`, **178 checks**): Sense
+  clamping/antimeridian/coverage, plan determinism/idempotency, diff minimal-op, switch precedence,
+  I1–I10 invariants, purity + wiring; `check:view` / `check:catalog` updated for moved wiring.
+- **Gates:** `cargo test --lib` **188 passed, 0 failed, 2 ignored**; `npx tsc --noEmit` 0;
+  `check:display` 178; `check:view` 19; `check:catalog` OK; `check:telemetry` OK; `check:palette`
+  OK; `check:symbols` 52/52; `check:tokens` 145/4; `npm run build` OK; `git diff --check` clean.
+
+## Verified Gates (2026-12-20, commit `7734aa0` — Session Scale Lock + metadata-driven zoom bands)
+- **Scale Lock:** `DisplayIntent` carries `scaleLockEnabled` / `lockedArchiveId` /
+  `lockedZoomBand`; `zoomBandFor(archive)` derives the band from `layerBands` (metadata
+  `vector_layer_zoom`, clamped, header fallback); `scaleLockViolationFor` reports `below`/`above`
+  without touching the camera; `chartPlanNotices` appends the warning `chart-scale-lock`
+  ("Outside scale lock", "pan and zoom stay free"); `decideSwitch` emits `blockedBy: "scale-lock"`
+  after `pinned` and before `auto-switch-disabled` (suppresses viewport auto-switch only).
+  `ChartView` owns session `scaleLock` state + `toggleScaleLock`, re-locks on explicit archive
+  change, derives the violation on `move` (state changes only on band crossing).  Charts section
+  carries a `Toggle` with plain-text steady copy (no `Badge`).
+- **Gate:** `check:display` **228 checks** (scale-lock boundary/violation/notice copy/order,
+  precedence, planKey exclusion, metadata-driven floor/lock band, camera never clamped);
+  `check:telemetry` requires the toggle copy.
+- **Gates:** `cargo test --lib` 188 passed / 0 failed / 2 ignored (isolated `CARGO_TARGET_DIR`);
+  `npx tsc --noEmit` 0; `check:display` OK (228); `check:view` OK (19); `check:catalog` OK;
+  `check:telemetry` OK; `npm run build` OK; `git diff --check` clean.
+- **Owed (Rule 6):** operator visual/interaction pass of the Scale lock toggle and the
+  out-of-scale warning in Day/Dusk/Night (`npm run tauri:dev`).
+

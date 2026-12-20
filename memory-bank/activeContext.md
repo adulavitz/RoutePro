@@ -1,6 +1,32 @@
 # Active Context
 
 ## Current Focus
+- **HEAD `7734aa0` — Scale Lock + Phase 2 Sense/Decide/Apply landed (2026-12-20).**  The pure
+  display pipeline is extracted: `src/chartViewState.ts` (Sense: `senseView` / `clampViewBounds` /
+  `coverageStateForView`), `src/chartDisplayPlan.ts` (Decide + Diff: `planDisplay` folds
+  `pickChartForView` + switch guards into `SwitchDecision`, structural-only `planKey`,
+  `diffDisplayPlan` rebuild/paintOnly rules, `zoomBandFor` / `scaleLockViolationFor`),
+  `src/chartDisplayApply.ts` (Apply: `readAppliedDisplay` measured read-back, `applyDisplayPlan`
+  owns `setStyle(..., { diff: false })` / paint-only / `jumpTo`), with `ChartView.tsx` reduced to
+  lifecycle + listeners + rAF HUD.  `chart.rs` exposes `ChartLayerZoom` + `vector_layer_zoom`
+  (metadata `minzoom`/`maxzoom`, header fallback, never 0; mirrored in `src/types.ts`).
+  **Scale Lock** shipped: session-scoped `DisplayIntent` fields (`scaleLockEnabled` /
+  `lockedArchiveId` / `lockedZoomBand`), lock band from the metadata-driven layer bands,
+  non-clamping `Outside scale lock` warning (`chart-scale-lock`, "pan and zoom stay free"),
+  `blockedBy: "scale-lock"` suppresses the viewport auto-switch only; Charts section carries a
+  plain-text `Toggle` (no Badge).  **Multi-source composition is still disabled** (one `"chart"`
+  source).  Gates on HEAD: `cargo test --lib` 188 passed / 0 failed / 2 ignored; `tsc` 0;
+  `check:display` 228 checks; `check:view` 19; `check:catalog` OK; `check:telemetry` OK;
+  `npm run build` OK; `git diff --check` clean.  Landed commits in this checkpoint: `5451ca1`
+  (combobox fix, installed cue, muted-text contrast ≥ 4.5:1), `ed30c96` (Phase 2 extraction +
+  `vector_layer_zoom`), `7734aa0` (Scale Lock + metadata-driven zoom bands).
+- **Next:** (1) **LA catalog stress test** — install/convert the LA/TX cell family (adjacent
+  US4LA1FB | US4LA1FC; nested US5LCHEA/US5LCHFA inside the approach cells) and exercise the
+  catalog, auto-switch and Scale Lock against the real archive set; (2) then the measured
+  multi-source step — **4-reader LRU** in `ChartStore` + MapLibre `maxTileCacheSize` /
+  `maxTileCacheZoomLevels` budget (Phase 1 spike: 4 readers ≈ +131 KB private commit; adjacent
+  pairs carry 0 duplicate signatures; nested overdraw needs Decide suppression or converter
+  cell-grouping; source-scoped layer ids are mandatory).
 - **Catalog Installed clarity + single stale definition (2026-12-20, Phase 0 of Sense→Decide→Apply).**
   `chart_catalog.rs` owns `stale_state(age_days, threshold_days)` (age only, `0` disables, `None`
   never stale, strict `>`), publishes `stale: bool` on `ChartCatalogEntryInfo` and `build_view`

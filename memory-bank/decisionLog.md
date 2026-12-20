@@ -2438,3 +2438,85 @@
   OK (19 unit checks); `npm run build` OK; `git diff --check` clean.  Owed (Rule 6): interactive
   visual pass of the catalog dialog in Day and Dusk/Night — no browser harness was used.
 
+## [2026-12-20] Phase 1 Read-Only Spike — Multi-Source Measurements and Constraints
+
+- **Decision (evidence before architecture):** the Phase 1 spike ran read-only against the installed
+  LA archives — A = US4LA1FB approach (`chart-b9ec5248d9fbcf8b.pmtiles`, 394,310 B, bounds
+  −93.6…−93.3), B = US5LCHEA harbour nested inside A (`chart-66820e6e3c5363d6.pmtiles`, 27,688 B),
+  C = US4LA1FC adjacent across the −93.3 edge (351,390 B).  No app change was made; the probe and
+  spike scripts ran from `%TEMP%` and the temp target dir was removed.
+- **Measured — reader memory:** `cargo`-linked `PmTilesReader` probe (private commit, median of 5
+  fresh processes): baseline 638,976 B; **four readers concurrently +131,072 B**; two readers
+  (A + B) +86,016 B; an 8.28 MB / 44,012-entry scratch archive +249,856 B; 40 extra tile reads
+  after open added nothing (`NoCache`: root directory + header + `File` handle resident, leaf dirs
+  read per lookup and freed).  Planning number: ≤ 0.25 MB per open reader.
+- **Measured — style + duplication:** `@maplibre/maplibre-gl-style-spec` `validateStyleMin`:
+  two-source style with **source-scoped layer ids** (`chart:<id>:<layer>`) → 0 errors; reusing the
+  current `chartStyle.ts` layer ids across sources → **6 duplicate-layer-id errors** (depare,
+  fairway, lights, soundg, boylat-port-can, soundg-label) — source-scoped ids are mandatory before
+  multi-source rendering.  Overlap pair: exact duplicate signatures 1 (z13) / 9 (z14) / 45 (z15,
+  mostly `depare`, ≈ 14–16% of signatures) but thematic overdraw is larger (+89% tile bytes at
+  z15 over the overlap, ~245 vs 137 sounding marks) and nested archives double-request every
+  overlap tile.  Adjacent pair: **0 cross-archive duplicate signatures** at z13–z15, only seam
+  tiles (9/17/33) requested twice.
+- **Decision (recommendations carried forward):** max open-reader **LRU = 4** (active + ≤2 peers +
+  headroom; measured +131 KB), optional MapLibre `maxTileCacheSize: 512`,
+  `maxTileCacheZoomLevels: 4`, `cancelPendingTileRequestsWhileZooming: true`; **do not enable
+  multi-source for nested/overlapping archives** — fix nesting at conversion time by grouping cells
+  into one archive (existing `precedenceMask` clip) or add per-cell footprints to metadata for
+  Decide suppression; adjacency is safe to render together.
+- **Verification:** all numbers measured in the read-only spike; no repo files changed; working
+  tree clean.  Layer-level drift read-back and the multi-source step remain owed (see Phase 2 seam
+  below).
+
+## [2026-12-20] Phase 2 Architectural Seam — Sense / Decide / Apply Extraction
+
+- **Decision (seam):** `chartViewState.ts` (Sense, pure), `chartDisplayPlan.ts` (Decide + Diff,
+  pure) and `chartDisplayApply.ts` (Apply, thin side-effect layer) replace the inline logic in
+  `ChartView.tsx`; the map's style mutations live only in `applyDisplayPlan`/`readAppliedDisplay`
+  and the pure modules import no MapLibre value, DOM, clock, logging, timers or `localeCompare`.
+- **Decision (planKey is structural only):** archive / backdrop / sorted coverage ids / scheme /
+  metadata-driven layer bands — never brightness (paint-only), timestamps, reason strings, notices
+  or the switch/scale-lock intent.  `diffDisplayPlan` maps archive/backdrop/coverage → `archive`,
+  scheme → `scheme`, key/source drift → `reconcile`, brightness alone → `paintOnly`.
+- **Decision (tie-break determinism):** `chartViewSwitch.ts` tie-break uses code-unit
+  `compareArchiveId` instead of `localeCompare` — locale-dependent ordering is not deterministic
+  across hosts.
+- **Decision (metadata-driven floors):** `vector_layer_zoom` from `chart.rs` (metadata
+  `minzoom`/`maxzoom`, clamped to the archive range, header fallback, never 0) feeds `layerBands`
+  and `zoomBandFor` — no hardcoded 11/14 floors in the plan.
+- **Still owed (non-blocking review notes):** (1) `readAppliedDisplay` measures source ids, the
+  chart/backdrop archive ids and the coverage archive ids, **not individual layer ids** — a
+  manually mutated layer without a source change is not detected as drift; layer-level drift
+  read-back is deferred to the multi-source phase; (2) `planFor` / `displayInput` are component
+  closures deliberately excluded from the effects' dependency lists (the existing `ChartView`
+  pattern) — revisit when the effects move into a hook/module.
+- **Verification:** `cargo test --lib` 188 passed / 0 failed / 2 ignored; `npx tsc --noEmit` 0;
+  `check:display` 178; `check:view` 19; `check:catalog`/`check:telemetry`/`check:palette`/
+  `check:symbols`/`check:tokens` OK; `npm run build` OK; `git diff --check` clean.
+
+## [2026-12-20] Scale Lock Semantics (Session-Scoped, Non-Clamping, Display-First)
+
+- **Decision:** Scale Lock is **session-scoped** state held by `ChartView` and expressed through
+  `DisplayIntent` (`scaleLockEnabled` / `lockedArchiveId` / `lockedZoomBand`); it is deliberately
+  **not persisted** in `AppSettings` (Rule 11 preferences stay for durable settings) and never
+  clamps, nudges or intercepts the camera — pan, zoom, overzoom and underzoom stay free.  A
+  `Toggle` in the Charts section turns it on/off; its steady copy states the band and "pan and zoom
+  stay free" as plain text (no `Badge` for steady facts).
+- **Decision:** the lock band comes from `zoomBandFor(archive)` — the envelope of the
+  metadata-driven `layerBands` (`vector_layer_zoom`, clamped to the archive range, header
+  fallback), never a hardcoded pair.  An explicit `Use`/install re-locks to the newly displayed
+  chart's band; no chart (or no band) releases/refuses the lock honestly.
+- **Decision:** `planDisplay` reports an out-of-band view through `scaleLockViolationFor` →
+  `chart-scale-lock` **warning** notice (`Outside scale lock`, "…pan and zoom stay free" /
+  "the chart is overzoomed past zN"; the live zoom value is omitted so panning outside the band
+  does not re-render per frame).  `decideSwitch` returns `blockedBy: "scale-lock"` with precedence
+  programmatic move → `pinned` → `scale-lock` → `auto-switch-disabled` → `in-flight`: the lock
+  suppresses only the viewport auto-switch while on, never the operator's own camera moves.
+- **Verification:** `check:display` **228 checks** (boundary inclusivity, below/above violation,
+  notice copy/order, precedence, planKey exclusion, metadata-driven lock band, no view mutation,
+  camera never clamped); `check:telemetry` requires the toggle copy; `cargo test --lib` 188
+  passed / 0 failed / 2 ignored; `npx tsc --noEmit` 0; `check:view` 19; `check:catalog` OK;
+  `npm run build` OK; `git diff --check` clean.  Owed (Rule 6): operator visual/interaction pass
+  of the toggle and warning in `npm run tauri:dev`.
+
