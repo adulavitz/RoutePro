@@ -2520,3 +2520,75 @@
   `npm run build` OK; `git diff --check` clean.  Owed (Rule 6): operator visual/interaction pass
   of the toggle and warning in `npm run tauri:dev`.
 
+## [2026-12-20] Conversion Watchdog, Tree Teardown and Dual Progress (commit `f1775f4`)
+
+- **Decision (heartbeat, not polling):** the modal never polls (`check:catalog` forbids
+  `setInterval`/`setTimeout`).  `chart_convert.rs` emits a 1 s `heartbeat` event with per-cell
+  `elapsed_secs` and `idle_secs` (from `cell_started: Instant` and `last_output: Instant`, the
+  latter reset on every stdout/stderr line), mirrored on `ChartConversionProgress` in
+  `src/types.ts`; the UI's active-chart elapsed/quiet cue is driven by those events.
+- **Decision (non-fatal stall warning):** `STALL_IDLE = 60 s`; a pure
+  `watchdog_action(elapsed, idle, stall_reported, timeout)` returns one `stall` warning per idle
+  streak (output clears the streak) — the warning is logged as `[stall] …` and shown as a
+  dismissible `Converter quiet` Toast; Cancel stays active throughout.  **Live verification
+  (operator run):** the warning surfaced for `US1GLBCF` at **5:32 elapsed** while the converter
+  was quiet — non-fatal, Cancel remained available.
+- **Decision (optional safety timeout):** disabled by default; enabled only by a positive
+  `TMT_CONVERT_TIMEOUT_SECS` (`parse_timeout_override` pure, malformed values warn and stay
+  off).  On expiry: `timeout` event with a structured reason, process-tree teardown, `failed`
+  event and `ConversionRunResult::Failed(reason)` — the batch never hangs the modal.
+- **Decision (clean teardown):** `terminate_child` ends the converter **process tree** on Windows
+  with `taskkill /PID <pid> /T /F` by explicit argv (never a shell), then kill/reap; cancellation
+  and timeout sweep every `.staging/convert-<job>-*` folder for that run
+  (`cleanup_job_staging`) without touching another job's staging — all removals recorded.
+- **Decision (dual progress UI):** `chartPipeline.ts` owns the pure maths —
+  `pipelineBatchIds`, `pipelineBatchProgress` (completed + failed + cancelled over the batch
+  total, deduped), `formatElapsedSeconds`, `pipelinePhaseLabel`, `activePipelineCue`;
+  `ChartPipelineModal` renders the approved `Progress` bar (measured counts only; the gate
+  forbids fabricated ETA/percent) and an Active chart card (title, phase, elapsed, quiet/heartbeat
+  cue).  `cancelledRef` is separate from `failedRef` so cancellation counts honestly; dismissal
+  is locked only while `working` (unlocked on completion, error/retry and cancellation).
+- **Verification:** `cargo test --lib` 192 passed / 0 failed / 2 ignored; `npx tsc --noEmit` 0;
+  `check:display` 228; `check:view` 19; `check:catalog` OK (21 planner/copy checks);
+  `check:telemetry` OK; `npm run build` OK; `git diff --check` clean.
+
+## [2026-12-20] 4-Reader LRU Cache and MapLibre Tile Budget (commit `3f470ad`)
+
+- **Decision (bounded open readers):** `ChartStore` keeps at most `OPEN_READER_CAPACITY = 4` open
+  `PmTilesReader` handles (the Phase 1 spike budget: four readers ≈ +131 KB private commit).
+  `OpenReaderLru` orders `entries[0]` as LRU → end as MRU; `get` promotes a hit; `insert`
+  replaces an existing id and evicts the LRU entry on capacity pressure (logged); an evicted
+  handle closes with its last in-flight `Arc` clone (snapshots, not locks).  The single
+  `readers: RwLock<ReaderState { active_id, readers }>` holds the active id and the cache, so the
+  active archive is one of the four slots.
+- **Decision (no stale handles):** activation reuses the cached reader only after
+  `cached_reader` verifies the on-disk file still exists and matches its recorded byte size (a
+  vanished/resized file invalidates the handle and forces a reopen); `commit_staged` invalidates
+  both the superseded archive id and the id being reloaded before reopening/publishing, so an
+  overwrite/reinstall can never serve a stale `PmTilesReader`; `invalidate_reader` clears
+  `active_id` when it named the invalidated reader.
+- **Decision (MapLibre cache budget):** the map instance applies `maxTileCacheSize: 512`,
+  `maxTileCacheZoomLevels: 4` and `cancelPendingTileRequestsWhileZooming: true` via
+  `ChartView` constants (`MAX_TILE_CACHE_SIZE`, `MAX_TILE_CACHE_ZOOM_LEVELS`) — rationale: two
+  sources × ~20 visible tiles × 4 zoom levels ≈ 160 live tiles, 512 leaves pan headroom and drops
+  queued stale-zoom requests.  No style/paint/apply path changes and no multi-source composition;
+  `check:display` pins the budget constants and options.
+- **Verification:** `cargo test --lib` **198 passed / 0 failed / 2 ignored** (six new tests: hit
+  promotion, capacity-4 eviction order, invalidate/reload, store-level 4-reader bound + cache-hit
+  reuse, vanished-file invalidation, reinstall replacement); `npx tsc --noEmit` 0;
+  `check:display` 228; `check:view` 19; `check:catalog` OK; `check:telemetry` OK; `check:palette`
+  OK; `check:symbols` 52/52; `check:tokens` 145/4; `npm run build` OK; `git diff --check` clean.
+- **Live smoke after restart (operator):** smooth scale switching and greater detail revealed
+  when zooming over overlapping charts at different scales.
+
+## [2026-12-20] Deferred — Band-1 Overview Cell CPU Pressure
+
+- **Observation:** converting band-1 overview cells (`US1GLBCF` / companion Gulf cell) pegs
+  `ogr2ogr.exe` at ~80% CPU with high swap pressure; the conversion is slow but the watchdog
+  surfaces the quiet state rather than hanging the modal (see `f1775f4`, `US1GLBCF` at 5:32).
+- **Decision (defer):** not fixed in this checkpoint; no `convert-enc.mjs` algorithm changes.
+  Investigate separately with a standalone `convert-enc.mjs` timing probe, a staging-growth
+  check, and an optional batch exclusion for band-1 overview cells.
+- **Verification:** recorded from the operator live run; the via-pipeline watchdog behaviour is
+  covered by the `f1775f4` gates, the CPU/swap cost itself is unmeasured in this repo (owed).
+

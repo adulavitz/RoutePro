@@ -2002,3 +2002,46 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Owed (Rule 6):** operator visual/interaction pass of the Scale lock toggle and the
   out-of-scale warning in Day/Dusk/Night (`npm run tauri:dev`).
 
+## Verified Gates (2026-12-20, commit `f1775f4` — conversion watchdog, tree teardown, dual progress)
+- **Runner (`src-tauri/src/chart_convert.rs`):** per-cell `elapsed_secs` / `idle_secs` on
+  `ChartConversionProgress` (mirrored in `src/types.ts`), 1 s `heartbeat` events (no UI timers),
+  one non-fatal `stall` warning after 60 s (`STALL_IDLE`) without stdout/stderr, optional
+  `TMT_CONVERT_TIMEOUT_SECS` safety timeout (disabled by default; structured `timeout` event +
+  failure), `terminate_child` (Windows `taskkill /PID <pid> /T /F` by explicit argv, then
+  kill/reap) and `cleanup_job_staging` sweeping only that job's `.staging/convert-<job>-*` on
+  cancel/timeout.  New tests: watchdog boundaries, timeout override parsing, timing fields,
+  staging sweep.
+- **UI (`chartPipeline.ts` + `ChartPipelineModal.tsx`):** pure `pipelineBatchIds`,
+  `pipelineBatchProgress` (completed + failed + cancelled / total), `formatElapsedSeconds`,
+  `pipelinePhaseLabel`, `activePipelineCue`; measured `Progress` Batch bar, Active chart card
+  (title, phase, elapsed, quiet/heartbeat cue), non-fatal `Converter quiet` warning,
+  `cancelledRef` separated from `failedRef`, dismissal locked only while `working`.
+- **Gate:** `check:catalog` requires measured `Progress` (no fabricated ETA/percent, no polling),
+  watchdog/teardown needles and 21 planner/copy checks.
+- **Gates:** `cargo test --lib` **192 passed, 0 failed, 2 ignored**; `npx tsc --noEmit` 0;
+  `check:display` 228; `check:view` 19; `check:catalog` OK; `check:telemetry` OK; `npm run build`
+  OK; `git diff --check` clean.
+- **Live verification (operator run):** the quiet-converter warning surfaced for `US1GLBCF` at
+  **5:32 elapsed** while the converter stalled — non-fatal, Cancel stayed available.
+- **Deferred:** band-1 overview cells (`US1GLBCF` / companion Gulf cell) peg `ogr2ogr.exe` at
+  ~80% CPU with high swap pressure — investigate separately (standalone `convert-enc.mjs` timing
+  probe, staging growth, optional batch exclusion); no converter changes made.
+
+## Verified Gates (2026-12-20, commit `3f470ad` — 4-reader LRU cache and MapLibre tile budget)
+- **`ChartStore` (`src-tauri/src/chart_store.rs`):** `OPEN_READER_CAPACITY = 4`; `OpenReaderLru`
+  with hit promotion, capacity-4 eviction (logged) and invalidation; `readers: RwLock<ReaderState
+  { active_id, readers }>`; `cached_reader` checks the on-disk file size before trusting a cached
+  handle (vanished/resized file invalidates it); `commit_staged` invalidates the superseded and
+  reloaded ids before reopening/publishing a reinstall.  Six new tests: hit promotion,
+  capacity-4 eviction order, invalidate/reload, store-level 4-reader bound + cache hit reuse,
+  vanished-file invalidation, reinstall replacement.
+- **MapLibre budget (`src/components/ChartView.tsx`):** `MAX_TILE_CACHE_SIZE = 512`,
+  `MAX_TILE_CACHE_ZOOM_LEVELS = 4` applied as `maxTileCacheSize`, `maxTileCacheZoomLevels` and
+  `cancelPendingTileRequestsWhileZooming: true` on the map instance; pinned by `check:display`.
+- **Gates:** `cargo test --lib` **198 passed, 0 failed, 2 ignored** (isolated `CARGO_TARGET_DIR`);
+  `npx tsc --noEmit` 0; `check:display` OK (228); `check:view` OK (19); `check:catalog` OK;
+  `check:telemetry` OK; `check:palette` OK; `check:symbols` 52/52; `check:tokens` 145/4;
+  `npm run build` OK; `git diff --check` clean.
+- **Live smoke after restart (operator):** smooth scale switching and greater detail revealed
+  when zooming over overlapping charts at different scales.
+

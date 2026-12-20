@@ -1,7 +1,36 @@
 # Active Context
 
 ## Current Focus
-- **HEAD `7734aa0` — Scale Lock + Phase 2 Sense/Decide/Apply landed (2026-12-20).**  The pure
+- **HEAD `3f470ad` — conversion watchdog + dual progress, 4-reader LRU, MapLibre tile budget
+  (2026-12-20).**  Pipeline hardening landed in `f1775f4`: `chart_convert.rs` emits a 1s
+  heartbeat with per-cell `elapsed_secs` / `idle_secs`, one non-fatal stall warning after 60s
+  without output, an optional `TMT_CONVERT_TIMEOUT_SECS` safety timeout (disabled by default),
+  terminates the converter process tree (`taskkill /T /F` by explicit argv) and sweeps that job's
+  `.staging` folders on cancel/timeout; `chartPipeline.ts` adds pure batch/elapsed/phase/cue
+  helpers and `ChartPipelineModal` shows the measured Batch Progress bar + Active chart card
+  (title, phase, elapsed, quiet/heartbeat cue) with dismissal locked only while `working`.
+  Operator live run confirmed the quiet-converter warning (`US1GLBCF` at 5:32 elapsed).
+  `3f470ad` bounds open `PmTilesReader` handles to `OPEN_READER_CAPACITY = 4` in `ChartStore`
+  (hit promotion, capacity-4 eviction, stale-handle invalidation on vanished/reinstalled files)
+  and applies the MapLibre tile-cache budget (`maxTileCacheSize: 512`,
+  `maxTileCacheZoomLevels: 4`, `cancelPendingTileRequestsWhileZooming: true`), pinned by
+  `check:display`.  Gates on HEAD: `cargo test --lib` **198 passed / 0 failed / 2 ignored**;
+  `tsc` 0; `check:display` 228; `check:view` 19; `check:catalog` / `check:telemetry` /
+  `check:palette` / `check:symbols` / `check:tokens` OK; `npm run build` OK.  Multi-source
+  composition is still disabled (one `"chart"` source).  Operator live smoke after restart:
+  smooth scale switching and greater detail revealed when zooming over overlapping charts at
+  different scales.
+- **Deferred investigation — band-1 overview cells.**  Converting band-1 overview cells
+  (`US1GLBCF` / companion Gulf cell) pegs `ogr2ogr.exe` at ~80% CPU with high swap pressure —
+  investigate separately (standalone `convert-enc.mjs` timing probe, staging growth, optional
+  batch exclusion); not part of the multi-source work and no converter edits made here.
+- **Next:** (1) LA catalog stress test — install/convert the LA/TX cell family (adjacent
+  US4LA1FB | US4LA1FC; nested US5LCHEA/US5LCHFA) and exercise the catalog, auto-switch and Scale
+  Lock against the real archive set; (2) the actual multi-source composition step — only
+  adjacent/disjoint archives until nested overlap is resolved by converter cell-grouping or
+  Decide suppression (source-scoped layer ids mandatory); (3) the deferred band-1 overview-cell
+  CPU investigation.
+- **Prior HEAD `7734aa0` — Scale Lock + Phase 2 Sense/Decide/Apply landed (2026-12-20).**  The pure
   display pipeline is extracted: `src/chartViewState.ts` (Sense: `senseView` / `clampViewBounds` /
   `coverageStateForView`), `src/chartDisplayPlan.ts` (Decide + Diff: `planDisplay` folds
   `pickChartForView` + switch guards into `SwitchDecision`, structural-only `planKey`,
@@ -20,13 +49,6 @@
   `npm run build` OK; `git diff --check` clean.  Landed commits in this checkpoint: `5451ca1`
   (combobox fix, installed cue, muted-text contrast ≥ 4.5:1), `ed30c96` (Phase 2 extraction +
   `vector_layer_zoom`), `7734aa0` (Scale Lock + metadata-driven zoom bands).
-- **Next:** (1) **LA catalog stress test** — install/convert the LA/TX cell family (adjacent
-  US4LA1FB | US4LA1FC; nested US5LCHEA/US5LCHFA inside the approach cells) and exercise the
-  catalog, auto-switch and Scale Lock against the real archive set; (2) then the measured
-  multi-source step — **4-reader LRU** in `ChartStore` + MapLibre `maxTileCacheSize` /
-  `maxTileCacheZoomLevels` budget (Phase 1 spike: 4 readers ≈ +131 KB private commit; adjacent
-  pairs carry 0 duplicate signatures; nested overdraw needs Decide suppression or converter
-  cell-grouping; source-scoped layer ids are mandatory).
 - **Catalog Installed clarity + single stale definition (2026-12-20, Phase 0 of Sense→Decide→Apply).**
   `chart_catalog.rs` owns `stale_state(age_days, threshold_days)` (age only, `0` disables, `None`
   never stale, strict `>`), publishes `stale: bool` on `ChartCatalogEntryInfo` and `build_view`
