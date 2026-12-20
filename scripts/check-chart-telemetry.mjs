@@ -726,6 +726,9 @@ for (const needle of [
   "onInstall",
   "onOpenCatalog",
   "coverageNotice",
+  "Scale lock",
+  "<Toggle",
+  "onScaleLockChange",
 ]) {
   if (!chartsSection.includes(needle)) {
     fail(`SetupChartsSection.tsx must provide ${needle}`);

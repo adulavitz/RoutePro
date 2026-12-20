@@ -24,7 +24,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { clampViewBounds, coverageStateForView, senseView } from "../src/chartViewState.ts";
-import { chartPlanNotices, diffDisplayPlan, planDisplay } from "../src/chartDisplayPlan.ts";
+import {
+  chartPlanNotices,
+  diffDisplayPlan,
+  planDisplay,
+  scaleLockViolationFor,
+  zoomBandFor,
+} from "../src/chartDisplayPlan.ts";
 import { zoomFitsArchive } from "../src/chartViewSwitch.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -108,7 +114,14 @@ const guards = (overrides = {}) => ({
   keepViewArchiveId: null,
   ...overrides,
 });
-const intent = (overrides = {}) => ({ autoSwitch: true, pinnedArchiveId: null, ...overrides });
+const intent = (overrides = {}) => ({
+  autoSwitch: true,
+  pinnedArchiveId: null,
+  scaleLockEnabled: false,
+  lockedArchiveId: null,
+  lockedZoomBand: null,
+  ...overrides,
+});
 const baseInput = (overrides = {}) => ({
   view: view(),
   archives: [coverage("a", { is_active: true })],
@@ -304,6 +317,26 @@ const variants = [
   ["band fallback", baseInput({ active: archiveInfo("a", { vector_layer_zoom: [] }) })],
   ["partial bands", baseInput({ active: archiveInfo("a", { vector_layer_zoom: [{ id: "soundg", min_zoom: 13, max_zoom: 15 }] }) })],
   ["duplicate ids in", baseInput({ archives: [coverage("a", { is_active: true }), coverage("a", { is_active: true })] })],
+  [
+    "scale lock below band",
+    baseInput({
+      archives: [coverage("a", { is_active: true, min_zoom: 12, max_zoom: 15 })],
+      active: archiveInfo("a", {
+        min_zoom: 12,
+        max_zoom: 15,
+        vector_layer_zoom: [
+          { id: "depare", min_zoom: 12, max_zoom: 15 },
+          { id: "soundg", min_zoom: 13, max_zoom: 15 },
+        ],
+      }),
+      view: view({ zoom: 11 }),
+      intent: intent({
+        scaleLockEnabled: true,
+        lockedArchiveId: "a",
+        lockedZoomBand: { minZoom: 12, maxZoom: 15 },
+      }),
+    }),
+  ],
 ];
 for (const [label, input] of variants) {
   const plan = planDisplay(input);
@@ -368,7 +401,7 @@ for (const [label, input] of variants) {
   // I8 — notices unique, ordered and levelled
   const noticeIds = plan.notices.map((notice) => notice.id);
   expect(new Set(noticeIds).size === noticeIds.length, `${label}/I8: one notice per id`);
-  const noticeOrder = ["chart-none", "chart-backdrop", "chart-coverage"];
+  const noticeOrder = ["chart-none", "chart-backdrop", "chart-coverage", "chart-scale-lock"];
   expect(
     noticeIds.every(
       (id, index) => index === 0 || noticeOrder.indexOf(noticeIds[index - 1]) < noticeOrder.indexOf(id),
@@ -406,6 +439,156 @@ expect(depareBand?.minZoom === 9 && depareBand?.maxZoom === 15, "I10: a layer wi
 expect(soundgBand?.minZoom === 13 && soundgBand?.maxZoom === 15, "I2: a recorded band is kept");
 const emptyNotices = chartPlanNotices({ active: archiveInfo("a"), backdrop: archiveInfo("land"), coverageState: "in" });
 expect(emptyNotices.length === 0, "I8: an in-coverage view with a backdrop and an archive carries no notice");
+
+/* 5b — Scale lock (display-first) and metadata-driven zoom bands --------------- */
+
+const lockedArchive = archiveInfo("a");
+expect(
+  zoomBandFor(lockedArchive)?.minZoom === 9 && zoomBandFor(lockedArchive)?.maxZoom === 15,
+  "zoomBandFor reads the metadata-driven envelope (depare 9-15, soundg 13-15)",
+);
+expect(zoomBandFor(null) === null, "no archive means no lock band (nothing fabricated)");
+const tightBand = zoomBandFor(
+  archiveInfo("tight", { vector_layers: ["soundg"], vector_layer_zoom: [{ id: "soundg", min_zoom: 13, max_zoom: 15 }] }),
+);
+expect(
+  tightBand?.minZoom === 13 && tightBand?.maxZoom === 15,
+  "zoomBandFor is driven by vector_layer_zoom, not a hardcoded pair",
+);
+const headerBand = zoomBandFor(archiveInfo("legacy", { vector_layer_zoom: [] }));
+expect(headerBand?.minZoom === 9 && headerBand?.maxZoom === 15, "a missing per-layer band falls back to the archive header range");
+const clampedBand = zoomBandFor(
+  archiveInfo("clamped", { vector_layers: ["depare"], vector_layer_zoom: [{ id: "depare", min_zoom: 4, max_zoom: 40 }] }),
+);
+expect(clampedBand?.minZoom === 9 && clampedBand?.maxZoom === 15, "a metadata band outside the archive range is clamped to the archive range");
+const lockIntent = (band = { minZoom: 9, maxZoom: 15 }, overrides = {}) =>
+  intent({ scaleLockEnabled: true, lockedArchiveId: "a", lockedZoomBand: band, ...overrides });
+const onMin = planDisplay(baseInput({ view: view({ zoom: 9 }), intent: lockIntent() }));
+expect(onMin.scaleLockViolation === null, "the band minimum is inside the lock (inclusive)");
+expect(!onMin.notices.some((notice) => notice.id === "chart-scale-lock"), "an in-band view carries no scale-lock notice");
+expect(onMin.switchDecision.blockedBy === "scale-lock", "the scale lock suppresses a viewport auto-switch while on");
+const onMax = planDisplay(baseInput({ view: view({ zoom: 15 }), intent: lockIntent() }));
+expect(onMax.scaleLockViolation === null, "the band maximum is inside the lock (inclusive)");
+const belowView = view({ zoom: 8.5 });
+const belowSnapshot = JSON.stringify(belowView);
+const belowPlan = planDisplay(baseInput({ view: belowView, intent: lockIntent() }));
+expect(belowPlan.scaleLockViolation?.direction === "below", "below the band reports a below violation");
+expect(
+  belowPlan.scaleLockViolation?.minZoom === 9 && belowPlan.scaleLockViolation?.maxZoom === 15,
+  "the violation carries the locked band",
+);
+const lockNotice = belowPlan.notices.find((notice) => notice.id === "chart-scale-lock");
+expect(lockNotice?.level === "warning", "the scale-lock notice is a warning, not a steady fact");
+expect(lockNotice?.title === "Outside scale lock", "the scale-lock notice has a clear title");
+expect((lockNotice?.message ?? "").includes("pan and zoom stay free"), "the lock notice states that pan and zoom stay free");
+expect(JSON.stringify(belowView) === belowSnapshot, "Decide must never mutate the sensed view (no camera clamp)");
+expect(belowPlan.activeArchiveId === "a", "the lock never swaps the active chart");
+expect(belowPlan.display.scheme === "day" && belowPlan.display.brightness === 1, "the lock never alters the display settings");
+const abovePlan = planDisplay(baseInput({ view: view({ zoom: 15.5 }), intent: lockIntent() }));
+expect(abovePlan.scaleLockViolation?.direction === "above", "above the band reports an above violation");
+expect(
+  (abovePlan.notices.find((notice) => notice.id === "chart-scale-lock")?.message ?? "").includes("overzoomed"),
+  "the above-band notice says the chart is overzoomed",
+);
+const unlockedView = planDisplay(baseInput({ view: view({ zoom: 8.5 }), intent: intent() }));
+expect(
+  unlockedView.scaleLockViolation === null && !unlockedView.notices.some((notice) => notice.id === "chart-scale-lock"),
+  "a disabled lock never warns",
+);
+const otherActive = planDisplay(
+  baseInput({
+    archives: [coverage("a"), coverage("b", { is_active: true })],
+    active: archiveInfo("b"),
+    view: view({ zoom: 8.5 }),
+    intent: lockIntent(),
+  }),
+);
+expect(otherActive.scaleLockViolation === null, "the lock only reports for the chart it holds, not another active archive");
+expect(
+  planDisplay(
+    baseInput({
+      view: view({ zoom: 8.5 }),
+      intent: intent({ scaleLockEnabled: true, lockedArchiveId: "a", lockedZoomBand: null }),
+    }),
+  ).scaleLockViolation === null,
+  "a lock without a recorded band never invents a violation",
+);
+expect(
+  planDisplay(baseInput({ view: view({ zoom: 8.5 }), intent: lockIntent({ minZoom: 15, maxZoom: 9 }) }))
+    .scaleLockViolation === null,
+  "an inverted band is refused rather than guessed",
+);
+expect(scaleLockViolationFor(view({ zoom: 8.5 }), lockedArchive, intent()) === null, "scaleLockViolationFor honours the disabled lock");
+expect(
+  planDisplay(baseInput({ guards: guards({ programmaticMove: true }), intent: lockIntent() })).switchDecision.blockedBy ===
+    "operator-move",
+  "a programmatic move is consumed before the scale lock",
+);
+expect(
+  planDisplay(baseInput({ intent: lockIntent({}, { pinnedArchiveId: "a" }) })).switchDecision.blockedBy === "pinned",
+  "an operator pin outranks the scale lock",
+);
+expect(
+  planDisplay(baseInput({ intent: lockIntent({}, { autoSwitch: false }) })).switchDecision.blockedBy === "scale-lock",
+  "the scale lock outranks a disabled auto-switch",
+);
+expect(
+  planDisplay(baseInput({ guards: guards({ inFlightTarget: "harbour" }), intent: lockIntent() })).switchDecision.blockedBy ===
+    "scale-lock",
+  "the scale lock outranks an in-flight switch",
+);
+expect(
+  planDisplay(baseInput()).planKey === planDisplay(baseInput({ intent: lockIntent() })).planKey,
+  "the scale lock is display intent, never part of the structural planKey",
+);
+
+const metadataBands = planDisplay(
+  baseInput({
+    active: archiveInfo("a", {
+      vector_layers: ["depare", "soundg"],
+      vector_layer_zoom: [
+        { id: "depare", min_zoom: 9, max_zoom: 11 },
+        { id: "soundg", min_zoom: 13, max_zoom: 14 },
+      ],
+    }),
+  }),
+).layerBands;
+expect(metadataBands.find((band) => band.id === "depare")?.maxZoom === 11, "layer maxZoom comes from vector_layer_zoom (depare 11)");
+expect(metadataBands.find((band) => band.id === "soundg")?.minZoom === 13, "layer minZoom comes from vector_layer_zoom (soundg 13)");
+const narrowedBand = zoomBandFor(
+  archiveInfo("narrow", { vector_layers: ["depare"], vector_layer_zoom: [{ id: "depare", min_zoom: 9, max_zoom: 11 }] }),
+);
+expect(
+  narrowedBand?.minZoom === 9 && narrowedBand?.maxZoom === 11,
+  "the lock band is the metadata envelope (narrowed depare 9-11)",
+);
+const narrowedPlan = planDisplay(
+  baseInput({
+    active: archiveInfo("a", { vector_layers: ["depare"], vector_layer_zoom: [{ id: "depare", min_zoom: 9, max_zoom: 11 }] }),
+    view: view({ zoom: 12 }),
+    intent: lockIntent({ minZoom: 9, maxZoom: 11 }),
+  }),
+);
+expect(narrowedPlan.scaleLockViolation?.direction === "above", "a zoom past the metadata-driven band warns above");
+const combinedPlan = planDisplay(
+  baseInput({
+    archives: [coverage("a", { is_active: true, min_zoom: 12, max_zoom: 15 })],
+    active: archiveInfo("a", {
+      min_zoom: 12,
+      max_zoom: 15,
+      vector_layer_zoom: [
+        { id: "depare", min_zoom: 12, max_zoom: 15 },
+        { id: "soundg", min_zoom: 13, max_zoom: 15 },
+      ],
+    }),
+    view: view({ zoom: 11 }),
+    intent: lockIntent({ minZoom: 12, maxZoom: 15 }),
+  }),
+);
+expect(
+  combinedPlan.notices.map((notice) => notice.id).join(",") === "chart-coverage,chart-scale-lock",
+  "the coverage notice precedes the scale-lock warning",
+);
 
 /* 6 — Static purity and wiring ------------------------------------------------ */
 
@@ -445,14 +628,37 @@ for (const needle of [
   "applyDisplayPlan(map,",
   "coverageStateForView(readViewSnapshot(",
   "chartPlanNotices(",
+  "scaleLockViolationFor(readViewSnapshot(",
+  "zoomBandFor(",
+  "scaleLock: { enabled: scaleLock.enabled, zoomBand: zoomBandFor(active) }",
+  "onScaleLockChange: toggleScaleLock",
   "buildChartStyle(null, null, [],",
 ]) {
   if (!chartView.includes(needle)) fail(`ChartView.tsx must delegate through the Sense/Decide/Apply modules (${needle})`);
 }
-for (const forbidden of ["map.setStyle(", "map.jumpTo(", "pickChartForView", "applyStylePaint(", "applyChartSymbolImages(", "buildChartStyle(current"]) {
+for (const forbidden of [
+  "map.setStyle(",
+  "map.jumpTo(",
+  "pickChartForView",
+  "applyStylePaint(",
+  "applyChartSymbolImages(",
+  "buildChartStyle(current",
+  "map.setMaxBounds(",
+  "map.setMinZoom(",
+  "map.setMaxZoom(",
+]) {
   if (chartViewCode.includes(forbidden)) {
-    fail(`ChartView.tsx must not own ${forbidden} — Apply owns the style mutations, Decide owns the pick`);
+    fail(`ChartView.tsx must not own ${forbidden} — Apply owns the style mutations, Decide owns the pick, and the scale lock never clamps the camera`);
   }
+}
+const chartsSection = read("src/components/SetupChartsSection.tsx");
+for (const needle of ["Scale lock", "<Toggle", "onScaleLockChange", "scaleLockDescription("]) {
+  if (!chartsSection.includes(needle)) {
+    fail(`SetupChartsSection.tsx must provide the scale-lock toggle (${needle})`);
+  }
+}
+if (!chartsSection.includes("stay free")) {
+  fail("SetupChartsSection.tsx must state that pan and zoom stay free under the scale lock");
 }
 for (const needle of [
   "map.setStyle(buildChartStyle(current, data.backdrop, data.coverage, palette)",

@@ -38,10 +38,32 @@ import type { ChartDisplay } from "./chartPalette";
 import type { ChartArchiveInfo, ChartCoverage } from "./types";
 import type { ViewSnapshot } from "./chartViewState";
 
-/** What the operator asked for — Phase 2 always auto-switches (no pin/disable control yet, P1/P2). */
+/** A zoom band (inclusive) — the archive's own range or a metadata-driven layer envelope. */
+export interface ZoomBand {
+  minZoom: number;
+  maxZoom: number;
+}
+
+/**
+ * What the operator asked for.  `autoSwitch` / `pinnedArchiveId` are the Phase 3 switch controls;
+ * the session-scoped **scale lock** (`scaleLockEnabled` + the chart it holds + that chart's band)
+ * is display-first: Decide only reports when the view leaves the band — it never blocks pan, zoom,
+ * overzoom or underzoom, and it suppresses a viewport auto-switch while on.
+ */
 export interface DisplayIntent {
   autoSwitch: boolean;
   pinnedArchiveId: string | null;
+  scaleLockEnabled: boolean;
+  lockedArchiveId: string | null;
+  lockedZoomBand: ZoomBand | null;
+}
+
+/** The view left the locked chart's zoom band — `below` or `above`, never a camera clamp. */
+export interface ScaleLockViolation {
+  direction: "below" | "above";
+  archiveId: string;
+  minZoom: number;
+  maxZoom: number;
 }
 
 /** The switch guards the view owns as refs (programmatic move, in-flight target, keep-view mark). */
@@ -51,7 +73,12 @@ export interface SwitchGuards {
   keepViewArchiveId: string | null;
 }
 
-export type SwitchBlock = "pinned" | "auto-switch-disabled" | "in-flight" | "operator-move";
+export type SwitchBlock =
+  | "pinned"
+  | "scale-lock"
+  | "auto-switch-disabled"
+  | "in-flight"
+  | "operator-move";
 
 export interface SwitchDecision {
   action: "keep" | "switch" | "none";
@@ -102,6 +129,8 @@ export interface DisplayPlan {
   coverageState: ChartCoverageState;
   layerBands: PlanLayerBand[];
   switchDecision: SwitchDecision;
+  /** Set when the view is outside the scale-locked chart's band; drives the warning notice. */
+  scaleLockViolation: ScaleLockViolation | null;
   notices: PlanNotice[];
   reasons: string[];
 }
@@ -130,6 +159,7 @@ export interface NoticeInput {
   backdrop: ChartArchiveInfo | null;
   backdropReason?: string | null;
   coverageState: ChartCoverageState;
+  scaleLockViolation?: ScaleLockViolation | null;
 }
 
 /** Code-unit comparator — deterministic across hosts (never `localeCompare`). */
@@ -151,8 +181,10 @@ function uniqueSorted(values: readonly string[]): string[] {
 }
 
 /**
- * The chart-derived notices — the exact three the view renders (no-archive reason, backdrop
- * unavailable, coverage state), with fixed ids so a notice never duplicates (I8).
+ * The chart-derived notices — the exact four the view renders (no-archive reason, backdrop
+ * unavailable, coverage state, scale-lock warning), with fixed ids so a notice never duplicates
+ * (I8).  Warning state only: the lock's steady band is plain text in the Charts section, never a
+ * `Badge`.
  */
 export function chartPlanNotices(input: NoticeInput): PlanNotice[] {
   const notices: PlanNotice[] = [];
@@ -180,10 +212,26 @@ export function chartPlanNotices(input: NoticeInput): PlanNotice[] {
       message: coverageNotice(input.active, input.coverageState),
     });
   }
+  if (input.scaleLockViolation) {
+    const { direction, minZoom, maxZoom } = input.scaleLockViolation;
+    notices.push({
+      id: "chart-scale-lock",
+      level: "warning",
+      title: "Outside scale lock",
+      message:
+        direction === "below"
+          ? `Zoomed below the locked chart's z${minZoom}–${maxZoom} band — chart detail starts at z${minZoom}; pan and zoom stay free.`
+          : `Zoomed past the locked chart's z${minZoom}–${maxZoom} band — the chart is overzoomed past z${maxZoom}; pan and zoom stay free.`,
+    });
+  }
   return notices;
 }
 
-/** Per-layer bands from the archive metadata, clamped to the archive's own range (I2/I3/I9/I10). */
+/**
+ * Per-layer zoom floors from the archive metadata (`vector_layer_zoom`), clamped to the archive's
+ * own range; a missing band falls back to the archive range (never 0, never an ad-hoc literal).
+ * I2/I3/I9/I10.
+ */
 function layerBandsFor(active: ChartArchiveInfo | null): PlanLayerBand[] {
   if (!active) return [];
   const byId = new Map<string, { min_zoom: number; max_zoom: number }>();
@@ -198,6 +246,47 @@ function layerBandsFor(active: ChartArchiveInfo | null): PlanLayerBand[] {
     bands.push({ id, minZoom, maxZoom });
   }
   return bands.sort((a, b) => compareIds(a.id, b.id));
+}
+
+/**
+ * The zoom band a scale lock holds for an archive: the envelope of its metadata-driven layer
+ * bands (`zoomBandFor` reads `vector_layer_zoom`, falling back to the archive header range when
+ * the metadata carries none) — never a hardcoded pair.  `null` when there is no archive or no
+ * layer band at all.
+ */
+export function zoomBandFor(archive: ChartArchiveInfo | null): ZoomBand | null {
+  const bands = layerBandsFor(archive);
+  if (bands.length === 0) return null;
+  return {
+    minZoom: Math.min(...bands.map((band) => band.minZoom)),
+    maxZoom: Math.max(...bands.map((band) => band.maxZoom)),
+  };
+}
+
+/**
+ * Whether the sensed view sits outside the locked chart's zoom band.  Display-first: this only
+ * reports the band the view left — nothing here clamps, nudges or otherwise alters the camera, so
+ * pan, zoom, overzoom and underzoom stay free.  `null` when the lock is off, has no usable band,
+ * or the locked chart is not the one being displayed.
+ */
+export function scaleLockViolationFor(
+  view: Pick<ViewSnapshot, "zoom">,
+  active: Pick<ChartArchiveInfo, "archive_id"> | null,
+  intent: DisplayIntent,
+): ScaleLockViolation | null {
+  if (!intent.scaleLockEnabled) return null;
+  const { lockedArchiveId, lockedZoomBand } = intent;
+  if (lockedArchiveId === null || lockedZoomBand === null) return null;
+  if (active === null || active.archive_id !== lockedArchiveId) return null;
+  const { minZoom, maxZoom } = lockedZoomBand;
+  if (!Number.isFinite(minZoom) || !Number.isFinite(maxZoom) || minZoom > maxZoom) return null;
+  if (!Number.isFinite(view.zoom) || (view.zoom >= minZoom && view.zoom <= maxZoom)) return null;
+  return {
+    direction: view.zoom < minZoom ? "below" : "above",
+    archiveId: lockedArchiveId,
+    minZoom,
+    maxZoom,
+  };
 }
 
 /** Canonical structural key — equal structure ⇒ equal key; brightness/timestamps/reasons excluded (I6). */
@@ -222,8 +311,9 @@ function planKeyFor(
  * The viewport → archive decision plus its guards, folded from `pickChartForView` and the refs
  * `ChartView` used to check inline.  `keepView` is evaluated before the blockers so a style
  * rebuild always knows whether to keep the operator's camera.  Precedence: a programmatic move
- * (consumed once) → an operator pin → auto-switch disabled → a switch already in flight → the
- * viewport pick → the active-archive tie-break inside `pickChartForView`.
+ * (consumed once) → an operator pin → the scale lock → auto-switch disabled → a switch already in
+ * flight → the viewport pick → the active-archive tie-break inside `pickChartForView`.  The scale
+ * lock suppresses a switch only — it never blocks the operator's own camera moves.
  */
 function decideSwitch(
   input: DisplayInput,
@@ -245,6 +335,15 @@ function decideSwitch(
       targetArchiveId: null,
       reason: `pinned to ${input.intent.pinnedArchiveId} — auto-switch is overridden`,
       blockedBy: "pinned",
+      keepView,
+    };
+  }
+  if (input.intent.scaleLockEnabled && input.intent.lockedArchiveId !== null) {
+    return {
+      action: "none",
+      targetArchiveId: null,
+      reason: `scale lock is on (${input.intent.lockedArchiveId}) — the view keeps the locked chart`,
+      blockedBy: "scale-lock",
       keepView,
     };
   }
@@ -323,12 +422,14 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
   const keepView =
     input.guards.keepViewArchiveId !== null && input.guards.keepViewArchiveId === activeArchiveId;
   const switchDecision = decideSwitch(input, activeArchiveId, keepView);
+  const scaleLockViolation = scaleLockViolationFor(input.view, input.active, input.intent);
   const notices = chartPlanNotices({
     active: input.active,
     noArchiveReason: input.noArchiveReason ?? null,
     backdrop: input.backdrop,
     backdropReason: input.backdropReason ?? null,
     coverageState,
+    scaleLockViolation,
   });
   return {
     planKey: planKeyFor(activeArchiveId, backdropArchiveId, coverageArchiveIds, scheme, layerBands),
@@ -340,11 +441,17 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
     coverageState,
     layerBands,
     switchDecision,
+    scaleLockViolation,
     notices,
     reasons: [
       switchDecision.reason,
       `coverage ${coverageState}`,
       `sources ${sources.join(",") || "none"}`,
+      ...(scaleLockViolation
+        ? [
+            `scale lock: view is ${scaleLockViolation.direction} the locked band z${scaleLockViolation.minZoom}–${scaleLockViolation.maxZoom}`,
+          ]
+        : []),
     ],
   };
 }

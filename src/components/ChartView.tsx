@@ -82,10 +82,15 @@ import {
   chartPlanNotices,
   diffDisplayPlan,
   planDisplay,
+  scaleLockViolationFor,
+  zoomBandFor,
   type AppliedDisplay,
   type DisplayInput,
+  type DisplayIntent,
   type DisplayPlan,
+  type ScaleLockViolation,
   type SwitchGuards,
+  type ZoomBand,
 } from "../chartDisplayPlan";
 import { coverageStateForView } from "../chartViewState";
 import { pickFile } from "../fileOps";
@@ -119,8 +124,33 @@ function nowEpochSecs(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-/** Phase 2 keeps the switch policy fixed: auto-switch on, no operator pin (P1/P2 land later). */
-const DISPLAY_INTENT: DisplayInput["intent"] = { autoSwitch: true, pinnedArchiveId: null };
+/** Session-scoped scale lock: the chart it holds and that chart's metadata-driven zoom band. */
+interface ScaleLockState {
+  enabled: boolean;
+  archiveId: string | null;
+  zoomBand: ZoomBand | null;
+}
+
+const SCALE_LOCK_OFF: ScaleLockState = { enabled: false, archiveId: null, zoomBand: null };
+
+/** Same band-out fact?  The violation carries no per-frame zoom, so a pan outside the band does
+ *  not re-render — only crossing the band boundary does. */
+function sameScaleLockViolation(
+  a: ScaleLockViolation | null,
+  b: ScaleLockViolation | null,
+): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  return (
+    a.direction === b.direction &&
+    a.archiveId === b.archiveId &&
+    a.minZoom === b.minZoom &&
+    a.maxZoom === b.maxZoom
+  );
+}
+
+/** The fixed switch policy: auto-switch on, no operator pin; the scale lock is session state. */
+const BASE_INTENT = { autoSwitch: true, pinnedArchiveId: null } as const;
 
 /** The map's accessible name, including the scheme and the fallback state when there is one. */
 function chartAriaLabel(
@@ -211,8 +241,15 @@ export function ChartView({
   const [busy, setBusy] = useState(false);
   const [protocolReady, setProtocolReady] = useState(true);
   const [coverageState, setCoverageState] = useState<ChartCoverageState>("in");
+  const [scaleLock, setScaleLock] = useState<ScaleLockState>(SCALE_LOCK_OFF);
+  const scaleLockRef = useRef<ScaleLockState>(SCALE_LOCK_OFF);
+  const [scaleLockViolation, setScaleLockViolation] = useState<ScaleLockViolation | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const { postChart } = useStatusActions();
+
+  useLayoutEffect(() => {
+    scaleLockRef.current = scaleLock;
+  }, [scaleLock]);
 
   /**
    * The Decide input for the live map: the sensed view, the archive status, the display settings
@@ -234,7 +271,13 @@ export function ChartView({
         inFlightTarget: guards?.inFlightTarget ?? autoSwitchTargetRef.current,
         keepViewArchiveId: guards?.keepViewArchiveId ?? autoSwitchKeepViewRef.current,
       },
-      intent: DISPLAY_INTENT,
+      intent: {
+        autoSwitch: BASE_INTENT.autoSwitch,
+        pinnedArchiveId: BASE_INTENT.pinnedArchiveId,
+        scaleLockEnabled: scaleLockRef.current.enabled,
+        lockedArchiveId: scaleLockRef.current.archiveId,
+        lockedZoomBand: scaleLockRef.current.zoomBand,
+      },
       noArchiveReason: status.reason,
       backdropReason: status.backdrop_reason,
     };
@@ -536,29 +579,74 @@ export function ChartView({
     };
   }, [display, status]);
 
-  // Coverage state: recomputed on every move/zoom, but only a CHANGE re-renders — a pan does not
-  // cause a render per frame.  Subscribed here (not inside the map-creation effect) so an archive
-  // swap re-evaluates immediately against the new archive's bounds.
+  // Coverage state and the scale-lock check: recomputed on every move/zoom, but only a CHANGE
+  // re-renders — a pan does not cause a render per frame.  Subscribed here (not inside the
+  // map-creation effect) so an archive swap or a lock toggle re-evaluates immediately.
   useEffect(() => {
     const map = mapRef.current;
     const archive = status.active;
     if (!map) return;
     if (!archive) {
       setCoverageState("in");
+      setScaleLockViolation(null);
       return;
     }
-    const update = () => {
+    const lockIntent: DisplayIntent = {
+      autoSwitch: BASE_INTENT.autoSwitch,
+      pinnedArchiveId: BASE_INTENT.pinnedArchiveId,
+      scaleLockEnabled: scaleLock.enabled,
+      lockedArchiveId: scaleLock.archiveId,
+      lockedZoomBand: scaleLock.zoomBand,
+    };
+    const updateCoverage = () => {
       const next = coverageStateForView(readViewSnapshot(map, nowEpochSecs()), archive);
       setCoverageState((previous) => (previous === next ? previous : next));
     };
-    // MapLibre's `move` fires during panning AND zooming (and on a `jumpTo`/`fitBounds`), so it is
-    // the single event the coverage state needs; subscribing to `zoom` as well would run the
-    // derivation twice per zoom frame.
-    map.on("move", update);
-    update();
-    return () => {
-      map.off("move", update);
+    const updateScaleLock = () => {
+      const next = scaleLockViolationFor(readViewSnapshot(map, nowEpochSecs()), archive, lockIntent);
+      setScaleLockViolation((previous) =>
+        sameScaleLockViolation(previous, next) ? previous : next,
+      );
     };
+    // MapLibre's `move` fires during panning AND zooming (and on a `jumpTo`/`fitBounds`), so it is
+    // the single event both derivations need; subscribing to `zoom` as well would run them twice
+    // per zoom frame.
+    map.on("move", updateCoverage);
+    map.on("move", updateScaleLock);
+    updateCoverage();
+    updateScaleLock();
+    return () => {
+      map.off("move", updateCoverage);
+      map.off("move", updateScaleLock);
+    };
+  }, [
+    status.active,
+    scaleLock.enabled,
+    scaleLock.archiveId,
+    scaleLock.zoomBand?.minZoom,
+    scaleLock.zoomBand?.maxZoom,
+  ]);
+
+  // The scale lock is session-scoped and follows the displayed chart: an explicit `Use` or install
+  // re-locks to the new archive's metadata-driven band, and no chart means no lock.  It never
+  // touches the camera — pan, zoom, overzoom and underzoom stay free; Decide only reports when the
+  // view leaves the band.
+  useEffect(() => {
+    setScaleLock((previous) => {
+      if (!previous.enabled) return previous;
+      const active = status.active;
+      const band = zoomBandFor(active);
+      if (!active || band === null) return SCALE_LOCK_OFF;
+      if (
+        previous.archiveId === active.archive_id &&
+        previous.zoomBand !== null &&
+        previous.zoomBand.minZoom === band.minZoom &&
+        previous.zoomBand.maxZoom === band.maxZoom
+      ) {
+        return previous;
+      }
+      return { enabled: true, archiveId: active.archive_id, zoomBand: band };
+    });
   }, [status.active]);
 
   /**
@@ -696,6 +784,21 @@ export function ChartView({
     }
   }
 
+  /**
+   * Toggles the session scale lock for the displayed chart.  Display-first and warn-only: the
+   * lock records the chart's metadata-driven zoom band and Decide reports when the view leaves it;
+   * it never clamps pan, zoom, overzoom or underzoom.
+   */
+  function toggleScaleLock(next: boolean): void {
+    if (!next) {
+      setScaleLock(SCALE_LOCK_OFF);
+      return;
+    }
+    const band = zoomBandFor(status.active);
+    if (!status.active || band === null) return;
+    setScaleLock({ enabled: true, archiveId: status.active.archive_id, zoomBand: band });
+  }
+
   async function install(): Promise<void> {
     setBusy(true);
     try {
@@ -719,9 +822,9 @@ export function ChartView({
     }
   }
 
-  // The chart-derived notices (no archive, backdrop unavailable, coverage fallback) come from the
-  // pure Decide module so their copies and ids have one definition; the protocol and failure
-  // toasts stay view-local state.
+  // The chart-derived notices (no archive, backdrop unavailable, coverage fallback, scale-lock
+  // warning) come from the pure Decide module so their copies and ids have one definition; the
+  // protocol and failure toasts stay view-local state.
   const planNotices = useMemo(
     () =>
       chartPlanNotices({
@@ -730,8 +833,16 @@ export function ChartView({
         backdrop: status.backdrop,
         backdropReason: status.backdrop_reason,
         coverageState,
+        scaleLockViolation,
       }),
-    [status.active, status.reason, status.backdrop, status.backdrop_reason, coverageState],
+    [
+      status.active,
+      status.reason,
+      status.backdrop,
+      status.backdrop_reason,
+      coverageState,
+      scaleLockViolation,
+    ],
   );
 
   return (
@@ -848,6 +959,8 @@ export function ChartView({
             onReturnToChart: () => {
               if (active) returnToChart(active);
             },
+            scaleLock: { enabled: scaleLock.enabled, zoomBand: zoomBandFor(active) },
+            onScaleLockChange: toggleScaleLock,
           }}
           workspace={{
             onOpenSettings,

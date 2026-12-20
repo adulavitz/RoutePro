@@ -1,7 +1,8 @@
+import type { ZoomBand } from "../chartDisplayPlan";
 import type { ChartDisplay } from "../chartPalette";
 import { coverageNotice, type ChartCoverageState } from "../chartTelemetry";
 import type { ChartArchiveInfo } from "../types";
-import { Button } from "./ui";
+import { Button, Toggle } from "./ui";
 
 /**
  * SetupChartsSection.tsx — the wired **Charts** section of `SetupDrawer`.
@@ -34,6 +35,21 @@ export interface SetupChartArchive {
   onOpenCatalog: () => void;
   /** Fits the map back to the active archive's bounds — an explicit operator action. */
   onReturnToChart: () => void;
+  /** Session scale lock for the displayed chart — the active chart's metadata-driven zoom band. */
+  scaleLock: { enabled: boolean; zoomBand: ZoomBand | null };
+  /** Enables/disables the session scale lock (the toggle is disabled when no band is recorded). */
+  onScaleLockChange: (next: boolean) => void;
+}
+
+/** The steady lock copy — plain text, no Badge: only the out-of-band warning is a warning state. */
+function scaleLockDescription(scaleLock: SetupChartArchive["scaleLock"]): string {
+  const band = scaleLock.zoomBand;
+  if (band === null) return "This chart records no zoom band to lock to.";
+  const range = `z${band.minZoom}–${band.maxZoom}`;
+  if (scaleLock.enabled) {
+    return `Locked to ${range} — leaving the band only warns; pan, zoom and overzoom stay free.`;
+  }
+  return `Warn when the view leaves this chart's ${range} band. Pan and zoom stay free.`;
 }
 
 export interface SetupChartsSectionProps extends SetupChartArchive {
@@ -51,6 +67,8 @@ export function SetupChartsSection({
   onOpenCatalog,
   onReturnToChart,
   display,
+  scaleLock,
+  onScaleLockChange,
 }: SetupChartsSectionProps) {
   if (active === null) {
     return (
@@ -133,6 +151,14 @@ export function SetupChartsSection({
         not stitched: they stay on the map as coverage outlines, the view auto-switches to a
         better-fitting one, and the chart catalog&apos;s Use switches the active chart.
       </p>
+
+      <Toggle
+        title="Scale lock"
+        description={scaleLockDescription(scaleLock)}
+        checked={scaleLock.enabled}
+        disabled={busy || scaleLock.zoomBand === null}
+        onChange={onScaleLockChange}
+      />
 
       <div className="ui-stack ui-stack--tight">
         <Button variant="secondary" radius="lg" block disabled={busy} onClick={onOpenCatalog}>
