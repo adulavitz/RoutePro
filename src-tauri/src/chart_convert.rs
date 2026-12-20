@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -28,13 +28,20 @@ use crate::chart_source::{converted_inbox, entry_key, safe_component};
 pub const CHART_CONVERSION_EVENT: &str = "chart:conversion-progress";
 /// How often the runner checks the cancel flag while waiting on converter output.
 const CANCEL_POLL: Duration = Duration::from_millis(100);
+/// A converter that has produced no stdout/stderr for this long gets one non-fatal stall warning.
+const STALL_IDLE: Duration = Duration::from_secs(60);
+/// Heartbeat cadence for the per-cell elapsed/idle sample — the UI never polls.
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
+/// Env var for the optional per-cell safety timeout in seconds (unset/0 disables).
+pub const CONVERSION_TIMEOUT_ENV: &str = "TMT_CONVERT_TIMEOUT_SECS";
 
 /// One job-scoped conversion event (mirrored in `src/types.ts`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct ChartConversionProgress {
     pub job_id: String,
     pub entry_id: String,
-    /// `starting` | `stdout` | `stderr` | `exit` | `receipt` | `done` | `failed` | `cancelled`
+    /// `starting` | `stdout` | `stderr` | `heartbeat` | `stall` | `timeout` | `exit` | `receipt` |
+    /// `done` | `failed` | `cancelled`
     pub phase: String,
     pub entry_index: usize,
     pub entry_count: usize,
@@ -47,6 +54,10 @@ pub struct ChartConversionProgress {
     /// Receipt + PMTiles verification result for the `receipt` event.
     pub receipt_ok: Option<bool>,
     pub receipt_reason: Option<String>,
+    /// Seconds since this entry's converter process started (heartbeat / stall / timeout events).
+    pub elapsed_secs: Option<u64>,
+    /// Seconds since the last stdout/stderr line (heartbeat / stall events).
+    pub idle_secs: Option<u64>,
 }
 
 /// One entry that converted and whose receipt + PMTiles were verified.
@@ -125,7 +136,82 @@ pub fn job_event(
         exit_code: None,
         receipt_ok: None,
         receipt_reason: None,
+        elapsed_secs: None,
+        idle_secs: None,
     }
+}
+
+/// Parses a `TMT_CONVERT_TIMEOUT_SECS` value: a positive integer enables the per-cell safety
+/// timeout; `0`, empty or absent leaves it disabled.  Pure so the boundary is unit-tested.
+pub fn parse_timeout_override(raw: Option<&str>) -> Option<Duration> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.parse::<u64>() {
+        Ok(0) => None,
+        Ok(secs) => Some(Duration::from_secs(secs)),
+        Err(_) => None,
+    }
+}
+
+/// The optional per-cell safety timeout — disabled by default, enabled only by a positive
+/// `TMT_CONVERT_TIMEOUT_SECS`.  A malformed value is recorded and leaves the timeout off.
+pub fn conversion_timeout() -> Option<Duration> {
+    let raw = std::env::var(CONVERSION_TIMEOUT_ENV).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "0" {
+        return None;
+    }
+    match trimmed.parse::<u64>() {
+        Ok(secs) if secs > 0 => Some(Duration::from_secs(secs)),
+        _ => {
+            log::warn!(
+                "chart: {CONVERSION_TIMEOUT_ENV}=\"{raw}\" is not a positive integer — the conversion safety timeout stays disabled"
+            );
+            None
+        }
+    }
+}
+
+/// What one watchdog poll tick decided for the running converter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchdogAction {
+    None,
+    Stall,
+    Timeout,
+}
+
+/// One poll tick's watchdog decision: the safety timeout wins, then a single non-fatal stall
+/// warning per idle streak (a resume clears `stall_reported`).  Pure so the boundaries are tested.
+fn watchdog_action(
+    elapsed: Duration,
+    idle: Duration,
+    stall_reported: bool,
+    timeout: Option<Duration>,
+) -> WatchdogAction {
+    if let Some(limit) = timeout {
+        if elapsed >= limit {
+            return WatchdogAction::Timeout;
+        }
+    }
+    if idle >= STALL_IDLE && !stall_reported {
+        return WatchdogAction::Stall;
+    }
+    WatchdogAction::None
+}
+
+/// A runner event carrying the per-cell elapsed and idle seconds (heartbeat / stall / timeout).
+fn timing_event(
+    base: &dyn Fn(&str) -> ChartConversionProgress,
+    phase: &str,
+    elapsed: Duration,
+    idle: Duration,
+) -> ChartConversionProgress {
+    let mut event = base(phase);
+    event.elapsed_secs = Some(elapsed.as_secs());
+    event.idle_secs = Some(idle.as_secs());
+    event
 }
 
 /// Resolves the downloaded bundle and the converted-inbox paths for one NOAA ENC catalog entry.
@@ -306,6 +392,79 @@ fn cleanup_scratch(path: &Path) {
             "chart: conversion scratch {} could not be removed ({err})",
             path.display()
         ),
+    }
+}
+
+/// Sweeps every abandoned `.staging/convert-<job>-*` folder for one conversion job (cancel /
+/// timeout teardown).  Only this job's prefix is touched — another running job's staging is left
+/// alone — and every removal is recorded (Rule 8).
+fn cleanup_job_staging(charts_root: &Path, job_id: &str) {
+    let job_tag = match safe_component(job_id) {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    let prefix = format!("convert-{job_tag}-");
+    let staging = charts_root.join(".staging");
+    let entries = match fs::read_dir(&staging) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        let path = entry.path();
+        match fs::remove_dir_all(&path) {
+            Ok(()) => log::debug!("chart: removed abandoned conversion staging {}", path.display()),
+            Err(err) => log::warn!(
+                "chart: abandoned conversion staging {} could not be removed ({err})",
+                path.display()
+            ),
+        }
+    }
+}
+
+/// Terminates a converter child and its process tree (a killed Node process can leave GDAL or
+/// pmtiles grandchildren holding the pipes), then reaps it.  On Windows the tree is ended with
+/// `taskkill /T` by explicit argv — never through a shell; elsewhere the child is killed directly.
+fn terminate_child(child: &mut std::process::Child, job_id: &str) {
+    let pid = child.id();
+    #[cfg(windows)]
+    {
+        match Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+        {
+            Ok(status) if status.success() => {}
+            Ok(_) => log::debug!(
+                "chart: taskkill reported the converter tree for job {job_id} (pid {pid}) already gone"
+            ),
+            Err(err) => log::warn!(
+                "chart: the converter process tree for job {job_id} (pid {pid}) could not be terminated with taskkill ({err})"
+            ),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, job_id);
+    }
+    match child.try_wait() {
+        Ok(None) => {
+            if let Err(err) = child.kill() {
+                log::warn!("chart: the converter process could not be killed ({err})");
+            }
+        }
+        Ok(Some(_)) => {}
+        Err(err) => {
+            log::warn!("chart: the converter process state could not be read before kill ({err})");
+        }
+    }
+    if let Err(err) = child.wait() {
+        log::warn!("chart: the converter process could not be reaped ({err})");
     }
 }
 
@@ -572,25 +731,83 @@ pub fn run_conversion(
         .map(|pipe| spawn_stream_reader(pipe, "stderr", tx.clone()));
     drop(tx);
 
+    let cell_started = Instant::now();
+    let mut last_output = Instant::now();
+    let mut last_heartbeat = Instant::now();
+    let mut stall_reported = false;
+    let timeout = conversion_timeout();
     let mut exit_status = None;
     let mut cancelled = false;
+    let mut timed_out: Option<String> = None;
     loop {
         if cancel.is_cancelled() {
-            match child.kill() {
-                Ok(()) => {}
-                Err(err) => log::warn!("chart: the converter process could not be killed ({err})"),
-            }
-            if let Err(err) = child.wait() {
-                log::warn!("chart: the cancelled converter process could not be reaped ({err})");
-            }
+            terminate_child(&mut child, job_id);
             cancelled = true;
             break;
         }
+        let watchdog = watchdog_action(
+            cell_started.elapsed(),
+            last_output.elapsed(),
+            stall_reported,
+            timeout,
+        );
+        if watchdog == WatchdogAction::Timeout {
+            let limit_secs = timeout.map(|limit| limit.as_secs()).unwrap_or_default();
+            let reason = format!(
+                "the converter exceeded the {limit_secs}s safety timeout for {entry_id} — the process was stopped and its staging folder removed"
+            );
+            let mut event = timing_event(
+                &base,
+                "timeout",
+                cell_started.elapsed(),
+                last_output.elapsed(),
+            );
+            event.line = Some(reason.clone());
+            emit(event);
+            log::warn!(
+                "chart: conversion job {job_id} ({entry_id}) timed out after {}s — stopping the converter",
+                cell_started.elapsed().as_secs()
+            );
+            terminate_child(&mut child, job_id);
+            timed_out = Some(reason);
+            break;
+        }
+        if watchdog == WatchdogAction::Stall {
+            stall_reported = true;
+            let idle_secs = last_output.elapsed().as_secs();
+            let mut event = timing_event(
+                &base,
+                "stall",
+                cell_started.elapsed(),
+                last_output.elapsed(),
+            );
+            event.line = Some(format!(
+                "no converter output for {idle_secs}s — still running (Cancel stays available)"
+            ));
+            emit(event);
+            log::warn!(
+                "chart: conversion job {job_id} ({entry_id}) has produced no output for {idle_secs}s — still running"
+            );
+        }
+        if last_heartbeat.elapsed() >= HEARTBEAT_INTERVAL {
+            last_heartbeat = Instant::now();
+            let event = timing_event(
+                &base,
+                "heartbeat",
+                cell_started.elapsed(),
+                last_output.elapsed(),
+            );
+            emit(event);
+        }
         match rx.recv_timeout(CANCEL_POLL) {
             Ok((stream, line)) => {
+                last_output = Instant::now();
+                stall_reported = false;
                 let mut event = base(if stream == "stderr" { "stderr" } else { "stdout" });
                 event.stream = Some(stream);
                 event.line = Some(line);
+                event.elapsed_secs = Some(cell_started.elapsed().as_secs());
+                event.idle_secs = Some(0);
                 emit(event);
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -609,16 +826,27 @@ pub fn run_conversion(
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
+    if let Some(reason) = timed_out {
+        // Do not join the readers: the killed child tree may still hold the pipes.  The failed
+        // event is emitted first, then every staging folder this run created is swept.
+        drop(stdout_reader);
+        drop(stderr_reader);
+        emit_failure(&base, emit, reason.clone(), &scratch_dir);
+        cleanup_job_staging(&target.charts_root, job_id);
+        return ConversionRunResult::Failed(reason);
+    }
     if cancelled {
         // Do not join the readers: a killed converter may leave a grandchild (GDAL) holding the
-        // pipe open, and cancellation must stay responsive.  Scratch cleanup is best-effort.
+        // pipe open, and cancellation must stay responsive.  Sweep every staging folder this run
+        // created so a cancelled batch leaves no abandoned `.staging` scratch.
         drop(stdout_reader);
         drop(stderr_reader);
         log::warn!(
-            "chart: conversion job {job_id} cancelled — converter child processes may outlive the kill"
+            "chart: conversion job {job_id} cancelled — converter child tree terminated and staging swept"
         );
         emit(base("cancelled"));
         cleanup_scratch(&scratch_dir);
+        cleanup_job_staging(&target.charts_root, job_id);
         return ConversionRunResult::Cancelled;
     }
     for (stream, handle) in [("stdout", stdout_reader), ("stderr", stderr_reader)] {
@@ -737,6 +965,106 @@ mod tests {
         assert!(!flag_b.is_cancelled(), "cancelling a job leaves another job alone");
         jobs.finish("conv-a");
         jobs.finish("conv-b");
+    }
+
+    #[test]
+    fn watchdog_reports_a_single_stall_and_an_optional_timeout() {
+        let idle_high = STALL_IDLE + Duration::from_secs(5);
+        assert_eq!(
+            watchdog_action(
+                Duration::from_secs(10),
+                Duration::from_secs(59),
+                false,
+                None
+            ),
+            WatchdogAction::None,
+            "before the idle threshold nothing is reported"
+        );
+        assert_eq!(
+            watchdog_action(Duration::from_secs(10), STALL_IDLE, false, None),
+            WatchdogAction::Stall,
+            "the idle threshold itself raises the stall warning"
+        );
+        assert_eq!(
+            watchdog_action(Duration::from_secs(10), idle_high, true, None),
+            WatchdogAction::None,
+            "a stall is reported once per idle streak"
+        );
+        assert_eq!(
+            watchdog_action(
+                Duration::from_secs(300),
+                Duration::from_secs(1),
+                false,
+                Some(Duration::from_secs(300))
+            ),
+            WatchdogAction::Timeout,
+            "the safety timeout wins over a stall"
+        );
+        assert_eq!(
+            watchdog_action(
+                Duration::from_secs(299),
+                Duration::from_secs(1),
+                false,
+                Some(Duration::from_secs(300))
+            ),
+            WatchdogAction::None,
+            "the timeout is not early"
+        );
+        assert_eq!(
+            watchdog_action(Duration::from_secs(10_000), Duration::from_secs(1), false, None),
+            WatchdogAction::None,
+            "the safety timeout is disabled by default"
+        );
+    }
+
+    #[test]
+    fn safety_timeout_override_is_opt_in_and_parsed_strictly() {
+        assert_eq!(parse_timeout_override(None), None);
+        assert_eq!(parse_timeout_override(Some("")), None);
+        assert_eq!(parse_timeout_override(Some("0")), None, "0 disables the timeout");
+        assert_eq!(parse_timeout_override(Some("-5")), None);
+        assert_eq!(parse_timeout_override(Some("abc")), None);
+        assert_eq!(
+            parse_timeout_override(Some(" 120 ")),
+            Some(Duration::from_secs(120))
+        );
+    }
+
+    #[test]
+    fn progress_events_carry_optional_timing_fields() {
+        let plain = job_event("conv-a", Some("noaa-enc:US5HOUCH"), "stdout", 0, 1);
+        assert_eq!(plain.elapsed_secs, None);
+        assert_eq!(plain.idle_secs, None);
+        let base = |phase: &str| job_event("conv-a", Some("noaa-enc:US5HOUCH"), phase, 0, 1);
+        let heartbeat = timing_event(
+            &base,
+            "heartbeat",
+            Duration::from_secs(12),
+            Duration::from_secs(3),
+        );
+        assert_eq!(heartbeat.phase, "heartbeat");
+        assert_eq!(heartbeat.elapsed_secs, Some(12));
+        assert_eq!(heartbeat.idle_secs, Some(3));
+    }
+
+    #[test]
+    fn staging_sweep_removes_only_this_jobs_directories() {
+        let root = temp_dir("staging-sweep");
+        let staging = root.join(".staging");
+        let mine_a = staging.join("convert-job-a-0");
+        let mine_b = staging.join("convert-job-a-1");
+        let other = staging.join("convert-job-b-0");
+        for path in [&mine_a, &mine_b, &other] {
+            fs::create_dir_all(path).expect("staging dir");
+            fs::write(path.join("out.pmtiles"), b"partial").expect("partial file");
+        }
+        cleanup_job_staging(&root, "job-a");
+        assert!(
+            !mine_a.exists() && !mine_b.exists(),
+            "this job's abandoned staging folders are swept"
+        );
+        assert!(other.exists(), "another job's staging is left alone");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

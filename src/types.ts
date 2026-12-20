@@ -514,6 +514,10 @@ export interface ChartConversionProgress {
   exit_code: number | null;
   receipt_ok: boolean | null;
   receipt_reason: string | null;
+  /** Seconds since this entry's converter process started (heartbeat / stall / timeout events). */
+  elapsed_secs: number | null;
+  /** Seconds since the last stdout/stderr line (heartbeat / stall events). */
+  idle_secs: number | null;
 }
 
 /** One entry whose conversion receipt + PMTiles verified — `ChartConvertedEntry`. */

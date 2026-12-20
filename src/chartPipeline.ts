@@ -5,6 +5,7 @@
  * the backend outcomes remain authoritative and may still move an entry into a later stage.
  */
 import type { ChartCatalogEntryInfo } from "./types";
+import { TELEMETRY_PLACEHOLDER } from "./chartTelemetry.ts";
 
 export type PipelineStage = "download" | "convert" | "install";
 
@@ -26,6 +27,9 @@ export function pipelineDownloadDone(count: number): string {
 
 export const PIPELINE_CONVERT_DONE = "Selected chart(s) converted, click Next to install.";
 export const PIPELINE_INSTALL_DONE = "All chart(s) installed.";
+
+/** Idle seconds before the UI shows the quiet cue (mirrors `STALL_IDLE` in `chart_convert.rs`). */
+export const PIPELINE_STALL_IDLE_SECS = 60;
 
 export function uniqueEntryIds(ids: readonly string[]): string[] {
   const seen = new Set<string>();
@@ -78,4 +82,109 @@ export function planPipelineStages(entries: readonly ChartCatalogEntryInfo[]): P
     else plan.installIds.push(entry.entry_id);
   }
   return plan;
+}
+
+/** Every chart the selected batch covers, deduplicated across the four stage lists. */
+export function pipelineBatchIds(plan: PipelineStagePlan): string[] {
+  return uniqueEntryIds([
+    ...plan.downloadIds,
+    ...plan.alreadyDownloadedIds,
+    ...plan.convertIds,
+    ...plan.installIds,
+  ]);
+}
+
+export interface PipelineBatchProgress {
+  total: number;
+  completed: number;
+  failed: number;
+  cancelled: number;
+  /** Every settled chart (completed + failed + cancelled, each counted once) — the Progress value. */
+  done: number;
+}
+
+/**
+ * The measured batch meter: completed + failed + cancelled over the batch total.  Only ids the
+ * batch actually covers are counted, and an id present in two sets is counted once in `done`.
+ */
+export function pipelineBatchProgress(
+  totalIds: readonly string[],
+  completed: Iterable<string>,
+  failed: Iterable<string>,
+  cancelled: Iterable<string>,
+): PipelineBatchProgress {
+  const total = new Set(totalIds);
+  const completedSet = new Set([...completed].filter((id) => total.has(id)));
+  const failedSet = new Set([...failed].filter((id) => total.has(id)));
+  const cancelledSet = new Set([...cancelled].filter((id) => total.has(id)));
+  const settled = new Set<string>([...completedSet, ...failedSet, ...cancelledSet]);
+  return {
+    total: total.size,
+    completed: completedSet.size,
+    failed: failedSet.size,
+    cancelled: cancelledSet.size,
+    done: Math.min(total.size, settled.size),
+  };
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** Elapsed seconds → `M:SS` (or `H:MM:SS` from one hour); placeholder when unknown, never 0:00. */
+export function formatElapsedSeconds(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return TELEMETRY_PLACEHOLDER;
+  const whole = Math.floor(seconds);
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const secs = whole % 60;
+  if (hours > 0) return `${hours}:${pad2(minutes)}:${pad2(secs)}`;
+  return `${minutes}:${pad2(secs)}`;
+}
+
+/** The runner phase vocabulary → an operator label (conversion + download/install phases). */
+export function pipelinePhaseLabel(phase: string): string {
+  switch (phase) {
+    case "catalog":
+      return "Reading catalog";
+    case "starting":
+      return "Starting";
+    case "download":
+      return "Downloading";
+    case "extract":
+      return "Extracting";
+    case "verify":
+      return "Verifying";
+    case "stdout":
+    case "stderr":
+    case "heartbeat":
+      return "Running";
+    case "exit":
+      return "Verifying exit";
+    case "receipt":
+      return "Verifying receipt";
+    case "install":
+      return "Installing";
+    case "stall":
+      return "Quiet — no output";
+    case "timeout":
+      return "Timed out";
+    case "done":
+      return "Done";
+    case "failed":
+      return "Failed";
+    case "cancelled":
+      return "Cancelled";
+    default:
+      return phase;
+  }
+}
+
+/** The quiet/heartbeat cue for the active chart indicator. */
+export function activePipelineCue(input: { idleSecs: number | null; stalled: boolean }): string {
+  if (input.stalled || (input.idleSecs !== null && input.idleSecs >= PIPELINE_STALL_IDLE_SECS)) {
+    return input.idleSecs !== null ? `Quiet — no output for ${input.idleSecs}s` : "Quiet — no output";
+  }
+  if (input.idleSecs !== null) return "Heartbeat — converter output is flowing";
+  return "Waiting for output…";
 }

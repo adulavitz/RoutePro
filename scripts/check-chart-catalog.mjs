@@ -24,7 +24,13 @@ import { fileURLToPath } from "node:url";
 import {
   PIPELINE_CONVERT_DONE,
   PIPELINE_INSTALL_DONE,
+  PIPELINE_STALL_IDLE_SECS,
+  activePipelineCue,
+  formatElapsedSeconds,
+  pipelineBatchIds,
+  pipelineBatchProgress,
   pipelineDownloadDone,
+  pipelinePhaseLabel,
   planPipelineStages,
   uniqueEntryIds,
   withoutEntryIds,
@@ -276,6 +282,19 @@ for (const needle of [
   "CancelFlag",
   "exit_code",
   "receipt_ok",
+  "STALL_IDLE",
+  "HEARTBEAT_INTERVAL",
+  "CONVERSION_TIMEOUT_ENV",
+  "watchdog_action",
+  "parse_timeout_override",
+  "cleanup_job_staging",
+  "terminate_child",
+  "taskkill",
+  "elapsed_secs",
+  "idle_secs",
+  '"heartbeat"',
+  '"stall"',
+  '"timeout"',
 ]) {
   if (!convertRunner.includes(needle)) {
     fail(`chart_convert.rs must provide ${needle}`);
@@ -306,13 +325,31 @@ for (const needle of [
   "Next",
   "Close",
   "disabled={working}",
-  'dismissible={phase === "done"}',
+  "dismissible={!working}",
   "onClick={onClose}",
   "onInstalled",
   "element.scrollTop = element.scrollHeight",
   "total !== null && total > 0",
-  "if (failedRef.current.size === 0) {",
-  "const allInstalled = value.installed.length === targets.length && failedRef.current.size === 0;",
+  "if (failedRef.current.size === 0 && cancelledRef.current.size === 0) {",
+  "const allInstalled =",
+  "cancelledRef.current.size === 0;",
+  "cancelledRef",
+  "syncBatch();",
+  "pipelineBatchIds(plan)",
+  "pipelineBatchProgress(",
+  "pipelinePhaseLabel(activeChart.phase)",
+  "formatElapsedSeconds(activeChart.elapsedSecs)",
+  "activePipelineCue(activeChart)",
+  "nextActiveChart(",
+  "progress.phase === \"stall\"",
+  "progress.elapsed_secs",
+  "progress.idle_secs",
+  "stallNotice",
+  "<Progress",
+  "value={batch.done}",
+  "max={Math.max(1, batch.total)}",
+  "Batch progress",
+  "Active chart",
 ]) {
   if (!pipelineModalTsx.includes(needle)) {
     fail(`ChartPipelineModal.tsx must provide ${needle}`);
@@ -340,10 +377,16 @@ if (/(#[0-9a-f]{3,8}\b|rgba?\()/i.test(pipelineModalCode)) {
   fail("ChartPipelineModal.tsx must not contain a raw colour literal - tokens only");
 }
 if (/setInterval|setTimeout/.test(pipelineModalCode)) {
-  fail("ChartPipelineModal.tsx must not poll - the backend streams the log");
+  fail("ChartPipelineModal.tsx must not poll - the backend streams the log, heartbeats and stall events");
 }
-if (/\bProgress\b/.test(pipelineModalCode)) {
-  fail("ChartPipelineModal.tsx must use the rolling log, not a fabricated Progress meter");
+if (!/import \{[^}]*\bProgress\b[^}]*\} from "\.\/ui"/.test(pipelineModalTsx)) {
+  fail("ChartPipelineModal.tsx must import the approved Progress primitive from ./ui");
+}
+if (/formatEtaSeconds|bytes_downloaded\s*\//.test(pipelineModalCode)) {
+  fail("ChartPipelineModal.tsx must not fabricate an ETA or percentage");
+}
+if (!/value=\{batch\.done\}/.test(pipelineModalCode) || !/max=\{Math\.max\(1, batch\.total\)\}/.test(pipelineModalCode)) {
+  fail("ChartPipelineModal.tsx Progress must be driven by the measured batch counts");
 }
 const conf = JSON.parse(read("src-tauri/tauri.conf.json"));
 const csp = String(conf.app?.security?.csp ?? "");
@@ -588,6 +631,8 @@ for (const needle of [
   "chart_conversion_auto: false,",
   "export interface ChartConversionProgress",
   "export interface ChartConversionOutcome",
+  "elapsed_secs: number | null;",
+  "idle_secs: number | null;",
 ]) {
   if (!typesTs.includes(needle)) fail(`src/types.ts is missing ${needle}`);
 }
@@ -658,6 +703,58 @@ expectPipeline(
 expectPipeline(
   PIPELINE_INSTALL_DONE === "All chart(s) installed.",
   "install completion copy must stay exact",
+);
+expectPipeline(
+  PIPELINE_STALL_IDLE_SECS === 60,
+  "pipeline stall idle threshold must mirror STALL_IDLE (60s)",
+);
+expectPipeline(formatElapsedSeconds(7) === "0:07", `elapsed seconds must format M:SS (got ${formatElapsedSeconds(7)})`);
+expectPipeline(formatElapsedSeconds(65) === "1:05", "elapsed seconds must carry minutes");
+expectPipeline(formatElapsedSeconds(3661) === "1:01:01", "elapsed seconds must format H:MM:SS from one hour");
+expectPipeline(
+  formatElapsedSeconds(null) === formatElapsedSeconds(-3) &&
+    formatElapsedSeconds(Number.NaN) === formatElapsedSeconds(null),
+  "unknown elapsed must answer the placeholder, never 0:00",
+);
+expectPipeline(
+  pipelinePhaseLabel("heartbeat") === "Running" &&
+    pipelinePhaseLabel("stall") === "Quiet — no output" &&
+    pipelinePhaseLabel("timeout") === "Timed out" &&
+    pipelinePhaseLabel("receipt") === "Verifying receipt",
+  "pipeline phase labels must cover heartbeat, stall, timeout and receipt",
+);
+expectPipeline(
+  activePipelineCue({ idleSecs: 3, stalled: false }).includes("Heartbeat"),
+  "a fresh idle sample shows the heartbeat cue",
+);
+expectPipeline(
+  activePipelineCue({ idleSecs: 60, stalled: false }).includes("Quiet") &&
+    activePipelineCue({ idleSecs: null, stalled: true }) === "Quiet — no output",
+  "the quiet cue appears at the stall threshold or when the runner reported a stall",
+);
+const batchIds = pipelineBatchIds(planned);
+expectPipeline(
+  batchIds.length === 5,
+  `batch ids must dedupe the stage lists (got ${batchIds.length}): ${batchIds.join(",")}`,
+);
+const batchMid = pipelineBatchProgress(batchIds, new Set(["ready"]), new Set(["dl"]), new Set(["stale"]));
+expectPipeline(
+  batchMid.total === 5 &&
+    batchMid.done === 3 &&
+    batchMid.completed === 1 &&
+    batchMid.failed === 1 &&
+    batchMid.cancelled === 1,
+  "batch progress must count completed + failed + cancelled over the batch total",
+);
+const batchClamped = pipelineBatchProgress(
+  batchIds,
+  new Set(["ready", "ready", "not-in-batch"]),
+  new Set(["ready"]),
+  new Set(),
+);
+expectPipeline(
+  batchClamped.done === 1 && batchClamped.completed === 1 && batchClamped.total === 5,
+  "batch progress must count each id once and ignore ids outside the batch",
 );
 
 /* 5 — style-slot anchors + catalog layout classes ---------------------------- */
@@ -797,7 +894,7 @@ console.log(
     `; ${COMMANDS.length} commands via safeInvokeDetailed (refresh + cancel + progress + conversion events); no fetch in src; ` +
     "reqwest only in chart_download.rs; only chart_convert.rs spawns the pipeline converter with explicit argv; " +
     "CSP unchanged; " +
-    `ChartCatalogModal delegates to the stepped pipeline and never polls; ChartPipelineModal logs Download → Convert → Install without Progress (${pipelineChecks} planner/copy checks); ` +
+    `ChartCatalogModal delegates to the stepped pipeline and never polls; ChartPipelineModal logs Download → Convert → Install with measured batch/active-chart Progress and stall/timeout cues (${pipelineChecks} planner/copy checks); ` +
     "style slots underlay-raster → chart-base → overlay-radar → overlay-vectors; " +
     "staleness + conversion preferences mirrored; one Rust stale_state definition, Installed scan cue, " +
     "coverage linkage (catalog_entry_id/source_revision) mirrored.",

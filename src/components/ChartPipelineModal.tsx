@@ -27,17 +27,23 @@ import {
 import {
   PIPELINE_CONVERT_DONE,
   PIPELINE_INSTALL_DONE,
+  activePipelineCue,
+  formatElapsedSeconds,
+  pipelineBatchIds,
+  pipelineBatchProgress,
   pipelineDownloadDone,
+  pipelinePhaseLabel,
   planPipelineStages,
   uniqueEntryIds,
   withoutEntryIds,
+  type PipelineBatchProgress,
   type PipelineStage,
   type PipelineStagePlan,
 } from "../chartPipeline";
 import { formatBytes } from "../format";
 import { logError, logInfo } from "../logging";
 import type { ChartCatalogEntryInfo, ChartConversionProgress, ChartDownloadProgress } from "../types";
-import { Button, Card, Modal, Toast } from "./ui";
+import { Button, Card, Modal, Progress, Toast } from "./ui";
 
 interface PipelineLine {
   id: number;
@@ -48,6 +54,58 @@ interface PipelineLine {
 interface PipelineNotice {
   variant: "warning" | "danger";
   text: string;
+}
+
+/** The chart currently being processed (download/convert/install), with its live timing cue. */
+interface ActiveChart {
+  entryId: string;
+  title: string;
+  phase: string;
+  elapsedSecs: number | null;
+  idleSecs: number | null;
+  stalled: boolean;
+}
+
+const EMPTY_BATCH: PipelineBatchProgress = {
+  total: 0,
+  completed: 0,
+  failed: 0,
+  cancelled: 0,
+  done: 0,
+};
+
+/**
+ * Folds one conversion event into the active-chart indicator.  A heartbeat keeps the phase (so a
+ * quiet conversion keeps its `stall` label) and refreshes elapsed/idle; real output clears the
+ * stalled flag; a different entry starts fresh timing.
+ */
+function nextActiveChart(
+  previous: ActiveChart | null,
+  progress: ChartConversionProgress,
+  title: string,
+): ActiveChart {
+  const sameEntry = previous !== null && previous.entryId === progress.entry_id;
+  let phase = progress.phase;
+  if (phase === "heartbeat" && sameEntry) phase = previous.phase;
+  let stalled = sameEntry ? previous.stalled : false;
+  if (progress.phase === "stall") stalled = true;
+  if (progress.phase === "stdout" || progress.phase === "stderr") stalled = false;
+  if (
+    progress.phase === "done" ||
+    progress.phase === "failed" ||
+    progress.phase === "cancelled" ||
+    progress.phase === "timeout"
+  ) {
+    stalled = false;
+  }
+  return {
+    entryId: progress.entry_id,
+    title: sameEntry ? previous.title : title,
+    phase,
+    elapsedSecs: progress.elapsed_secs ?? (sameEntry ? previous.elapsedSecs : null),
+    idleSecs: progress.idle_secs ?? (sameEntry ? previous.idleSecs : null),
+    stalled,
+  };
 }
 
 type Phase = "working" | "ready" | "retry" | "done";
@@ -99,6 +157,9 @@ export function ChartPipelineModal({
   const [lines, setLines] = useState<PipelineLine[]>([]);
   const [notice, setNotice] = useState<PipelineNotice | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [batch, setBatch] = useState<PipelineBatchProgress>(EMPTY_BATCH);
+  const [activeChart, setActiveChart] = useState<ActiveChart | null>(null);
+  const [stallNotice, setStallNotice] = useState<string | null>(null);
 
   const logRef = useRef<HTMLDivElement>(null);
   const lineIdRef = useRef(0);
@@ -112,6 +173,8 @@ export function ChartPipelineModal({
   const unlistenConversionRef = useRef<(() => void) | null>(null);
   const completedRef = useRef<Set<string>>(new Set());
   const failedRef = useRef<Set<string>>(new Set());
+  const cancelledRef = useRef<Set<string>>(new Set());
+  const batchIdsRef = useRef<string[]>([]);
   const verifiedConvertedRef = useRef<string[]>([]);
   const convertTargetsRef = useRef<string[]>([]);
   const downloadProgressKeyRef = useRef("");
@@ -153,9 +216,21 @@ export function ChartPipelineModal({
     return plan
       ? withoutEntryIds(
           uniqueEntryIds([...plan.installIds, ...verifiedConvertedRef.current]),
-          [...failedRef.current, ...completedRef.current],
+          [...failedRef.current, ...completedRef.current, ...cancelledRef.current],
         )
       : [];
+  }
+
+  /** Recomputes the measured batch meter from the outcome sets (completed + failed + cancelled). */
+  function syncBatch(): void {
+    setBatch(
+      pipelineBatchProgress(
+        batchIdsRef.current,
+        completedRef.current,
+        failedRef.current,
+        cancelledRef.current,
+      ),
+    );
   }
 
   async function notifyParent(session: number): Promise<void> {
@@ -179,6 +254,14 @@ export function ChartPipelineModal({
       if (downloadProgressKeyRef.current === key) return;
       downloadProgressKeyRef.current = key;
       const title = progress.entry_id ? titleFor(progress.entry_id) : "Catalog";
+      setActiveChart({
+        entryId: progress.entry_id ?? "",
+        title,
+        phase: progress.phase,
+        elapsedSecs: null,
+        idleSecs: null,
+        stalled: false,
+      });
       if (progress.phase === "download") {
         const total = progress.total_bytes;
         const size =
@@ -203,6 +286,17 @@ export function ChartPipelineModal({
     const off = await onChartConversionProgress((progress: ChartConversionProgress) => {
       if (activeSessionRef.current !== session) return;
       if (progress.job_id !== convertJobRef.current) return;
+      if (progress.entry_id) {
+        const title = titleFor(progress.entry_id);
+        setActiveChart((previous) => nextActiveChart(previous, progress, title));
+        if (progress.phase === "stall") {
+          setStallNotice(
+            progress.line ?? "no converter output — still running (Cancel stays available)",
+          );
+        } else if (progress.phase === "stdout" || progress.phase === "stderr") {
+          setStallNotice(null);
+        }
+      }
       if (progress.line !== null) {
         if (progress.phase === "stdout" || progress.phase === "stderr") {
           append(progress.line, progress.stream === "stderr" ? "stderr" : "stdout");
@@ -238,15 +332,19 @@ export function ChartPipelineModal({
     setPhase("working");
     setCancelling(false);
     setNotice(null);
+    setActiveChart(null);
+    setStallNotice(null);
 
     const targets = withoutEntryIds(uniqueEntryIds(plan.downloadIds), [
       ...failedRef.current,
       ...completedRef.current,
+      ...cancelledRef.current,
     ]);
     if (targets.length === 0) {
       convertTargetsRef.current = withoutEntryIds(uniqueEntryIds(plan.convertIds), [
         ...failedRef.current,
         ...completedRef.current,
+        ...cancelledRef.current,
       ]);
       refreshInstallTargets();
       append(
@@ -272,6 +370,8 @@ export function ChartPipelineModal({
     if (activeSessionRef.current !== session) return;
     if (installJobRef.current === jobId) installJobRef.current = null;
     stopDownloadListener();
+    setActiveChart(null);
+    setStallNotice(null);
 
     if (error || !value) {
       const reason = error ?? "The chart download could not be started.";
@@ -298,7 +398,7 @@ export function ChartPipelineModal({
       append(`${item.title || titleFor(item.entry_id)}: ${item.reason}`, "stderr");
     }
     for (const item of value.cancelled) {
-      failedRef.current.add(item.entry_id);
+      cancelledRef.current.add(item.entry_id);
       append(
         `${item.title || titleFor(item.entry_id)}: cancelled — the existing archive is unchanged.`,
         "runner",
@@ -310,10 +410,11 @@ export function ChartPipelineModal({
         "runner",
       );
     }
+    syncBatch();
 
     convertTargetsRef.current = withoutEntryIds(
       uniqueEntryIds([...plan.convertIds, ...pendingIds]),
-      [...failedRef.current, ...completedRef.current],
+      [...failedRef.current, ...completedRef.current, ...cancelledRef.current],
     );
     refreshInstallTargets();
     if (value.failed.length > 0 || value.cancelled.length > 0) {
@@ -352,10 +453,13 @@ export function ChartPipelineModal({
     setPhase("working");
     setCancelling(false);
     setNotice(null);
+    setActiveChart(null);
+    setStallNotice(null);
 
     const targets = withoutEntryIds(uniqueEntryIds(convertTargetsRef.current), [
       ...failedRef.current,
       ...completedRef.current,
+      ...cancelledRef.current,
     ]);
     convertTargetsRef.current = targets;
     refreshInstallTargets();
@@ -382,6 +486,8 @@ export function ChartPipelineModal({
     if (activeSessionRef.current !== session) return;
     if (convertJobRef.current === jobId) convertJobRef.current = null;
     stopConversionListener();
+    setActiveChart(null);
+    setStallNotice(null);
 
     if (error || !value) {
       const reason = error ?? "The conversion could not be started.";
@@ -408,9 +514,10 @@ export function ChartPipelineModal({
       append(`${item.title || titleFor(item.entry_id)}: ${item.reason}`, "stderr");
     }
     for (const item of value.cancelled) {
-      failedRef.current.add(item.entry_id);
+      cancelledRef.current.add(item.entry_id);
       append(`${item.title || titleFor(item.entry_id)}: cancelled — ${item.reason}`, "runner");
     }
+    syncBatch();
     verifiedConvertedRef.current = uniqueEntryIds([
       ...verifiedConvertedRef.current,
       ...verified,
@@ -450,21 +557,24 @@ export function ChartPipelineModal({
     setPhase("working");
     setCancelling(false);
     setNotice(null);
+    setActiveChart(null);
+    setStallNotice(null);
 
     const targets = refreshInstallTargets();
     if (targets.length === 0) {
       await notifyParent(session);
       if (activeSessionRef.current !== session) return;
-      if (failedRef.current.size === 0) {
+      if (failedRef.current.size === 0 && cancelledRef.current.size === 0) {
         append(PIPELINE_INSTALL_DONE, "runner");
       } else {
+        const unresolved = failedRef.current.size + cancelledRef.current.size;
         append(
-          `Install finished with ${failedRef.current.size} unresolved chart(s) — see the log.`,
+          `Install finished with ${unresolved} unresolved chart(s) — see the log.`,
           "stderr",
         );
         setNotice({
           variant: "warning",
-          text: `${failedRef.current.size} chart(s) were not installed — see the log.`,
+          text: `${unresolved} chart(s) were not installed — see the log.`,
         });
       }
       setCancelling(false);
@@ -485,6 +595,8 @@ export function ChartPipelineModal({
     if (activeSessionRef.current !== session) return;
     if (installJobRef.current === jobId) installJobRef.current = null;
     stopDownloadListener();
+    setActiveChart(null);
+    setStallNotice(null);
 
     if (error || !value) {
       const reason = error ?? "The converted archives could not be installed.";
@@ -509,7 +621,7 @@ export function ChartPipelineModal({
     }
     for (const item of value.cancelled) {
       accounted.add(item.entry_id);
-      failedRef.current.add(item.entry_id);
+      cancelledRef.current.add(item.entry_id);
       append(
         `${item.title || titleFor(item.entry_id)}: cancelled — the existing archive is unchanged.`,
         "runner",
@@ -533,11 +645,15 @@ export function ChartPipelineModal({
       failedRef.current.add(entryId);
       append(`${titleFor(entryId)}: no install outcome was reported`, "stderr");
     }
+    syncBatch();
 
     await notifyParent(session);
     if (activeSessionRef.current !== session) return;
 
-    const allInstalled = value.installed.length === targets.length && failedRef.current.size === 0;
+    const allInstalled =
+      value.installed.length === targets.length &&
+      failedRef.current.size === 0 &&
+      cancelledRef.current.size === 0;
     if (cancelRequestedRef.current && value.cancelled.length > 0) {
       append(`Install cancelled — ${value.cancelled.length} chart(s) did not complete.`, "runner");
       setNotice({
@@ -547,7 +663,10 @@ export function ChartPipelineModal({
     } else if (allInstalled) {
       append(PIPELINE_INSTALL_DONE, "runner");
     } else {
-      const unresolved = Math.max(failedRef.current.size, targets.length - value.installed.length);
+      const unresolved = Math.max(
+        failedRef.current.size + cancelledRef.current.size,
+        targets.length - value.installed.length,
+      );
       append(`Install finished with ${unresolved} unresolved chart(s) — see the log.`, "stderr");
       setNotice({
         variant: "warning",
@@ -597,6 +716,8 @@ export function ChartPipelineModal({
     titlesRef.current = titles;
     completedRef.current = new Set();
     failedRef.current = new Set();
+    cancelledRef.current = new Set();
+    batchIdsRef.current = pipelineBatchIds(plan);
     verifiedConvertedRef.current = [];
     convertTargetsRef.current = plan.convertIds;
     downloadProgressKeyRef.current = "";
@@ -608,6 +729,9 @@ export function ChartPipelineModal({
     setLines([]);
     setNotice(null);
     setCancelling(false);
+    setBatch(pipelineBatchProgress(batchIdsRef.current, new Set(), new Set(), new Set()));
+    setActiveChart(null);
+    setStallNotice(null);
     void startDownload(session);
 
     return () => {
@@ -685,9 +809,10 @@ export function ChartPipelineModal({
       size="lg"
       title="Chart pipeline"
       onClose={onClose}
-      // Backdrop/Escape/✕ only once the run is `done`: switching windows or a stray click while a
-      // stage is running or waiting for `Next` must not cancel the job or reset the session.
-      dismissible={phase === "done"}
+      // Backdrop/Escape/✕ are locked only while a stage is actively running — dismissal is
+      // unlocked again on completion, error/retry and cancellation (Cancel while working, Close
+      // between stages).
+      dismissible={!working}
       footer={
         <>
           {working ? (
@@ -717,12 +842,54 @@ export function ChartPipelineModal({
       }
     >
       <div className="ui-stack">
+        {stallNotice ? (
+          <Toast variant="warning" title="Converter quiet" onDismiss={() => setStallNotice(null)}>
+            {stallNotice}
+          </Toast>
+        ) : null}
         {notice ? (
           <Toast variant={notice.variant} title="Chart pipeline" onDismiss={() => setNotice(null)}>
             {notice.text}
           </Toast>
         ) : null}
         <p className="ui-hint">{stageHint}</p>
+        <Card variant="sunken" padding="md">
+          <div className="ui-stack ui-stack--tight">
+            <span className="ui-section-sub">Batch progress</span>
+            <Progress
+              label={`Batch progress: ${batch.done} of ${batch.total} chart(s) settled (${batch.completed} completed, ${batch.failed} failed, ${batch.cancelled} cancelled)`}
+              value={batch.done}
+              max={Math.max(1, batch.total)}
+              variant={batch.failed > 0 || batch.cancelled > 0 ? "warning" : "accent"}
+            />
+            <span className="ui-hint">
+              {batch.done} of {batch.total} chart(s) — {batch.completed} completed · {batch.failed}{" "}
+              failed · {batch.cancelled} cancelled
+            </span>
+          </div>
+        </Card>
+        {activeChart ? (
+          <Card variant="sunken" padding="md">
+            <div className="ui-stack ui-stack--tight">
+              <span className="ui-section-sub">Active chart</span>
+              <div className="ui-defrow">
+                <span className="ui-defrow__label">Chart</span>
+                <span className="ui-defrow__value">{activeChart.title}</span>
+              </div>
+              <div className="ui-defrow">
+                <span className="ui-defrow__label">Phase</span>
+                <span className="ui-defrow__value">{pipelinePhaseLabel(activeChart.phase)}</span>
+              </div>
+              <div className="ui-defrow">
+                <span className="ui-defrow__label">Elapsed</span>
+                <span className="ui-defrow__value">
+                  {formatElapsedSeconds(activeChart.elapsedSecs)}
+                </span>
+              </div>
+              <span className="ui-hint">{activePipelineCue(activeChart)}</span>
+            </div>
+          </Card>
+        ) : null}
         <Card variant="sunken" padding="md">
           <div className="ui-stack ui-stack--tight">
             <span className="ui-section-sub">Pipeline log</span>
