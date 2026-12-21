@@ -37,9 +37,11 @@ pub const INSTALLABLE_KINDS: [&str; 1] = ["s57-pmtiles"];
 /// Default when a manifest entry omits `kind`.
 pub const DEFAULT_KIND: &str = "s57-pmtiles";
 /// Every catalog source kind this build recognises (mirrored as `ChartSourceId` in `src/types.ts`).
-/// `local-file` is the operator-picked manifest; `noaa-enc` is the remote NOAA ENC adapter; `url`
-/// stays reserved for a future generic remote manifest.
-pub const SOURCE_KINDS: [&str; 3] = ["local-file", "noaa-enc", "url"];
+/// `local-file` is the operator-picked manifest; `noaa-enc` is the remote NOAA ENC adapter
+/// (S-57 exchange-set zips, converted in the pipeline); `openwaters-enc` is the OpenWaters
+/// pre-baked NOAA ENC catalog (finished `.pmtiles` archives, installed with no conversion);
+/// `url` stays reserved for a future generic remote manifest.
+pub const SOURCE_KINDS: [&str; 4] = ["local-file", "noaa-enc", "openwaters-enc", "url"];
 /// Source kinds a local manifest DOCUMENT may declare (the adapter seam owns the rest).
 pub const MANIFEST_SOURCE_KINDS: [&str; 2] = ["local-file", "url"];
 /// How an entry's payload is delivered: a finished PMTiles archive, or an S-57 exchange-set zip

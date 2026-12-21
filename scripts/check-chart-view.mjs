@@ -21,6 +21,43 @@ import {
   pickChartForView,
   zoomFitsArchive,
 } from "../src/chartViewSwitch.ts";
+import { CHART_TOKEN_ROLES } from "../src/chartPalette.ts";
+import {
+  CHART_COLOR_TOKEN_ROLES,
+  CHART_HALO_TOKEN_ROLES,
+  MLT_DASHED_PATTERN,
+  MLT_LINE_WIDTH_MAX_PX,
+  MLT_LINE_WIDTH_MIN_PX,
+  clampLineWidth,
+  layerFallbackRole,
+  lineDashFor,
+  reportUnknownColorTokens,
+  reportedRoleForColorToken,
+  roleForColorToken,
+  tokenColorPairs,
+} from "../src/chartColorTokens.ts";
+import {
+  CHART_SOURCE_ID,
+  MLT_EXCLUDED_SOURCE_LAYERS,
+  MLT_LABEL_OFFSET_BOUND,
+  MLT_LABEL_OFFSETS,
+  MLT_SOURCE_LAYERS,
+  mltChartLayers,
+  parseLabelOffset,
+  textAnchorExpression,
+  textAnchorFor,
+  textOffsetExpression,
+  vectorSourceEncoding,
+} from "../src/chartMltStyle.ts";
+import {
+  CHART_INSPECT_SOURCE,
+  INSPECT_EXCLUDED_SOURCE_LAYERS,
+  MAX_INSPECT_ROWS,
+  formatInspectValue,
+  inspectAt,
+  inspectRows,
+  parseS57Fact,
+} from "../src/chartInspect.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative) => fs.readFileSync(path.join(REPO_ROOT, relative), "utf8");
@@ -42,13 +79,21 @@ const bounds = (minLongitude, minLatitude, maxLongitude, maxLatitude) => ({
   max_latitude: maxLatitude,
 });
 
-const archive = (id, extent, { minZoom = 9, maxZoom = 15, active = false } = {}) => ({
+const archive = (id, extent, {
+  minZoom = 9,
+  maxZoom = 15,
+  active = false,
+  band = "",
+  bandPriority = null,
+} = {}) => ({
   archive_id: id,
   title: id,
   kind: "s57-pmtiles",
   bounds: extent,
   min_zoom: minZoom,
   max_zoom: maxZoom,
+  band,
+  band_priority: bandPriority,
   installed_epoch_secs: 1,
   catalog_issued_epoch_secs: 0,
   is_active: active,
@@ -175,6 +220,91 @@ expect(nothingIntersects === null, "a viewport with no intersecting chart answer
 const noArchives = pickChartForView([], { longitude: 0, latitude: 0 }, 11);
 expect(noArchives === null, "no installed archives answers null");
 
+/* 3b — band priority: the Rust band policy outranks extent when bands overlap --------------- */
+
+// A banded stack as an openwaters install produces it: every pre-baked archive declares
+// `min_zoom 0`, so the published effective floor (`chart_band::effective_min_zoom`, band floor
+// minus the one-zoom BAND_FLOOR_GRACE) and the band priority are what make the bands take turns.
+// Coastal 9–11, approach 11–13, harbour 13–16 — the bands overlap by one zoom at each edge.
+const coastalCell = archive("coastal-cell", bounds(-90.5, 28.8, -89.5, 29.8), {
+  band: "coastal",
+  bandPriority: 2,
+  minZoom: 9,
+  maxZoom: 11,
+});
+const approachCell = archive("approach-cell", bounds(-90.2, 29.0, -89.9, 29.3), {
+  band: "approach",
+  bandPriority: 3,
+  minZoom: 11,
+  maxZoom: 13,
+});
+const harbourCell = archive("harbour-cell", bounds(-90.1, 29.1, -90.0, 29.2), {
+  band: "harbour",
+  bandPriority: 4,
+  minZoom: 13,
+  maxZoom: 16,
+});
+const bandCentre = { longitude: -90.05, latitude: 29.15 };
+const threeBands = [coastalCell, approachCell, harbourCell];
+expect(
+  pickChartForView(threeBands, bandCentre, 10)?.archive_id === "coastal-cell",
+  `only the coastal band fits z10 (got ${pickChartForView(threeBands, bandCentre, 10)?.archive_id})`,
+);
+expect(
+  pickChartForView(threeBands, bandCentre, 11)?.archive_id === "approach-cell",
+  "at the z11 overlap the more detailed band wins on priority",
+);
+expect(
+  pickChartForView(threeBands, bandCentre, 12)?.archive_id === "approach-cell",
+  `only the approach band fits z12 (got ${pickChartForView(threeBands, bandCentre, 12)?.archive_id})`,
+);
+expect(
+  pickChartForView(threeBands, bandCentre, 13)?.archive_id === "harbour-cell",
+  "at the z13 overlap the harbour band wins on priority",
+);
+expect(
+  pickChartForView(threeBands, bandCentre, 15)?.archive_id === "harbour-cell",
+  `only the harbour band fits z15 (got ${pickChartForView(threeBands, bandCentre, 15)?.archive_id})`,
+);
+expect(
+  pickChartForView(threeBands, bandCentre, 8) === null,
+  "no band fits z8 — null, never the coarsest chart as a guess",
+);
+// Two bands fitted and covering the centre: the higher priority wins even with the larger extent.
+const wideHarbour = archive("wide-harbour", bounds(-91, 28, -89, 30), {
+  band: "harbour",
+  bandPriority: 4,
+  minZoom: 12,
+  maxZoom: 16,
+});
+const smallCoastal = archive("small-coastal", bounds(-90.1, 29.1, -90.0, 29.2), {
+  band: "coastal",
+  bandPriority: 2,
+  minZoom: 12,
+  maxZoom: 16,
+});
+expect(
+  pickChartForView([smallCoastal, wideHarbour], bandCentre, 14)?.archive_id === "wide-harbour",
+  "band priority outranks extent when both bands cover the centre",
+);
+// A null priority ranks below a recorded band.
+const unbanded = archive("unbanded", bounds(-90.1, 29.1, -90.0, 29.2));
+const bandedWide = archive("banded-wide", bounds(-91, 28, -89, 30), {
+  band: "coastal",
+  bandPriority: 2,
+});
+expect(
+  pickChartForView([unbanded, bandedWide], bandCentre, 11)?.archive_id === "banded-wide",
+  "an archive with no band ranks below one the policy bands",
+);
+// With no band recorded on either side, the extent ordering is exactly what it always was.
+const noBandLarge = archive("no-band-large", bounds(-90.2, 29.0, -89.8, 29.4));
+const noBandSmall = archive("no-band-small", bounds(-90.1, 29.1, -90.0, 29.2));
+expect(
+  pickChartForView([noBandLarge, noBandSmall], bandCentre, 11)?.archive_id === "no-band-small",
+  "with no band recorded the smallest extent still wins",
+);
+
 /* 4 — ChartView wiring (Decide/Apply extracted in Phase 2) --------------------- */
 
 const chartView = read("src/components/ChartView.tsx");
@@ -233,6 +363,545 @@ if (!catalogModal.includes("activateInstalledChart(archiveId)")) {
   fail("ChartCatalogModal.tsx must keep the manual Use action (activateInstalledChart)");
 }
 
+/* 5 — MLT encoding and the MLT layer group ---------------------------------------- */
+
+// A palette stub built from the role table, so a layer naming a role the token sheet does not
+// declare shows up as `undefined` rather than a silent colour.
+const palette = Object.fromEntries(
+  Object.keys(CHART_TOKEN_ROLES).map((role) => [role, `token:${role}`]),
+);
+
+expect(CHART_SOURCE_ID === "chart", 'the chart source id stays "chart"');
+const mltEncoding = vectorSourceEncoding({ tile_type: "mlt" });
+expect(
+  mltEncoding.encoding === "mlt" && Object.keys(mltEncoding).length === 1,
+  'an MLT archive\'s source must declare exactly `encoding: "mlt"`',
+);
+const mvtEncoding = vectorSourceEncoding({ tile_type: "mvt" });
+expect(
+  !("encoding" in mvtEncoding),
+  "an MVT archive must carry no encoding key — the backdrop and converted NOAA charts keep the default",
+);
+
+const fullMltArchive = {
+  tile_type: "mlt",
+  vector_layers: [
+    MLT_SOURCE_LAYERS.areas,
+    MLT_SOURCE_LAYERS.areaPatterns,
+    MLT_SOURCE_LAYERS.lines,
+    MLT_SOURCE_LAYERS.pointSymbols,
+    MLT_SOURCE_LAYERS.soundings,
+    MLT_SOURCE_LAYERS.text,
+    MLT_SOURCE_LAYERS.pickAreas,
+  ],
+};
+const mltLayers = mltChartLayers(fullMltArchive, palette);
+const mltLayerIds = mltLayers.map((layer) => layer.id);
+expect(new Set(mltLayerIds).size === mltLayerIds.length, "MLT layer ids must be unique");
+expect(
+  mltLayers.every((layer) => layer.source === CHART_SOURCE_ID),
+  "every MLT layer must reference the chart source",
+);
+expect(
+  mltLayers.every((layer) => !MLT_EXCLUDED_SOURCE_LAYERS.includes(layer["source-layer"])),
+  "no MLT layer may reference `pick_areas` — it duplicates `areas`",
+);
+expect(
+  mltLayers.length === 8,
+  `the full seven-layer archive must produce eight layers (got ${mltLayers.length})`,
+);
+expect(
+  mltLayerIds.join(",") ===
+    "mlt-areas,mlt-area-patterns,mlt-lines-solid,mlt-lines-dashed,mlt-point-symbols,mlt-soundings,mlt-soundings-label,mlt-text",
+  `MLT layer order changed: ${mltLayerIds.join(",")}`,
+);
+const mltTypes = mltLayers.map((layer) => layer.type);
+expect(
+  mltTypes.indexOf("fill") === 0 && mltTypes.lastIndexOf("fill") < mltTypes.indexOf("line"),
+  "MLT paint order: every fill before every line",
+);
+expect(
+  mltTypes.lastIndexOf("line") < mltTypes.indexOf("circle") &&
+    mltTypes.lastIndexOf("circle") < mltTypes.indexOf("symbol"),
+  "MLT paint order: linework before points before text",
+);
+const mltPaints = mltLayers.flatMap((layer) => Object.values(layer.paint ?? {}));
+expect(
+  mltPaints.every(
+    (value) => typeof value === "string" || typeof value === "number" || Array.isArray(value),
+  ),
+  "MLT paint values are palette tokens, numbers or expressions",
+);
+expect(
+  mltPaints.every((value) => !(typeof value === "string" && value.startsWith("#"))),
+  "no MLT layer may carry a raw colour literal (Rule 7)",
+);
+expect(
+  mltPaints
+    .filter((value) => typeof value === "string")
+    .every((value) => Object.values(palette).includes(value)),
+  "every MLT colour string is a ChartPalette role value",
+);
+
+/* 5b — the measured color_token table and the expressions it builds ------------------- */
+
+expect(
+  Object.keys(CHART_COLOR_TOKEN_ROLES).length >= 13,
+  "the colour-token table must carry at least the 13 measured tokens",
+);
+expect(
+  Object.values(CHART_COLOR_TOKEN_ROLES).every((role) => Object.hasOwn(CHART_TOKEN_ROLES, role)) &&
+    Object.values(CHART_HALO_TOKEN_ROLES).every((role) => Object.hasOwn(CHART_TOKEN_ROLES, role)),
+  "every role a token maps to must be a real --chart-* palette role",
+);
+for (const [token, role] of [
+  ["DEPVS", "water"],
+  ["DEPMS", "waterMid"],
+  ["LANDA", "land"],
+  ["CSTLN", "landEdge"],
+  ["DEPCN", "contour"],
+  ["CHBLK", "text"],
+  ["CHMGD", "area"],
+  ["CHBRN", "landEdge"],
+  ["TRFCD", "area"],
+  ["CHGRD", "contour"],
+  ["CHGRF", "waterMid"],
+  ["DEPIT", "waterDeep"],
+  ["LANDF", "landEdge"],
+]) {
+  expect(
+    CHART_COLOR_TOKEN_ROLES[token] === role,
+    `measured token ${token} must map to ${role} (got ${CHART_COLOR_TOKEN_ROLES[token]})`,
+  );
+}
+expect(
+  CHART_HALO_TOKEN_ROLES.CHWHT === "haloLight",
+  "the one measured halo token (CHWHT) must map to haloLight",
+);
+expect(roleForColorToken("DEPVS", "text") === "water", "a known token resolves to its role");
+expect(
+  roleForColorToken("NOPE", "contour") === "contour",
+  "an unknown token falls back to the layer-type role",
+);
+expect(roleForColorToken(undefined, "water") === "water", "an absent token uses the fallback");
+let unknownWarnings = 0;
+const warn = () => {
+  unknownWarnings += 1;
+};
+expect(
+  reportedRoleForColorToken("ZZZZ_UNMEASURED", "text", warn) === "text",
+  "an unmeasured token reports the fallback role",
+);
+reportedRoleForColorToken("ZZZZ_UNMEASURED", "text", warn);
+expect(
+  unknownWarnings === 1,
+  `an unknown token must be reported once, not per observation (got ${unknownWarnings})`,
+);
+reportedRoleForColorToken("DEPVS", "text", warn);
+expect(unknownWarnings === 1, "a known token never warns");
+let factWarnings = 0;
+const factWarn = () => {
+  factWarnings += 1;
+};
+reportUnknownColorTokens(
+  [
+    { key: "class", value: "DEPARE" },
+    { key: "color_token", value: "ZZZZ_FACTS" },
+    { key: "halo_color_token", value: "YYYY_FACTS" },
+  ],
+  "areas",
+  factWarn,
+);
+reportUnknownColorTokens([{ key: "color_token", value: "ZZZZ_FACTS" }], "areas", factWarn);
+expect(
+  factWarnings === 2,
+  `two unknown tokens (colour + halo), each reported once (got ${factWarnings})`,
+);
+expect(
+  layerFallbackRole("areas") === "water" && layerFallbackRole("lines") === "contour",
+  "the per-layer fallback roles",
+);
+expect(layerFallbackRole("text") === "text" && layerFallbackRole("other") === "text", "text fallback");
+expect(
+  tokenColorPairs(palette).length === Object.keys(CHART_COLOR_TOKEN_ROLES).length,
+  "one pair per token",
+);
+expect(
+  tokenColorPairs(palette).every(([, colour]) => Object.values(palette).includes(colour)),
+  "every pair carries a palette value",
+);
+expect(lineDashFor("dashed") === MLT_DASHED_PATTERN, "the measured dashed value yields the pattern");
+expect(lineDashFor("solid") === null, "the measured solid value needs no dasharray");
+expect(lineDashFor(undefined) === null && lineDashFor(42) === null, "anything else is a solid line");
+expect(clampLineWidth(0.907) === 0.907, "a measured width passes through");
+expect(clampLineWidth(99) === MLT_LINE_WIDTH_MAX_PX, "a width above the ceiling is clamped");
+expect(clampLineWidth(0.01) === MLT_LINE_WIDTH_MIN_PX, "a width below the floor is clamped");
+expect(clampLineWidth(null) > 0 && clampLineWidth("x") > 0, "an unusable width uses the default");
+const subsetLayers = mltChartLayers(
+  { tile_type: "mlt", vector_layers: [MLT_SOURCE_LAYERS.areas, MLT_SOURCE_LAYERS.lines] },
+  palette,
+);
+expect(
+  subsetLayers.length === 3,
+  `a two-layer archive must produce three layers (got ${subsetLayers.length})`,
+);
+expect(
+  subsetLayers.every((layer) => ["areas", "lines"].includes(layer["source-layer"])),
+  "a layer for a source-layer the archive does not carry must not be emitted",
+);
+expect(
+  mltChartLayers({ tile_type: "mlt", vector_layers: [] }, palette).length === 0,
+  "an archive with no source-layers produces no MLT layers",
+);
+
+/* 5c — the expressions the layers actually carry ------------------------------------ */
+
+const areasLayer = mltLayers.find((layer) => layer.id === "mlt-areas");
+const fillColor = areasLayer.paint["fill-color"];
+expect(
+  Array.isArray(fillColor) && fillColor[0] === "match" && fillColor[1][1] === "color_token",
+  "mlt-areas must paint a match expression over `color_token`",
+);
+expect(
+  fillColor[fillColor.length - 1] === palette.water,
+  "the mlt-areas match default must be the layer-type role (water)",
+);
+const solidLines = mltLayers.find((layer) => layer.id === "mlt-lines-solid");
+const dashedLines = mltLayers.find((layer) => layer.id === "mlt-lines-dashed");
+const widthJson = JSON.stringify(solidLines.paint["line-width"]);
+expect(widthJson.includes("width_px"), "the line width must be a data-driven expression over width_px");
+expect(
+  widthJson.includes(MLT_LINE_WIDTH_MIN_PX) && widthJson.includes(MLT_LINE_WIDTH_MAX_PX),
+  "the line width expression must clamp to the measured floor and ceiling",
+);
+expect(
+  Array.isArray(solidLines.paint["line-color"]) && solidLines.paint["line-color"][0] === "match",
+  "line colour must come from the color_token match",
+);
+expect(!("line-dasharray" in solidLines.paint), "the solid line layer carries no dasharray");
+expect(
+  JSON.stringify(dashedLines.paint["line-dasharray"]) === JSON.stringify([...MLT_DASHED_PATTERN]),
+  "the dashed line layer carries the measured dash pattern",
+);
+expect(
+  JSON.stringify(solidLines.filter).includes('"dash"') &&
+    JSON.stringify(dashedLines.filter).includes('"dash"'),
+  "the two line layers must split on the measured `dash` property",
+);
+const textLayer = mltLayers.find((layer) => layer.id === "mlt-text");
+expect(
+  JSON.stringify(textLayer.layout["text-field"]) === JSON.stringify(["get", "text"]),
+  "the text layer renders the measured `text` property",
+);
+expect(
+  JSON.stringify(textLayer.layout["text-font"]) === JSON.stringify(["Noto Sans Regular"]),
+  "the text layer must use the embedded font stack",
+);
+expect(
+  JSON.stringify(textLayer.paint["text-color"]).includes("color_token"),
+  "the text colour must come from the color_token match",
+);
+expect(
+  JSON.stringify(textLayer.paint["text-halo-color"]).includes("halo_color_token"),
+  "the text halo must come from the measured halo_color_token match",
+);
+expect(
+  JSON.stringify(textLayer.paint["text-halo-width"]).includes("halo_width"),
+  "the text halo width must come from the measured halo_width",
+);
+const soundingsLabel = mltLayers.find((layer) => layer.id === "mlt-soundings-label");
+expect(
+  JSON.stringify(soundingsLabel.layout["text-field"]) ===
+    JSON.stringify(["to-string", ["get", "depth"]]),
+  "the sounding label renders the numeric depth",
+);
+expect(
+  JSON.stringify(soundingsLabel.filter) ===
+    JSON.stringify(["==", ["typeof", ["get", "depth"]], "number"]),
+  "the sounding label must skip a missing or null depth (numeric filter)",
+);
+expect(
+  JSON.stringify(soundingsLabel.layout["text-font"]) === JSON.stringify(["Noto Sans Regular"]),
+  "the sounding label uses the embedded font stack",
+);
+expect(
+  mltChartLayers({ tile_type: "mlt", vector_layers: ["soundings"] }, palette).every(
+    (layer) => layer["source-layer"] === "soundings",
+  ),
+  "an archive without `text` emits no text layer",
+);
+
+/* 7 — chart text layout (measured halign / valign / loff) ----------------------------- */
+
+expect(
+  textAnchorFor("center", "middle") === "center" &&
+    textAnchorFor("left", "middle") === "left" &&
+    textAnchorFor("right", "middle") === "right",
+  "halign maps to the horizontal anchors",
+);
+expect(
+  textAnchorFor("center", "top") === "top" && textAnchorFor("center", "bottom") === "bottom",
+  "valign maps to the vertical anchors",
+);
+expect(
+  textAnchorFor("left", "top") === "top-left" &&
+    textAnchorFor("right", "top") === "top-right" &&
+    textAnchorFor("left", "bottom") === "bottom-left" &&
+    textAnchorFor("right", "bottom") === "bottom-right",
+  "the four corner anchors combine both axes",
+);
+expect(
+  textAnchorFor(undefined, undefined) === "center" &&
+    textAnchorFor("bogus", "bogus") === "center" &&
+    textAnchorFor(7, null) === "center",
+  "a missing or unknown halign/valign falls back to center",
+);
+const anchorExpr = textAnchorExpression();
+expect(
+  JSON.stringify(anchorExpr).includes('"valign"') && JSON.stringify(anchorExpr).includes('"halign"'),
+  "the text-anchor expression must read both measured properties",
+);
+expect(
+  JSON.stringify(anchorExpr).includes('"top-left"') &&
+    JSON.stringify(anchorExpr).includes('"bottom-right"'),
+  "the text-anchor expression must carry the corner anchors",
+);
+
+expect(
+  JSON.stringify(parseLabelOffset("2,0")) === JSON.stringify([2, 0]),
+  'loff "2,0" parses to [2, 0]',
+);
+expect(
+  JSON.stringify(parseLabelOffset(" -1 , 1 ")) === JSON.stringify([-1, 1]),
+  "a loff with spaces and negatives parses",
+);
+expect(
+  JSON.stringify(parseLabelOffset(` ${MLT_LABEL_OFFSET_BOUND + 10},0`)) ===
+    JSON.stringify([MLT_LABEL_OFFSET_BOUND, 0]),
+  "a loff beyond the bound is clamped, not trusted",
+);
+for (const bad of [undefined, null, "", "1", "1,2,3", "a,b", "1,NaN", "1e999,0"]) {
+  expect(
+    JSON.stringify(parseLabelOffset(bad)) === JSON.stringify([0, 0]),
+    `a malformed loff (${String(bad)}) must answer [0, 0]`,
+  );
+}
+const loffKeys = Object.keys(MLT_LABEL_OFFSETS).sort().join(",");
+expect(
+  loffKeys === "-1,1,0,-1,0,1,1,0,1,1,2,0",
+  `the six measured loff values must be the table (got ${loffKeys})`,
+);
+expect(
+  Object.entries(MLT_LABEL_OFFSETS).every(
+    ([raw, pair]) => JSON.stringify(parseLabelOffset(raw)) === JSON.stringify(pair),
+  ),
+  "every offset in the table must come from the bounded parser",
+);
+const offsetExpr = textOffsetExpression();
+expect(
+  Array.isArray(offsetExpr) &&
+    offsetExpr[0] === "match" &&
+    offsetExpr[1][1] === "loff" &&
+    JSON.stringify(offsetExpr).includes('"literal"'),
+  "the text-offset expression must be a match over the measured loff table",
+);
+expect(
+  JSON.stringify(offsetExpr[offsetExpr.length - 1]) === JSON.stringify(["literal", [0, 0]]),
+  "an unmeasured loff must default to [0, 0]",
+);
+
+const textLayout = textLayer.layout;
+expect(
+  JSON.stringify(textLayout["text-anchor"]) === JSON.stringify(textAnchorExpression()),
+  "mlt-text must carry the data-driven text-anchor expression",
+);
+expect(
+  JSON.stringify(textLayout["text-offset"]) === JSON.stringify(textOffsetExpression()),
+  "mlt-text must carry the data-driven text-offset expression",
+);
+expect(
+  typeof textLayout["text-line-height"] === "number" &&
+    textLayout["text-line-height"] > 1 &&
+    textLayout["text-line-height"] <= 1.3,
+  "mlt-text needs a compact multi-line height",
+);
+expect(
+  typeof textLayout["text-padding"] === "number" && textLayout["text-padding"] >= 2,
+  "mlt-text needs collision padding so neighbouring labels do not touch",
+);
+expect(
+  textLayout["text-allow-overlap"] === false && textLayout["text-ignore-placement"] === false,
+  "mlt-text must declutter (allow-overlap/ignore-placement off) instead of stacking labels",
+);
+const soundingsIndex = mltLayers.findIndex((layer) => layer.id === "mlt-soundings-label");
+const textIndex = mltLayers.findIndex((layer) => layer.id === "mlt-text");
+expect(
+  soundingsIndex >= 0 && soundingsIndex < textIndex,
+  "the soundings label layer must be placed before the text layer so numerals win collisions",
+);
+
+/* 8 — brightness paint coalescing (one requestAnimationFrame per burst) ---------------- */
+
+for (const needle of [
+  "if (paintFrameRef.current !== 0) return;",
+  "paintFrameRef.current = requestAnimationFrame(",
+  "paintRef.current = () => {",
+  "}, [display.brightness, display.scheme]);",
+  "cancelAnimationFrame(paintFrameRef.current);",
+  "const currentDisplay = displayRef.current;",
+  "const currentStatus = statusRef.current;",
+]) {
+  if (!chartView.includes(needle)) {
+    fail(`ChartView.tsx must coalesce brightness paint updates: missing ${needle}`);
+  }
+}
+// The Full-brightness bailout stays instant and untouched by the coalescing.
+for (const needle of ['if (event.code !== "KeyB") return;', "withScheme(current.scheme, BRIGHTNESS_MAX)"]) {
+  if (!chartView.includes(needle)) fail(`ChartView.tsx must keep the Alt+Shift+B bailout (${needle})`);
+}
+
+// The style wires the helper rather than hardcoding the encoding: one per-archive helper, so a
+// global `encoding: "mlt"` cannot appear by accident.
+const styleModule = read("src/chartStyle.ts");
+expect(
+  styleModule.includes("mltChartLayers(archive, palette)"),
+  "chartStyle.ts must build the MLT layer group through mltChartLayers",
+);
+expect(
+  styleModule.includes("vectorSourceEncoding(archive)"),
+  "chartStyle.ts must spread the per-archive encoding onto the chart source",
+);
+expect(
+  styleModule.includes("vectorSourceEncoding(backdrop)"),
+  "chartStyle.ts must spread the per-archive encoding onto the backdrop source too",
+);
+expect(
+  !styleModule.includes('encoding: "mlt"'),
+  'chartStyle.ts must not hardcode `encoding: "mlt"` — it comes from vectorSourceEncoding only',
+);
+
+/* 6 — click-to-inspect: filter, dedupe, s57 parse, cap, and the view wiring ----------- */
+
+expect(CHART_INSPECT_SOURCE === "chart", "inspection reads the chart source only");
+expect(MAX_INSPECT_ROWS === 40, "the inspector caps at 40 rows");
+expect(
+  INSPECT_EXCLUDED_SOURCE_LAYERS.includes("pick_areas"),
+  "`pick_areas` must be excluded from inspection",
+);
+expect(
+  INSPECT_EXCLUDED_SOURCE_LAYERS.includes(MLT_EXCLUDED_SOURCE_LAYERS[0]),
+  "one exclusion list, not two",
+);
+
+const hit = (sourceLayer, properties = {}, geometry = "Polygon", source = "chart") => ({
+  source,
+  sourceLayer,
+  geometry: { type: geometry },
+  properties,
+});
+const hits = [
+  hit("areas", {
+    class: "DEPARE",
+    drval1: "0",
+    color_token: "DEPVS",
+    s57: JSON.stringify({ CATZOC: "1" }),
+  }),
+  hit("pick_areas", { class: "DEPARE", s57: "{}" }),
+  hit("areas", { class: "DEPARE", drval1: "0", color_token: "DEPVS", s57: "{}" }),
+  hit("lines", { class: "COALNE", width_px: 2 }, "LineString"),
+  hit("areas", { class: "LNDARE" }, "Polygon", "backdrop"),
+  hit("areas", { class: "LNDARE" }, "Polygon", "chart-coverage"),
+  hit("soundings", { class: "SOUNDG", depth: 19.3 }, "Point"),
+];
+const rows = inspectRows(hits);
+expect(rows.length === 3, `the filter/dedupe must leave three rows (got ${rows.length})`);
+expect(
+  rows.every((row) => row.source_layer !== "pick_areas"),
+  "no inspected row may come from `pick_areas`",
+);
+expect(
+  rows[0].source_layer === "areas" && rows[0].class_name === "DEPARE",
+  "the first row is the DEPARE area",
+);
+expect(rows[0].geometry === "Polygon", "the row records the geometry type");
+expect(
+  rows[0].properties.some((fact) => fact.key === "color_token" && fact.value === "DEPVS"),
+  "the row keeps the decoded `color_token` property",
+);
+expect(
+  !rows[0].properties.some((fact) => fact.key === "s57"),
+  "the raw `s57` string is not repeated as a property",
+);
+expect(
+  rows[0].s57.length === 1 && rows[0].s57[0].key === "CATZOC" && rows[0].s57[0].value === "1",
+  "the JSON `s57` string is parsed into facts",
+);
+expect(
+  formatInspectValue(19.3) === "19.3" && formatInspectValue(null) === "",
+  "values format as text without inventing a value for null",
+);
+expect(formatInspectValue(Number.NaN) === "", "a non-finite number formats as empty, not NaN");
+expect(formatInspectValue(BigInt(42)) === "42", "a bigint formats as its digits");
+const malformed = parseS57Fact("not json at all");
+expect(
+  malformed.length === 1 && malformed[0].key === "s57" && malformed[0].value === "not json at all",
+  "an unparsable s57 bag is kept verbatim instead of throwing",
+);
+const arrayBag = parseS57Fact(JSON.stringify([1, 2]));
+expect(arrayBag.length === 1 && arrayBag[0].key === "s57", "a JSON array is not a property bag");
+const many = Array.from({ length: 60 }, (_value, index) => hit("areas", { class: `CLS${index}` }));
+expect(
+  inspectRows(many).length === MAX_INSPECT_ROWS,
+  "a click with 60 distinct features is capped at 40",
+);
+const clickResult = inspectAt(hits, { longitude: -89.45, latitude: 29.35 }, 12.5);
+expect(
+  clickResult.rows.length === 3 && clickResult.dropped === 4,
+  "one click reports its rows and the hits the filters dropped",
+);
+expect(
+  clickResult.point.longitude === -89.45 && clickResult.zoom === 12.5,
+  "the click result carries the point and zoom it was taken at",
+);
+expect(
+  inspectAt(many, { longitude: 0, latitude: 0 }, 10).dropped === 20,
+  "the 40-row cap is reported as dropped hits, not hidden",
+);
+
+for (const needle of [
+  'map.on("click", onClick)',
+  'map.off("click", onClick)',
+  "map.queryRenderedFeatures(event.point)",
+  "inspectAt(",
+  "<ChartFeatureInspector",
+]) {
+  if (!chartView.includes(needle)) fail(`ChartView.tsx must provide ${needle} (click-to-inspect)`);
+}
+const queryCount = chartView.split("queryRenderedFeatures").length - 1;
+expect(
+  queryCount === 1,
+  `inspection must query on click only — found ${queryCount} queryRenderedFeatures calls`,
+);
+const moveHudBlock = chartView.slice(
+  chartView.indexOf('map.on("mousemove"'),
+  chartView.indexOf('map.on("mouseout"'),
+);
+expect(
+  !moveHudBlock.includes("queryRenderedFeatures"),
+  "no per-pointer inspection on mousemove (the HUD rAF path stays the only per-pointer work)",
+);
+const inspectorSource = read("src/components/ChartFeatureInspector.tsx");
+expect(inspectorSource.includes('role="region"'), "the inspector is a non-modal region");
+expect(inspectorSource.includes("Escape"), "the inspector must close on Escape");
+expect(
+  !/import\s*\{[^}]*\bBadge\b/.test(inspectorSource),
+  "read-only chart facts must not import or wear a Badge (ui-standards §7)",
+);
+expect(
+  inspectorSource.includes('from "./ui"'),
+  "the inspector must compose the approved primitives through the barrel",
+);
+
 if (problems.length > 0) {
   console.error("Chart view-switch FAILED:");
   for (const problem of problems) console.error(`  • ${problem}`);
@@ -241,6 +910,8 @@ if (problems.length > 0) {
 
 console.log(
   `Chart view-switch OK — ${checks} unit checks (single match, out-of-bounds, zoom mismatch, ` +
-    "overlap tie-break, viewport fallback); ChartView debounced moveend/zoomend auto-switch with " +
-    "programmatic-move + pending-target guards; single active archive preserved.",
+    "overlap tie-break, band priority, viewport fallback, MLT encoding + layer group + measured " +
+    "color_token table/dash/width/text, click-to-inspect filter/dedupe/s57/cap); ChartView " +
+    "debounced moveend/zoomend auto-switch with programmatic-move + pending-target guards; " +
+    "single active archive preserved.",
 );

@@ -504,7 +504,7 @@ pub fn build_view(
         } else {
             "not-downloaded"
         };
-        let conversion_state = if !is_remote {
+        let conversion_state = if !is_remote || entry.payload_form != "s57-enc-zip" {
             "not-required"
         } else if availability.conversion_ready.contains(&entry.entry_id) {
             "ready"
@@ -639,10 +639,14 @@ pub fn plan_install(
             });
         }
         let is_remote = entry.source_kind != "local-file";
+        // Only an S-57 exchange-set zip needs the conversion step; a remote entry that already
+        // delivers a finished `.pmtiles` (the OpenWaters catalog) is installed directly.
+        let conversion_required = entry.payload_form == "s57-enc-zip";
         let bundle_current =
             !is_remote || availability.bundle_current.contains(&entry.entry_id);
-        let conversion_ready =
-            !is_remote || availability.conversion_ready.contains(&entry.entry_id);
+        let conversion_ready = !is_remote
+            || !conversion_required
+            || availability.conversion_ready.contains(&entry.entry_id);
         if is_remote && !bundle_current {
             download_count += 1;
         }
@@ -741,6 +745,7 @@ mod tests {
             bounds: entry("x", "s57-pmtiles").bounds,
             is_active: false,
             source_revision: String::new(),
+            band: String::new(),
         }
     }
 
@@ -1033,6 +1038,60 @@ mod tests {
         assert_eq!(ready.install_count, 1);
         assert_eq!(ready.download_count, 0, "a current bundle is not downloaded again");
         assert!(ready.conversion_pending.is_empty());
+    }
+
+    #[test]
+    fn an_openwaters_pmtiles_entry_downloads_and_installs_with_no_conversion_step() {
+        let mut openwaters = entry("openwaters-enc:US3LA1CD", "s57-pmtiles");
+        openwaters.source_id = "openwaters-enc".to_string();
+        openwaters.source_kind = "openwaters-enc".to_string();
+        openwaters.payload_form = "pmtiles".to_string();
+        openwaters.source_revision = "2.2".to_string();
+        openwaters.scale_band = "coastal".to_string();
+        openwaters.source_ref =
+            "https://tiles.openwaters.io/charts/noaa-enc/US3LA1CD/US3LA1CD.pmtiles".to_string();
+        let entries = vec![openwaters];
+        let ids = vec!["openwaters-enc:US3LA1CD".to_string()];
+
+        // Nothing cached: the payload is downloaded AND installable — no receipt is ever waited on.
+        let plan = plan_install(&entries, &[], &ids, &CatalogAvailability::default());
+        assert_eq!(plan.install_count, 1, "a finished .pmtiles needs no conversion");
+        assert_eq!(plan.download_count, 1);
+        assert!(plan.conversion_pending.is_empty(), "a pre-baked archive is never conversion-pending");
+
+        let mut availability = CatalogAvailability::default();
+        availability.bundle_current.insert("openwaters-enc:US3LA1CD".to_string());
+        let cached = plan_install(&entries, &[], &ids, &availability);
+        assert_eq!(cached.install_count, 1);
+        assert_eq!(cached.download_count, 0, "a cached payload is not downloaded again");
+        assert!(cached.conversion_pending.is_empty());
+
+        // The view says the same thing the plan does.
+        let snapshot = CatalogSnapshot {
+            sources: vec![CatalogSourceRow {
+                source_id: "openwaters-enc".to_string(),
+                catalog_id: "openwaters-noaa-enc".to_string(),
+                title: "NOAA ENC".to_string(),
+                issued_epoch_secs: NOW - 30 * DAY,
+                retrieved_epoch_secs: NOW - DAY,
+                source_file_name: "catalog.json".to_string(),
+                source_root: String::new(),
+                source_url: "https://tiles.openwaters.io/charts/catalog.json".to_string(),
+            }],
+            entries: entries.clone(),
+        };
+        let view = build_view(
+            Some(snapshot),
+            &[],
+            &availability,
+            &ChartCatalogFilter::default(),
+            180,
+            NOW,
+        )
+        .expect("view");
+        assert_eq!(view.entries[0].conversion_state, "not-required");
+        assert_eq!(view.entries[0].download_state, "downloaded");
+        assert_eq!(view.entries[0].source_supported, true);
     }
 }
 

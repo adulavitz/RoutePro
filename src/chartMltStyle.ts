@@ -1,0 +1,395 @@
+/**
+ * chartMltStyle.ts — the MapLibre source encoding and layer group for a pre-baked MLT chart.
+ *
+ * The OpenWaters NOAA ENC archives are MapLibre Vector Tiles (`tile_type = 6`) whose source-layer
+ * vocabulary is tile57's, not S-57 acronyms: `areas`, `area_patterns`, `lines`, `point_symbols`,
+ * `soundings`, `text`, `pick_areas`.  `chartStyle.ts` builds the converted NOAA (MVT) layers
+ * against `depare` / `soundg` / `lights` …, so an MLT archive filtered through that set yields an
+ * **empty** layer list — and a `chart` source no layer references is never fetched by MapLibre at
+ * all (measured: `style built for archive <mlt-id>` with zero `served its first tile` lines).
+ *
+ * Three rules this module exists to keep:
+ *
+ *   • **The encoding is per archive.**  MLT bytes need `encoding: "mlt"` on the vector source; MVT
+ *     tiles must NOT carry it.  `vectorSourceEncoding` reads the archive's own `tile_type`, so the
+ *     MVT backdrop and every converted NOAA chart keep the default.
+ *   • **Only the layers the archive actually carries.**  Each layer is emitted only when its
+ *     source-layer is in `archive.vector_layers` (the same gate the MVT path uses).
+ *   • **`pick_areas` is never drawn.**  It is a hit-target duplicate of `areas`; drawing it over
+ *     `areas` would double the fill and every click would return both.
+ *   • **Token-driven colour, measured (Slice 3).**  `areas`, `lines` and `text` carry tile57's
+ *     `color_token` (13 distinct values across the installed GoM cells); `text` also carries
+ *     `halo_color_token` (CHWHT).  `chartColorTokens` maps each to an existing palette role and the
+ *     layers paint a `match` expression whose default is the layer-type role — a token nobody has
+ *     measured yet still paints, and the click-to-inspect path logs it once.  `lines` also carries
+ *     `width_px` (data-driven, clamped) and `dash` (`"solid"` / `"dashed"` — a data-CONSTANT paint
+ *     property, so the linework is split into two layers).
+ *   • **Text and soundings are labels (Slice 3).**  `text` renders `["get","text"]`, `soundings`
+ *     renders `["to-string",["get","depth"]]` behind a numeric filter, both in the embedded
+ *     `Noto Sans Regular` stack (U+0000–U+00FF — every one of the 1,614 measured labels is in it).
+ *
+ * Colour comes from the same `ChartPalette` roles as the MVT layers (`--chart-*` tokens, resolved
+ * by scheme) — this module owns no colour of its own (Rule 7).
+ */
+import { haloFor, type ChartColorRole, type ChartPalette } from "./chartPalette.ts";
+import {
+  CHART_COLOR_TOKEN_ROLES,
+  CHART_HALO_TOKEN_ROLES,
+  MLT_DASHED_PATTERN,
+  MLT_LINE_WIDTH_DEFAULT_PX,
+  MLT_LINE_WIDTH_MAX_PX,
+  MLT_LINE_WIDTH_MIN_PX,
+  layerFallbackRole,
+  tokenColorPairs,
+} from "./chartColorTokens.ts";
+import { CHART_FONT_STACK } from "./chartFonts.ts";
+import type { ChartStyle } from "./chartStyle";
+import type { ChartArchiveInfo } from "./types";
+
+/** The MapLibre source id every chart archive is addressed by. */
+export const CHART_SOURCE_ID = "chart";
+
+/** The tile57 source-layer ids an MLT archive carries. */
+export const MLT_SOURCE_LAYERS = {
+  areas: "areas",
+  areaPatterns: "area_patterns",
+  lines: "lines",
+  pointSymbols: "point_symbols",
+  soundings: "soundings",
+  text: "text",
+  pickAreas: "pick_areas",
+} as const;
+
+/** Never drawn: the hit-target duplicate of `areas`. */
+export const MLT_EXCLUDED_SOURCE_LAYERS: ReadonlyArray<string> = [MLT_SOURCE_LAYERS.pickAreas];
+
+/** What a vector source must declare for this archive's tiles: `encoding: "mlt"` or nothing. */
+export type VectorSourceEncoding = { encoding: "mlt" } | Record<string, never>;
+
+/**
+ * The encoding for one archive's vector source.
+ *
+ * MLT archives carry the bytes but the `routepro-tile://` protocol, like the pmtiles protocol
+ * before it, carries no encoding — so the style states it from the archive's own header-derived
+ * `tile_type`.  An MVT archive (the shipped backdrop, every converted NOAA chart) gets the
+ * MapLibre default, i.e. no `encoding` key at all.
+ */
+export function vectorSourceEncoding(
+  archive: Pick<ChartArchiveInfo, "tile_type">,
+): VectorSourceEncoding {
+  return archive.tile_type === "mlt" ? { encoding: "mlt" } : {};
+}
+
+/** The paint-value types the token expressions are cast to (one cast per family). */
+type ChartLayer = ChartStyle["layers"][number];
+type FillPaint = NonNullable<Extract<ChartLayer, { type: "fill" }>["paint"]>;
+type LinePaint = NonNullable<Extract<ChartLayer, { type: "line" }>["paint"]>;
+type SymbolPaint = NonNullable<Extract<ChartLayer, { type: "symbol" }>["paint"]>;
+type SymbolLayout = NonNullable<Extract<ChartLayer, { type: "symbol" }>["layout"]>;
+
+/**
+ * A MapLibre `match` expression over one property against a token table: the named colour for
+ * every known token, the layer-type role as the default — so an unmeasured token paints the
+ * fallback rather than nothing (and the click path warns about it once).
+ */
+function tokenMatch(
+  property: string,
+  table: Readonly<Record<string, ChartColorRole>>,
+  palette: ChartPalette,
+  fallback: ChartColorRole,
+): unknown {
+  const spec: unknown[] = ["match", ["get", property]];
+  for (const [token, colour] of tokenColorPairs(palette, table)) spec.push(token, colour);
+  spec.push(palette[fallback]);
+  return spec;
+}
+
+/** `width_px` as a data-driven, clamped line width (measured range 0.907 … 6.047 px). */
+function lineWidthValue(): unknown {
+  return [
+    "max",
+    MLT_LINE_WIDTH_MIN_PX,
+    [
+      "min",
+      MLT_LINE_WIDTH_MAX_PX,
+      ["to-number", ["get", "width_px"], MLT_LINE_WIDTH_DEFAULT_PX],
+    ],
+  ];
+}
+
+/** A MapLibre `text-anchor` value (the eight compass forms plus centre). */
+export type MltTextAnchor =
+  | "center"
+  | "left"
+  | "right"
+  | "top"
+  | "bottom"
+  | "top-left"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-right";
+
+/**
+ * The anchor for one feature's measured `halign` / `valign`.  Both are strings in the corpus
+ * (`halign` center 858 / left 476 / right 280; `valign` middle 1,051 / bottom 496 / top 67); an
+ * absent or unknown value falls back to the centre of that axis, so a missing pair is `"center"`.
+ */
+export function textAnchorFor(halign: unknown, valign: unknown): MltTextAnchor {
+  const h = typeof halign === "string" ? halign.trim().toLowerCase() : "";
+  const v = typeof valign === "string" ? valign.trim().toLowerCase() : "";
+  const horizontal: "left" | "right" | "center" =
+    h === "left" ? "left" : h === "right" ? "right" : "center";
+  if (v === "top" || v === "bottom") {
+    return horizontal === "center" ? v : (`${v}-${horizontal}` as MltTextAnchor);
+  }
+  return horizontal;
+}
+
+/** The `match` expression form of {@link textAnchorFor} (vertical first, then horizontal). */
+export function textAnchorExpression(): unknown {
+  const horizontal = (): unknown[] => [
+    "match",
+    ["get", "halign"],
+    "left",
+    "left",
+    "right",
+    "right",
+    "center",
+  ];
+  const row = (vertical: "top" | "bottom"): unknown[] => [
+    "match",
+    ["get", "halign"],
+    "left",
+    `${vertical}-left`,
+    "right",
+    `${vertical}-right`,
+    vertical,
+  ];
+  return [
+    "match",
+    ["get", "valign"],
+    "top",
+    row("top"),
+    "bottom",
+    row("bottom"),
+    horizontal(),
+  ];
+}
+
+/** Bound on each `loff` component (em) — a label offset is a nudge, never a placement. */
+export const MLT_LABEL_OFFSET_BOUND = 5;
+
+/**
+ * Parses a measured `loff` ("dx,dy", e.g. `"2,0"`) into a bounded `text-offset`.  Anything that
+ * is not exactly two finite numbers — empty, one part, non-numeric, NaN — answers `[0, 0]`.
+ */
+export function parseLabelOffset(
+  raw: unknown,
+  bound: number = MLT_LABEL_OFFSET_BOUND,
+): [number, number] {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  const parts = text.split(",");
+  if (parts.length !== 2) return [0, 0];
+  const x = Number(parts[0].trim());
+  const y = Number(parts[1].trim());
+  if (parts[0].trim() === "" || parts[1].trim() === "") return [0, 0];
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return [0, 0];
+  const clamp = (value: number): number => Math.min(bound, Math.max(-bound, value));
+  return [clamp(x), clamp(y)];
+}
+
+/** The six `loff` values measured across the installed GoM cells. */
+const MEASURED_LABEL_OFFSETS: ReadonlyArray<string> = [
+  "-1,1",
+  "1,1",
+  "2,0",
+  "0,-1",
+  "1,0",
+  "0,1",
+];
+
+/** The measured `loff` strings and their bounded offsets (parsed by {@link parseLabelOffset}). */
+export const MLT_LABEL_OFFSETS: Readonly<Record<string, readonly [number, number]>> =
+  Object.fromEntries(MEASURED_LABEL_OFFSETS.map((value) => [value, parseLabelOffset(value)]));
+
+/** The `match` expression form of the measured `loff` table; anything else is `[0, 0]`. */
+export function textOffsetExpression(): unknown {
+  const spec: unknown[] = ["match", ["get", "loff"]];
+  for (const key of MEASURED_LABEL_OFFSETS) {
+    spec.push(key, ["literal", [...MLT_LABEL_OFFSETS[key]]]);
+  }
+  spec.push(["literal", [0, 0]]);
+  return spec;
+}
+
+/**
+ * The MLT layer group, in paint order: every fill first, then linework (solid, then dashed), then
+ * points, then the text labels — so fine linework is never hidden under an area fill and chart
+ * text stays legible over both.
+ *
+ * Only the source-layers present in `archive.vector_layers` produce a layer.  Colour comes from
+ * the measured `color_token` table (`chartColorTokens`) with the layer-type role as the default;
+ * `point_symbols`, `soundings` and `area_patterns` carry no `color_token` in the measured corpus
+ * and keep their layer-type role.
+ */
+export function mltChartLayers(
+  archive: Pick<ChartArchiveInfo, "vector_layers">,
+  palette: ChartPalette,
+): ChartStyle["layers"] {
+  const present = new Set(archive.vector_layers);
+  const layers: ChartStyle["layers"] = [];
+  const halo = haloFor(palette);
+  const colourByToken = (fallback: ChartColorRole) =>
+    tokenMatch("color_token", CHART_COLOR_TOKEN_ROLES, palette, fallback);
+
+  if (present.has(MLT_SOURCE_LAYERS.areas)) {
+    const fill = colourByToken(layerFallbackRole(MLT_SOURCE_LAYERS.areas)) as FillPaint["fill-color"];
+    layers.push({
+      id: "mlt-areas",
+      type: "fill",
+      source: CHART_SOURCE_ID,
+      "source-layer": MLT_SOURCE_LAYERS.areas,
+      // Opaque: S-52 fills are specified values and an alpha would blend them into colours the
+      // table does not name (the palette module's own rule).  The token decides land vs water.
+      paint: { "fill-color": fill, "fill-outline-color": fill },
+    });
+  }
+
+  if (present.has(MLT_SOURCE_LAYERS.areaPatterns)) {
+    layers.push({
+      id: "mlt-area-patterns",
+      type: "fill",
+      source: CHART_SOURCE_ID,
+      "source-layer": MLT_SOURCE_LAYERS.areaPatterns,
+      paint: { "fill-color": palette.waterMid, "fill-opacity": 0.25 },
+    });
+  }
+
+  if (present.has(MLT_SOURCE_LAYERS.lines)) {
+    const linePaint = (dashed: boolean): LinePaint => ({
+      "line-color": colourByToken(layerFallbackRole(MLT_SOURCE_LAYERS.lines)) as LinePaint["line-color"],
+      "line-width": lineWidthValue() as LinePaint["line-width"],
+      "line-opacity": 0.9,
+      ...(dashed ? { "line-dasharray": [...MLT_DASHED_PATTERN] } : {}),
+    });
+    // `line-dasharray` is a data-CONSTANT paint property, so the measured `dash` string
+    // ("solid" | "dashed") is expressed as two layers over the same source-layer.
+    layers.push(
+      {
+        id: "mlt-lines-solid",
+        type: "line",
+        source: CHART_SOURCE_ID,
+        "source-layer": MLT_SOURCE_LAYERS.lines,
+        filter: ["!=", ["get", "dash"], "dashed"],
+        paint: linePaint(false),
+      },
+      {
+        id: "mlt-lines-dashed",
+        type: "line",
+        source: CHART_SOURCE_ID,
+        "source-layer": MLT_SOURCE_LAYERS.lines,
+        filter: ["==", ["get", "dash"], "dashed"],
+        paint: linePaint(true),
+      },
+    );
+  }
+
+  if (present.has(MLT_SOURCE_LAYERS.pointSymbols)) {
+    layers.push({
+      id: "mlt-point-symbols",
+      type: "circle",
+      source: CHART_SOURCE_ID,
+      "source-layer": MLT_SOURCE_LAYERS.pointSymbols,
+      paint: {
+        "circle-color": palette.navaid,
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 2, 15, 3.6],
+        "circle-stroke-color": palette.rim,
+        "circle-stroke-width": 1,
+      },
+    });
+  }
+
+  if (present.has(MLT_SOURCE_LAYERS.soundings)) {
+    layers.push(
+      {
+        id: "mlt-soundings",
+        type: "circle",
+        source: CHART_SOURCE_ID,
+        "source-layer": MLT_SOURCE_LAYERS.soundings,
+        paint: {
+          "circle-color": palette.text,
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 1.2, 16, 2],
+          "circle-opacity": 0.9,
+        },
+      },
+      {
+        // The depth IS the label.  Only a numeric depth renders text: a feature whose `depth` is
+        // missing or null is skipped by the filter instead of printing "null" on the chart.
+        id: "mlt-soundings-label",
+        type: "symbol",
+        source: CHART_SOURCE_ID,
+        "source-layer": MLT_SOURCE_LAYERS.soundings,
+        minzoom: 12,
+        filter: ["==", ["typeof", ["get", "depth"]], "number"],
+        layout: {
+          "text-field": ["to-string", ["get", "depth"]],
+          "text-font": [CHART_FONT_STACK],
+          "text-size": 11,
+          "text-anchor": "top",
+          "text-optional": true,
+        },
+        paint: {
+          "text-color": palette.text,
+          "text-halo-color": halo,
+          "text-halo-width": 1.5,
+        },
+      },
+    );
+  }
+
+  if (present.has(MLT_SOURCE_LAYERS.text)) {
+    const haloFallback: ChartColorRole =
+      haloFor(palette) === palette.haloLight ? "haloLight" : "haloDark";
+    layers.push({
+      // Charted text, laid out where the chart put it (`halign`/`valign` → `text-anchor`, the
+      // measured `loff` → `text-offset`) and decluttered: with `allow-overlap` every label drew on
+      // top of the next, and a multi-line aid name (LIGHTS, BRIDGE) collapsed into one block over
+      // the soundings.  Collision detection now owns placement, and the `mlt-soundings-label`
+      // layer sits EARLIER in the stack, so a SOUNDG numeral is placed before any text label —
+      // the numeral wins the collision.
+      id: "mlt-text",
+      type: "symbol",
+      source: CHART_SOURCE_ID,
+      "source-layer": MLT_SOURCE_LAYERS.text,
+      layout: {
+        "text-field": ["get", "text"],
+        "text-font": [CHART_FONT_STACK],
+        "text-size": ["to-number", ["get", "font_size_px"], 11],
+        "text-anchor": textAnchorExpression() as SymbolLayout["text-anchor"],
+        "text-offset": textOffsetExpression() as SymbolLayout["text-offset"],
+        // Two or three compact lines instead of one tall block, and a padded collision box so
+        // neighbouring labels do not touch.
+        "text-line-height": 1.1,
+        "text-padding": 2,
+        "text-allow-overlap": false,
+        "text-ignore-placement": false,
+      },
+      paint: {
+        "text-color": colourByToken(layerFallbackRole(MLT_SOURCE_LAYERS.text)) as SymbolPaint["text-color"],
+        "text-halo-color": tokenMatch(
+          "halo_color_token",
+          CHART_HALO_TOKEN_ROLES,
+          palette,
+          haloFallback,
+        ) as SymbolPaint["text-halo-color"],
+        "text-halo-width": [
+          "max",
+          0.5,
+          ["min", 2, ["to-number", ["get", "halo_width"], 1]],
+        ] as SymbolPaint["text-halo-width"],
+      },
+    });
+  }
+
+  return layers;
+}

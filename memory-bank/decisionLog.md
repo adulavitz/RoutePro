@@ -2592,3 +2592,278 @@
 - **Verification:** recorded from the operator live run; the via-pipeline watchdog behaviour is
   covered by the `f1775f4` gates, the CPU/swap cost itself is unmeasured in this repo (owed).
 
+## [2026-12-21] Slice 1 — MLT chart store: header tile type, V009 band, OpenWaters adapter, band policy
+
+- **Decision:** `chart.rs` accepts `TileType::Mlt` (0x06) alongside `TileType::Mvt`; `tile_type`
+  is derived from the archive **header** (`"mvt"` / `"mlt"`), never from metadata — the pre-baked
+  OpenWaters archives declare `format: "pbf"` while the header says MLT, and the mismatch is
+  logged once (the header wins). `has_soundings` is also true for a `soundings` layer (the
+  tile57 source-layer name; NOAA-en converted archives keep `soundg.DEPTH`).
+- **Rationale:** every OpenWaters `.pmtiles` was refused at open ("serves MVT only"); MapLibre
+  6.22 decodes MLT when the vector source states `encoding: "mlt"`, so the backend must admit the
+  archive before the front end can name the encoding. `pmtiles 0.28.1` already carries
+  `TileType::Mlt` and its `application/vnd.maplibre-vector-tile` content type — no crate change.
+- **Decision:** **V009** (`V009__chart_store_band.sql`) adds `chart_archives.band TEXT NOT NULL
+  DEFAULT ''` (registered in `MIGRATIONS` in the same change; V001–V008 untouched). The band
+  policy itself is a Rust `const` (`chart_band::BAND_POLICY`: overview 5–8 … berthing 16–18, with
+  priority 0…5), **not** a SQLite table.
+- **Rationale:** the catalog is replaced wholesale on every refresh, so the installed chart keeps
+  its own copy of the band; the policy is six rows of S-52-derived guidance that is never user
+  data, and a seeded-but-never-written table would be a second place to look for something that is
+  code. A fork that needs per-install tuning adds V010 with the table and swaps one lookup.
+- **Decision:** `chart_band::effective_min_zoom` raises a header floor **only when the header
+  stated none** (`if header_min != 0 { return header_min; }`), and never above the archive's own
+  ceiling; `normalise_band` folds the OpenWaters `harbor` onto the NOAA `harbour` spelling.
+- **Rationale:** every pre-baked archive declares `min_zoom = 0`, so without a floor all bands fit
+  every zoom and the coarsest chart can win; a converted NOAA archive already declares 9 and must
+  keep its exact behaviour. One vocabulary keeps the catalog facets and the policy in step.
+- **Decision:** new `openwaters-enc` adapter (`chart_openwaters.rs` + `OpenWatersAdapter` in
+  `SOURCE_ADAPTERS`, `SOURCE_KINDS` 3 → 4) reads the STAC chain
+  `catalog.json → links[rel=child] → collection → links[rel=items] → items.json`, refuses any URL
+  off `tiles.openwaters.io` (links, payload hrefs and redirects), requires a 64-hex
+  `file:checksum` and a non-zero `file:size` (a cell failing either is skipped and counted), and
+  caches the verified payload at `sources/openwaters/<cell>/<revision>/<cell>.pmtiles` — the
+  exact five-component shape `chart_pipeline::guarded_bundle_dir` accepts.
+- **Rationale:** the payload is a finished, immutable `.pmtiles`, so the existing
+  acquire → verify → stage → commit path installs it with **no** conversion boundary and **no** new
+  IPC command, capability or table. The remote `items.json` is untrusted input; the host allowlist
+  and the checksum requirement are what make it safe to follow. No new schema: the existing
+  `chart_bundles` row is the provenance record for the cached payload.
+- **Decision:** `chart_download.rs` is parameterised (`enforce_url(hosts, …)`,
+  `fetch_text_capped_for(…, accept)`, `download_to_file_for(…)`); the NOAA wrappers stay verbatim.
+  The User-Agent is `routepro-tile-sandbox/<ver> (<contact>)` with the contact resolved from
+  `TMT_HTTP_CONTACT`, else `TMT_SUPPORT_EMAIL`, else `https://github.com/adulavitz/routepro`; a
+  non-2xx failure quotes up to 200 characters of the response body on one line.
+- **Rationale:** `tiles.openwaters.io` answers `HTTP 403 browser_user_agent_without_browser_headers`
+  without a project-identifying agent, and a bare "HTTP 403" hides the server's own reason. The
+  fallback keeps a personal address out of the binary while still satisfying the host.
+- **Decision:** the inventory prefers the **catalog entry's title** over the archive's embedded
+  name, and `ChartCoverage` publishes `band`, `band_priority` (from the policy) and the effective
+  `min_zoom`; `pickChartForView` ranks by `band_priority` before comparing extents (`null` ranks
+  below every band, so unbanded archives keep the old ordering).
+- **Rationale:** every OpenWaters archive calls itself `"chartplotter"`; and with `min_zoom = 0`
+  the extent-only tie-break let a harbour cell win at coastal zooms. The policy is owned by Rust
+  and mirrored as one number — no second band table in TypeScript.
+- **Verification:** `cargo test --lib` **234 passed, 0 failed, 2 ignored** (20 new tests: 6 band
+  policy, 10 OpenWaters catalog/URL/path, the MLT-archive open + the replaced refusal test, 3
+  download/UA/host); `cargo check --all-targets` **0 warnings**; `npx tsc --noEmit` 0;
+  `check:catalog` OK (V009 registered, `chart_openwaters.rs` under the no-network-crate scan, band
+  mirrors pinned); `check:display` OK (228); `check:telemetry` OK; `check:view` OK (**25** unit
+  checks, up from 19 — band priority); `npm run build` OK (9.6 s); `git diff --check` clean.
+  Owed: `npm run tauri:dev` smoke on `US3LA1CD` / `US4LA1EO`, and Slice 2 (`encoding: "mlt"` and
+  the MLT layer group — an MLT archive still renders an empty style until then).
+
+## [2026-12-21] Slice 2 — MLT style adapter, `pick_areas` exclusion, click-to-inspect
+
+- **Diagnosis first (measured, not assumed).** The 3 installed OpenWaters cells were NOT blocked:
+  the log shows `style built for archive ce8ebfcff713f2be (day)` four times and **zero**
+  `served its first tile` lines for those archive ids. `chartStyle.ts::chartSourceAndLayers`
+  builds S-57 acronym layers (`depare`, `soundg`, `lights` …) and filters them against
+  `archive.vector_layers`; an MLT archive carries `areas / area_patterns / lines / point_symbols /
+  soundings / text / pick_areas`, so the filtered list was **empty** — and MapLibre never loads a
+  source no layer references. Hence coverage outlines and tile borders only. Second, by design:
+  `effective_min_zoom` raises an MLT archive's `0` floor to its band's floor (approach 12,
+  harbour 14), so at z9–z11 `zoomFitsArchive` is false and auto-switch keeps the MVT chart;
+  manual `Use` still activates it (that path has no zoom gate), which is how the 10:49:31
+  `auto-switched to archive ce8ebfcff713f2be` line happened. Neither is an activation bug.
+- **Decision:** `chartMltStyle.mltChartLayers(archive, palette)` is a separate layer group chosen by
+  `archive.tile_type === "mlt"`, filtered by `archive.vector_layers`: `areas` (land vs water by
+  `class`), `area_patterns`, `lines`, `point_symbols`, `soundings`; **`pick_areas` is never drawn**
+  (a hit-target duplicate of `areas`) and **`text` is deferred** to the glyph slice. Paint order is
+  every fill, then linework, then points. Colour comes from the existing `ChartPalette` roles only.
+- **Rationale:** the tile57 source-layer vocabulary is not the S-57 acronym one; a second layer
+  group is the smallest honest change and leaves the converted-NOAA path untouched (Rule 12).
+- **Decision:** `chartMltStyle.vectorSourceEncoding(archive)` returns `{ encoding: "mlt" }` for an
+  MLT archive and `{}` otherwise; `chartStyle.ts` spreads it onto the `chart` **and** backdrop
+  sources, and never contains a literal `encoding: "mlt"` (pinned by `check:view`).
+- **Rationale:** the encoding is a property of the archive's header (`tile_type`), not of the
+  build: a global `encoding` would blank the MVT backdrop and every converted NOAA chart. MapLibre
+  6.22 decodes MLT only with it set; the `routepro-tile://` protocol — like pmtiles — carries no
+  encoding in its TileJSON.
+- **Decision:** `src/chartInspect.ts` is the pure click→rows helper: chart source only,
+  `INSPECT_EXCLUDED_SOURCE_LAYERS = ["pick_areas"]`, dedupe on (source-layer, class, geometry),
+  `s57` parsed defensively (a JSON **string**; an unparsable bag is kept verbatim, never thrown),
+  capped at `MAX_INSPECT_ROWS = 40`, and `inspectAt` reports the dropped-hit count. `ChartView`
+  queries on **click only** (`map.on("click")`, `map.off("click")` in the effect cleanup — no
+  pointermove query, so the HUD rAF path stays the only per-pointer work).
+- **Rationale:** the spike measured `pick_areas` duplicating `areas` on every click; dedupe and a
+  cap keep the panel readable at low zoom, and quoting the dropped count keeps the filter honest
+  (Rule 8) rather than silently hiding hits. The click result is cleared when the active archive
+  changes (a swap makes the rows stale) and kept across scheme/brightness changes.
+- **Decision:** `ChartFeatureInspector.tsx` composes `Card` / `CardHeader` / `CardBody` / `Button`
+  and the `ui-defrow` / `ui-scroll` / `ui-hint` / `ui-mono` primitives; read-only facts are plain
+  text with hairline dividers (no `Badge` — `ui-standards.md` §7); it is a `region`, not a modal,
+  so the operator keeps panning; `Esc` closes it and focus returns to the previously focused
+  element. It is a sibling of the MapLibre container (`.chart-inspect`, bottom-right, z-index 120),
+  layout geometry only, every value a token. `pick_areas`/`text` are not in the panel.
+- **Rationale:** an inspector is telemetry output for a map gesture, not a form; a modal would
+  block the map and a popover needs a trigger control that does not exist. Native `<details>`
+  carries the S-57 bag without adding a component.
+- **Decision:** the catalog list now shows the ENC cell id as plain metadata text
+  (`cellIdLabel(entry.entry_id)` — `openwaters-enc:US4LA1FK` → `US4LA1FK`).
+- **Rationale:** with three bands of one cell family installed the region/title alone does not
+  identify a cell; the id is already in the record, so no schema or IPC change.
+- **Deferred (named):** `text` symbol rendering (Slice 3, embedded Noto Sans 0–255), the
+  `color_token` → `--chart-*` role table (Slice 3), per-layer `minzoom` staggering inside the MLT
+  group, the Tile57 JSON style knobs (deliberately NOT in SQLite — any future style variant is a
+  preset feeding the one `mltChartLayers` builder), and `zoomBandFor` reading a band zoom pair.
+- **Verification:** `npx tsc --noEmit` 0; `check:view` **72** unit checks (was 25 — MLT encoding,
+  layer group, order, exclusion, dedupe, s57 parse, cap, click-only wiring); `check:display` 228;
+  `check:telemetry`, `check:catalog`, `check:palette`, `check:tokens` (145/4), `check:symbols` OK;
+  `npm run build` exit 0 (15 s, 151 modules); `git diff --check` clean; App.css brace-balanced with
+  the new block at depth 0. **`cargo test --lib` / `cargo check --all-targets` were not re-run** —
+  `tauri dev` (PID 26720) holds the build directory (measured: the command blocks on the file lock
+  and was killed at 25 s) and **no `.rs` file changed in this slice**; Slice 1's last measurement
+  stands at 234 passed / 0 failed / 2 ignored and 0 warnings.
+  Owed: the `tauri:dev` visual smoke (MLT activates and paints, click shows rows without
+  `pick_areas`, bands take turns on zoom, an MVT chart is unchanged).
+
+## [2026-12-21] Slice 2 polish + open code review (display title, band grace, conversion state)
+
+- **Symptom:** the status bar read `Chart chartplotter` for an installed OpenWaters cell.  **Cause:**
+  the strip is fed by `chartStatusTelemetry(status.active, …)`, and `status.active` is the
+  `ChartArchiveInfo` of the open file, whose `title` is the archive's own metadata `name` — every
+  pre-baked archive calls itself `"chartplotter"`.  The catalog title was already stored in
+  `chart_archives.title` (Slice 1) but only `ChartCoverage.title` carried it.
+- **Decision:** `chart_store::display_title(row_title, info)` — the inventory row's title wins when
+  it records one — applied in `status()` (the active record) and in `activate_installed_inner` /
+  `commit_staged` (the records the activate commands return), so the status bar, the drawer, the
+  map's accessible name and the install log all agree.  `ChartArchiveInfo.title` documents the rule;
+  the archive's own metadata name is still what `ChartArchive::open` reports.
+- **Rationale:** one rule in the one place that owns the inventory, instead of a TS join in every
+  consumer.  A directly picked file has no catalog title and keeps the file's own name (honest).
+- **Decision:** `chart_band::BAND_FLOOR_GRACE = 1`: `effective_min_zoom` and `offer_zoom_range`
+  subtract one zoom from a band's `min_zoom`, **only** in the `header_min == 0` branch that already
+  existed.  Approach 11–13, harbour 13–16, coastal 9–11, berthing 15–18, general 7–10,
+  overview 4–8.
+- **Rationale:** a whole-cell view of an approach cell lands at z11–12 on a 1200 px canvas, so a
+  hard floor of 12 engaged the chart only when it filled the screen edge to edge; one step lets the
+  band take over with a margin.  `if header_min != 0 { return header_min; }` is untouched — every
+  converted NOAA chart keeps its declared floor exactly (pinned by
+  `the_grace_is_exactly_one_zoom_and_never_reaches_a_declared_floor`).  Where two bands overlap by
+  the grace zoom, the higher band priority wins (`pickChartForView`), so a more detailed band takes
+  the boundary — checked at z11 and z13 in `check:view`.  `offer_zoom_range` carries the same grace
+  so the catalog line and the coverage row agree.
+- **Review fix — conversion state (real bug).** `chart_catalog::build_view` derived
+  `conversion_state` from `is_remote` alone and `plan_install` from `is_remote || receipt`, so every
+  OpenWaters cell (remote, `payload_form = "pmtiles"`) reported **`conversion_state: "pending"`**,
+  the dry-run summary counted `install_count: 0` + one `conversion_pending` entry, and the modal
+  offered a conversion hint that can never complete.  The install itself worked because
+  `install_catalog_entries` does not gate on the pending list — the summary the operator reads
+  before clicking Install was wrong.  Fix: conversion is required only for
+  `payload_form == "s57-enc-zip"`; new test
+  `an_openwaters_pmtiles_entry_downloads_and_installs_with_no_conversion_step` pins plan + view.
+- **Review fix — unbounded error body (real, low).** `chart_download` read a failing response with
+  `response.text()`, so a hostile or misconfigured server could turn an HTTP error into an
+  unbounded allocation; `read_error_body` now caps the read at `BODY_READ_LIMIT_BYTES` (4 KiB) and
+  records a read failure instead of swallowing it.
+- **Review fix — dead code.** `chartInspect::droppedInspectHits` had no caller (`inspectAt` carries
+  the count); removed.
+- **Reviewed and left as-is:** no `noaa-enc` special-casing in the catalog view/plan paths (only in
+  tests); `chart_convert::conversion_target` already refuses a non-S57 entry with a named reason;
+  `chart_bundles` reuse for the cached payload passes `guarded_bundle_dir`; Windows locking order in
+  `commit_staged` (invalidate reader → rename inside the transaction → retire after commit) is the
+  reviewed-safe sequence and is covered by the reinstall test; V001–V008 untouched.
+- **Follow-ups (not fixed, named):** the payload cache under `sources/openwaters/<cell>/<oldrev>/`
+  is only reclaimed by the pipeline flush, not on an overwrite; a directly picked MLT file still
+  shows the archive's own `"chartplotter"` name (catalog installs are unaffected — `coverage.name`
+  could become the fallback title); the `format "pbf"` warning repeats once per open.
+- **Verification:** `cargo test --lib` **236 passed, 0 failed, 2 ignored**; `cargo check
+  --all-targets` **0 warnings**; `npx tsc --noEmit` 0; `check:view` **75** checks; `check:display`
+  228; `check:telemetry` / `check:catalog` OK; `npm run build` exit 0 (154 modules);
+  `git diff --check` clean.  Note: the live `tauri dev` session was stopped to release the build-dir
+  lock (`os error 32` on `tauri.conf.json`/resources) and must be restarted for the visual pass.
+
+## [2026-12-21] Slice 3 — measured color_token map, width/dash, embedded-glyph text and soundings
+
+- **Measured first** (read-only audit over the installed OpenWaters MLT archives `11e3ea2269e704ed`
+  US4LA1FL, `311f5f6571999838` US4LA1FK, `ce8ebfcff713f2be` US5FOCCA — 64,502 features, 3,151 tiles,
+  0 decode failures): 13 distinct `color_token` values (lines CSTLN/CHBLK/LANDF/CHGRD/CHMGD/DEPCN/
+  TRFCD/CHGRF; areas LANDA/DEPVS/DEPIT/CHBRN/DEPMS; text CHBLK/CHMGD), one `halo_color_token`
+  (CHWHT, text), `dash` a **string** (`"solid"` 22,768 / `"dashed"` 9,210), `width_px` a number
+  0.907–6.047, `font_size_px` 10/12, `halo_width` 1, `depth` a number on all 1,290 soundings, and
+  **0 text labels with a code point > U+00FF** (1,614 labels).  `point_symbols`, `soundings` and
+  `area_patterns` carry no `color_token` at all.
+- **Decision:** `src/chartColorTokens.ts` maps every measured token to the palette role `theme.css`
+  already names for it (`--chart-water` DEPVS, `--chart-water-mid` DEPMS, `--chart-land` LANDA,
+  `--chart-land-edge` CSTLN, `--chart-contour` DEPCN, `--chart-text` CHBLK …) plus the four roles
+  the token sheet names that this sample did not use (CHRED/CHYLW/CHGRN/MARBL).  `lineDashFor`,
+  `clampLineWidth`, `layerFallbackRole`, `tokenColorPairs`.  **No raw hex anywhere** — the tokens
+  resolve to `--chart-*` roles only.
+- **Decision:** the layers paint `["match", ["get","color_token"], …tokens…, palette[fallback]]`, the
+  default being the layer-type role, so an unmeasured token still paints; the click-to-inspect path
+  (the only place a token is actually observed) reports an unknown token once through an INJECTED
+  `logWarn` (`reportUnknownColorTokens`) — `chartColorTokens` stays import-free so the gate script
+  can load it in plain Node.
+- **Decision:** `lines` is split into `mlt-lines-solid` / `mlt-lines-dashed` on `dash`
+  (`line-dasharray` is a data-CONSTANT paint property) and both carry a data-driven, clamped
+  `width_px`; `areas` is one opaque layer coloured by token (S-52 fills are specified values — an
+  alpha would blend them into unnamed colours); `text` renders `["get","text"]` with
+  `font_size_px`, a `color_token` colour and a `halo_color_token` halo (`halo_width` clamped);
+  `soundings` keeps its dot and adds `["to-string",["get","depth"]]` behind
+  `["==",["typeof",["get","depth"]],"number"]` so a missing/null depth prints nothing; `pick_areas`
+  is still never drawn.
+- **Decision:** the font stack name moved to `src/chartFonts.ts` (`CHART_FONT_STACK`), re-exported
+  by `chartStyle.ts`; both styles import it and the gate-loaded modules stay free of `logging`
+  (which pulls `./ipc`, unloadable in plain Node).  `mltChartStyle`'s runtime imports are
+  extension-qualified (`.ts`) per the `chartDisplayPlan.ts` convention.
+- **Decision:** `chart_glyphs.rs::glyphs` records the FIRST unheld range with one `log::warn!`
+  (`OUT_OF_RANGE_LOGGED` AtomicBool) and still answers empty bytes — the measured labels are all
+  inside U+0000–U+00FF, so a future blank label has a record instead of silence (Rule 8).
+- **Rationale:** the spike proved the tokens exist but published no style schema; the installed
+  cells are the only honest source.  Mapping onto existing roles keeps Rule 7 (one token sheet, no
+  second palette) and the Dusk/Night remap comes free.  Tile57 JSON knobs stay out of SQLite —
+  `mltChartLayers` is the single builder any future preset would feed.
+- **Verification:** `cargo test --lib` **237 passed, 0 failed, 2 ignored**; `cargo check
+  --all-targets` **0 warnings**; `npx tsc --noEmit` 0; `check:view` **125** checks (token table,
+  expressions, dash split, width clamp, one-shot warn); `check:display` 228; `check:telemetry`,
+  `check:catalog`, `check:palette`, `check:tokens` 145/4, `check:symbols` OK; `npm run build` exit
+  0 (156 modules, JS 1,527.95 kB); `git diff --check` clean.  (The live `tauri dev` session was
+  stopped again to release the build-dir lock — restart for the visual pass.)
+- **Follow-ups:** `halign`/`valign` → `text-anchor` mapping on `text`; `symbol_name` (63 distinct
+  tile57 ids) has no sprite pack — point symbols stay circles; `point_symbols.scale` unused;
+  `area_patterns.pattern_name` not rendered as a pattern.
+
+## [2026-12-21] Slice 3 polish — chart text layout, brightness paint latch, review pass
+
+- **Measured text layout** (same audit, extended): `halign` string — center 858 / left 476 / right
+  280; `valign` string — middle 1,051 / bottom 496 / top 67; `loff` string, 6 distinct values
+  (`-1,1`, `1,1`, `2,0`, `0,-1`, `1,0`, `0,1`); `font_weight` "bold" 140; `tgrp` number, 7
+  distinct.  Both `text-anchor` and `text-offset` are **data-driven** in MapLibre 6.22.
+- **Decision:** `chartMltStyle` gains `textAnchorFor` + `textAnchorExpression` (a two-level `match`
+  on `valign` then `halign` → the eight compass anchors, default `"center"`),
+  `parseLabelOffset` (exactly two finite numbers, clamped to `MLT_LABEL_OFFSET_BOUND` 5 em, else
+  `[0, 0]`) + `textOffsetExpression` (a `match` over the six measured `loff` strings → `["literal",
+  [x, y]]`, default `[0, 0]`), and `mlt-text` gets `text-line-height: 1.1`, `text-padding: 2`,
+  `text-allow-overlap: false`, `text-ignore-placement: false`.
+- **Rationale:** the previous layer had no anchor/offset and forced every label to draw — multi-line
+  aid names (LIGHTS, BRIDGE) collapsed into one block over the sounding numerals.  Declutter now
+  owns placement and `mlt-soundings-label` sits EARLIER in the stack, so a SOUNDG numeral is placed
+  first and wins the collision.
+- **Decision:** the brightness paint effect in `ChartView` is a rAF LATCH (`paintFrameRef`), not a
+  per-change effect: the first change of a frame schedules one `requestAnimationFrame`, further
+  changes in the same frame see the latch, and the frame reads `displayRef.current` /
+  `statusRef.current` — one `planFor` + `applyDisplayPlan` per frame instead of one synchronous
+  plan+diff per change plus one in the frame.  Deps are `[display.brightness, display.scheme]`; the
+  pending frame is cancelled in the map teardown; the `idle` deferral stays latched
+  (`paintIdleRef`); `Alt+Shift+B` is untouched (gate-pinned).
+- **Rationale:** a slider drag fires a change per pointer move and the old effect cancelled and
+  re-scheduled its frame on every one, so the paint could starve until the pointer stopped; the
+  synchronous `planFor` in the effect body was the "unnecessary derived recomputation".
+- **Review pass (31 files):** no stray artifacts (untracked set is the 8 intended new sources);
+  no dead references (`MLT_LAND_CLASSES`, `MLT_DEFERRED_SOURCE_LAYERS`, `droppedInspectHits` are
+  gone); IPC mirrors aligned (`band: String` ↔ `band: string`, `band_priority: Option<u8>` ↔
+  `number | null`, `tile_type`, `ChartSourceId`); V001–V008 untouched; no lock inversion between
+  the DB mutex and the reader RwLock (`status()` lists rows then snapshots; `commit_staged` takes
+  the reader lock only after the transaction); the bounded error-body read, host allowlist, size +
+  SHA-256 verification and `safe_relative_path`/`guarded_bundle_dir` checks all hold.
+- **Verification:** `cargo test --lib` **237 passed, 0 failed, 2 ignored**; `cargo check
+  --all-targets` **0 warnings**; `npx tsc --noEmit` 0; `check:view` **152** checks (was 125);
+  `check:display` 228; `check:palette`, `check:tokens` 145/4, `check:symbols`, `check:telemetry`,
+  `check:catalog` OK; `npm run build` exit 0 (156 modules, JS 1,529.01 kB); `git diff --check` clean.
+  The dev session was stopped for the Cargo gates — restart it for the visual pass.
+- **Tomorrow (starting goal):** visual re-check in `tauri:dev` of LIGHTS text spacing (anchor /
+  offset / declutter) and the brightness-slider feel, then the next visual-fidelity slice:
+  Tile57 `symbol_name` sprite pack (63 ids) · `point_symbols.scale` · `area_patterns.pattern_name`
+  · payload-cache cleanup on overwrite (`sources/openwaters/<cell>/<oldrev>/`) · directly-picked
+  MLT title fallback (`coverage.name` as the display title when the catalog has none).

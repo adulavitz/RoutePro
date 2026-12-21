@@ -319,6 +319,7 @@ const SAMPLE_ARCHIVE = {
   ],
   has_soundings: true,
   sounding_datum: "MLLW",
+  band: "",
 };
 
 const noArchive = chartStatusTelemetry(null, "in");

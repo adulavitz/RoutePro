@@ -21,7 +21,10 @@
  *
  *   • **Only the layers the archive actually carries.**  The style is filtered against
  *     `archive.vector_layers`, so a harbour-only archive does not produce "source layer not found"
- *     warnings.
+ *     warnings.  A pre-baked MLT archive carries the tile57 source-layer vocabulary instead of
+ *     S-57 acronyms, so its layer group comes from `chartMltStyle.mltChartLayers`, and the source
+ *     takes its MLT encoding from the archive's own header via `chartMltStyle.vectorSourceEncoding`
+ *     — never a global encoding on every vector source.
  *
  *   • **The backdrop is the floor, the coverage outlines are on top — through slot anchors.**  Paint
  *     order is: sea background → backdrop land (map context) → `underlay-raster` (reserved) →
@@ -39,6 +42,8 @@ import {
   type ChartPalette,
   type ColorScheme,
 } from "./chartPalette";
+import { CHART_FONT_STACK } from "./chartFonts";
+import { mltChartLayers, vectorSourceEncoding } from "./chartMltStyle";
 import { logWarn } from "./logging";
 import type { ChartArchiveInfo, ChartBounds, ChartCoverage } from "./types";
 
@@ -52,7 +57,7 @@ type GeoJsonSourceData = Exclude<
 >;
 
 /** The one font stack the backend embeds glyphs for (`src-tauri/src/chart_glyphs.rs`). */
-export const CHART_FONT_STACK = "Noto Sans Regular";
+export { CHART_FONT_STACK } from "./chartFonts";
 
 /** The glyphs URL template — `.pbf` is part of the template, not appended by MapLibre. */
 export const CHART_GLYPHS_URL = "routepro-tile://glyphs/{fontstack}/{range}.pbf";
@@ -793,10 +798,17 @@ function chartSourceAndLayers(
   ];
 
   const present = new Set(archive.vector_layers);
-  const filtered = layers.filter((layer) => {
-    const sourceLayer = "source-layer" in layer ? layer["source-layer"] : undefined;
-    return present.has(String(sourceLayer ?? ""));
-  });
+  // A pre-baked MLT archive carries the tile57 source-layer vocabulary (areas / lines /
+  // point_symbols / soundings …), not the S-57 acronyms the converted NOAA layers above are
+  // written against — filtering those through `present` yields nothing at all, and a source no
+  // layer references is never fetched.  So the MLT group replaces the S-57 group instead.
+  const filtered =
+    archive.tile_type === "mlt"
+      ? mltChartLayers(archive, palette)
+      : layers.filter((layer) => {
+          const sourceLayer = "source-layer" in layer ? layer["source-layer"] : undefined;
+          return present.has(String(sourceLayer ?? ""));
+        });
 
   return {
     source: {
@@ -806,7 +818,12 @@ function chartSourceAndLayers(
         minzoom: archive.min_zoom,
         maxzoom: archive.max_zoom,
         bounds: archiveBounds(archive),
-        attribution: `NOAA ENC (S-57) — ${archive.title}`,
+        attribution:
+          archive.tile_type === "mlt"
+            ? `OpenWaters NOAA ENC (MLT) — ${archive.title}`
+            : `NOAA ENC (S-57) — ${archive.title}`,
+        // Per archive: the MLT encoding for an MLT archive, nothing for an MVT one.
+        ...vectorSourceEncoding(archive),
       },
     },
     layers: filtered,
@@ -851,6 +868,9 @@ export function buildChartStyle(
       minzoom: backdrop.min_zoom,
       maxzoom: backdrop.max_zoom,
       bounds: archiveBounds(backdrop),
+      // The shipped backdrop is MVT, so this spreads to nothing — and if a build ever ships an
+      // MLT backdrop, it declares its own encoding rather than inheriting the chart's.
+      ...vectorSourceEncoding(backdrop),
     };
     contextLayers.push({
       id: "backdrop-land",

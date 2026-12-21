@@ -52,6 +52,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chart::{ChartArchive, ChartArchiveInfo, ChartBounds};
 use crate::chart_acquire;
+use crate::chart_band;
 use crate::chart_catalog::{
     self, CatalogAvailability, ChartCatalogFilter, ChartCatalogSummary, ChartCatalogView,
     ChartInstallOutcome, ChartInstallPlan, ChartInstallRefusal, ChartInstallSkip,
@@ -102,8 +103,18 @@ pub struct ChartCoverage {
     /// The catalog/inventory discriminator — `s57-pmtiles` today (mirrors `KNOWN_KINDS`).
     pub kind: String,
     pub bounds: ChartBounds,
+    /// The EFFECTIVE zoom floor: the archive's own floor, raised by the band policy when the
+    /// archive stated none (`min_zoom == 0`).  An archive that declared a floor keeps it exactly,
+    /// so every converted NOAA chart is unchanged (`chart_band::effective_min_zoom`).
     pub min_zoom: u8,
+    /// The archive's own ceiling — the zoom it can actually serve.
     pub max_zoom: u8,
+    /// The usage band the chart was installed as (`chart_band` vocabulary); empty when neither
+    /// the inventory nor the active archive's metadata records one.
+    pub band: String,
+    /// `0` = coarsest … `5` = finest, from the band policy; `None` when no band is recorded.
+    /// `pickChartForView` ranks by it before comparing extents.
+    pub band_priority: Option<u8>,
     pub installed_epoch_secs: i64,
     /// 0 when the archive was installed without a catalog issue time — never a guessed date.
     pub catalog_issued_epoch_secs: i64,
@@ -258,6 +269,11 @@ struct StagedInstall {
     /// Empty for a picker-installed file, the catalog entry id for a catalog install.
     entry_id: String,
     kind: String,
+    /// The catalog entry's own title.  Preferred over the archive's embedded name: every
+    /// pre-baked OpenWaters archive calls itself "chartplotter", which names no chart.
+    title: String,
+    /// The usage band the catalog offered the chart as (already normalised); empty when unknown.
+    band: String,
     catalog_issued_epoch_secs: i64,
     staged: PathBuf,
     final_path: PathBuf,
@@ -283,6 +299,18 @@ fn cancelled_skip(entry: &CatalogEntryRow) -> ChartInstallSkip {
         title: entry.title.clone(),
         archive_id: String::new(),
         reason: "cancelled by operator".to_string(),
+    }
+}
+
+/// The title a chart is DISPLAYED with: the inventory row's title when it records one, else the
+/// archive's own metadata name.  Every pre-baked OpenWaters archive calls itself `"chartplotter"`,
+/// so the file's own name is not a usable label — the catalog title stored at install is.
+fn display_title(row_title: &str, info: &ChartArchiveInfo) -> String {
+    let trimmed = row_title.trim();
+    if trimmed.is_empty() {
+        info.title.clone()
+    } else {
+        trimmed.to_string()
     }
 }
 
@@ -428,7 +456,6 @@ impl ChartStore {
     /// The status record: the active archive, the inventory-derived coverage, or the measured
     /// reason there is no active archive.
     pub fn status(&self) -> ChartStatus {
-        let active = self.snapshot().map(|archive| archive.info().clone());
         let rows = match chart_inventory::list_archives(&self.db) {
             Ok(rows) => rows,
             Err(err) => {
@@ -436,6 +463,15 @@ impl ChartStore {
                 Vec::new()
             }
         };
+        // The inventory row is the display record: `title` is the catalog title stored at install
+        // (a pre-baked archive calls itself "chartplotter"), so it wins over the file's own name.
+        let active = self.snapshot().map(|archive| {
+            let mut info = archive.info().clone();
+            if let Some(row) = rows.iter().find(|row| row.archive_id == info.archive_id) {
+                info.title = display_title(&row.title, &info);
+            }
+            info
+        });
         let active_kind = rows
             .iter()
             .find(|row| row.is_active)
@@ -455,13 +491,27 @@ impl ChartStore {
                 );
                 continue;
             }
+            // The inventory's band is the durable copy (the catalog is replaced on every refresh).
+            // A row installed before V009 has none: the active archive's own metadata band is the
+            // only other honest source, and it costs nothing — the snapshot is already open.
+            let band = if row.band.is_empty() {
+                active
+                    .as_ref()
+                    .filter(|info| info.archive_id == row.archive_id)
+                    .map(|info| info.band.clone())
+                    .unwrap_or_default()
+            } else {
+                row.band.clone()
+            };
             coverage.push(ChartCoverage {
                 archive_id: row.archive_id.clone(),
                 title: row.title.clone(),
                 kind: row.kind.clone(),
                 bounds: row.bounds.clone(),
-                min_zoom: row.min_zoom,
+                min_zoom: chart_band::effective_min_zoom(&band, row.min_zoom, row.max_zoom),
                 max_zoom: row.max_zoom,
+                band: band.clone(),
+                band_priority: chart_band::priority_for(&band),
                 installed_epoch_secs: row.installed_epoch_secs,
                 catalog_issued_epoch_secs: row.catalog_issued_epoch_secs,
                 catalog_entry_id: row.catalog_entry_id.clone(),
@@ -599,6 +649,7 @@ impl ChartStore {
             bounds: info.bounds.clone(),
             is_active: true,
             source_revision: String::new(),
+            band: String::new(),
         };
         match chart_inventory::seed_archive(&self.db, &row) {
             Ok(true) => log::info!(
@@ -734,7 +785,8 @@ impl ChartStore {
                 row.file_name, row.archive_id
             ));
         }
-        let info = archive.info().clone();
+        let mut info = archive.info().clone();
+        info.title = display_title(&row.title, &info);
         chart_inventory::set_active(&self.db, archive_id)?;
         self.publish_snapshot(archive);
         self.stale_logged.store(false, Ordering::SeqCst);
@@ -807,6 +859,8 @@ impl ChartStore {
             StagedInstall {
                 entry_id: String::new(),
                 kind: chart_manifest::DEFAULT_KIND.to_string(),
+                title: String::new(),
+                band: String::new(),
                 catalog_issued_epoch_secs: 0,
                 staged,
                 final_path,
@@ -871,7 +925,11 @@ impl ChartStore {
             archive_id: staged.info.archive_id.clone(),
             kind: staged.kind.clone(),
             file_name: staged.file_name.clone(),
-            title: staged.info.title.clone(),
+            title: if staged.title.trim().is_empty() {
+                staged.info.title.clone()
+            } else {
+                staged.title.trim().to_string()
+            },
             catalog_entry_id: staged.entry_id.clone(),
             catalog_issued_epoch_secs: staged.catalog_issued_epoch_secs,
             installed_epoch_secs: get_current_epoch_secs(),
@@ -882,6 +940,7 @@ impl ChartStore {
             bounds: staged.info.bounds.clone(),
             is_active: activated,
             source_revision: staged.source_revision.clone(),
+            band: chart_band::normalise_band(&staged.band),
         };
         let previous_id = previous.as_ref().map(|row| row.archive_id.clone());
         let staged_path = staged.staged.clone();
@@ -937,7 +996,8 @@ impl ChartStore {
                 final_path.display()
             )
         })?;
-        let info = archive.info().clone();
+        let mut info = archive.info().clone();
+        info.title = display_title(&row.title, &info);
         if activated {
             self.publish_snapshot(Arc::new(archive));
             self.stale_logged.store(false, Ordering::SeqCst);
@@ -1023,6 +1083,30 @@ impl ChartStore {
                 "the local-file catalog is imported from a manifest file — use Import manifest…"
                     .to_string(),
             ),
+            "openwaters-enc" => {
+                let draft = crate::chart_openwaters::fetch_catalog()?;
+                let source = CatalogSourceRow {
+                    source_id: crate::chart_openwaters::OPENWATERS_SOURCE_ID.to_string(),
+                    catalog_id: draft.catalog_id.clone(),
+                    title: draft.title.clone(),
+                    issued_epoch_secs: draft.issued_epoch_secs,
+                    retrieved_epoch_secs: get_current_epoch_secs(),
+                    source_file_name: "catalog.json".to_string(),
+                    source_root: String::new(),
+                    source_url: crate::chart_openwaters::OPENWATERS_CATALOG_URL.to_string(),
+                };
+                let count =
+                    chart_inventory::replace_catalog_for_source(&self.db, &source, &draft.entries)?;
+                let summary = chart_catalog::summary_from(&source, count);
+                log::info!(
+                    "chart: OpenWaters NOAA ENC catalog refreshed — {count} pre-baked cell(s), {} without a baked asset, {} without usable coverage, {} without a verifiable payload (catalog generated {})",
+                    draft.skipped_no_asset,
+                    draft.skipped_no_coverage,
+                    draft.skipped_unverifiable,
+                    summary.issued_epoch_secs
+                );
+                Ok(summary)
+            }
             other => Err(format!(
                 "chart source \"{other}\" has no catalog feed to refresh"
             )),
@@ -1383,6 +1467,8 @@ impl ChartStore {
             StagedInstall {
                 entry_id: entry.entry_id.clone(),
                 kind: entry.kind.clone(),
+                title: entry.title.clone(),
+                band: chart_band::normalise_band(&entry.scale_band),
                 catalog_issued_epoch_secs: entry.catalog_issued_epoch_secs,
                 staged,
                 final_path,
@@ -2064,6 +2150,31 @@ mod tests {
             status.coverage[0].source_revision, "",
             "a local manifest install records no adapter revision — never a fabricated one"
         );
+        assert_eq!(
+            status.coverage[0].title, "Chart a",
+            "the catalog's own title wins over the archive's embedded name"
+        );
+        assert_eq!(
+            status.active.as_ref().expect("an active archive").title, "Chart a",
+            "the status record carries the inventory title, not the archive's own \"Test chart\""
+        );
+        let activated = store
+            .activate_installed(&status.coverage[0].archive_id)
+            .expect("reactivate the installed archive");
+        assert_eq!(
+            activated.title, "Chart a",
+            "the activate command answers with the same display title the status reports"
+        );
+        assert_eq!(
+            status.coverage[0].band, "harbour",
+            "the band the catalog offered the chart as is stored on the archive row"
+        );
+        assert_eq!(status.coverage[0].band_priority, Some(4), "harbour is priority 4");
+        assert_eq!(
+            status.coverage[0].min_zoom, 2,
+            "the band floor is clamped to the archive's own ceiling (2), never above it"
+        );
+        assert_eq!(status.coverage[0].max_zoom, 2);
         assert_eq!(
             found_bytes(tile(&store, 1, 1, 1).expect("tile")),
             CENTRE_TILE

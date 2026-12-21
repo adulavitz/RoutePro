@@ -1030,6 +1030,7 @@ mod tests {
             },
             is_active: true,
             source_revision: "6.0".to_string(),
+            band: "harbour".to_string(),
         }
     }
 

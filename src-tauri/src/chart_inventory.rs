@@ -76,6 +76,9 @@ pub struct ArchiveRow {
     pub is_active: bool,
     /// Adapter revision identity carried at install (`edtn.updn` for NOAA; empty for a checksum join).
     pub source_revision: String,
+    /// The usage band the chart was installed as (`chart_band` vocabulary); empty when not
+    /// recorded — a directly picked file, or a row installed before V009.
+    pub band: String,
 }
 
 /// State codes are stored as a comma-separated list; empty string means none recorded.
@@ -120,12 +123,13 @@ fn archive_from_row(row: &Row<'_>) -> rusqlite::Result<ArchiveRow> {
         },
         is_active: row.get::<_, i64>(15)? != 0,
         source_revision: row.get(16)?,
+        band: row.get(17)?,
     })
 }
 
 const ARCHIVE_COLUMNS: &str = "archive_id, kind, file_name, title, catalog_entry_id, \
     catalog_issued_epoch_secs, installed_epoch_secs, bytes, payload_sha256, min_zoom, max_zoom, \
-    min_longitude, min_latitude, max_longitude, max_latitude, is_active, source_revision";
+    min_longitude, min_latitude, max_longitude, max_latitude, is_active, source_revision, band";
 
 fn source_from_row(row: &Row<'_>) -> rusqlite::Result<CatalogSourceRow> {
     Ok(CatalogSourceRow {
@@ -624,8 +628,8 @@ pub fn insert_archive_tx(tx: &Transaction<'_>, row: &ArchiveRow) -> rusqlite::Re
              (archive_id, kind, file_name, title, catalog_entry_id, catalog_issued_epoch_secs,
               installed_epoch_secs, bytes, payload_sha256, min_zoom, max_zoom,
               min_longitude, min_latitude, max_longitude, max_latitude, is_active,
-              source_revision)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+              source_revision, band)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
          ON CONFLICT(archive_id) DO UPDATE SET
              kind = excluded.kind,
              file_name = excluded.file_name,
@@ -642,7 +646,8 @@ pub fn insert_archive_tx(tx: &Transaction<'_>, row: &ArchiveRow) -> rusqlite::Re
              max_longitude = excluded.max_longitude,
              max_latitude = excluded.max_latitude,
              is_active = excluded.is_active,
-             source_revision = excluded.source_revision",
+             source_revision = excluded.source_revision,
+             band = excluded.band",
         params![
             row.archive_id,
             row.kind,
@@ -661,6 +666,7 @@ pub fn insert_archive_tx(tx: &Transaction<'_>, row: &ArchiveRow) -> rusqlite::Re
             row.bounds.max_latitude,
             if row.is_active { 1_i64 } else { 0_i64 },
             row.source_revision,
+            row.band,
         ],
     )?;
     Ok(())
@@ -783,6 +789,7 @@ mod tests {
             bounds: entry("x", "s57-pmtiles", None).bounds,
             is_active: active,
             source_revision: String::new(),
+            band: String::new(),
         }
     }
 

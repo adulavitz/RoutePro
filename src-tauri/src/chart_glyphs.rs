@@ -28,10 +28,18 @@ const NOTO_SANS_0_255: &[u8] = include_bytes!("../assets/glyphs/noto-sans-regula
 /// Highest code point a glyph range may name.
 const MAX_CODE_POINT: u32 = 0x10_FFFF;
 
+/// One record for the first out-of-range range the renderer asks for.  The OpenWaters GoM cells
+/// carry 1,614 text labels and none uses a code point above U+00FF (measured), but a future cell
+/// may — a blank glyph is the right answer, and one log line is how an operator learns why the text
+/// is blank instead of finding "no record" (Rule 8).
+static OUT_OF_RANGE_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Answers the glyph PBF for one range of one font stack.
 ///
-/// Returns the embedded bytes for the held range, an empty vector for any other well-formed range,
-/// and `Err` for a malformed range or an unknown font stack.
+/// Returns the embedded bytes for the held range, an empty vector for any other well-formed range
+/// (MapLibre draws a blank glyph — never an error, never a tile-error storm), and `Err` for a
+/// malformed range or an unknown font stack, because those mean the style is wrong.  The first
+/// out-of-range request is recorded once.
 pub fn glyphs(fontstack: &str, range: &str) -> Result<Vec<u8>, String> {
     if fontstack.trim() != FONTSTACK {
         return Err(format!(
@@ -44,7 +52,20 @@ pub fn glyphs(fontstack: &str, range: &str) -> Result<Vec<u8>, String> {
         Ok(NOTO_SANS_0_255.to_vec())
     } else {
         // A held-but-empty answer: the range is valid, this build simply has no glyphs for it.
+        note_out_of_range(range);
         Ok(Vec::new())
+    }
+}
+
+/// Records the first unheld range once — the renderer asked for glyphs this build does not carry.
+fn note_out_of_range(range: &str) {
+    use std::sync::atomic::Ordering;
+    if !OUT_OF_RANGE_LOGGED.swap(true, Ordering::SeqCst) {
+        log::warn!(
+            "chart glyphs: the renderer asked for range {range}, which this build does not carry \\
+             — it embeds \"{FONTSTACK}\" U+0000–U+00FF only, so those code points render blank \\
+             (logged once)"
+        );
     }
 }
 
@@ -90,6 +111,26 @@ mod tests {
     fn an_unheld_range_answers_empty_rather_than_failing() {
         let bytes = glyphs(FONTSTACK, "256-511").expect("a valid but unheld range");
         assert!(bytes.is_empty(), "an unheld range renders as blank, not as an error");
+    }
+
+    #[test]
+    fn an_unheld_range_is_recorded_once_and_never_becomes_an_error() {
+        assert!(
+            glyphs(FONTSTACK, "256-511").expect("still a valid range").is_empty(),
+            "an unheld range stays an empty answer"
+        );
+        assert!(
+            OUT_OF_RANGE_LOGGED.load(std::sync::atomic::Ordering::SeqCst),
+            "the first unheld range must set the one-shot record"
+        );
+        assert!(
+            glyphs(FONTSTACK, "512-767").expect("a second unheld range").is_empty(),
+            "a later unheld range is still blank, never an error"
+        );
+        assert!(
+            !glyphs(FONTSTACK, "0-255").expect("the held range").is_empty(),
+            "the held range is unaffected by the one-shot record"
+        );
     }
 
     #[test]

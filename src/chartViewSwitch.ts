@@ -12,8 +12,10 @@
  *     clips outside its own `min_zoom`/`max_zoom`, so a chart that cannot render at this zoom is
  *     never a match).
  *  2. The centre decides first: archives whose extent contains the centre.  When several overlap
- *     there, the **smallest extent wins** — the largest-scale (harbour) chart over an approach
- *     chart, which is what a plotter does.
+ *     there, the **highest band priority wins** (`ChartCoverage.band_priority`, published by the
+ *     Rust band policy — every pre-baked archive declares `min_zoom 0`, so its header cannot say
+ *     which band it is); with no band recorded, or the same band, the **smallest extent wins** —
+ *     the largest-scale chart over a coarser one, which is what a plotter does.
  *  3. Only when no archive contains the centre does the viewport fall back to archives that merely
  *     intersect it, and then the one covering the largest share of the viewport wins — a small
  *     chart clipping a corner must not take over the screen from the chart filling it.
@@ -112,6 +114,12 @@ export function pickChartForView(
   const containing = fitted.filter((archive) => boundsContainCenter(archive.bounds, center));
   if (containing.length > 0) {
     const ranked = [...containing].sort((a, b) => {
+      // Band priority first: the finest band covering the centre wins over a coarser one, even
+      // when the coarser chart's extent happens to be smaller.  `null` ranks below every band, so
+      // archives with no recorded band keep the extent-only ordering they always had.
+      const priorityA = a.band_priority ?? -1;
+      const priorityB = b.band_priority ?? -1;
+      if (priorityA !== priorityB) return priorityB - priorityA;
       const delta = boundsArea(a.bounds) - boundsArea(b.bounds);
       if (Math.abs(delta) > AREA_EPSILON) return delta;
       return activeFirst(a, b);

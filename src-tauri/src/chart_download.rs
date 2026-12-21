@@ -21,17 +21,73 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
+use reqwest::header::ACCEPT;
 use reqwest::redirect::Policy;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::chart_source::{https_host_and_path, noaa_host_allowed};
+use crate::chart_source::{https_host_and_path, noaa_host_allowed, NOAA_ENC_HOSTS};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-const USER_AGENT: &str = concat!("routepro-tile-sandbox/", env!("CARGO_PKG_VERSION"));
 const CHUNK_BYTES: usize = 64 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
+/// Fallback contact for the User-Agent when neither build variable is set.  The tile host refuses
+/// a request whose agent does not identify its project WITH a contact
+/// (`browser_user_agent_without_browser_headers`), so the agent always carries one.
+const FALLBACK_CONTACT: &str = "https://github.com/adulavitz/routepro";
+/// How much of an error response body is quoted in the failure sentence.
+const BODY_PREFIX_CHARS: usize = 200;
+/// Hard cap on how much of a FAILING response body is ever read.  A hostile or misconfigured
+/// server must not be able to turn an HTTP error into an unbounded allocation.
+const BODY_READ_LIMIT_BYTES: u64 = 4096;
+
+/// The contact the User-Agent names: `TMT_HTTP_CONTACT` when the build sets it, else
+/// `TMT_SUPPORT_EMAIL`, else the project URL.  A blank value falls through to the next source —
+/// the agent never goes out with an empty contact.
+pub fn http_contact() -> &'static str {
+    let candidate = option_env!("TMT_HTTP_CONTACT")
+        .or(option_env!("TMT_SUPPORT_EMAIL"))
+        .unwrap_or("");
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() {
+        FALLBACK_CONTACT
+    } else {
+        trimmed
+    }
+}
+
+/// The User-Agent every request sends: `routepro-tile-sandbox/<version> (<contact>)`.
+pub fn user_agent() -> String {
+    format!("routepro-tile-sandbox/{} ({})", env!("CARGO_PKG_VERSION"), http_contact())
+}
+
+/// One line of an error response body, for the failure sentence — a bare "HTTP 403" hides the
+/// server's own reason (`browser_user_agent_without_browser_headers`, for one).
+fn body_note(body: &str) -> String {
+    let flattened: String = body
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(BODY_PREFIX_CHARS)
+        .collect();
+    if flattened.is_empty() {
+        String::new()
+    } else {
+        format!(" — the server said: {flattened}")
+    }
+}
+
+/// Reads at most [`BODY_READ_LIMIT_BYTES`] of a failing response body (bounded on purpose — see
+/// the constant).  A read error is recorded and the sentence still carries the status code.
+fn read_error_body(response: reqwest::blocking::Response) -> String {
+    let mut body = String::new();
+    if let Err(err) = response.take(BODY_READ_LIMIT_BYTES).read_to_string(&mut body) {
+        log::debug!("chart: the error response body could not be read ({err})");
+    }
+    body
+}
 
 /// A cooperative cancellation flag shared between the job registry and a running download.
 #[derive(Clone, Default)]
@@ -242,9 +298,22 @@ fn client() -> Result<Client, String> {
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
         .redirect(Policy::limited(3))
-        .user_agent(USER_AGENT)
+        .user_agent(user_agent())
         .build()
         .map_err(|err| format!("the HTTP client could not be configured ({err})"))
+}
+
+/// Refuses any URL that is not https on one of `hosts` — the allowlist belongs to the source
+/// adapter that owns the URL, so a catalog can never redirect the downloader to another origin.
+pub fn enforce_url(hosts: &[&str], url: &str) -> Result<(), String> {
+    let (host, _) = https_host_and_path(url)?;
+    if !hosts.contains(&host.as_str()) {
+        return Err(format!(
+            "the URL host \"{host}\" is not an allowed chart host ({})",
+            hosts.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses any URL that is not https on a NOAA ENC host.
@@ -258,23 +327,35 @@ pub fn enforce_noaa_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Fetches a text document with a hard byte ceiling and NOAA-host enforcement.
-pub fn fetch_text_capped(url: &str, max_bytes: u64) -> Result<String, String> {
-    enforce_noaa_url(url)?;
+/// Fetches a text document with a hard byte ceiling and a caller-supplied host allowlist.
+///
+/// The allowlist is re-checked on the FINAL URL after redirects, so a redirect cannot leave the
+/// allowed origin.  A non-success answer quotes the response body (bounded), because the server's
+/// own sentence — a user-agent rejection, for one — is the diagnosable part of the failure.
+pub fn fetch_text_capped_for(
+    hosts: &[&str],
+    url: &str,
+    max_bytes: u64,
+    accept: &str,
+) -> Result<String, String> {
+    enforce_url(hosts, url)?;
     let client = client()?;
     let response = client
         .get(url)
+        .header(ACCEPT, accept)
         .send()
         .map_err(|err| format!("the request to {url} failed ({err})"))?;
     let status = response.status();
     if !status.is_success() {
+        let body = read_error_body(response);
         return Err(format!(
-            "the server answered HTTP {} for {url}",
-            status.as_u16()
+            "the server answered HTTP {} for {url}{}",
+            status.as_u16(),
+            body_note(&body)
         ));
     }
     let final_url = response.url().to_string();
-    enforce_noaa_url(&final_url).map_err(|err| format!("the request redirected: {err}"))?;
+    enforce_url(hosts, &final_url).map_err(|err| format!("the request redirected: {err}"))?;
     if let Some(length) = response.content_length() {
         if length > max_bytes {
             return Err(format!(
@@ -293,6 +374,12 @@ pub fn fetch_text_capped(url: &str, max_bytes: u64) -> Result<String, String> {
         ));
     }
     String::from_utf8(body).map_err(|err| format!("the response is not UTF-8 text ({err})"))
+}
+
+/// Fetches a text document with a hard byte ceiling and NOAA-host enforcement.
+pub fn fetch_text_capped(url: &str, max_bytes: u64) -> Result<String, String> {
+    enforce_noaa_url(url)?;
+    fetch_text_capped_for(&NOAA_ENC_HOSTS, url, max_bytes, "application/xml")
 }
 
 /// Why a payload download did not produce a verified file.
@@ -346,8 +433,12 @@ fn progress_for(
 ///
 /// Honesty rules: a stated size and a `Content-Length` that disagree refuse the download before
 /// the body; an unknown total leaves `total_bytes` / `bytes_remaining` / `eta_seconds` null; the
-/// ETA stays null until the estimator has two samples over at least a second.
-pub fn download_to_file(
+/// ETA stays null until the estimator has two samples over at least a second.  `hosts` is the
+/// caller's allowlist (NOAA for the ENC zips, OpenWaters for the pre-baked archives) and is
+/// re-checked on the final URL after redirects.
+#[allow(clippy::too_many_arguments)]
+pub fn download_to_file_for(
+    hosts: &[&str],
     url: &str,
     dest: &Path,
     expected_bytes: Option<u64>,
@@ -359,24 +450,26 @@ pub fn download_to_file(
     emit: &dyn Fn(ChartDownloadProgress),
 ) -> Result<DownloadedFile, DownloadFailure> {
     let fail = |message: String| DownloadFailure::Failed(message);
-    enforce_noaa_url(url).map_err(fail)?;
+    enforce_url(hosts, url).map_err(fail)?;
     if cancel.is_cancelled() {
         return Err(DownloadFailure::Cancelled);
     }
     let client = client().map_err(fail)?;
     let mut response = client
         .get(url)
+        .header(ACCEPT, "application/vnd.pmtiles, application/zip, */*")
         .send()
         .map_err(|err| fail(format!("the request to {url} failed ({err})")))?;
     let status = response.status();
     if !status.is_success() {
         return Err(fail(format!(
-            "the server answered HTTP {} for {url}",
-            status.as_u16()
+            "the server answered HTTP {} for {url}{}",
+            status.as_u16(),
+            body_note(&read_error_body(response))
         )));
     }
     let final_url = response.url().to_string();
-    enforce_noaa_url(&final_url).map_err(|err| fail(format!("the request redirected: {err}")))?;
+    enforce_url(hosts, &final_url).map_err(|err| fail(format!("the request redirected: {err}")))?;
     let content_length = response.content_length();
     if let (Some(expected), Some(actual)) = (expected_bytes, content_length) {
         if expected != actual {
@@ -489,6 +582,33 @@ pub fn download_to_file(
     })
 }
 
+/// Streams a NOAA ENC payload into `dest` — the NOAA-host-enforced wrapper the ENC adapter calls.
+pub fn download_to_file(
+    url: &str,
+    dest: &Path,
+    expected_bytes: Option<u64>,
+    job_id: &str,
+    entry_id: &str,
+    entry_index: usize,
+    entry_count: usize,
+    cancel: &CancelFlag,
+    emit: &dyn Fn(ChartDownloadProgress),
+) -> Result<DownloadedFile, DownloadFailure> {
+    enforce_noaa_url(url).map_err(DownloadFailure::Failed)?;
+    download_to_file_for(
+        &NOAA_ENC_HOSTS,
+        url,
+        dest,
+        expected_bytes,
+        job_id,
+        entry_id,
+        entry_index,
+        entry_count,
+        cancel,
+        emit,
+    )
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -551,5 +671,43 @@ mod tests {
         assert_eq!(record.total_bytes, Some(4096));
         assert_eq!(record.bytes_remaining, Some(3072));
         assert_eq!(record.eta_seconds, None);
+    }
+
+    #[test]
+    fn the_user_agent_always_identifies_the_project_with_a_contact() {
+        let agent = user_agent();
+        assert!(agent.starts_with("routepro-tile-sandbox/"), "{agent}");
+        assert!(
+            agent.contains(" (") && agent.ends_with(')'),
+            "the contact must be present — the tile host refuses an agent without one ({agent})"
+        );
+        assert!(
+            !http_contact().trim().is_empty(),
+            "the contact never resolves to a blank string"
+        );
+    }
+
+    #[test]
+    fn a_refusal_quotes_the_servers_own_reason_on_one_bounded_line() {
+        let note = body_note("browser_user_agent_without_browser_headers\n\n  please send a UA ");
+        assert!(note.contains("browser_user_agent_without_browser_headers"), "{note}");
+        assert!(!note.contains('\n'), "the note stays one line: {note}");
+        assert!(body_note("   ").is_empty(), "an empty body adds nothing");
+        let long = body_note(&"x".repeat(1000));
+        assert!(
+            long.chars().count() < 260,
+            "the quoted body stays bounded ({})",
+            long.chars().count()
+        );
+    }
+
+    #[test]
+    fn a_host_allowlist_is_the_callers_and_a_foreign_host_is_refused() {
+        assert!(enforce_url(&["tiles.openwaters.io"], "https://tiles.openwaters.io/charts/catalog.json").is_ok());
+        let foreign = enforce_url(&["tiles.openwaters.io"], "https://charts.noaa.gov/ENCs/a.zip")
+            .expect_err("NOAA is not the OpenWaters host");
+        assert!(foreign.contains("not an allowed chart host"), "{foreign}");
+        assert!(enforce_noaa_url("https://charts.noaa.gov/ENCs/a.zip").is_ok());
+        assert!(enforce_noaa_url("https://tiles.openwaters.io/x.pmtiles").is_err());
     }
 }

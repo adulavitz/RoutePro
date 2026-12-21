@@ -214,6 +214,10 @@ export interface ChartArchiveInfo {
   /** File name only — no directory ever crosses the bridge. */
   file_name: string;
   bytes: number;
+  /**
+   * The display title: the inventory title stored at install (the catalog title), else the
+   * archive's own metadata name. Pre-baked archives name themselves "chartplotter".
+   */
   title: string;
   min_zoom: number;
   max_zoom: number;
@@ -235,6 +239,11 @@ export interface ChartArchiveInfo {
   /** Empty when the archive's metadata records no datum — never a guessed one. */
   sounding_datum: string;
   vertical_datum: string;
+  /**
+   * The usage band the archive's OWN metadata records (`coverage.band`, 1…6 → the band name);
+   * empty when it carries none. Never a guessed band.
+   */
+  band: string;
   addressed_tiles: number | null;
 }
 
@@ -245,8 +254,17 @@ export interface ChartCoverage {
   /** The catalog/inventory discriminator — `s57-pmtiles` today. */
   kind: ChartKind;
   bounds: ChartBounds;
+  /**
+   * The EFFECTIVE zoom floor: the archive's own floor, raised by the band policy when the archive
+   * stated none (`min_zoom == 0`). An archive that declared a floor keeps it exactly.
+   */
   min_zoom: number;
+  /** The archive's own ceiling — the zoom it can actually serve. */
   max_zoom: number;
+  /** The usage band the chart was installed as; empty when none is recorded. */
+  band: string;
+  /** `0` coarsest … `5` finest from the band policy; `null` when no band is recorded. */
+  band_priority: number | null;
   /** Epoch seconds the archive was installed (Rule 3). */
   installed_epoch_secs: number;
   /** Epoch seconds the catalog said it was issued; 0 = not recorded. */
@@ -303,7 +321,7 @@ export const EMPTY_CHART_STATUS: ChartStatus = {
    is a local offer list imported from a manifest; nothing here fetches anything. */
 
 /** The catalog source vocabulary — mirrors `SOURCE_KINDS` in `chart_manifest.rs`. */
-export type ChartSourceId = "local-file" | "noaa-enc" | "url";
+export type ChartSourceId = "local-file" | "noaa-enc" | "openwaters-enc" | "url";
 
 /** How an entry's payload arrives — mirrors `PAYLOAD_FORMS` in `chart_manifest.rs`. */
 export type ChartPayloadForm = "pmtiles" | "s57-enc-zip";

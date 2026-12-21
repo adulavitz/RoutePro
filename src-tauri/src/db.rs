@@ -109,6 +109,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "V008__chart_conversion_holding_pen.sql",
         sql: include_str!("../migrations/V008__chart_conversion_holding_pen.sql"),
     },
+    Migration {
+        version: 9,
+        name: "V009__chart_store_band.sql",
+        sql: include_str!("../migrations/V009__chart_store_band.sql"),
+    },
 ];
 
 /// The shared database handle, managed by Tauri as `Arc<Db>`.

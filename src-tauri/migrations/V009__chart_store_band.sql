@@ -1,0 +1,13 @@
+-- V009__chart_store_band.sql — the usage band an installed archive belongs to.
+--
+-- Pre-baked NOAA ENC archives declare `min_zoom = 0`, so the header cannot say where a chart stops
+-- being the right chart for a view; the band a chart was OFFERED as (overview … berthing) is the
+-- only scale signal that survives installation. It is stored on the archive row because the
+-- catalog is replaced wholesale on every refresh — the installed chart keeps its band after the
+-- offering row that produced it is gone.
+--
+-- '' means not recorded: a directly picked file, or a row installed before this migration. The
+-- resolver then uses the archive's own header range and never guesses a band.
+--
+-- Nothing in V001–V008 is edited (Rule 11).
+ALTER TABLE chart_archives ADD COLUMN band TEXT NOT NULL DEFAULT '';

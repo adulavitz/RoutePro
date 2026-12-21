@@ -140,8 +140,16 @@ function conversionFailureLabel(entry: ChartCatalogEntryInfo): string | null {
   return `conversion verdict "${failure.state}" — ${failure.reason}`;
 }
 
+/** The ENC cell id an adapter-prefixed entry id carries (`openwaters-enc:US4LA1FK` → `US4LA1FK`). */
+function cellIdLabel(entryId: string): string {
+  const at = entryId.indexOf(":");
+  return at > 0 ? entryId.slice(at + 1).trim() : "";
+}
+
 function sourceMetadata(entry: ChartCatalogEntryInfo): string {
   const parts = [entry.kind, entry.source_kind];
+  const cell = cellIdLabel(entry.entry_id);
+  if (cell) parts.push(cell);
   if (entry.region) parts.push(`region ${entry.region}`);
   parts.push(statesLabel(entry));
   parts.push(entry.scale_band || "scale band not stated");

@@ -90,6 +90,7 @@ const archiveInfo = (id, overrides = {}) => ({
   has_soundings: true,
   sounding_datum: "",
   vertical_datum: "",
+  band: "",
   addressed_tiles: 10,
   ...overrides,
 });
@@ -100,6 +101,8 @@ const coverage = (id, overrides = {}) => ({
   bounds: bounds(-93.6, 29.4, -93.3, 29.7),
   min_zoom: 9,
   max_zoom: 15,
+  band: "",
+  band_priority: null,
   installed_epoch_secs: 100,
   catalog_issued_epoch_secs: 0,
   catalog_entry_id: "",

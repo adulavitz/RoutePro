@@ -61,7 +61,8 @@ const V005 = "src-tauri/migrations/V005__chart_catalog.sql";
 const V006 = "src-tauri/migrations/V006__chart_catalog_sources.sql";
 const V007 = "src-tauri/migrations/V007__chart_conversion_failures.sql";
 const V008 = "src-tauri/migrations/V008__chart_conversion_holding_pen.sql";
-for (const file of [V004, V005, V006, V007, V008]) {
+const V009 = "src-tauri/migrations/V009__chart_store_band.sql";
+for (const file of [V004, V005, V006, V007, V008, V009]) {
   if (!fs.existsSync(P(file))) fail(`${file} is missing`);
 }
 const dbRs = read("src-tauri/src/db.rs");
@@ -76,6 +77,8 @@ for (const needle of [
   'include_str!("../migrations/V007__chart_conversion_failures.sql")',
   'name: "V008__chart_conversion_holding_pen.sql"',
   'include_str!("../migrations/V008__chart_conversion_holding_pen.sql")',
+  'name: "V009__chart_store_band.sql"',
+  'include_str!("../migrations/V009__chart_store_band.sql")',
 ]) {
   if (!dbRs.includes(needle)) {
     fail(`src-tauri/src/db.rs is missing ${needle} (two-place migration change)`);
@@ -129,6 +132,18 @@ if (fs.existsSync(P(V006))) {
   }
   if (/CHECK\s*\(\s*SOURCE_KIND\s+IN/i.test(read(V006))) {
     fail("V006 must not close the source-kind vocabulary with a SQL CHECK — adding an adapter would need a table rebuild");
+  }
+}
+if (fs.existsSync(P(V009))) {
+  const sql = read(V009).toUpperCase();
+  for (const needle of [
+    "ALTER TABLE CHART_ARCHIVES ADD COLUMN BAND",
+    "NOT NULL DEFAULT ''",
+  ]) {
+    if (!sql.includes(needle)) fail(`V009__chart_store_band.sql is missing ${needle}`);
+  }
+  if (/CHECK\s*\(\s*BAND\s+IN/i.test(read(V009))) {
+    fail("V009 must not close the band vocabulary with a SQL CHECK — chart_band owns it");
   }
 }
 
@@ -228,10 +243,84 @@ for (const file of [
   "src-tauri/src/chart_catalog_api.rs",
   "src-tauri/src/chart_source.rs",
   "src-tauri/src/chart_source_noaa.rs",
+  "src-tauri/src/chart_openwaters.rs",
 ]) {
   const source = read(file);
   if (/reqwest|ureq|TcpStream|std::net/.test(source)) {
     fail(`${file} must not open a network connection — the HTTP client lives only in chart_download.rs`);
+  }
+}
+const openwatersRs = read("src-tauri/src/chart_openwaters.rs");
+for (const needle of [
+  '"https://tiles.openwaters.io/charts/catalog.json"',
+  'pub const OPENWATERS_SOURCE_ID: &str = "openwaters-enc"',
+  "pub fn parse_catalog",
+  "pub fn validate_cell_url",
+  "pub fn payload_rel_path",
+  "sources/openwaters/",
+  "pub fn fetch_catalog",
+]) {
+  if (!openwatersRs.includes(needle)) {
+    fail(`chart_openwaters.rs must provide ${needle}`);
+  }
+}
+const bandRs = read("src-tauri/src/chart_band.rs");
+for (const needle of [
+  "pub const BAND_POLICY",
+  "pub fn normalise_band",
+  "pub fn effective_min_zoom",
+  "pub fn priority_for",
+  "if header_min != 0 {",
+  '"harbor" => "harbour"',
+]) {
+  if (!bandRs.includes(needle)) fail(`chart_band.rs must provide ${needle}`);
+}
+const storeRsBand = read("src-tauri/src/chart_store.rs");
+for (const needle of [
+  '"openwaters-enc" => {',
+  "chart_band::effective_min_zoom(",
+  "chart_band::priority_for(&band)",
+  'pub band: String,',
+  "pub band_priority: Option<u8>,",
+]) {
+  if (!storeRsBand.includes(needle)) fail(`chart_store.rs must provide ${needle} (V009 band)`);
+}
+for (const needle of [
+  "band: string;",
+  "band_priority: number | null;",
+  'export type ChartSourceId = "local-file" | "noaa-enc" | "openwaters-enc" | "url";',
+]) {
+  if (!typesTs.includes(needle)) fail(`src/types.ts is missing ${needle} (band mirror)`);
+}
+// The inventory row's title is the display title: a pre-baked archive names itself "chartplotter",
+// so the status record and the activate commands must report the catalog title stored at install.
+for (const needle of [
+  "fn display_title(row_title: &str, info: &ChartArchiveInfo) -> String",
+  "info.title = display_title(&row.title, &info);",
+]) {
+  if (!storeRsBand.includes(needle)) {
+    fail(`chart_store.rs must provide ${needle} (inventory display title)`);
+  }
+}
+// Conversion is only ever required for an S-57 exchange-set zip: a remote entry that already
+// delivers a finished .pmtiles (the OpenWaters catalog) installs directly and must never be
+// reported as conversion-pending.
+const catalogRsBand = read("src-tauri/src/chart_catalog.rs");
+for (const needle of [
+  'if !is_remote || entry.payload_form != "s57-enc-zip" {',
+  'let conversion_required = entry.payload_form == "s57-enc-zip";',
+]) {
+  if (!catalogRsBand.includes(needle)) {
+    fail(`chart_catalog.rs must provide ${needle} (conversion only for S-57 bundles)`);
+  }
+}
+const downloadRsBand = read("src-tauri/src/chart_download.rs");
+for (const needle of [
+  "const BODY_READ_LIMIT_BYTES: u64 =",
+  "fn read_error_body(response: reqwest::blocking::Response) -> String",
+]) {
+  if (!downloadRsBand.includes(needle)) {
+    fail(`chart_download.rs must provide ${needle} (bounded error body read)`);
   }
 }
 const downloadRs = read("src-tauri/src/chart_download.rs");
@@ -1250,7 +1339,9 @@ if (problems.length > 0) {
 }
 
 console.log(
-  "Chart catalog OK — V004/V005/V006 registered; kinds " +
+  "Chart catalog OK — V004/V005/V006/V009 registered (V009 = chart_archives.band, chart_band policy "
+    + "mirrored in chart_store/types); openwaters-enc adapter (catalog parser, host allowlist, "
+    + "sources/openwaters payload path under the flush guard); kinds " +
     (kindsMatch ? [...kindsMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).join("/") : "?") +
     `; ${COMMANDS.length} commands via safeInvokeDetailed (refresh + cancel + progress + conversion events); no fetch in src; ` +
     "reqwest only in chart_download.rs; only chart_convert.rs spawns the pipeline converter with explicit argv; " +

@@ -13,8 +13,10 @@
 //     then either finds bytes or finds nothing — it never re-negotiates the format.
 //
 //   * **Refusals name the reason.**  Brotli/zstd tiles (the `brotli`/`zstd` crate features are off)
-//     and MapLibre's MLT tile type (`0x06`) are refused at open with a sentence, because the
-//     alternative is a blank map with no explanation (Rule 8).
+//     and any tile type other than Mapbox Vector Tiles (`0x01`) and MapLibre Vector Tiles (`0x06`)
+//     are refused at open with a sentence, because the alternative is a blank map with no
+//     explanation (Rule 8).  The tile type is read from the HEADER, never from the metadata —
+//     pre-baked archives declare `format: "pbf"` in metadata while the header correctly says MLT.
 //
 //   * **`Missing` is not an error.**  A valid archive simply has no entry for most coordinates; that
 //     is an empty ocean, and MapLibre renders a zero-length tile silently.  Only a *failure* is an
@@ -86,7 +88,10 @@ pub struct ChartArchiveInfo {
     pub file_name: String,
     /// Size on disk, measured.
     pub bytes: u64,
-    /// Tileset name from the metadata (`name`, falling back to `description`).
+    /// Tileset name from the metadata (`name`, falling back to `description`).  The store's
+    /// outward records (`status`, the activate commands) replace it with the inventory title —
+    /// the catalog title stored at install — because a pre-baked archive calls itself
+    /// "chartplotter"; `display_title` in `chart_store.rs` is that one rule.
     pub title: String,
     pub min_zoom: u8,
     pub max_zoom: u8,
@@ -94,7 +99,9 @@ pub struct ChartArchiveInfo {
     pub center_longitude: f64,
     pub center_latitude: f64,
     pub center_zoom: u8,
-    /// Always `"mvt"` today — an archive of any other tile type is refused at open.
+    /// Always `"mvt"` or `"mlt"` — read from the archive HEADER (the metadata's `format` is not
+    /// trusted: pre-baked archives declare `"pbf"` on MLT tiles).  The renderer must send the
+    /// matching vector-source `encoding`.
     pub tile_type: String,
     /// Compression the archive actually stores tiles with (`"gzip"` or `"none"`), read from the
     /// header rather than assumed.
@@ -120,6 +127,10 @@ pub struct ChartArchiveInfo {
     /// `M_SDAT`/`M_VDAT` at all.
     pub sounding_datum: String,
     pub vertical_datum: String,
+    /// The usage band the archive's OWN metadata records (`coverage.band`, 1 overview … 6
+    /// berthing, named through `chart_band::band_name_from_number`).  Empty when the metadata
+    /// carries none — never a guessed band.
+    pub band: String,
     /// Addressed tile count from the header, when the writer recorded it.
     pub addressed_tiles: Option<u64>,
 }
@@ -145,9 +156,10 @@ impl ChartArchive {
                 header.spec_version()
             ));
         }
-        if header.tile_type != TileType::Mvt {
+        if header.tile_type != TileType::Mvt && header.tile_type != TileType::Mlt {
             return Err(format!(
-                "tile type \"{}\" is not supported — this build serves Mapbox Vector Tiles (MVT) only",
+                "tile type \"{}\" is not supported — this build serves Mapbox Vector Tiles (MVT) \
+                 and MapLibre Vector Tiles (MLT) only",
                 header.tile_type.content_type()
             ));
         }
@@ -194,6 +206,13 @@ impl ChartArchive {
                     .to_string(),
             );
         }
+        if header.tile_type == TileType::Mlt && metadata.declared_format == "pbf" {
+            log::warn!(
+                "chart: the metadata of {} says format \"pbf\" while the header says MLT — the \
+                 header wins; the renderer sends encoding \"mlt\"",
+                path.display()
+            );
+        }
 
         let bytes = std::fs::metadata(path)
             .map_err(|err| format!("{} could not be measured ({err})", path.display()))?
@@ -227,7 +246,12 @@ impl ChartArchive {
             center_longitude: header.center_longitude,
             center_latitude: header.center_latitude,
             center_zoom: header.center_zoom,
-            tile_type: "mvt".to_string(),
+            tile_type: if header.tile_type == TileType::Mlt {
+                "mlt"
+            } else {
+                "mvt"
+            }
+            .to_string(),
             archive_tile_compression: match header.tile_compression {
                 Compression::Gzip => "gzip",
                 Compression::None => "none",
@@ -242,6 +266,11 @@ impl ChartArchive {
             has_soundings: metadata.has_soundings,
             sounding_datum: metadata.sounding_datum,
             vertical_datum: metadata.vertical_datum,
+            band: metadata
+                .band_number
+                .map(crate::chart_band::band_name_from_number)
+                .unwrap_or_default()
+                .to_string(),
             addressed_tiles: header.n_addressed_tiles().map(|count| count.get()),
         };
 
@@ -411,6 +440,11 @@ struct ChartMetadata {
     has_soundings: bool,
     sounding_datum: String,
     vertical_datum: String,
+    /// The metadata's own `format` string.  Advisory only — the archive HEADER decides the tile
+    /// type, and the two disagree on pre-baked MLT archives (`format: "pbf"`).
+    declared_format: String,
+    /// `coverage.band` (1 … 6), when the metadata records one.  Empty/`None` stays honest.
+    band_number: Option<u8>,
 }
 
 /// Reads one `vector_layers[]` entry's own zoom band (`minzoom`/`maxzoom`, JSON numbers).
@@ -455,7 +489,9 @@ fn parse_metadata(raw: &str) -> Result<ChartMetadata, String> {
         };
         names.push(name.to_string());
         layer_zoom.push(parse_layer_zoom(layer, name));
-        if name == "soundg" && layer.get("fields").and_then(|f| f.get("DEPTH")).is_some() {
+        if (name == "soundg" && layer.get("fields").and_then(|f| f.get("DEPTH")).is_some())
+            || name == "soundings"
+        {
             has_soundings = true;
         }
     }
@@ -487,6 +523,13 @@ fn parse_metadata(raw: &str) -> Result<ChartMetadata, String> {
         has_soundings,
         sounding_datum: text("sounding_datum"),
         vertical_datum: text("vertical_datum"),
+        declared_format: text("format").to_ascii_lowercase(),
+        band_number: value
+            .get("coverage")
+            .and_then(|coverage| coverage.get("band"))
+            .and_then(|band| band.as_u64())
+            .filter(|band| (1..=6).contains(band))
+            .map(|band| band as u8),
     })
 }
 
@@ -640,6 +683,52 @@ pub(crate) mod tests {
         // The fixture's metadata records no datum, and the reader must not invent one.
         assert!(info.sounding_datum.is_empty());
         assert!(info.vertical_datum.is_empty());
+        // No `coverage.band` in the fixture metadata — the band stays empty, never guessed.
+        assert!(info.band.is_empty());
+    }
+
+    /// A pre-baked MLT archive as `openwaters.io` publishes it: `format: "pbf"` in the metadata
+    /// (the header is the truth), the seven tile57 source-layers, empty `fields`, and a
+    /// `coverage` object carrying the usage band.
+    const METADATA_MLT: &str = r#"{"name":"chartplotter","format":"pbf","vector_layers":[
+        {"id":"areas","fields":{}},{"id":"area_patterns","fields":{}},{"id":"lines","fields":{}},
+        {"id":"point_symbols","fields":{}},{"id":"soundings","fields":{}},{"id":"text","fields":{}},
+        {"id":"pick_areas","fields":{}}],"coverage":{"v":1,"name":"US3LA1CD","date":"20260930","cscl":180000,"band":3}}"#;
+
+    #[test]
+    fn an_mlt_archive_opens_and_reports_its_own_tile_type_and_band() {
+        let scratch = Scratch::new("mlt");
+        let path = scratch.join("mlt.pmtiles");
+        write_fixture(
+            &path,
+            TileType::Mlt,
+            METADATA_MLT,
+            &[(1, 1, 1, CENTRE_TILE)],
+            None,
+        );
+        let archive = ChartArchive::open(&path).expect("an MLT archive opens");
+        let info = archive.info();
+
+        assert_eq!(info.tile_type, "mlt", "the tile type comes from the header, not metadata");
+        assert_eq!(info.content_type, "application/vnd.maplibre-vector-tile");
+        // The writer's default for MLT is no compression, so the header says "none" — read from
+        // the header, not assumed.  Decompression itself is tile-type independent (MVT fixtures
+        // exercise the gzip path; the pre-baked archives are gzip and take the same code path).
+        assert_eq!(info.archive_tile_compression, "none");
+        assert_eq!(info.content_encoding, "identity", "the reader still decompresses");
+        assert!(info.has_soundings, "a `soundings` layer is soundings-bearing");
+        assert_eq!(info.band, "coastal", "coverage.band 3 names the coastal usage band");
+        assert_eq!(info.title, "chartplotter", "the archive's own name is reported as it is");
+        assert_eq!(
+            info.vector_layers.len(),
+            7,
+            "every tile57 source-layer is listed"
+        );
+        // The centre probe still reads a tile — an MLT archive is validated the same way.
+        match archive.tile(1, 1, 1).expect("tile read") {
+            TileLookup::Found(bytes) => assert_eq!(bytes, CENTRE_TILE),
+            TileLookup::Missing => panic!("the fixture tile must be found"),
+        }
     }
 
     #[test]
@@ -778,14 +867,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn refuses_an_mlt_archive_with_a_reason() {
+    fn an_mlt_archive_is_accepted_and_any_other_tile_type_is_still_refused() {
         let scratch = Scratch::new("mlt");
         let path = scratch.join("mlt.pmtiles");
         write_fixture(&path, TileType::Mlt, METADATA, &[(1, 1, 1, CENTRE_TILE)], None);
+        let archive = ChartArchive::open(&path).expect("an MLT archive opens");
+        assert_eq!(archive.info().tile_type, "mlt");
 
-        let err = refusal(&path);
+        let unknown = scratch.join("unknown.pmtiles");
+        write_fixture(
+            &unknown,
+            TileType::Unknown,
+            METADATA,
+            &[(1, 1, 1, CENTRE_TILE)],
+            None,
+        );
+        let err = refusal(&unknown);
         assert!(err.contains("not supported"), "{err}");
-        assert!(err.contains("MVT"), "the refusal names what IS supported: {err}");
+        assert!(err.contains("MLT"), "the refusal names what IS supported: {err}");
     }
 
     #[test]

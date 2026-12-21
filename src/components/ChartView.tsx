@@ -42,7 +42,7 @@
  *     archive change, and calling it here would rebuild the style and re-lay out every symbol on
  *     the first switch.
  */
-import { Map as MapLibreMap, setWorkerUrl, type MapOptions } from "maplibre-gl";
+import { Map as MapLibreMap, setWorkerUrl, type MapMouseEvent, type MapOptions } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 // MapLibre's own stylesheet: the canvas and its controls are laid out by it, and it scopes every
 // rule to `.maplibregl-*`.  A dependency's stylesheet is not a second design system (Rule 7) —
@@ -51,6 +51,8 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { activateChartArchive, activateInstalledChart, getChartStatus, onChartChanged } from "../chart";
+import { inspectAt, type ChartInspectResult, type InspectFeatureLike } from "../chartInspect";
+import { reportUnknownColorTokens } from "../chartColorTokens";
 import {
   BRIGHTNESS_MAX,
   resolvePalette,
@@ -94,12 +96,13 @@ import {
 } from "../chartDisplayPlan";
 import { coverageStateForView } from "../chartViewState";
 import { pickFile } from "../fileOps";
-import { logError, logInfo } from "../logging";
+import { logError, logInfo, logWarn } from "../logging";
 import { useStatusActions } from "../status";
 import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartBounds, type ChartStatus } from "../types";
 import type { SettingsTab } from "./settings";
 import { Toast } from "./ui";
 import { ChartCatalogModal } from "./ChartCatalogModal";
+import { ChartFeatureInspector } from "./ChartFeatureInspector";
 import { SetupDrawer } from "./SetupDrawer";
 
 // v6: the worker is a module file, so the bundler's `?url` asset has to be handed over explicitly.
@@ -232,6 +235,11 @@ export function ChartView({
   const programmaticMoveRef = useRef(false);
   /** The paint state the live map already carries — what the paint-only effect compares against. */
   const appliedRef = useRef<AppliedDisplay | null>(null);
+  /** Brightness paint coalescing: the pending frame id, the idle deferral latch, and the latest
+   *  paint callback (re-pointed after every render — see the paint effect below). */
+  const paintRef = useRef<() => void>(() => {});
+  const paintFrameRef = useRef(0);
+  const paintIdleRef = useRef(false);
   /**
    * The style effect reads the dimmer here, so a brightness change never re-runs `setStyle`.
    * Synced in a layout effect (not during render): a ref write is a side effect, and the layout
@@ -240,11 +248,14 @@ export function ChartView({
   const displayRef = useRef<ChartDisplay>(display);
   /** Latest change callback for the keyboard bailout, so its listener subscribes once. */
   const onDisplayChangeRef = useRef(onDisplayChange);
+  const [status, setStatus] = useState<ChartStatus>(EMPTY_CHART_STATUS);
+  /** The archive status the rAF paint callback reads — never a render-time closure. */
+  const statusRef = useRef<ChartStatus>(status);
   useLayoutEffect(() => {
     displayRef.current = display;
     onDisplayChangeRef.current = onDisplayChange;
-  }, [display, onDisplayChange]);
-  const [status, setStatus] = useState<ChartStatus>(EMPTY_CHART_STATUS);
+    statusRef.current = status;
+  }, [display, onDisplayChange, status]);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [protocolReady, setProtocolReady] = useState(true);
@@ -253,6 +264,8 @@ export function ChartView({
   const scaleLockRef = useRef<ScaleLockState>(SCALE_LOCK_OFF);
   const [scaleLockViolation, setScaleLockViolation] = useState<ScaleLockViolation | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  /** The last click's chart features, or `null` when nothing is inspected. */
+  const [inspect, setInspect] = useState<ChartInspectResult | null>(null);
   const { postChart } = useStatusActions();
 
   useLayoutEffect(() => {
@@ -476,19 +489,52 @@ export function ChartView({
     }
     flushScale();
 
+    // Click-to-inspect: CLICK ONLY — never a pointermove query, so the HUD's rAF path stays the
+    // one place per-pointer work happens and MapLibre's render loop is untouched.  `inspectAt` is
+    // pure: chart source only, `pick_areas` dropped, deduped on (layer, class, geometry), capped.
+    const onClick = (event: MapMouseEvent) => {
+      const features = map.queryRenderedFeatures(event.point);
+      const result = inspectAt(
+        features as unknown as ReadonlyArray<InspectFeatureLike>,
+        { longitude: event.lngLat.lng, latitude: event.lngLat.lat },
+        map.getZoom(),
+      );
+      // A colour token this build has never measured still paints (the style's match default is
+      // the layer-type role); inspecting it is where the token is actually observed, so the
+      // record names it — once per token per session.
+      for (const row of result.rows) {
+        reportUnknownColorTokens(row.properties, row.source_layer, logWarn);
+      }
+      setInspect(result);
+    };
+    map.on("click", onClick);
+
     logInfo("[chart] MapLibre map created");
     return () => {
       cancelAnimationFrame(hudFrame);
       cancelAnimationFrame(scaleFrame);
+      if (paintFrameRef.current !== 0) {
+        cancelAnimationFrame(paintFrameRef.current);
+        paintFrameRef.current = 0;
+      }
+      paintIdleRef.current = false;
       resizeObserver?.disconnect();
       map.off("move", scheduleHud);
       map.off("move", scheduleScale);
+      map.off("click", onClick);
       map.remove();
       mapRef.current = null;
     };
   }, []);
 
   const active: ChartArchiveInfo | null = status.active;
+
+  // A swap makes the inspected rows stale (they describe the previous archive's tiles): clear the
+  // panel when the active archive changes.  A scheme or brightness change keeps it — the same
+  // features are still under the cursor.
+  useEffect(() => {
+    setInspect(null);
+  }, [active?.archive_id]);
 
   // The style is rebuilt only when the pure diff says so — an archive change, a scheme change or a
   // measured drift (`reconcile`); the dimmer never enters this effect, it is paint-only (below).
@@ -542,32 +588,39 @@ export function ChartView({
   }, [status, display.scheme]);
 
   // The dimmer arrives here as a paint-only update: Apply pushes the colours onto the layers that
-  // already exist (`setPaintProperty`), so the tiles, the glyph atlas and the camera stay put.  It
-  // is coalesced to one frame and deferred while the style is loading — mutating mid-load
-  // re-enters MapLibre's run loop.  A scheme or archive change is a rebuild owned by the effect
-  // above; `paintOnly` is false for it, so this effect does nothing until the dimmer moves.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    const initialDiff = diffDisplayPlan(
-      readAppliedDisplay(map, appliedRef.current),
-      planFor(map, display),
-    );
-    if (!initialDiff.paintOnly) return;
-    let cancelled = false;
-    let frame = 0;
-    const run = () => {
-      if (cancelled) return;
-      const plan = planFor(map, displayRef.current);
+  // already exist (`setPaintProperty`), so the tiles, the glyph atlas and the camera stay put.
+  //
+  // Dragging the brightness slider fires a change per pointer move, so this is a LATCH, not a
+  // per-change effect: the first change of a frame schedules ONE `requestAnimationFrame`, further
+  // changes in the same frame see the latch and do nothing, and the frame reads
+  // `displayRef.current` — so N changes collapse into one `planFor` + `applyDisplayPlan`.  Nothing
+  // is planned synchronously here any more (the old effect ran a full plan+diff on every change to
+  // decide whether to schedule, then planned again in the frame), and a scheme or archive change
+  // is the rebuild effect's job above: `paintOnly` is false for it, so the frame returns without
+  // touching the map.  The style-load deferral stays — mutating mid-load re-enters MapLibre's run
+  // loop.
+  // Re-pointed after every render so the frame reads the latest archive status (the dimmer itself
+  // is read from `displayRef`).
+  useLayoutEffect(() => {
+    paintRef.current = () => {
+      const map = mapRef.current;
+      if (!map) return;
+      const currentDisplay = displayRef.current;
+      const plan = planFor(map, currentDisplay);
       const applied = readAppliedDisplay(map, appliedRef.current);
       const diff = diffDisplayPlan(applied, plan);
       if (!diff.paintOnly) return;
-      const palette = resolvePalette(readChartPalette(), displayRef.current);
+      const currentStatus = statusRef.current;
+      const palette = resolvePalette(readChartPalette(), currentDisplay);
       const result = applyDisplayPlan(map, {
         plan,
         applied,
         diff,
-        data: { active: status.active, backdrop: status.backdrop, coverage: status.coverage },
+        data: {
+          active: currentStatus.active,
+          backdrop: currentStatus.backdrop,
+          coverage: currentStatus.coverage,
+        },
         palette,
         hooks: {
           beforeProgrammaticMove: () => {
@@ -577,20 +630,25 @@ export function ChartView({
       });
       appliedRef.current = result.applied;
     };
-    frame = requestAnimationFrame(() => {
-      if (cancelled) return;
-      if (!map.isStyleLoaded()) {
-        map.once("idle", run);
+  });
+  useEffect(() => {
+    if (paintFrameRef.current !== 0) return; // one frame per burst of slider changes
+    paintFrameRef.current = requestAnimationFrame(() => {
+      paintFrameRef.current = 0;
+      const map = mapRef.current;
+      if (!map) return;
+      if (map.isStyleLoaded()) {
+        paintRef.current();
         return;
       }
-      run();
+      if (paintIdleRef.current) return; // an idle deferral is already queued
+      paintIdleRef.current = true;
+      map.once("idle", () => {
+        paintIdleRef.current = false;
+        paintRef.current();
+      });
     });
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(frame);
-      map.off("idle", run);
-    };
-  }, [display, status]);
+  }, [display.brightness, display.scheme]);
 
   // Coverage state and the scale-lock check: recomputed on every move/zoom, but only a CHANGE
   // re-renders — a pan does not cause a render per frame.  Subscribed here (not inside the
@@ -952,6 +1010,20 @@ export function ChartView({
               </Toast>
             ))}
         </div>
+
+        {/* The click-to-inspect panel: a sibling of the MapLibre container, bottom-right, so it
+            never fights the HUD (bottom-centre), the ruler (bottom-left) or the notices
+            (top-right), and React never reconciles against MapLibre's own DOM.  It states how
+            many hits the filters removed rather than silently dropping them. */}
+        {inspect && (
+          <ChartFeatureInspector
+            rows={inspect.rows}
+            dropped={inspect.dropped}
+            point={inspect.point}
+            zoom={inspect.zoom}
+            onClose={() => setInspect(null)}
+          />
+        )}
 
         {/* The left floating setup drawer (`ui-standards.md` §4d): a sibling of the MapLibre
             container, anchored to this frame so it overlays the map and never resizes the canvas.

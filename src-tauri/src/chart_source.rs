@@ -166,7 +166,51 @@ impl ChartSourceAdapter for NoaaEncAdapter {
 }
 
 /// Every registered adapter, in display order.
-pub static SOURCE_ADAPTERS: [&dyn ChartSourceAdapter; 2] = [&LocalFileAdapter, &NoaaEncAdapter];
+pub static SOURCE_ADAPTERS: [&dyn ChartSourceAdapter; 3] = [
+    &LocalFileAdapter,
+    &NoaaEncAdapter,
+    &OpenWatersAdapter,
+];
+
+/// The OpenWaters pre-baked NOAA ENC catalog (`chart_openwaters.rs`): a finished, immutable
+/// `.pmtiles` per cell with a published size and SHA-256 — acquired into the source cache and
+/// installed with no conversion boundary at all.
+pub struct OpenWatersAdapter;
+
+impl ChartSourceAdapter for OpenWatersAdapter {
+    fn id(&self) -> &'static str {
+        crate::chart_openwaters::OPENWATERS_SOURCE_ID
+    }
+
+    fn display_name(&self) -> &'static str {
+        "OpenWaters NOAA ENC"
+    }
+
+    fn capabilities(&self) -> SourceCapabilities {
+        SourceCapabilities {
+            refresh_catalog: true,
+            download_payload: true,
+        }
+    }
+
+    fn acquire_payload(
+        &self,
+        source: &CatalogSourceRow,
+        entry: &CatalogEntryRow,
+        ctx: &AcquireContext<'_>,
+    ) -> Result<Option<BundleRow>, String> {
+        crate::chart_openwaters::acquire_payload(source, entry, ctx).map(Some)
+    }
+
+    fn resolve_installable(
+        &self,
+        _source: &CatalogSourceRow,
+        entry: &CatalogEntryRow,
+        charts_root: &Path,
+    ) -> Result<ResolvedPayload, String> {
+        crate::chart_openwaters::resolve_cached_payload(charts_root, entry)
+    }
+}
 
 /// The adapter for a stored `source_kind`, when one is registered.
 pub fn adapter_for(source_kind: &str) -> Option<&'static dyn ChartSourceAdapter> {
