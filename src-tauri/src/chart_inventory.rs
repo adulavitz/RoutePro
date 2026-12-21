@@ -390,6 +390,135 @@ pub fn upsert_bundle(db: &Db, row: &BundleRow) -> Result<(), String> {
     })
 }
 
+/// Removes one entry's acquired-bundle record — the purge that follows deleting its folder.  The
+/// answer is whether a row existed; a missing row is not an error.
+pub fn delete_bundle(db: &Db, entry_id: &str) -> Result<bool, String> {
+    db.with_conn("chart bundle delete", |conn| -> rusqlite::Result<bool> {
+        let removed = conn.execute(
+            "DELETE FROM chart_bundles WHERE entry_id = ?1",
+            params![entry_id],
+        )?;
+        Ok(removed > 0)
+    })
+}
+
+/// One finished update bisect's verdict for a cell (V007 `chart_conversion_failures`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConversionFailureRow {
+    pub entry_id: String,
+    /// The catalog revision the verdict was reached at — a new revision is a new key.
+    pub revision: String,
+    /// `unconvertible-base` | `bad-update` | `transient` | `inconclusive`.
+    pub state: String,
+    pub bad_update: String,
+    pub last_good: String,
+    pub reason: String,
+    pub timed_out: bool,
+    /// Parked in the Plan B holding pen: the pipeline planner skips the cell until an operator
+    /// releases it (V008).
+    pub holding_pen: bool,
+    pub detected_epoch_secs: i64,
+}
+
+const CONVERSION_FAILURE_COLUMNS: &str = "entry_id, revision, state, bad_update, last_good, \
+    reason, timed_out, holding_pen, detected_epoch_secs";
+
+fn conversion_failure_from_row(row: &Row<'_>) -> rusqlite::Result<ConversionFailureRow> {
+    Ok(ConversionFailureRow {
+        entry_id: row.get(0)?,
+        revision: row.get(1)?,
+        state: row.get(2)?,
+        bad_update: row.get(3)?,
+        last_good: row.get(4)?,
+        reason: row.get(5)?,
+        timed_out: row.get::<_, i64>(6)? != 0,
+        holding_pen: row.get::<_, i64>(7)? != 0,
+        detected_epoch_secs: row.get(8)?,
+    })
+}
+
+/// Records (or replaces) the bisect verdict for one entry at one catalog revision.
+pub fn record_conversion_failure(db: &Db, row: &ConversionFailureRow) -> Result<(), String> {
+    db.with_conn("chart conversion failure write", |conn| -> rusqlite::Result<()> {
+        conn.execute(
+            "INSERT INTO chart_conversion_failures
+                 (entry_id, revision, state, bad_update, last_good, reason, timed_out,
+                  holding_pen, detected_epoch_secs)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(entry_id, revision) DO UPDATE SET
+                 state = excluded.state,
+                 bad_update = excluded.bad_update,
+                 last_good = excluded.last_good,
+                 reason = excluded.reason,
+                 timed_out = excluded.timed_out,
+                 holding_pen = excluded.holding_pen,
+                 detected_epoch_secs = excluded.detected_epoch_secs",
+            params![
+                row.entry_id,
+                row.revision,
+                row.state,
+                row.bad_update,
+                row.last_good,
+                row.reason,
+                if row.timed_out { 1 } else { 0 },
+                if row.holding_pen { 1 } else { 0 },
+                row.detected_epoch_secs,
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// Every recorded verdict, ordered by entry id then revision.
+pub fn list_conversion_failures(db: &Db) -> Result<Vec<ConversionFailureRow>, String> {
+    let sql = format!(
+        "SELECT {CONVERSION_FAILURE_COLUMNS} FROM chart_conversion_failures \
+         ORDER BY entry_id, revision"
+    );
+    db.with_conn(
+        "chart conversion failure list",
+        |conn| -> rusqlite::Result<Vec<ConversionFailureRow>> {
+            let mut statement = conn.prepare(&sql)?;
+            let rows = statement.query_map([], conversion_failure_from_row)?;
+            rows.collect()
+        },
+    )
+}
+
+/// Releases one entry from the Plan B holding pen: every recorded verdict for the entry is removed,
+/// so the pipeline planner offers the cell again.  Answers how many rows were removed; nothing on
+/// disk is touched (installed archives and converted receipts are not candidates).
+pub fn clear_conversion_failures_for_entry(db: &Db, entry_id: &str) -> Result<usize, String> {
+    db.with_conn(
+        "chart conversion holding pen release",
+        |conn| -> rusqlite::Result<usize> {
+            conn.execute(
+                "DELETE FROM chart_conversion_failures WHERE entry_id = ?1",
+                params![entry_id],
+            )
+        },
+    )
+}
+
+/// Clears one entry's verdict for a revision (a successful conversion calls this); `true` when a
+/// row existed.
+pub fn clear_conversion_failure(
+    db: &Db,
+    entry_id: &str,
+    revision: &str,
+) -> Result<bool, String> {
+    db.with_conn(
+        "chart conversion failure clear",
+        |conn| -> rusqlite::Result<bool> {
+            let removed = conn.execute(
+                "DELETE FROM chart_conversion_failures WHERE entry_id = ?1 AND revision = ?2",
+                params![entry_id, revision],
+            )?;
+            Ok(removed > 0)
+        },
+    )
+}
+
 /// Every installed archive, ordered by title then id.
 pub fn list_archives(db: &Db) -> Result<Vec<ArchiveRow>, String> {
     db.with_conn("chart inventory read", |conn| -> rusqlite::Result<Vec<ArchiveRow>> {
@@ -767,6 +896,77 @@ mod tests {
         assert!(seed_archive(&db, &archive("aaaa", "", true)).expect("first seed"));
         assert!(!seed_archive(&db, &archive("bbbb", "", true)).expect("second seed"));
         assert_eq!(list_archives(&db).expect("list").len(), 1);
+    }
+
+    #[test]
+    fn conversion_failure_marks_are_keyed_by_revision_and_cleared_on_success() {
+        let scratch = Scratch::new("conversion-failure");
+        let db = Db::open(&scratch.0).expect("db");
+        let marker = |entry_id: &str, revision: &str, state: &str| ConversionFailureRow {
+            entry_id: entry_id.to_string(),
+            revision: revision.to_string(),
+            state: state.to_string(),
+            bad_update: "US5HOUCH.002".to_string(),
+            last_good: "US5HOUCH.001".to_string(),
+            reason: "no staging growth for 200s".to_string(),
+            timed_out: true,
+            holding_pen: true,
+            detected_epoch_secs: 1_700_000_500,
+        };
+        record_conversion_failure(&db, &marker("noaa-enc:US5HOUCH", "6.0", "bad-update"))
+            .expect("record");
+        let rows = list_conversion_failures(&db).expect("list");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].state, "bad-update");
+        assert_eq!(rows[0].bad_update, "US5HOUCH.002");
+        assert!(rows[0].timed_out, "the timed-out flag round-trips");
+        assert!(rows[0].holding_pen, "the Plan B holding-pen flag round-trips");
+
+        record_conversion_failure(&db, &marker("noaa-enc:US5HOUCH", "7.0", "unconvertible-base"))
+            .expect("record second revision");
+        let rows = list_conversion_failures(&db).expect("list");
+        assert_eq!(
+            rows.len(),
+            2,
+            "both revisions are kept, keyed (entry_id, revision)"
+        );
+        assert_eq!(rows[0].revision, "6.0");
+        assert_eq!(rows[1].revision, "7.0");
+        assert_eq!(rows[1].state, "unconvertible-base");
+
+        // Re-recording the same key replaces the verdict rather than duplicating it.
+        record_conversion_failure(&db, &marker("noaa-enc:US5HOUCH", "6.0", "transient"))
+            .expect("replace");
+        let rows = list_conversion_failures(&db).expect("list");
+        assert_eq!(rows.len(), 2, "the same key replaces, never duplicates");
+        assert_eq!(rows[0].state, "transient");
+
+        assert!(
+            clear_conversion_failure(&db, "noaa-enc:US5HOUCH", "6.0").expect("clear"),
+            "clearing an existing verdict reports true"
+        );
+        assert!(!clear_conversion_failure(&db, "noaa-enc:US5HOUCH", "6.0").expect("clear again"));
+        let rows = list_conversion_failures(&db).expect("list");
+        assert_eq!(rows.len(), 1, "clearing one revision leaves the other in place");
+        assert_eq!(rows[0].revision, "7.0");
+
+        // The holding-pen release drops every revision the entry has, and nothing else.
+        record_conversion_failure(&db, &marker("noaa-enc:US5HOUCH", "6.0", "watchdog-timeout"))
+            .expect("record second revision");
+        record_conversion_failure(&db, &marker("noaa-enc:US5OTHER", "6.0", "watchdog-timeout"))
+            .expect("record another entry");
+        assert_eq!(
+            clear_conversion_failures_for_entry(&db, "noaa-enc:US5HOUCH").expect("release"),
+            2,
+            "both revisions of the released entry go"
+        );
+        let rows = list_conversion_failures(&db).expect("list");
+        assert_eq!(rows.len(), 1, "another entry's hold is untouched");
+        assert_eq!(rows[0].entry_id, "noaa-enc:US5OTHER");
+        assert_eq!(
+            clear_conversion_failures_for_entry(&db, "noaa-enc:US5HOUCH").expect("release again"),
+            0
+        );
     }
 }
 

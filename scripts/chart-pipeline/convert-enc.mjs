@@ -97,6 +97,9 @@ function parseArgs(argv) {
     else if (key === "--entry-id") args.entryId = argv[++i];
     else if (key === "--revision") args.revision = argv[++i];
     else if (key === "--receipt-out") args.receiptOut = resolve(argv[++i]);
+    // Base-only probe (the update bisect): read <CELL>.000 alone.  Belt and braces — the probe runs
+    // against an isolated copy that carries no update files beside the base.
+    else if (key === "--ignore-updates") args.ignoreUpdates = true;
     else if (key === "--help" || key === "-h") args.help = true;
     else throw new Error(`unknown argument: ${key}`);
   }
@@ -347,7 +350,7 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || !args.cells?.length || !args.out) {
     console.log(
-      "usage: node scripts/chart-pipeline/convert-enc.mjs --cells <CELL>[,<CELL>...] --out <file.pmtiles> [--name <tileset>] [--scratch <dir>] [--bundle <extracted-dir>] [--entry-id <id> --revision <edtn.updn> --receipt-out <file.json>]",
+      "usage: node scripts/chart-pipeline/convert-enc.mjs --cells <CELL>[,<CELL>...] --out <file.pmtiles> [--name <tileset>] [--scratch <dir>] [--bundle <extracted-dir>] [--ignore-updates] [--entry-id <id> --revision <edtn.updn> --receipt-out <file.json>]",
     );
     process.exit(args.help ? 0 : 1);
   }
@@ -403,6 +406,9 @@ function main() {
       "-f", "GPKG",
       "-oo", "SPLIT_MULTIPOINT=ON",
       "-oo", "ADD_SOUNDG_DEPTH=ON",
+      // GDAL's S-57 driver applies .001/.002 updates beside the .000 by default (UPDATES=APPLY);
+      // the bisect's base-only probe turns that off explicitly.
+      ...(args.ignoreUpdates ? ["-oo", "UPDATES=IGNORE"] : []),
       ...(mask ? ["-clipsrc", mask.wkt] : []),
       gpkg,
       source,
@@ -422,7 +428,11 @@ function main() {
       : `, usage band ${band}`;
     console.log(
       `[s-57] ${cell}: ${relative(REPO_ROOT, source)}` +
-        (updates.length ? ` (+${updates.length} update file(s))` : " (no update files beside the cell)") +
+        (args.ignoreUpdates
+          ? " (updates ignored — base cell only)"
+          : updates.length
+            ? ` (+${updates.length} update file(s))`
+            : " (no update files beside the cell)") +
         precedence,
     );
     cellGpkgs.push({ cell, gpkg });

@@ -29,8 +29,12 @@ use crate::chart_convert::{
     self, ChartConversionFailure, ChartConversionOutcome, ChartConversionProgress,
     ChartConvertedEntry, ConversionPlanItem,
 };
-use crate::chart_download::{ChartDownloadProgress, ChartJobs};
+use crate::chart_download::{CancelFlag, ChartDownloadProgress, ChartJobs};
+use crate::chart_inventory;
+use crate::chart_pipeline::{self, ChartBisectResult, ChartPipelineFlush, FlushScope};
+use crate::chart_source::safe_component;
 use crate::chart_store::{ChartStore, InstallJob};
+use crate::settings::get_current_epoch_secs;
 use crate::{chart_api::CHART_EVENT, file_ops};
 
 /// Emitted for every download/install progress sample and phase change.
@@ -239,7 +243,9 @@ pub async fn convert_chart_bundles(
             job_id: task_job_id.clone(),
             converted: Vec::new(),
             failed: Vec::new(),
+            timed_out: Vec::new(),
             cancelled: Vec::new(),
+            purge_eligible: Vec::new(),
         };
         for (index, item) in plan.into_iter().enumerate() {
             match item {
@@ -292,6 +298,16 @@ pub async fn convert_chart_bundles(
                         &emit,
                     ) {
                         chart_convert::ConversionRunResult::Converted => {
+                            // A successful conversion retires any recorded verdict for this revision.
+                            if let Err(err) = chart_inventory::clear_conversion_failure(
+                                task_store.db(),
+                                &entry_id,
+                                target.entry.source_revision.trim(),
+                            ) {
+                                log::warn!(
+                                    "chart: the recorded conversion verdict for {entry_id} could not be cleared ({err})"
+                                );
+                            }
                             outcome.converted.push(ChartConvertedEntry {
                                 entry_id,
                                 title,
@@ -300,6 +316,34 @@ pub async fn convert_chart_bundles(
                         }
                         chart_convert::ConversionRunResult::Failed(reason) => {
                             outcome.failed.push(ChartConversionFailure {
+                                entry_id,
+                                title,
+                                reason,
+                            });
+                        }
+                        chart_convert::ConversionRunResult::TimedOut { reason, .. } => {
+                            // The cell goes into the Plan B holding pen: one the watchdog had to kill
+                            // is not retried by the next batch until an operator releases it.
+                            let verdict = chart_pipeline::watchdog_verdict(&reason);
+                            let row = chart_inventory::ConversionFailureRow {
+                                entry_id: entry_id.clone(),
+                                revision: target.entry.source_revision.trim().to_string(),
+                                state: verdict.state.to_string(),
+                                bad_update: verdict.bad_update,
+                                last_good: verdict.last_good,
+                                reason: verdict.reason,
+                                timed_out: verdict.timed_out,
+                                holding_pen: verdict.holding_pen,
+                                detected_epoch_secs: get_current_epoch_secs(),
+                            };
+                            if let Err(err) =
+                                chart_inventory::record_conversion_failure(task_store.db(), &row)
+                            {
+                                log::warn!(
+                                    "chart: the Plan B hold for {entry_id} could not be recorded ({err})"
+                                );
+                            }
+                            outcome.timed_out.push(ChartConversionFailure {
                                 entry_id,
                                 title,
                                 reason,
@@ -316,6 +360,7 @@ pub async fn convert_chart_bundles(
                 }
             }
         }
+        outcome.purge_eligible = chart_pipeline::purge_eligible(&outcome);
         Ok::<ChartConversionOutcome, String>(outcome)
     })
     .await
@@ -332,6 +377,252 @@ pub async fn cancel_chart_conversion(
     job_id: String,
 ) -> Result<bool, String> {
     jobs.cancel(&job_id)
+}
+
+/// Diagnoses a hung S-57 conversion: re-runs the base `.000` alone with the S-57 driver told to
+/// ignore updates, then each update prefix in order, and records the verdict in V007
+/// `chart_conversion_failures` keyed by the catalog revision (`unconvertible-base` when the base
+/// itself hangs).  A successful conversion later clears it.  Installed archives and the converted
+/// inbox are never touched: every probe is staged under `.staging/convert-<job>-bisect-<n>/`, which
+/// the pipeline flush also claims.
+#[tauri::command]
+pub async fn bisect_chart_conversion(
+    app: AppHandle,
+    state: State<'_, Arc<ChartStore>>,
+    jobs: State<'_, Arc<ChartJobs>>,
+    entry_ids: Vec<String>,
+    job_id: String,
+) -> Result<Vec<ChartBisectResult>, String> {
+    let jobs_handle = Arc::clone(jobs.inner());
+    let cancel = jobs_handle.begin(&job_id)?;
+    let claims = match ConversionClaims::acquire(&job_id, &entry_ids) {
+        Ok(claims) => claims,
+        Err(reason) => {
+            jobs_handle.finish(&job_id);
+            return Err(reason);
+        }
+    };
+    let task_store = Arc::clone(&state);
+    let task_job_id = job_id.clone();
+    let task_app = app.clone();
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        let emit = move |progress: ChartConversionProgress| {
+            if let Err(err) = task_app.emit(chart_convert::CHART_CONVERSION_EVENT, &progress) {
+                log::warn!("chart: the conversion progress broadcast failed ({err})");
+            }
+        };
+        let mut results: Vec<ChartBisectResult> = Vec::new();
+        for entry_id in &entry_ids {
+            let id = entry_id.trim();
+            if id.is_empty() || results.iter().any(|result| result.entry_id == id) {
+                continue;
+            }
+            results.push(bisect_one(&task_store, &task_job_id, id, &cancel, &emit));
+        }
+        Ok::<Vec<ChartBisectResult>, String>(results)
+    })
+    .await
+    .map_err(|err| format!("the chart bisect task failed ({err})"));
+    jobs_handle.finish(&job_id);
+    drop(claims);
+    task?
+}
+
+/// A bisect that could not run for one entry — reported, never recorded as a verdict about the cell.
+fn bisect_unavailable(entry_id: &str, title: &str, reason: &str) -> ChartBisectResult {
+    ChartBisectResult {
+        entry_id: entry_id.to_string(),
+        title: title.to_string(),
+        state: chart_pipeline::BISECT_STATE_INCONCLUSIVE.to_string(),
+        bad_update: String::new(),
+        last_good: String::new(),
+        reason: reason.to_string(),
+        timed_out: false,
+        holding_pen: false,
+        probes: 0,
+    }
+}
+
+/// One entry's bisect: probe the base cell alone, then each update prefix, and record the verdict
+/// keyed by the catalog revision.
+fn bisect_one(
+    store: &ChartStore,
+    job_id: &str,
+    entry_id: &str,
+    cancel: &CancelFlag,
+    emit: &dyn Fn(ChartConversionProgress),
+) -> ChartBisectResult {
+    let snapshot = match chart_inventory::read_catalog(store.db()) {
+        Ok(Some(snapshot)) => snapshot,
+        Ok(None) => {
+            return bisect_unavailable(entry_id, entry_id, "no chart catalog has been imported yet")
+        }
+        Err(err) => {
+            return bisect_unavailable(
+                entry_id,
+                entry_id,
+                &format!("the chart catalog could not be read ({err})"),
+            )
+        }
+    };
+    let Some(entry) = snapshot
+        .entries
+        .into_iter()
+        .find(|entry| entry.entry_id == entry_id)
+    else {
+        return bisect_unavailable(
+            entry_id,
+            entry_id,
+            "the entry is not in the current chart catalog",
+        );
+    };
+    let title = entry.title.clone();
+    let target = match chart_convert::conversion_target(store.root(), &entry) {
+        Ok(target) => target,
+        Err(reason) => return bisect_unavailable(entry_id, &title, &reason),
+    };
+    let cell_dir = target.bundle_dir.join("ENC_ROOT").join(&target.cell);
+    let updates = match chart_pipeline::list_update_files(&cell_dir, &target.cell) {
+        Ok(updates) => updates,
+        Err(reason) => return bisect_unavailable(entry_id, &title, &reason),
+    };
+    let job_tag = match safe_component(job_id) {
+        Ok(tag) => tag,
+        Err(reason) => return bisect_unavailable(entry_id, &title, &reason),
+    };
+    let mut probes = 0usize;
+    let state = chart_pipeline::run_bisect(
+        &updates,
+        chart_pipeline::MAX_BISECT_STEPS,
+        |prefix| {
+            if cancel.is_cancelled() {
+                return chart_pipeline::BisectOutcome::Failed("cancelled by operator".to_string());
+            }
+            probes += 1;
+            let probe_dir = store
+                .root()
+                .join(".staging")
+                .join(format!("convert-{job_tag}-bisect-{probes}"));
+            chart_pipeline::discard_probe_dir(&probe_dir);
+            let staged = match chart_pipeline::stage_bisect_bundle(
+                &cell_dir,
+                &target.cell,
+                prefix,
+                &probe_dir,
+            ) {
+                Ok(staged) => staged,
+                Err(reason) => return chart_pipeline::BisectOutcome::Failed(reason),
+            };
+            let probe_target = chart_convert::conversion_probe_target(&target, &staged);
+            let outcome = chart_convert::run_conversion_with(
+                &probe_target,
+                job_id,
+                probes,
+                updates.len() + 1,
+                cancel,
+                emit,
+                chart_convert::ConversionOptions {
+                    budget: chart_convert::WatchdogBudget::from_env(),
+                    ignore_updates: true,
+                    publish: false,
+                },
+                None,
+            );
+            chart_pipeline::discard_probe_dir(&probe_dir);
+            match outcome {
+                chart_convert::ConversionRunResult::Converted => {
+                    chart_pipeline::BisectOutcome::Converted
+                }
+                chart_convert::ConversionRunResult::TimedOut { reason, .. } => {
+                    chart_pipeline::BisectOutcome::TimedOut(reason)
+                }
+                chart_convert::ConversionRunResult::Failed(reason) => {
+                    chart_pipeline::BisectOutcome::Failed(reason)
+                }
+                chart_convert::ConversionRunResult::Cancelled => {
+                    chart_pipeline::BisectOutcome::Failed("cancelled by operator".to_string())
+                }
+            }
+        },
+    );
+    let Some(verdict) = chart_pipeline::bisect_verdict(&state, &updates) else {
+        return bisect_unavailable(entry_id, &title, "the bisect ended without a verdict");
+    };
+    let row = chart_inventory::ConversionFailureRow {
+        entry_id: entry_id.to_string(),
+        revision: entry.source_revision.trim().to_string(),
+        state: verdict.state.to_string(),
+        bad_update: verdict.bad_update.clone(),
+        last_good: verdict.last_good.clone(),
+        reason: verdict.reason.clone(),
+        timed_out: verdict.timed_out,
+        holding_pen: verdict.holding_pen,
+        detected_epoch_secs: get_current_epoch_secs(),
+    };
+    if let Err(err) = chart_inventory::record_conversion_failure(store.db(), &row) {
+        log::warn!("chart: the conversion verdict for {entry_id} could not be recorded ({err})");
+    }
+    ChartBisectResult {
+        entry_id: entry_id.to_string(),
+        title,
+        state: verdict.state.to_string(),
+        bad_update: verdict.bad_update,
+        last_good: verdict.last_good,
+        reason: verdict.reason,
+        timed_out: verdict.timed_out,
+        holding_pen: verdict.holding_pen,
+        probes,
+    }
+}
+
+/// Releases one cell from the Plan B holding pen: its recorded verdict is removed so the pipeline
+/// planner offers it again.  Nothing on disk is touched — installed `.pmtiles` files and converted
+/// receipts are never candidates of a hold or a release.
+#[tauri::command]
+pub async fn release_chart_conversion_hold(
+    state: State<'_, Arc<ChartStore>>,
+    entry_id: String,
+) -> Result<bool, String> {
+    let store = Arc::clone(&state);
+    let removed = tauri::async_runtime::spawn_blocking(move || {
+        chart_inventory::clear_conversion_failures_for_entry(store.db(), &entry_id)
+    })
+    .await
+    .map_err(|err| format!("the Plan B release task failed ({err})"))??;
+    Ok(removed > 0)
+}
+
+/// Flushes the chart pipeline: cancels every in-flight job through the existing teardown, then
+/// sweeps what `scope` names — conversion scratch (`queue_and_staging`) or the source bundles the
+/// named entries own (`source_bundles`).  `full_reset` sweeps both managed trees and is guarded:
+/// without `confirm` it is refused before anything is touched.  Installed archives, their inventory
+/// rows and the converted inbox with its receipts are never candidates; `skipped_installed` reports
+/// how many installed archives were verified in place.  The filesystem work runs off the responding
+/// thread, and every per-item failure comes back in `errors` rather than being swallowed.
+#[tauri::command]
+pub async fn flush_chart_pipeline(
+    state: State<'_, Arc<ChartStore>>,
+    jobs: State<'_, Arc<ChartJobs>>,
+    scope: String,
+    entry_ids: Vec<String>,
+    confirm: bool,
+) -> Result<ChartPipelineFlush, String> {
+    let parsed = FlushScope::parse(&scope)?;
+    chart_pipeline::validate_flush_request(parsed, &entry_ids, confirm)?;
+    let store = Arc::clone(&state);
+    let jobs_handle = Arc::clone(jobs.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        chart_pipeline::flush_pipeline(
+            store.root(),
+            store.db(),
+            &jobs_handle,
+            parsed,
+            &entry_ids,
+            confirm,
+        )
+    })
+    .await
+    .map_err(|err| format!("the chart pipeline flush task failed ({err})"))?
 }
 
 /// Switches the active archive to an installed one by id — never a path.

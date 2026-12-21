@@ -27,9 +27,15 @@ import {
   PIPELINE_STALL_IDLE_SECS,
   activePipelineCue,
   formatElapsedSeconds,
+  PIPELINE_FLUSH_SCOPES,
+  PIPELINE_HARD_TIMEOUT_SECS,
+  PIPELINE_QUIET_TIMEOUT_SECS,
+  currentCellProgress,
   pipelineBatchIds,
   pipelineBatchProgress,
   pipelineDownloadDone,
+  pipelineFlushErrorLines,
+  pipelineFlushSummary,
   pipelinePhaseLabel,
   planPipelineStages,
   uniqueEntryIds,
@@ -53,7 +59,9 @@ const expectPipeline = (condition, message) => {
 const V004 = "src-tauri/migrations/V004__chart_archives.sql";
 const V005 = "src-tauri/migrations/V005__chart_catalog.sql";
 const V006 = "src-tauri/migrations/V006__chart_catalog_sources.sql";
-for (const file of [V004, V005, V006]) {
+const V007 = "src-tauri/migrations/V007__chart_conversion_failures.sql";
+const V008 = "src-tauri/migrations/V008__chart_conversion_holding_pen.sql";
+for (const file of [V004, V005, V006, V007, V008]) {
   if (!fs.existsSync(P(file))) fail(`${file} is missing`);
 }
 const dbRs = read("src-tauri/src/db.rs");
@@ -64,6 +72,10 @@ for (const needle of [
   'include_str!("../migrations/V004__chart_archives.sql")',
   'include_str!("../migrations/V005__chart_catalog.sql")',
   'include_str!("../migrations/V006__chart_catalog_sources.sql")',
+  'name: "V007__chart_conversion_failures.sql"',
+  'include_str!("../migrations/V007__chart_conversion_failures.sql")',
+  'name: "V008__chart_conversion_holding_pen.sql"',
+  'include_str!("../migrations/V008__chart_conversion_holding_pen.sql")',
 ]) {
   if (!dbRs.includes(needle)) {
     fail(`src-tauri/src/db.rs is missing ${needle} (two-place migration change)`);
@@ -185,6 +197,9 @@ const COMMANDS = [
   "cancel_chart_install",
   "convert_chart_bundles",
   "cancel_chart_conversion",
+  "flush_chart_pipeline",
+  "bisect_chart_conversion",
+  "release_chart_conversion_hold",
   "activate_installed_chart",
 ];
 const libRs = read("src-tauri/src/lib.rs");
@@ -285,8 +300,34 @@ for (const needle of [
   "STALL_IDLE",
   "HEARTBEAT_INTERVAL",
   "CONVERSION_TIMEOUT_ENV",
+  "CONVERSION_QUIET_ENV",
+  "CONVERSION_MIN_GROWTH_ENV",
+  "QUIET_TIMEOUT_DEFAULT",
+  "HARD_TIMEOUT_DEFAULT",
+  "MIN_GROWTH_DEFAULT",
+  "parse_min_growth_bytes",
+  "quiet_clause",
+  "growth_bytes",
+  "min_growth_bytes",
+  "WatchdogBudget",
+  "ConversionOptions",
+  "TimeoutBound",
   "watchdog_action",
   "parse_timeout_override",
+  "staging_size",
+  "run_conversion_with",
+  "staging_bytes",
+  "ms_since_growth",
+  "quiet_timeout_secs",
+  "hard_timeout_secs",
+  '"timed_out"',
+  "fn watchdog_bounds_fire_on_growth_and_hard_ceiling_only_at_their_boundaries",
+  "fn watchdog_bounds_parse_strictly_with_defaults_and_zero_disables",
+  "fn staging_growth_resets_the_quiet_clock_only_at_the_floor",
+  "fn staging_size_walks_nested_scratch_files_and_ignores_links",
+  "fn timeout_terminates_the_child_tree_sweeps_staging_and_reports_timed_out",
+  "fn timed_out_events_carry_the_staging_and_bound_fields",
+  "fn a_probe_run_verifies_the_staged_pair_without_touching_the_converted_inbox",
   "cleanup_job_staging",
   "terminate_child",
   "taskkill",
@@ -303,6 +344,115 @@ for (const needle of [
 if (/Command::new\(\s*"(cmd|powershell|sh|bash)"|["']\/C["']|-Command/.test(convertRunner)) {
   fail("chart_convert.rs must run the converter with explicit argv - never a shell");
 }
+/* 3b — the in-app pipeline flush: two managed trees, never an installed chart ----------- */
+
+const pipelineFlushRs = read("src-tauri/src/chart_pipeline.rs");
+for (const needle of [
+  "pub fn flush_pipeline(",
+  "pub struct ChartPipelineFlush",
+  "pub fn validate_flush_request(",
+  "pub fn ensure_strictly_under(",
+  "pub fn guarded_staging_dir(",
+  "pub fn guarded_bundle_dir(",
+  'FLUSH_QUEUE_AND_STAGING: &str = "queue_and_staging"',
+  'FLUSH_SOURCE_BUNDLES: &str = "source_bundles"',
+  'FLUSH_FULL_RESET: &str = "full_reset"',
+  "pub cancelled_jobs: usize",
+  "pub removed_dirs: usize",
+  "pub removed_files: usize",
+  "pub bytes_reclaimed: u64",
+  "pub skipped_installed: usize",
+  "pub errors: Vec<String>",
+  "jobs.cancel_all()",
+  "fn is_installed_archive_name",
+  "pub fn purge_eligible(",
+  "pub fn purge_eligible_install(",
+  "pub fn bisect_plan(",
+  "pub fn bisect_advance(",
+  "pub fn run_bisect",
+  "pub fn bisect_verdict(",
+  "pub fn stage_bisect_bundle(",
+  "BisectState",
+  "UnconvertibleBase",
+  "BadUpdate",
+  "MAX_BISECT_STEPS",
+  "BISECT_STATE_UNCONVERTIBLE_BASE",
+  "BISECT_STATE_BAD_UPDATE",
+  "BISECT_STATE_WATCHDOG_TIMEOUT",
+  "pub fn watchdog_verdict",
+  "holding_pen",
+  "ChartBisectResult",
+  "fn a_watchdog_timeout_or_a_hanging_base_parks_the_cell_in_the_plan_b_holding_pen",
+  "fn purge_eligible_unions_failed_timed_out_and_cancelled_and_excludes_converted",
+  "fn cancelled_and_timed_out_entries_are_purge_eligible_while_installed_charts_survive",
+  "fn bisect_plan_is_the_base_plus_each_update_prefix_capped",
+  "fn bisect_transitions_pinpoint_a_bad_update_and_mark_a_hanging_base",
+  "fn bisect_runs_until_a_terminal_state_and_caps_the_probe_count",
+  "fn stage_bisect_bundle_copies_only_the_named_files_into_the_probe",
+  "fn sweep_conversion_staging",
+  "fn queue_and_staging_flush_cancels_active_jobs_and_sweeps_only_convert_scratch",
+  "fn source_bundle_purge_is_scoped_to_the_named_entries_and_keeps_installed_charts",
+  "fn path_guards_refuse_escapes_other_trees_and_installed_targets",
+  "fn full_reset_is_guarded_and_preserves_every_installed_chart",
+]) {
+  if (!pipelineFlushRs.includes(needle)) {
+    fail(`chart_pipeline.rs must provide ${needle}`);
+  }
+}
+if (/reqwest|ureq|TcpStream|std::net|Command::new/.test(pipelineFlushRs)) {
+  fail(
+    "chart_pipeline.rs must not open a network connection or spawn a process — it cancels through ChartJobs and only removes files",
+  );
+}
+if (!read("src-tauri/src/chart_download.rs").includes("pub fn cancel_all(&self) -> Vec<String>")) {
+  fail("chart_download.rs must provide ChartJobs::cancel_all for the pipeline flush");
+}
+if (!read("src-tauri/src/chart_inventory.rs").includes("pub fn delete_bundle(db: &Db, entry_id: &str)")) {
+  fail("chart_inventory.rs must provide delete_bundle for the source-bundle purge");
+}
+if (!read("src-tauri/src/chart_store.rs").includes("pub fn db(&self) -> &Db")) {
+  fail("chart_store.rs must expose the shared Db handle for the pipeline flush");
+}
+for (const needle of [
+  "pub fn record_conversion_failure",
+  "pub fn clear_conversion_failure",
+  "pub fn clear_conversion_failures_for_entry",
+  "pub fn list_conversion_failures",
+  "holding_pen",
+  "struct ConversionFailureRow",
+  "fn conversion_failure_marks_are_keyed_by_revision_and_cleared_on_success",
+]) {
+  if (!read("src-tauri/src/chart_inventory.rs").includes(needle)) {
+    fail(`chart_inventory.rs must provide ${needle} (V007 bisect verdicts)`);
+  }
+}
+for (const needle of [
+  "pub struct ChartConversionFailureInfo",
+  "pub conversion_failure: Option<ChartConversionFailureInfo>",
+  "pub conversion_failures: HashMap<String, ConversionFailureRow>",
+  "row.revision.trim() == entry.source_revision.trim()",
+  "pub holding_pen: bool",
+]) {
+  if (!read("src-tauri/src/chart_catalog.rs").includes(needle)) {
+    fail(`chart_catalog.rs must provide ${needle} (recorded conversion verdict)`);
+  }
+}
+for (const needle of [
+  "conversion_failure: ChartConversionFailureInfo | null;",
+  "holding_pen: boolean;",
+  "staging_bytes: number | null;",
+  "ms_since_growth: number | null;",
+  "growth_bytes: number | null;",
+  "min_growth_bytes: number | null;",
+  "quiet_timeout_secs: number | null;",
+  "hard_timeout_secs: number | null;",
+  "timed_out: ChartConversionFailure[];",
+  "purge_eligible: string[];",
+  "export interface ChartBisectResult",
+]) {
+  if (!typesTs.includes(needle)) fail(`src/types.ts is missing ${needle}`);
+}
+
 const pipelineModalTsx = read("src/components/ChartPipelineModal.tsx");
 for (const needle of [
   'from "./ui"',
@@ -350,6 +500,23 @@ for (const needle of [
   "max={Math.max(1, batch.total)}",
   "Batch progress",
   "Active chart",
+  "flushChartPipeline",
+  "pipelineFlushSummary(",
+  "pipelineFlushErrorLines(",
+  '"queue_and_staging"',
+  '"source_bundles"',
+  "Clear queue + staging",
+  "Purge failed source bundles",
+  "Pipeline flush",
+  "runFlush(",
+  "failedRef.current",
+  "purgeCandidates(",
+  "timedOutRef",
+  "purge_eligible",
+  "currentCellProgress(",
+  "timed_out",
+  "<Spinner",
+  "value.purge_eligible",
 ]) {
   if (!pipelineModalTsx.includes(needle)) {
     fail(`ChartPipelineModal.tsx must provide ${needle}`);
@@ -508,7 +675,7 @@ for (const file of ["src-tauri/src/chart_catalog.rs", "src/components/ChartCatal
   }
 }
 const convertRs = read("scripts/chart-pipeline/convert-enc.mjs");
-for (const needle of ["--receipt-out", "--entry-id", "--revision", "--bundle", "archive_sha256", "schema_version: 1"]) {
+for (const needle of ["--receipt-out", "--entry-id", "--revision", "--bundle", "archive_sha256", "schema_version: 1", "--ignore-updates", "UPDATES=IGNORE"]) {
   if (!convertRs.includes(needle)) fail(`convert-enc.mjs must provide ${needle}`);
 }
 if (!read("scripts/chart-pipeline/tools.mjs").includes("export function findCellFileIn")) {
@@ -720,8 +887,9 @@ expectPipeline(
   pipelinePhaseLabel("heartbeat") === "Running" &&
     pipelinePhaseLabel("stall") === "Quiet — no output" &&
     pipelinePhaseLabel("timeout") === "Timed out" &&
+    pipelinePhaseLabel("timed_out") === "Timed out" &&
     pipelinePhaseLabel("receipt") === "Verifying receipt",
-  "pipeline phase labels must cover heartbeat, stall, timeout and receipt",
+  "pipeline phase labels must cover heartbeat, stall, timeout, timed_out and receipt",
 );
 expectPipeline(
   activePipelineCue({ idleSecs: 3, stalled: false }).includes("Heartbeat"),
@@ -737,24 +905,210 @@ expectPipeline(
   batchIds.length === 5,
   `batch ids must dedupe the stage lists (got ${batchIds.length}): ${batchIds.join(",")}`,
 );
-const batchMid = pipelineBatchProgress(batchIds, new Set(["ready"]), new Set(["dl"]), new Set(["stale"]));
+const batchMid = pipelineBatchProgress(
+  batchIds,
+  new Set(["ready"]),
+  new Set(["dl"]),
+  new Set(["stale"]),
+  new Set(),
+);
 expectPipeline(
   batchMid.total === 5 &&
     batchMid.done === 3 &&
     batchMid.completed === 1 &&
     batchMid.failed === 1 &&
-    batchMid.cancelled === 1,
-  "batch progress must count completed + failed + cancelled over the batch total",
+    batchMid.cancelled === 1 &&
+    batchMid.timed_out === 0,
+  "batch progress must count completed + failed + cancelled + timed out over the batch total",
 );
 const batchClamped = pipelineBatchProgress(
   batchIds,
   new Set(["ready", "ready", "not-in-batch"]),
   new Set(["ready"]),
   new Set(),
+  new Set(),
 );
 expectPipeline(
   batchClamped.done === 1 && batchClamped.completed === 1 && batchClamped.total === 5,
   "batch progress must count each id once and ignore ids outside the batch",
+);
+const batchTimedOut = pipelineBatchProgress(
+  batchIds,
+  new Set(),
+  new Set(),
+  new Set(["ready"]),
+  new Set(["pending", "pending", "not-in-batch"]),
+);
+expectPipeline(
+  batchTimedOut.timed_out === 1 &&
+    batchTimedOut.cancelled === 1 &&
+    batchTimedOut.done === 2 &&
+    batchTimedOut.total === 5,
+  "a timed-out cell settles the batch meter exactly once, like any other outcome",
+);
+// The Plan B holding pen gates the planner: a held cell is not retried; a bad update is not held.
+const blockedPlan = planPipelineStages([
+  pipelineEntry("hung", {
+    download_state: "downloaded",
+    conversion_state: "pending",
+    conversion_failure: { state: "unconvertible-base", holding_pen: true },
+  }),
+  pipelineEntry("watchdog", {
+    download_state: "downloaded",
+    conversion_state: "pending",
+    conversion_failure: { state: "watchdog-timeout", holding_pen: true },
+  }),
+  pipelineEntry("bad-update", {
+    download_state: "downloaded",
+    conversion_state: "pending",
+    conversion_failure: { state: "bad-update", holding_pen: false },
+  }),
+]);
+expectPipeline(
+  JSON.stringify(blockedPlan.blockedIds) === JSON.stringify(["hung", "watchdog"]) &&
+    JSON.stringify(blockedPlan.convertIds) === JSON.stringify(["bad-update"]),
+  "a held cell (hanging base or watchdog timeout) leaves the plan; a bad update stays convertible",
+);
+expectPipeline(
+  PIPELINE_QUIET_TIMEOUT_SECS === 180 && PIPELINE_HARD_TIMEOUT_SECS === 1800,
+  "the quiet and hard watchdog bounds must mirror QUIET_TIMEOUT_DEFAULT / HARD_TIMEOUT_DEFAULT",
+);
+expectPipeline(
+  pipelinePhaseLabel("timed_out") === "Timed out",
+  "the terminal timed_out phase must render as Timed out",
+);
+expectPipeline(
+  currentCellProgress({
+    elapsedSecs: 5,
+    msSinceGrowth: null,
+    stagingBytes: null,
+    growthBytes: null,
+    minGrowthBytes: 0,
+    quietTimeoutSecs: 180,
+    hardTimeoutSecs: 1800,
+  }) === null,
+  "without a sample the cell meter is absent (a Spinner), never a 0% bar",
+);
+const quietCell = currentCellProgress({
+  elapsedSecs: 40,
+  msSinceGrowth: 90_000,
+  stagingBytes: 4096,
+  growthBytes: 0,
+  minGrowthBytes: 0,
+  quietTimeoutSecs: 180,
+  hardTimeoutSecs: 1800,
+});
+expectPipeline(
+  quietCell !== null &&
+    quietCell.bound === "quiet" &&
+    quietCell.valueMs === 90_000 &&
+    quietCell.maxMs === 180_000 &&
+    Math.abs(quietCell.spentRatio - 0.5) < 1e-9 &&
+    quietCell.warning === false &&
+    quietCell.label.startsWith("Current cell: no staging growth for 90s of 180s (staging 4.0 kB)"),
+  `the quiet-bound cell meter is measured against the runner's bound (got ${JSON.stringify(quietCell)})`,
+);
+const warnCell = currentCellProgress({
+  elapsedSecs: 40,
+  msSinceGrowth: 140_000,
+  stagingBytes: 0,
+  growthBytes: 0,
+  minGrowthBytes: 0,
+  quietTimeoutSecs: 180,
+  hardTimeoutSecs: 1800,
+});
+expectPipeline(
+  warnCell !== null && warnCell.warning === true && warnCell.spentRatio >= 0.75,
+  "the cell meter warns from three quarters of the bound",
+);
+const clampCell = currentCellProgress({
+  elapsedSecs: 40,
+  msSinceGrowth: 999_000,
+  stagingBytes: 10,
+  growthBytes: 0,
+  minGrowthBytes: 0,
+  quietTimeoutSecs: 180,
+  hardTimeoutSecs: 1800,
+});
+expectPipeline(
+  clampCell !== null && clampCell.valueMs === 180_000 && clampCell.spentRatio === 1,
+  "the bar stays inside its bound while the label keeps the measured seconds",
+);
+const floorCell = currentCellProgress({
+  elapsedSecs: 900,
+  msSinceGrowth: 47_000,
+  stagingBytes: 12 * 1024 * 1024,
+  growthBytes: 48 * 1024,
+  minGrowthBytes: 1024 * 1024,
+  quietTimeoutSecs: 180,
+  hardTimeoutSecs: 1800,
+});
+expectPipeline(
+  floorCell !== null &&
+    floorCell.label ===
+      "Current cell: no meaningful staging growth for 47s of 180s (grew 48 kB of 1.0 MB; staging 12 MB)",
+  `with a growth floor the cell meter names the measured trickle (got ${floorCell?.label})`,
+);
+const hardCell = currentCellProgress({
+  elapsedSecs: 900,
+  msSinceGrowth: 10_000,
+  stagingBytes: 10,
+  growthBytes: 0,
+  minGrowthBytes: 0,
+  quietTimeoutSecs: null,
+  hardTimeoutSecs: 1800,
+});
+expectPipeline(
+  hardCell !== null && hardCell.bound === "hard" && hardCell.spentRatio === 0.5,
+  "with the quiet bound disabled the cell meter shows the hard ceiling instead",
+);
+expectPipeline(
+  currentCellProgress({
+    elapsedSecs: 9,
+    msSinceGrowth: 1,
+    stagingBytes: 1,
+    growthBytes: 0,
+    minGrowthBytes: 0,
+    quietTimeoutSecs: null,
+    hardTimeoutSecs: null,
+  }) === null,
+  "with both bounds disabled there is no cell meter",
+);
+const flushFixture = (overrides = {}) => ({
+  scope: "queue_and_staging",
+  cancelled_jobs: 1,
+  removed_dirs: 2,
+  removed_files: 3,
+  bytes_reclaimed: 1536,
+  skipped_installed: 1,
+  errors: [],
+  ...overrides,
+});
+const flushSummaryText = pipelineFlushSummary(flushFixture());
+expectPipeline(
+  flushSummaryText.startsWith("Queue + staging flushed") &&
+    flushSummaryText.includes("1 job(s) cancelled") &&
+    flushSummaryText.includes("2 folder(s), 3 file(s) removed") &&
+    flushSummaryText.includes("1.5 kB reclaimed") &&
+    flushSummaryText.includes("1 installed archive(s) left in place") &&
+    !flushSummaryText.includes("error(s)"),
+  `flush summary must surface the measured counts (got ${flushSummaryText})`,
+);
+const flushScopeText = pipelineFlushSummary(flushFixture({ scope: "source_bundles", bytes_reclaimed: 0, errors: ["a: refused"] }));
+expectPipeline(
+  flushScopeText.startsWith("Source bundles purged") &&
+    flushScopeText.includes("0 B reclaimed") &&
+    flushScopeText.includes("1 error(s)"),
+  "flush summary must name the scope, never fabricate bytes and count errors",
+);
+expectPipeline(
+  JSON.stringify(pipelineFlushErrorLines(flushFixture({ errors: ["a: refused", "b: in use"] }))) ===
+    JSON.stringify(["[flush] a: refused", "[flush] b: in use"]),
+  "flush error lines must carry one per-item reason each",
+);
+expectPipeline(
+  PIPELINE_FLUSH_SCOPES.join(",") === "queue_and_staging,source_bundles,full_reset",
+  "flush scopes must mirror FLUSH_SCOPES in chart_pipeline.rs",
 );
 
 /* 5 — style-slot anchors + catalog layout classes ---------------------------- */
@@ -807,6 +1161,13 @@ if (!entryTs || !entryTs[1].includes("stale: boolean;")) {
 // UI: no duplicate TS predicate; the scan cue uses the token-driven class; copy keeps Stale
 // (age only) and Update available (checksum/revision drift) distinct.
 for (const needle of [
+  "Plan B / Quarantined",
+  "heldEntries",
+  "activeEntries",
+  "bisectChartConversion",
+  "releaseChartConversionHold",
+  "runSidecarPass",
+  "releaseHold",
   "entry.stale",
   "isInstalled = entry.installed_archive_id !== null",
   'className="chart-catalog__installed"',
@@ -897,7 +1258,10 @@ console.log(
     `ChartCatalogModal delegates to the stepped pipeline and never polls; ChartPipelineModal logs Download → Convert → Install with measured batch/active-chart Progress and stall/timeout cues (${pipelineChecks} planner/copy checks); ` +
     "style slots underlay-raster → chart-base → overlay-radar → overlay-vectors; " +
     "staleness + conversion preferences mirrored; one Rust stale_state definition, Installed scan cue, " +
-    "coverage linkage (catalog_entry_id/source_revision) mirrored.",
+    "coverage linkage (catalog_entry_id/source_revision) mirrored; " +
+    "pipeline flush scoped to .staging/convert-* and sources/<adapter>/<cell>/<revision> (installed archives and receipts never a target); " +
+    "bounded conversion watchdog (quiet/no-growth 180s + hard ceiling 1800s, timed_out bucket, staging_bytes/ms_since_growth events, Current cell meter); " +
+    "cancelled/timed-out purge eligibility carried by the outcome; V007 update-bisect verdicts (unconvertible-base / bad-update) + V008 Plan B holding pen (watchdog-timeout / hanging base held out of batches, listed separately, release + sidecar pass never touch installed archives).",
 );
 
 

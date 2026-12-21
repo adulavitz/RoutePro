@@ -20,6 +20,7 @@ import {
   cancelChartConversion,
   cancelChartInstall,
   convertChartBundles,
+  flushChartPipeline,
   installChartCatalogEntries,
   onChartConversionProgress,
   onChartDownloadProgress,
@@ -28,10 +29,13 @@ import {
   PIPELINE_CONVERT_DONE,
   PIPELINE_INSTALL_DONE,
   activePipelineCue,
+  currentCellProgress,
   formatElapsedSeconds,
   pipelineBatchIds,
   pipelineBatchProgress,
   pipelineDownloadDone,
+  pipelineFlushErrorLines,
+  pipelineFlushSummary,
   pipelinePhaseLabel,
   planPipelineStages,
   uniqueEntryIds,
@@ -42,8 +46,13 @@ import {
 } from "../chartPipeline";
 import { formatBytes } from "../format";
 import { logError, logInfo } from "../logging";
-import type { ChartCatalogEntryInfo, ChartConversionProgress, ChartDownloadProgress } from "../types";
-import { Button, Card, Modal, Progress, Toast } from "./ui";
+import type {
+  ChartCatalogEntryInfo,
+  ChartConversionProgress,
+  ChartDownloadProgress,
+  ChartPipelineFlushScope,
+} from "../types";
+import { Button, Card, Modal, Progress, Spinner, Toast } from "./ui";
 
 interface PipelineLine {
   id: number;
@@ -64,6 +73,17 @@ interface ActiveChart {
   elapsedSecs: number | null;
   idleSecs: number | null;
   stalled: boolean;
+  /** Measured staging bytes of the current cell (conversion events only). */
+  stagingBytes: number | null;
+  /** Milliseconds since those bytes last grew — the quiet bound's input. */
+  msSinceGrowth: number | null;
+  /** Bytes staged since the last counted growth (the quiet bound's floor baseline). */
+  growthBytes: number | null;
+  /** The bounds the runner is enforcing; null when a bound is disabled. */
+  quietTimeoutSecs: number | null;
+  hardTimeoutSecs: number | null;
+  /** The meaningful-growth floor in bytes (0 = any byte counts). */
+  minGrowthBytes: number | null;
 }
 
 const EMPTY_BATCH: PipelineBatchProgress = {
@@ -71,6 +91,7 @@ const EMPTY_BATCH: PipelineBatchProgress = {
   completed: 0,
   failed: 0,
   cancelled: 0,
+  timed_out: 0,
   done: 0,
 };
 
@@ -93,6 +114,7 @@ function nextActiveChart(
   if (
     progress.phase === "done" ||
     progress.phase === "failed" ||
+    progress.phase === "timed_out" ||
     progress.phase === "cancelled" ||
     progress.phase === "timeout"
   ) {
@@ -105,6 +127,13 @@ function nextActiveChart(
     elapsedSecs: progress.elapsed_secs ?? (sameEntry ? previous.elapsedSecs : null),
     idleSecs: progress.idle_secs ?? (sameEntry ? previous.idleSecs : null),
     stalled,
+    stagingBytes: progress.staging_bytes ?? (sameEntry ? previous.stagingBytes : null),
+    msSinceGrowth: progress.ms_since_growth ?? (sameEntry ? previous.msSinceGrowth : null),
+    growthBytes: progress.growth_bytes ?? (sameEntry ? previous.growthBytes : null),
+    quietTimeoutSecs:
+      progress.quiet_timeout_secs ?? (sameEntry ? previous.quietTimeoutSecs : null),
+    hardTimeoutSecs: progress.hard_timeout_secs ?? (sameEntry ? previous.hardTimeoutSecs : null),
+    minGrowthBytes: progress.min_growth_bytes ?? (sameEntry ? previous.minGrowthBytes : null),
   };
 }
 
@@ -160,6 +189,8 @@ export function ChartPipelineModal({
   const [batch, setBatch] = useState<PipelineBatchProgress>(EMPTY_BATCH);
   const [activeChart, setActiveChart] = useState<ActiveChart | null>(null);
   const [stallNotice, setStallNotice] = useState<string | null>(null);
+  const [flushing, setFlushing] = useState<ChartPipelineFlushScope | null>(null);
+  const [purgeIds, setPurgeIds] = useState<string[]>([]);
 
   const logRef = useRef<HTMLDivElement>(null);
   const lineIdRef = useRef(0);
@@ -173,7 +204,10 @@ export function ChartPipelineModal({
   const unlistenConversionRef = useRef<(() => void) | null>(null);
   const completedRef = useRef<Set<string>>(new Set());
   const failedRef = useRef<Set<string>>(new Set());
+  const timedOutRef = useRef<Set<string>>(new Set());
   const cancelledRef = useRef<Set<string>>(new Set());
+  /** Backend-computed `purge_eligible` from every outcome this session received. */
+  const eligibleRef = useRef<string[]>([]);
   const batchIdsRef = useRef<string[]>([]);
   const verifiedConvertedRef = useRef<string[]>([]);
   const convertTargetsRef = useRef<string[]>([]);
@@ -216,12 +250,31 @@ export function ChartPipelineModal({
     return plan
       ? withoutEntryIds(
           uniqueEntryIds([...plan.installIds, ...verifiedConvertedRef.current]),
-          [...failedRef.current, ...completedRef.current, ...cancelledRef.current],
+          [
+            ...failedRef.current,
+            ...timedOutRef.current,
+            ...completedRef.current,
+            ...cancelledRef.current,
+          ],
         )
       : [];
   }
 
-  /** Recomputes the measured batch meter from the outcome sets (completed + failed + cancelled). */
+  /**
+   * Every entry this run leaves purge-eligible: the backend's own `purge_eligible` lists, plus the
+   * failed, timed-out and cancelled ids this session tracked — minus anything that converted or
+   * installed.  A cancelled or timed-out cell is therefore never stuck at (0).
+   */
+  function purgeCandidates(): string[] {
+    return uniqueEntryIds([
+      ...eligibleRef.current,
+      ...failedRef.current,
+      ...timedOutRef.current,
+      ...cancelledRef.current,
+    ]).filter((entryId) => !completedRef.current.has(entryId));
+  }
+
+  /** Recomputes the measured batch meter and the purge candidates from the outcome sets. */
   function syncBatch(): void {
     setBatch(
       pipelineBatchProgress(
@@ -229,8 +282,10 @@ export function ChartPipelineModal({
         completedRef.current,
         failedRef.current,
         cancelledRef.current,
+        timedOutRef.current,
       ),
     );
+    setPurgeIds(purgeCandidates());
   }
 
   async function notifyParent(session: number): Promise<void> {
@@ -261,6 +316,12 @@ export function ChartPipelineModal({
         elapsedSecs: null,
         idleSecs: null,
         stalled: false,
+        stagingBytes: null,
+        msSinceGrowth: null,
+        growthBytes: null,
+        quietTimeoutSecs: null,
+        hardTimeoutSecs: null,
+        minGrowthBytes: null,
       });
       if (progress.phase === "download") {
         const total = progress.total_bytes;
@@ -300,6 +361,8 @@ export function ChartPipelineModal({
       if (progress.line !== null) {
         if (progress.phase === "stdout" || progress.phase === "stderr") {
           append(progress.line, progress.stream === "stderr" ? "stderr" : "stdout");
+        } else if (progress.phase === "timed_out") {
+          append(`[timed_out] ${progress.line}`, "stderr");
         } else {
           append(`[${progress.phase}] ${progress.line}`, "runner");
         }
@@ -410,6 +473,7 @@ export function ChartPipelineModal({
         "runner",
       );
     }
+    eligibleRef.current = uniqueEntryIds([...eligibleRef.current, ...value.purge_eligible]);
     syncBatch();
 
     convertTargetsRef.current = withoutEntryIds(
@@ -458,6 +522,7 @@ export function ChartPipelineModal({
 
     const targets = withoutEntryIds(uniqueEntryIds(convertTargetsRef.current), [
       ...failedRef.current,
+      ...timedOutRef.current,
       ...completedRef.current,
       ...cancelledRef.current,
     ]);
@@ -513,20 +578,26 @@ export function ChartPipelineModal({
       failedRef.current.add(item.entry_id);
       append(`${item.title || titleFor(item.entry_id)}: ${item.reason}`, "stderr");
     }
+    for (const item of value.timed_out) {
+      timedOutRef.current.add(item.entry_id);
+      append(`${item.title || titleFor(item.entry_id)}: timed out — ${item.reason}`, "stderr");
+    }
     for (const item of value.cancelled) {
       cancelledRef.current.add(item.entry_id);
       append(`${item.title || titleFor(item.entry_id)}: cancelled — ${item.reason}`, "runner");
     }
+    eligibleRef.current = uniqueEntryIds([...eligibleRef.current, ...value.purge_eligible]);
     syncBatch();
     verifiedConvertedRef.current = uniqueEntryIds([
       ...verifiedConvertedRef.current,
       ...verified,
     ]);
     refreshInstallTargets();
-    if (value.failed.length > 0 || value.cancelled.length > 0) {
+    const unresolvedConvert = value.failed.length + value.timed_out.length + value.cancelled.length;
+    if (unresolvedConvert > 0) {
       setNotice({
         variant: "warning",
-        text: `${value.failed.length + value.cancelled.length} chart(s) did not convert — see the log.`,
+        text: `${unresolvedConvert} chart(s) did not convert — see the log.`,
       });
     }
     if (cancelRequestedRef.current) {
@@ -540,8 +611,16 @@ export function ChartPipelineModal({
       return;
     }
 
-    if (verified.length > 0 || (value.failed.length === 0 && value.cancelled.length === 0)) {
+    if (
+      verified.length > 0 ||
+      (value.failed.length === 0 && value.timed_out.length === 0 && value.cancelled.length === 0)
+    ) {
       append(PIPELINE_CONVERT_DONE, "runner");
+    } else if (value.timed_out.length > 0) {
+      append(
+        `Conversion timed out — ${value.timed_out.length} chart(s) were stopped by the watchdog and their staging swept.`,
+        "stderr",
+      );
     } else {
       append("Conversion finished without a verified receipt — see errors above.", "stderr");
     }
@@ -645,6 +724,7 @@ export function ChartPipelineModal({
       failedRef.current.add(entryId);
       append(`${titleFor(entryId)}: no install outcome was reported`, "stderr");
     }
+    eligibleRef.current = uniqueEntryIds([...eligibleRef.current, ...value.purge_eligible]);
     syncBatch();
 
     await notifyParent(session);
@@ -704,6 +784,40 @@ export function ChartPipelineModal({
     }
   }
 
+  /**
+   * Runs one explicit flush: the backend cancels any active job through the existing teardown, then
+   * sweeps only the tree the scope names.  Every count and per-item reason lands in the pipeline
+   * log; the installed archives the backend left in place are reported, never assumed.
+   */
+  async function runFlush(scope: ChartPipelineFlushScope): Promise<void> {
+    if (working || flushing !== null) return;
+    const session = activeSessionRef.current;
+    setFlushing(scope);
+    setNotice(null);
+    append(`[flush] ${scope} requested…`, "runner");
+    const ids = scope === "source_bundles" ? purgeCandidates() : [];
+    const { value, failure } = await flushChartPipeline(scope, ids, false);
+    setFlushing(null);
+    if (failure || !value) {
+      const reason = failure ?? "The pipeline flush did not run.";
+      logError(`[chart] pipeline flush failed: ${reason}`);
+      append(`[flush] ${reason}`, "stderr");
+      setNotice({ variant: "danger", text: reason });
+      return;
+    }
+    append(`[flush] ${pipelineFlushSummary(value)}`, "runner");
+    for (const line of pipelineFlushErrorLines(value)) append(line, "stderr");
+    if (value.errors.length > 0) {
+      setNotice({
+        variant: "warning",
+        text: `${value.errors.length} item(s) could not be removed — see the log.`,
+      });
+    }
+    // Only a source-bundle purge changes catalog facts (the download state); refresh them so the
+    // catalog behind this dialog cannot keep claiming a bundle that was just purged.
+    if (scope === "source_bundles" && session !== 0) await notifyParent(session);
+  }
+
   useEffect(() => {
     if (!open) return undefined;
     const session = sessionCounterRef.current + 1;
@@ -716,7 +830,9 @@ export function ChartPipelineModal({
     titlesRef.current = titles;
     completedRef.current = new Set();
     failedRef.current = new Set();
+    timedOutRef.current = new Set();
     cancelledRef.current = new Set();
+    eligibleRef.current = [];
     batchIdsRef.current = pipelineBatchIds(plan);
     verifiedConvertedRef.current = [];
     convertTargetsRef.current = plan.convertIds;
@@ -729,9 +845,16 @@ export function ChartPipelineModal({
     setLines([]);
     setNotice(null);
     setCancelling(false);
-    setBatch(pipelineBatchProgress(batchIdsRef.current, new Set(), new Set(), new Set()));
+    setBatch(pipelineBatchProgress(batchIdsRef.current, new Set(), new Set(), new Set(), new Set()));
     setActiveChart(null);
     setStallNotice(null);
+    setFlushing(null);
+    setPurgeIds([]);
+    for (const entryId of plan.blockedIds) {
+      const blocked = entries.find((entry) => entry.entry_id === entryId);
+      const reason = blocked?.conversion_failure?.reason ?? "recorded as unconvertible";
+      append(`[blocked] ${titles[entryId] ?? entryId}: ${reason}`, "runner");
+    }
     void startDownload(session);
 
     return () => {
@@ -779,6 +902,17 @@ export function ChartPipelineModal({
 
   const working = phase === "working";
   const primaryLabel = primaryLabelFor(phase);
+  const cellProgress = activeChart
+    ? currentCellProgress({
+        elapsedSecs: activeChart.elapsedSecs,
+        msSinceGrowth: activeChart.msSinceGrowth,
+        stagingBytes: activeChart.stagingBytes,
+        growthBytes: activeChart.growthBytes,
+        minGrowthBytes: activeChart.minGrowthBytes,
+        quietTimeoutSecs: activeChart.quietTimeoutSecs,
+        hardTimeoutSecs: activeChart.hardTimeoutSecs,
+      })
+    : null;
 
   function handlePrimary(): void {
     if (working) return;
@@ -857,14 +991,18 @@ export function ChartPipelineModal({
           <div className="ui-stack ui-stack--tight">
             <span className="ui-section-sub">Batch progress</span>
             <Progress
-              label={`Batch progress: ${batch.done} of ${batch.total} chart(s) settled (${batch.completed} completed, ${batch.failed} failed, ${batch.cancelled} cancelled)`}
+              label={`Batch progress: ${batch.done} of ${batch.total} chart(s) settled (${batch.completed} completed, ${batch.failed} failed, ${batch.timed_out} timed out, ${batch.cancelled} cancelled)`}
               value={batch.done}
               max={Math.max(1, batch.total)}
-              variant={batch.failed > 0 || batch.cancelled > 0 ? "warning" : "accent"}
+              variant={
+                batch.failed > 0 || batch.timed_out > 0 || batch.cancelled > 0
+                  ? "warning"
+                  : "accent"
+              }
             />
             <span className="ui-hint">
               {batch.done} of {batch.total} chart(s) — {batch.completed} completed · {batch.failed}{" "}
-              failed · {batch.cancelled} cancelled
+              failed · {batch.timed_out} timed out · {batch.cancelled} cancelled
             </span>
           </div>
         </Card>
@@ -886,10 +1024,57 @@ export function ChartPipelineModal({
                   {formatElapsedSeconds(activeChart.elapsedSecs)}
                 </span>
               </div>
+              {stage === "convert" ? (
+                cellProgress ? (
+                  <Progress
+                    label={cellProgress.label}
+                    value={cellProgress.valueMs}
+                    max={Math.max(1, cellProgress.maxMs)}
+                    variant={cellProgress.warning ? "warning" : "accent"}
+                  />
+                ) : (
+                  <Spinner label="Waiting for the first cell sample…" size="sm" />
+                )
+              ) : null}
               <span className="ui-hint">{activePipelineCue(activeChart)}</span>
             </div>
           </Card>
         ) : null}
+        <Card variant="sunken" padding="md">
+          <div className="ui-stack ui-stack--tight">
+            <span className="ui-section-sub">Pipeline flush</span>
+            <span className="ui-hint">
+              Cancels any active job through the same teardown Cancel uses, then removes only
+              conversion scratch (charts/.staging/convert-*) or the source bundles of the charts
+              that failed here. Installed archives and their receipts are never removed.
+            </span>
+            <div className="ui-cluster">
+              <Button
+                variant="secondary"
+                radius="lg"
+                disabled={working || flushing !== null}
+                onClick={() => void runFlush("queue_and_staging")}
+              >
+                {flushing === "queue_and_staging" ? "Flushing…" : "Clear queue + staging"}
+              </Button>
+              <Button
+                variant="secondary"
+                radius="lg"
+                disabled={working || flushing !== null || purgeIds.length === 0}
+                onClick={() => void runFlush("source_bundles")}
+              >
+                {flushing === "source_bundles"
+                  ? "Purging…"
+                  : `Purge failed source bundles (${purgeIds.length})`}
+              </Button>
+            </div>
+            {purgeIds.length === 0 ? (
+              <span className="ui-hint">
+                No chart in this run failed, timed out or was cancelled — nothing to purge.
+              </span>
+            ) : null}
+          </div>
+        </Card>
         <Card variant="sunken" padding="md">
           <div className="ui-stack ui-stack--tight">
             <span className="ui-section-sub">Pipeline log</span>

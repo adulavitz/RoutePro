@@ -114,6 +114,27 @@ impl ChartJobs {
             tokens.remove(job_id);
         }
     }
+
+    /// Cancels every in-flight job and answers with the ids it flagged, sorted.  The pipeline flush
+    /// cancels through the same flag a Cancel press flips, so each runner runs its own teardown
+    /// (child-tree termination + staging sweep) instead of anything killing a process from outside.
+    pub fn cancel_all(&self) -> Vec<String> {
+        let tokens = match self.tokens.lock() {
+            Ok(tokens) => tokens,
+            Err(err) => {
+                log::error!(
+                    "chart: the job registry lock was poisoned, so no active job could be cancelled ({err})"
+                );
+                return Vec::new();
+            }
+        };
+        let mut ids: Vec<String> = tokens.keys().cloned().collect();
+        ids.sort();
+        for flag in tokens.values() {
+            flag.cancel();
+        }
+        ids
+    }
 }
 
 /// One progress sample emitted over `chart:download-progress` (mirrored in `src/types.ts`).

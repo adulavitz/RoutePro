@@ -13,12 +13,14 @@
 //     share `install_state_for`, so the summary an operator reviews cannot disagree with what the
 //     install then does.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::chart::ChartBounds;
-use crate::chart_inventory::{ArchiveRow, CatalogEntryRow, CatalogSnapshot, CatalogSourceRow};
+use crate::chart_inventory::{
+    ArchiveRow, CatalogEntryRow, CatalogSnapshot, CatalogSourceRow, ConversionFailureRow,
+};
 use crate::chart_manifest::installability;
 use crate::chart_source::{adapter_for, source_support, SOURCE_ADAPTERS};
 
@@ -107,12 +109,31 @@ pub struct ChartCatalogEntryInfo {
     pub download_state: String,
     /// `not-required` | `pending` | `ready` (a matching converted `.pmtiles` receipt).
     pub conversion_state: String,
+    /// What a finished update bisect learned about this cell at its current revision (V007), or
+    /// `null`.  An `unconvertible-base` entry is not planned for conversion again.
+    pub conversion_failure: Option<ChartConversionFailureInfo>,
     pub installed_archive_id: Option<String>,
     pub installed_epoch_secs: Option<i64>,
     pub installed_is_active: bool,
 }
 
-/// What the store knows about acquired bundles and converted receipts for this view/plan.
+/// A recorded conversion verdict for one cell — `ConversionFailureRow` in `chart_inventory.rs`
+/// (V007), joined to the entry by its catalog revision.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ChartConversionFailureInfo {
+    /// `unconvertible-base` | `bad-update` | `transient` | `inconclusive`.
+    pub state: String,
+    pub bad_update: String,
+    pub last_good: String,
+    pub reason: String,
+    pub timed_out: bool,
+    /// Parked in the Plan B holding pen: the pipeline planner skips the cell until it is released.
+    pub holding_pen: bool,
+    pub detected_epoch_secs: i64,
+}
+
+/// What the store knows about acquired bundles, converted receipts and recorded verdicts for this
+/// view/plan.
 #[derive(Default, Clone, Debug)]
 pub struct CatalogAvailability {
     /// Entry ids whose acquired bundle matches the catalog revision.
@@ -121,6 +142,8 @@ pub struct CatalogAvailability {
     pub bundles_present: HashSet<String>,
     /// Entry ids with a conversion receipt whose revision matches the catalog entry.
     pub conversion_ready: HashSet<String>,
+    /// Recorded bisect verdicts, keyed by entry id (the revision is matched in `build_view`).
+    pub conversion_failures: HashMap<String, ConversionFailureRow>,
 }
 
 /// Distinct facet values for the filter controls (computed over the unfiltered catalog).
@@ -212,6 +235,9 @@ pub struct ChartInstallOutcome {
     /// Entries abandoned because the operator cancelled the job.
     pub cancelled: Vec<ChartInstallSkip>,
     pub active_archive_id: Option<String>,
+    /// Entry ids this run leaves purge-eligible: failed, skipped or cancelled — never installed and
+    /// never `pending_conversion` (those still need their source bundle).
+    pub purge_eligible: Vec<String>,
 }
 
 /// Whole days since an issue date, or `None` when no date was recorded (0 = not recorded).
@@ -485,6 +511,19 @@ pub fn build_view(
         } else {
             "pending"
         };
+        let conversion_failure = availability
+            .conversion_failures
+            .get(&entry.entry_id)
+            .filter(|row| row.revision.trim() == entry.source_revision.trim())
+            .map(|row| ChartConversionFailureInfo {
+                state: row.state.clone(),
+                bad_update: row.bad_update.clone(),
+                last_good: row.last_good.clone(),
+                reason: row.reason.clone(),
+                timed_out: row.timed_out,
+                holding_pen: row.holding_pen,
+                detected_epoch_secs: row.detected_epoch_secs,
+            });
         entries.push(ChartCatalogEntryInfo {
             entry_id: entry.entry_id.clone(),
             source_id: entry.source_id.clone(),
@@ -513,6 +552,7 @@ pub fn build_view(
             install_state: state.to_string(),
             download_state: download_state.to_string(),
             conversion_state: conversion_state.to_string(),
+            conversion_failure,
             installed_archive_id: installed.map(|row| row.archive_id.clone()),
             installed_epoch_secs: installed.map(|row| row.installed_epoch_secs),
             installed_is_active: installed.is_some_and(|row| row.is_active),

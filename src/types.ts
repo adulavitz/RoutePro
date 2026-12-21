@@ -394,9 +394,31 @@ export interface ChartCatalogEntryInfo {
   install_state: ChartInstallState;
   download_state: ChartDownloadState;
   conversion_state: ChartConversionState;
+  /**
+   * What a finished update bisect learned about this cell at its current catalog revision (V007) —
+   * `ChartConversionFailureInfo` in `chart_catalog.rs`.  `unconvertible-base` entries are not
+   * planned for conversion again; a new revision is a new record.
+   */
+  conversion_failure: ChartConversionFailureInfo | null;
   installed_archive_id: string | null;
   installed_epoch_secs: number | null;
   installed_is_active: boolean;
+}
+
+/** A recorded conversion verdict for one cell — `ChartConversionFailureInfo` in `chart_catalog.rs`. */
+export interface ChartConversionFailureInfo {
+  /** `unconvertible-base` | `bad-update` | `transient` | `inconclusive`. */
+  state: string;
+  bad_update: string;
+  last_good: string;
+  reason: string;
+  timed_out: boolean;
+  /**
+   * Parked in the Plan B holding pen (V008): the pipeline planner skips the cell until an operator
+   * releases it; installed archives and converted receipts are never touched by a hold or release.
+   */
+  holding_pen: boolean;
+  detected_epoch_secs: number;
 }
 
 /** Distinct facet values for the filter controls — `ChartCatalogFacets`. */
@@ -480,6 +502,8 @@ export interface ChartInstallOutcome {
   pending_conversion: ChartInstallRefusal[];
   cancelled: ChartInstallSkip[];
   active_archive_id: string | null;
+  /** Entry ids this run leaves purge-eligible (failed, skipped or cancelled — never installed). */
+  purge_eligible: string[];
 }
 
 /**
@@ -518,6 +542,17 @@ export interface ChartConversionProgress {
   elapsed_secs: number | null;
   /** Seconds since the last stdout/stderr line (heartbeat / stall events). */
   idle_secs: number | null;
+  /** Measured bytes under this job's `.staging/convert-<job>-<index>/` folder. */
+  staging_bytes: number | null;
+  /** Milliseconds since those staged bytes last grew — the quiet bound's input. */
+  ms_since_growth: number | null;
+  /** Bytes staged since the last *counted* growth (the quiet bound's floor baseline). */
+  growth_bytes: number | null;
+  /** The bounds the runner is enforcing at that moment; `null` when a bound is disabled. */
+  quiet_timeout_secs: number | null;
+  hard_timeout_secs: number | null;
+  /** The meaningful-growth floor in bytes (`0` = any byte counts). */
+  min_growth_bytes: number | null;
 }
 
 /** One entry whose conversion receipt + PMTiles verified — `ChartConvertedEntry`. */
@@ -539,7 +574,49 @@ export interface ChartConversionOutcome {
   job_id: string;
   converted: ChartConvertedEntry[];
   failed: ChartConversionFailure[];
+  /** Cells a watchdog bound ended (child tree terminated, staging swept). */
+  timed_out: ChartConversionFailure[];
   cancelled: ChartConversionFailure[];
+  /** Entry ids this run leaves purge-eligible (failed ∪ timed_out ∪ cancelled — never converted). */
+  purge_eligible: string[];
+}
+
+/** One entry's finished update bisect — `ChartBisectResult` in `chart_pipeline.rs`. */
+export interface ChartBisectResult {
+  entry_id: string;
+  title: string;
+  /** `unconvertible-base` | `bad-update` | `transient` | `inconclusive`. */
+  state: string;
+  bad_update: string;
+  last_good: string;
+  reason: string;
+  timed_out: boolean;
+  /** Whether the recorded verdict parks the cell in the Plan B holding pen. */
+  holding_pen: boolean;
+  /** How many converter probes the bisect spent. */
+  probes: number;
+}
+
+/**
+ * Which managed tree one pipeline flush sweeps — mirrors `FLUSH_SCOPES` in
+ * `src-tauri/src/chart_pipeline.rs`.  `full_reset` is guarded: the backend refuses it without
+ * `confirm = true`.
+ */
+export type ChartPipelineFlushScope = "queue_and_staging" | "source_bundles" | "full_reset";
+
+/**
+ * One pipeline flush's measured outcome — `ChartPipelineFlush` in `chart_pipeline.rs`.
+ * `bytes_reclaimed` is measured before the removal, `skipped_installed` counts the installed
+ * archives verified in place, and `errors` carries one reason per item that could not be removed.
+ */
+export interface ChartPipelineFlush {
+  scope: ChartPipelineFlushScope;
+  cancelled_jobs: number;
+  removed_dirs: number;
+  removed_files: number;
+  bytes_reclaimed: number;
+  skipped_installed: number;
+  errors: string[];
 }
 
 

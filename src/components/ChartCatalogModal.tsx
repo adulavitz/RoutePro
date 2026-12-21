@@ -27,10 +27,12 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   activateInstalledChart,
+  bisectChartConversion,
   getChartCatalog,
   importChartCatalog,
   previewChartCatalogInstall,
   refreshChartCatalogSource,
+  releaseChartConversionHold,
 } from "../chart";
 import { planPipelineStages } from "../chartPipeline";
 import { pickFile } from "../fileOps";
@@ -124,6 +126,20 @@ function statesLabel(entry: ChartCatalogEntryInfo): string {
   return entry.states.length > 0 ? entry.states.join(", ") : "state not stated";
 }
 
+/** What a finished update bisect recorded for this cell at its current revision, in one phrase. */
+function conversionFailureLabel(entry: ChartCatalogEntryInfo): string | null {
+  const failure = entry.conversion_failure;
+  if (!failure) return null;
+  if (failure.state === "bad-update") {
+    const good = failure.last_good ? ` (last good: ${failure.last_good})` : "";
+    return `update ${failure.bad_update || "?"} does not convert${good} — ${failure.reason}`;
+  }
+  if (failure.state === "unconvertible-base") {
+    return `cell is unconvertible — ${failure.reason}`;
+  }
+  return `conversion verdict "${failure.state}" — ${failure.reason}`;
+}
+
 function sourceMetadata(entry: ChartCatalogEntryInfo): string {
   const parts = [entry.kind, entry.source_kind];
   if (entry.region) parts.push(`region ${entry.region}`);
@@ -133,6 +149,8 @@ function sourceMetadata(entry: ChartCatalogEntryInfo): string {
   parts.push(sizeLabel(entry.bytes));
   if (entry.source_revision) parts.push(`rev ${entry.source_revision}`);
   parts.push(issuedLabel(entry));
+  const failure = conversionFailureLabel(entry);
+  if (failure) parts.push(failure);
   return parts.join(" · ");
 }
 
@@ -280,6 +298,8 @@ export function ChartCatalogModal({
   const [notices, setNotices] = useState<CatalogNotice[]>([]);
   const [pipelineOpen, setPipelineOpen] = useState(false);
   const [pipelineEntries, setPipelineEntries] = useState<ChartCatalogEntryInfo[]>([]);
+  /** The Plan B entry whose release or sidecar pass is in flight. */
+  const [planBBusy, setPlanBBusy] = useState<string | null>(null);
   const noticeId = useRef(0);
   const loadSeqRef = useRef(0);
 
@@ -457,6 +477,9 @@ export function ChartCatalogModal({
   function closePipeline(): void {
     setPipelineOpen(false);
     setPipelineEntries([]);
+    // A run may have parked a cell in the Plan B holding pen (a watchdog timeout records it) — re-read
+    // the catalog so the held list and the active list cannot stay stale after the dialog closes.
+    refresh();
   }
 
   async function activateInstalled(archiveId: string): Promise<void> {
@@ -476,6 +499,60 @@ export function ChartCatalogModal({
     }
   }
 
+  /**
+   * Runs a sidecar probe for one held cell: the bisect runs the base `.000` alone (updates ignored)
+   * in an isolated staging folder, publishes nothing, and records the verdict — installed archives
+   * and converted receipts are never touched.
+   */
+  async function runSidecarPass(entry: ChartCatalogEntryInfo): Promise<void> {
+    setPlanBBusy(entry.entry_id);
+    setFailure(null);
+    try {
+      const jobId = `sidecar-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const { value, failure: error } = await bisectChartConversion([entry.entry_id], jobId);
+      if (error || !value) {
+        setFailure(error ?? "The sidecar pass could not be started.");
+        return;
+      }
+      const result = value.find((item) => item.entry_id === entry.entry_id) ?? value[0];
+      if (!result) {
+        setFailure("The sidecar pass reported no result.");
+        return;
+      }
+      pushNotice(
+        result.holding_pen ? "warning" : "success",
+        "Sidecar pass",
+        `${entry.title}: ${result.state} — ${result.reason}`,
+      );
+      refresh();
+    } finally {
+      setPlanBBusy(null);
+    }
+  }
+
+  /** Releases one held cell back to the active list (removes the recorded verdict; touches no file). */
+  async function releaseHold(entry: ChartCatalogEntryInfo): Promise<void> {
+    setPlanBBusy(entry.entry_id);
+    setFailure(null);
+    try {
+      const { value, failure: error } = await releaseChartConversionHold(entry.entry_id);
+      if (error) {
+        setFailure(error);
+        return;
+      }
+      pushNotice(
+        "success",
+        "Released from Plan B",
+        value
+          ? `${entry.title} is back in the active list — nothing on disk was changed.`
+          : `${entry.title} had no holding record.`,
+      );
+      refresh();
+    } finally {
+      setPlanBBusy(null);
+    }
+  }
+
   function toggleEntry(entryId: string, next: boolean): void {
     setSelected((previous) => {
       const nextSet = new Set(previous);
@@ -491,6 +568,7 @@ export function ChartCatalogModal({
       const nextSet = new Set(previous);
       for (const entry of view.entries) {
         if (!isSelectable(entry)) continue;
+        if (entry.conversion_failure?.holding_pen === true) continue;
         if (next) nextSet.add(entry.entry_id);
         else nextSet.delete(entry.entry_id);
       }
@@ -546,7 +624,12 @@ export function ChartCatalogModal({
   const showStateFilter = view.facets.states.length > 0 || stateFilter !== "";
   const showKindFilter = view.facets.kinds.length > 1 || kindFilter !== "";
   const showSourceFilter = view.sources.length > 1 || sourceFilter !== "";
-  const selectableShown = view.entries.filter(isSelectable);
+  // Plan B: cells parked in the holding pen are listed separately and never enter a batch.
+  const heldEntries = view.entries.filter((entry) => entry.conversion_failure?.holding_pen === true);
+  const activeEntries = view.entries.filter(
+    (entry) => entry.conversion_failure?.holding_pen !== true,
+  );
+  const selectableShown = activeEntries.filter(isSelectable);
   const allShownSelected =
     selectableShown.length > 0 && selectableShown.every((entry) => selected.has(entry.entry_id));
   const staleEnabled = staleAfterDays > 0;
@@ -555,7 +638,7 @@ export function ChartCatalogModal({
 
   // A bundle has to be on disk before it can be converted: every remote entry without a receipt
   // reports `conversion_state: "pending"` (chart_catalog.rs), so `download_state` gates the count.
-  const pendingConversionEntries = view.entries.filter(
+  const pendingConversionEntries = activeEntries.filter(
     (entry) => isDownloadedPendingConversion(entry) && isSelectable(entry),
   );
   // The reviewed selection is the current selection at plan time: every selection and filter
@@ -641,6 +724,49 @@ export function ChartCatalogModal({
               >
                 Convert downloaded bundle…
               </Button>
+            </div>
+          </Card>
+        ) : null}
+
+        {heldEntries.length > 0 ? (
+          <Card variant="sunken" padding="md">
+            <div className="ui-stack ui-stack--tight">
+              <span className="ui-section-sub">Plan B / Quarantined ({heldEntries.length})</span>
+              <span className="ui-hint">
+                These cells stalled the converter (or their base cell alone hangs). They are skipped
+                by batch runs by default; installed archives and converted receipts are never
+                touched. A sidecar pass re-probes the base cell in an isolated staging folder;
+                Release returns the cell to the active list.
+              </span>
+              {heldEntries.map((entry) => (
+                <div className="ui-stack ui-stack--tight" key={entry.entry_id}>
+                  <div className="ui-cluster">
+                    <span className="chart-catalog__title">{entry.title}</span>
+                    <span className="ui-hint">{entry.entry_id}</span>
+                  </div>
+                  <p className="ui-hint">
+                    {conversionFailureLabel(entry) ?? "held by the converter watchdog"}
+                  </p>
+                  <div className="ui-cluster">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy || pipelineOpen || planBBusy !== null}
+                      onClick={() => void runSidecarPass(entry)}
+                    >
+                      {planBBusy === entry.entry_id ? "Probing…" : "Sidecar pass"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy || pipelineOpen || planBBusy !== null}
+                      onClick={() => void releaseHold(entry)}
+                    >
+                      Release
+                    </Button>
+                  </div>
+                </div>
+              ))}
             </div>
           </Card>
         ) : null}
@@ -901,14 +1027,14 @@ export function ChartCatalogModal({
         ) : null}
 
         <div className="chart-catalog__list ui-scroll" role="group" aria-label="Catalog entries">
-          {view.entries.length === 0 ? (
+          {activeEntries.length === 0 ? (
             <p className="ui-hint">
               {view.sources.length > 0
                 ? "No catalog entries match these filters."
                 : "Import a manifest or check a remote catalog to list charts here."}
             </p>
           ) : (
-            view.entries.map((entry) => {
+            activeEntries.map((entry) => {
               const checked = selected.has(entry.entry_id);
               const selectable = isSelectable(entry);
               const isInstalled = entry.installed_archive_id !== null;

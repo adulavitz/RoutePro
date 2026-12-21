@@ -22,6 +22,7 @@ import { logDebug, logError, logInfo } from "./logging";
 import type {
   Attempt,
   ChartArchiveInfo,
+  ChartBisectResult,
   ChartCatalogFilter,
   ChartCatalogSummary,
   ChartCatalogView,
@@ -30,6 +31,8 @@ import type {
   ChartDownloadProgress,
   ChartInstallOutcome,
   ChartInstallPlan,
+  ChartPipelineFlush,
+  ChartPipelineFlushScope,
   ChartStatus,
 } from "./types";
 
@@ -309,6 +312,82 @@ export async function onChartConversionProgress(
     (event) => handler(event.payload),
     (message) => logError(`[chart] chart:conversion-progress subscription failed: ${message}`),
   );
+}
+
+/* --------------------------------------------------------- pipeline flush -- */
+/* The in-app flush (`src-tauri/src/chart_pipeline.rs`): cancel the queue through the existing
+   teardown, then sweep only what the scope names.  Installed archives and receipts are never a
+   target — the backend reports how many it verified in place. */
+
+/**
+ * Flushes the chart pipeline.  `queue_and_staging` cancels every in-flight job and sweeps
+ * `.staging/convert-*`; `source_bundles` purges the bundles `entryIds` names; `full_reset` sweeps
+ * both trees and is refused by the backend unless `confirm` is true.
+ */
+export async function flushChartPipeline(
+  scope: ChartPipelineFlushScope,
+  entryIds: string[] = [],
+  confirm = false,
+): Promise<DetailedInvoke<ChartPipelineFlush | null>> {
+  if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<ChartPipelineFlush | null>(
+    "flush_chart_pipeline",
+    { scope, entryIds, confirm },
+    null,
+  );
+  if (result.failure) logError(`[chart] flush_chart_pipeline(${scope}) failed: ${result.failure}`);
+  else if (result.value) {
+    logInfo(
+      `[chart] pipeline flush ${scope}: ${result.value.cancelled_jobs} job(s) cancelled, ${result.value.removed_dirs} folder(s) / ${result.value.removed_files} file(s) removed, ${result.value.bytes_reclaimed} byte(s) reclaimed, ${result.value.skipped_installed} installed archive(s) left in place, ${result.value.errors.length} error(s)`,
+    );
+  }
+  return result;
+}
+
+/**
+ * Releases one cell from the Plan B holding pen: its recorded verdict is removed so the pipeline
+ * planner offers it again.  Nothing on disk is touched — installed `.pmtiles` files and converted
+ * receipts are never candidates.
+ */
+export async function releaseChartConversionHold(
+  entryId: string,
+): Promise<DetailedInvoke<boolean>> {
+  if (!isTauriRuntime()) return { value: false, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<boolean>(
+    "release_chart_conversion_hold",
+    { entryId },
+    false,
+  );
+  if (result.failure) logError(`[chart] release_chart_conversion_hold failed: ${result.failure}`);
+  else logInfo(`[chart] Plan B release for ${entryId} → ${result.value}`);
+  return result;
+}
+
+/**
+ * Diagnoses a hung S-57 conversion: the backend probes the base `.000` alone (updates ignored),
+ * then each update prefix, records the verdict keyed by the catalog revision and answers one result
+ * per entry.  It runs as a job so `cancelChartConversion` can stop it, and emits the same
+ * `chart:conversion-progress` events the conversion does.
+ */
+export async function bisectChartConversion(
+  entryIds: string[],
+  jobId: string,
+): Promise<DetailedInvoke<ChartBisectResult[] | null>> {
+  if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<ChartBisectResult[] | null>(
+    "bisect_chart_conversion",
+    { entryIds, jobId },
+    null,
+  );
+  if (result.failure) logError(`[chart] bisect_chart_conversion failed: ${result.failure}`);
+  else if (result.value) {
+    logInfo(
+      `[chart] bisect ${jobId}: ${result.value
+        .map((item) => `${item.entry_id}=${item.state}`)
+        .join(", ") || "no entries"}`,
+    );
+  }
+  return result;
 }
 
 /** Switches the active archive to an installed one by id — never a path. */

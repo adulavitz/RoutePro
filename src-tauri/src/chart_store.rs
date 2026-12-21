@@ -353,6 +353,11 @@ impl ChartStore {
         &self.root
     }
 
+    /// The shared database handle — the pipeline flush reads and deletes bundle rows through it.
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
     fn lock_readers(&self) -> RwLockWriteGuard<'_, ReaderState> {
         match self.readers.write() {
             Ok(guard) => guard,
@@ -1030,6 +1035,11 @@ impl ChartStore {
         snapshot: &chart_inventory::CatalogSnapshot,
     ) -> Result<CatalogAvailability, String> {
         let mut availability = CatalogAvailability::default();
+        for failure in chart_inventory::list_conversion_failures(&self.db)? {
+            availability
+                .conversion_failures
+                .insert(failure.entry_id.clone(), failure);
+        }
         let bundles = chart_inventory::list_bundles(&self.db)?;
         for bundle in &bundles {
             availability.bundles_present.insert(bundle.entry_id.clone());
@@ -1202,6 +1212,7 @@ impl ChartStore {
             pending_conversion: Vec::new(),
             cancelled: Vec::new(),
             active_archive_id: None,
+            purge_eligible: Vec::new(),
         };
         let staging_dir = self.root.join(STAGING_DIR);
         let count = entry_ids.len();
@@ -1256,6 +1267,7 @@ impl ChartStore {
         }
         outcome.active_archive_id = chart_inventory::active_archive(&self.db)?
             .map(|row| row.archive_id);
+        outcome.purge_eligible = crate::chart_pipeline::purge_eligible_install(&outcome);
         if !outcome.installed.is_empty()
             || !outcome.pending_conversion.is_empty()
             || !outcome.cancelled.is_empty()

@@ -15,6 +15,7 @@ mod chart_download;
 mod chart_glyphs;
 mod chart_inventory;
 mod chart_manifest;
+mod chart_pipeline;
 mod chart_source;
 mod chart_source_noaa;
 mod chart_store;
@@ -388,6 +389,15 @@ pub fn run() {
             chart_catalog_api::cancel_chart_install,
             chart_catalog_api::convert_chart_bundles,
             chart_catalog_api::cancel_chart_conversion,
+            // The in-app pipeline flush (src/chart_pipeline.rs): cancel the queue through the
+            // existing teardown, then sweep conversion scratch and/or named source bundles —
+            // installed archives and receipts are never a target.
+            chart_catalog_api::flush_chart_pipeline,
+            // Diagnose a hung S-57 conversion: probe the base cell alone, then each update prefix
+            // (src/chart_pipeline.rs + V007 `chart_conversion_failures`).
+            chart_catalog_api::bisect_chart_conversion,
+            // Release a cell from the Plan B holding pen (V008) — a DB record only, nothing on disk.
+            chart_catalog_api::release_chart_conversion_hold,
             chart_catalog_api::activate_installed_chart,
         ])
         .run(tauri::generate_context!())

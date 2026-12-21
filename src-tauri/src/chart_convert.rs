@@ -30,18 +30,30 @@ pub const CHART_CONVERSION_EVENT: &str = "chart:conversion-progress";
 const CANCEL_POLL: Duration = Duration::from_millis(100);
 /// A converter that has produced no stdout/stderr for this long gets one non-fatal stall warning.
 const STALL_IDLE: Duration = Duration::from_secs(60);
-/// Heartbeat cadence for the per-cell elapsed/idle sample — the UI never polls.
+/// Heartbeat cadence for the per-cell elapsed/idle/staging sample — the UI never polls.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
-/// Env var for the optional per-cell safety timeout in seconds (unset/0 disables).
+/// Env var for the **hard** per-cell ceiling in seconds (absent → the default, `0` → disabled).
 pub const CONVERSION_TIMEOUT_ENV: &str = "TMT_CONVERT_TIMEOUT_SECS";
+/// Env var for the **quiet / no-growth** bound in seconds (absent → the default, `0` → disabled).
+pub const CONVERSION_QUIET_ENV: &str = "TMT_CONVERT_QUIET_SECS";
+/// Default hard per-cell ceiling: 30 minutes.
+pub const HARD_TIMEOUT_DEFAULT: Duration = Duration::from_secs(1800);
+/// Default quiet bound: the staged bytes must keep growing at least every 3 minutes.
+pub const QUIET_TIMEOUT_DEFAULT: Duration = Duration::from_secs(180);
+/// Env var for the **meaningful-growth floor** in bytes per quiet window (`0` = any byte counts).
+pub const CONVERSION_MIN_GROWTH_ENV: &str = "TMT_CONVERT_MIN_GROWTH_BYTES";
+/// Default meaningful-growth floor: a cell must stage at least 1 MiB per quiet window, otherwise the
+/// bytes are a trickle and the quiet clock keeps running (a 4 KiB page every few seconds must not
+/// defeat the bound — the band-1 `ogr2ogr` swap hang writes a trickle forever).
+pub const MIN_GROWTH_DEFAULT: u64 = 1024 * 1024;
 
 /// One job-scoped conversion event (mirrored in `src/types.ts`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct ChartConversionProgress {
     pub job_id: String,
     pub entry_id: String,
-    /// `starting` | `stdout` | `stderr` | `heartbeat` | `stall` | `timeout` | `exit` | `receipt` |
-    /// `done` | `failed` | `cancelled`
+    /// `starting` | `stdout` | `stderr` | `heartbeat` | `stall` | `timeout` | `timed_out` |
+    /// `exit` | `receipt` | `done` | `failed` | `cancelled`
     pub phase: String,
     pub entry_index: usize,
     pub entry_count: usize,
@@ -58,6 +70,18 @@ pub struct ChartConversionProgress {
     pub elapsed_secs: Option<u64>,
     /// Seconds since the last stdout/stderr line (heartbeat / stall events).
     pub idle_secs: Option<u64>,
+    /// Measured bytes under this job's `.staging/convert-<job>-<index>/` folder (heartbeat / stall /
+    /// timeout / timed_out).
+    pub staging_bytes: Option<u64>,
+    /// Milliseconds since those staged bytes last grew (same events) — the quiet bound's input.
+    pub ms_since_growth: Option<u64>,
+    /// Bytes staged since the last *counted* growth (the quiet bound's floor baseline).
+    pub growth_bytes: Option<u64>,
+    /// The bounds the runner is actually enforcing at that moment; `None` when a bound is disabled.
+    pub quiet_timeout_secs: Option<u64>,
+    pub hard_timeout_secs: Option<u64>,
+    /// The meaningful-growth floor in bytes (`0` = any byte counts).
+    pub min_growth_bytes: Option<u64>,
 }
 
 /// One entry that converted and whose receipt + PMTiles were verified.
@@ -82,7 +106,11 @@ pub struct ChartConversionOutcome {
     pub job_id: String,
     pub converted: Vec<ChartConvertedEntry>,
     pub failed: Vec<ChartConversionFailure>,
+    /// Cells a watchdog bound ended (the child tree was terminated and its staging swept).
+    pub timed_out: Vec<ChartConversionFailure>,
     pub cancelled: Vec<ChartConversionFailure>,
+    /// Entry ids this run leaves purge-eligible: failed, timed out or cancelled — never converted.
+    pub purge_eligible: Vec<String>,
 }
 
 /// One ready conversion target: the downloaded bundle, the converter entry identity, and the
@@ -115,6 +143,8 @@ pub enum ConversionRunResult {
     Converted,
     Failed(String),
     Cancelled,
+    /// A watchdog bound ended the cell: the child tree was terminated and its staging swept.
+    TimedOut { bound: TimeoutBound, reason: String },
 }
 
 /// Builds a job-scoped event record (job id always carried so the UI can ignore other jobs).
@@ -138,38 +168,162 @@ pub fn job_event(
         receipt_reason: None,
         elapsed_secs: None,
         idle_secs: None,
+        staging_bytes: None,
+        ms_since_growth: None,
+        growth_bytes: None,
+        quiet_timeout_secs: None,
+        hard_timeout_secs: None,
+        min_growth_bytes: None,
     }
 }
 
-/// Parses a `TMT_CONVERT_TIMEOUT_SECS` value: a positive integer enables the per-cell safety
-/// timeout; `0`, empty or absent leaves it disabled.  Pure so the boundary is unit-tested.
-pub fn parse_timeout_override(raw: Option<&str>) -> Option<Duration> {
-    let trimmed = raw?.trim();
+/// Parses one watchdog bound from its env value.
+///
+/// absent or empty → the default; `0` → disabled (`None`); a positive integer → that many seconds;
+/// anything else → the default **and one warning** (a malformed value never silently moves a bound).
+pub fn parse_timeout_override(raw: Option<&str>, default: Duration, label: &str) -> Option<Duration> {
+    let Some(text) = raw else {
+        return Some(default);
+    };
+    let trimmed = text.trim();
     if trimmed.is_empty() {
-        return None;
+        return Some(default);
     }
     match trimmed.parse::<u64>() {
         Ok(0) => None,
         Ok(secs) => Some(Duration::from_secs(secs)),
-        Err(_) => None,
+        Err(_) => {
+            log::warn!(
+                "chart: {label}=\"{text}\" is not a non-negative integer — the {}s default stays in force",
+                default.as_secs()
+            );
+            Some(default)
+        }
     }
 }
 
-/// The optional per-cell safety timeout — disabled by default, enabled only by a positive
-/// `TMT_CONVERT_TIMEOUT_SECS`.  A malformed value is recorded and leaves the timeout off.
-pub fn conversion_timeout() -> Option<Duration> {
-    let raw = std::env::var(CONVERSION_TIMEOUT_ENV).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "0" {
-        return None;
+/// Parses the meaningful-growth floor: absent or empty → the default; `0` → any byte counts;
+/// a positive integer → that many bytes; anything else → the default **and one warning**.
+pub fn parse_min_growth_bytes(raw: Option<&str>, default: u64) -> u64 {
+    let Some(text) = raw else {
+        return default;
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return default;
     }
     match trimmed.parse::<u64>() {
-        Ok(secs) if secs > 0 => Some(Duration::from_secs(secs)),
-        _ => {
+        Ok(bytes) => bytes,
+        Err(_) => {
             log::warn!(
-                "chart: {CONVERSION_TIMEOUT_ENV}=\"{raw}\" is not a positive integer — the conversion safety timeout stays disabled"
+                "chart: {CONVERSION_MIN_GROWTH_ENV}=\"{text}\" is not a non-negative integer — the {} byte default stays in force",
+                default
             );
-            None
+            default
+        }
+    }
+}
+
+/// The per-cell watchdog budget: the 60 s quiet warning, the quiet/no-growth bound, the hard
+/// ceiling and the meaningful-growth floor.  Every bound is a real gate; `None` disables a bound
+/// and `min_growth: 0` makes any byte count as growth.  Injected through `ConversionOptions` so the
+/// boundaries are unit-tested without touching process env.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WatchdogBudget {
+    pub stall_warn: Duration,
+    pub quiet: Option<Duration>,
+    pub hard: Option<Duration>,
+    pub min_growth: u64,
+}
+
+impl WatchdogBudget {
+    /// The shipped bounds without reading the environment.
+    pub fn defaults() -> Self {
+        Self {
+            stall_warn: STALL_IDLE,
+            quiet: Some(QUIET_TIMEOUT_DEFAULT),
+            hard: Some(HARD_TIMEOUT_DEFAULT),
+            min_growth: MIN_GROWTH_DEFAULT,
+        }
+    }
+
+    /// The shipped bounds with environment overrides (`0` disables a bound / the floor).
+    pub fn from_env() -> Self {
+        let defaults = Self::defaults();
+        Self {
+            stall_warn: defaults.stall_warn,
+            quiet: parse_timeout_override(
+                std::env::var(CONVERSION_QUIET_ENV).ok().as_deref(),
+                QUIET_TIMEOUT_DEFAULT,
+                CONVERSION_QUIET_ENV,
+            ),
+            hard: parse_timeout_override(
+                std::env::var(CONVERSION_TIMEOUT_ENV).ok().as_deref(),
+                HARD_TIMEOUT_DEFAULT,
+                CONVERSION_TIMEOUT_ENV,
+            ),
+            min_growth: parse_min_growth_bytes(
+                std::env::var(CONVERSION_MIN_GROWTH_ENV).ok().as_deref(),
+                MIN_GROWTH_DEFAULT,
+            ),
+        }
+    }
+
+    fn quiet_secs(&self) -> Option<u64> {
+        self.quiet.map(|bound| bound.as_secs())
+    }
+
+    fn hard_secs(&self) -> Option<u64> {
+        self.hard.map(|bound| bound.as_secs())
+    }
+}
+
+/// What one runner invocation may vary: the watchdog budget, whether the S-57 driver is told to
+/// ignore `.001..` update files beside the base cell, and whether a verified pair is published into
+/// the converted inbox (the update bisect's probes never publish — a base-only probe must not
+/// overwrite a converted archive with an edition-only one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConversionOptions {
+    pub budget: WatchdogBudget,
+    pub ignore_updates: bool,
+    pub publish: bool,
+}
+
+impl ConversionOptions {
+    /// The shipped defaults: bounded watchdog, updates applied, verified pair published.
+    pub fn from_env() -> Self {
+        Self {
+            budget: WatchdogBudget::from_env(),
+            ignore_updates: false,
+            publish: true,
+        }
+    }
+}
+
+/// One watchdog poll's measured facts.  `ms_since_growth` is the failure signal: every converter
+/// pass writes into the staging folder, so staged bytes that stop *meaningfully* growing mean the
+/// cell is stuck whether or not it is still printing — and a trickle does not count (§ the floor).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WatchdogSample {
+    pub elapsed: Duration,
+    pub idle: Duration,
+    pub ms_since_growth: u64,
+    pub staging_bytes: u64,
+    pub growth_bytes: u64,
+}
+
+/// Which bound ended a cell — carried into the terminal reason and the outcome bucket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeoutBound {
+    Quiet,
+    Hard,
+}
+
+impl TimeoutBound {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Quiet => "quiet",
+            Self::Hard => "hard",
         }
     }
 }
@@ -179,39 +333,215 @@ pub fn conversion_timeout() -> Option<Duration> {
 enum WatchdogAction {
     None,
     Stall,
-    Timeout,
+    QuietTimeout,
+    HardTimeout,
 }
 
-/// One poll tick's watchdog decision: the safety timeout wins, then a single non-fatal stall
-/// warning per idle streak (a resume clears `stall_reported`).  Pure so the boundaries are tested.
+/// One poll tick's watchdog decision.  Precedence: the hard ceiling wins (an absolute bound is not
+/// talked out of it by a chatty converter), then the quiet/no-growth bound, then one non-fatal
+/// stall warning per quiet streak (a resume clears `stall_reported`).  Pure so the boundaries are
+/// tested without spawning a converter.
 fn watchdog_action(
-    elapsed: Duration,
-    idle: Duration,
+    sample: WatchdogSample,
     stall_reported: bool,
-    timeout: Option<Duration>,
+    budget: &WatchdogBudget,
 ) -> WatchdogAction {
-    if let Some(limit) = timeout {
-        if elapsed >= limit {
-            return WatchdogAction::Timeout;
+    if let Some(limit) = budget.hard {
+        if sample.elapsed >= limit {
+            return WatchdogAction::HardTimeout;
         }
     }
-    if idle >= STALL_IDLE && !stall_reported {
+    if let Some(limit) = budget.quiet {
+        if Duration::from_millis(sample.ms_since_growth) >= limit {
+            return WatchdogAction::QuietTimeout;
+        }
+    }
+    if sample.idle >= budget.stall_warn && !stall_reported {
         return WatchdogAction::Stall;
     }
     WatchdogAction::None
 }
 
-/// A runner event carrying the per-cell elapsed and idle seconds (heartbeat / stall / timeout).
-fn timing_event(
+/// The per-cell watchdog state: when the cell started, when it last printed, and how far its
+/// staging bytes have come since the last *counted* growth.  Split out of the process loop so the
+/// timing rules are unit-tested without spawning a converter.
+///
+/// A one-byte trickle is not progress: growth only counts once it reaches the budget's `min_growth`
+/// floor, so a cell whose staged output froze at a trickle (the band-1 `ogr2ogr` swap hang writes a
+/// few KB a second forever) still trips the quiet bound.  A shrink — a pass replacing a staged file
+/// — rebases the baseline without resetting the quiet clock, so it is neither growth nor a stall.
+#[derive(Debug)]
+struct WatchdogState {
+    cell_started: Instant,
+    last_output: Instant,
+    /// The size the current growth window started from (the floor baseline).
+    baseline_bytes: u64,
+    /// The true size at the last sample — reported verbatim, never the baseline.
+    measured_bytes: u64,
+    last_growth: Instant,
+    stall_reported: bool,
+}
+
+impl WatchdogState {
+    fn new(now: Instant) -> Self {
+        Self {
+            cell_started: now,
+            last_output: now,
+            baseline_bytes: 0,
+            measured_bytes: 0,
+            last_growth: now,
+            stall_reported: false,
+        }
+    }
+
+    /// Records a staging-byte sample; `true` when the bytes grew by at least `min_growth` since the
+    /// baseline (the quiet clock resets and the baseline moves).  `min_growth == 0` counts any
+    /// strict increase.  A shrink rebases the baseline and never counts as growth.
+    fn observe_bytes(&mut self, bytes: u64, now: Instant, min_growth: u64) -> bool {
+        self.measured_bytes = bytes;
+        if bytes < self.baseline_bytes {
+            self.baseline_bytes = bytes;
+            return false;
+        }
+        if bytes >= self.baseline_bytes.saturating_add(min_growth.max(1)) {
+            self.baseline_bytes = bytes;
+            self.last_growth = now;
+            return true;
+        }
+        false
+    }
+
+    /// Records one converter output line (clears the stall flag for the next quiet streak).
+    fn note_output(&mut self, now: Instant) {
+        self.last_output = now;
+        self.stall_reported = false;
+    }
+
+    fn sample(&self, now: Instant) -> WatchdogSample {
+        WatchdogSample {
+            elapsed: now.saturating_duration_since(self.cell_started),
+            idle: now.saturating_duration_since(self.last_output),
+            ms_since_growth: now
+                .saturating_duration_since(self.last_growth)
+                .as_millis() as u64,
+            staging_bytes: self.measured_bytes,
+            growth_bytes: self
+                .measured_bytes
+                .saturating_sub(self.baseline_bytes),
+        }
+    }
+}
+
+/// Total bytes under `root` (recursive, links never followed).  An entry that cannot be read is
+/// recorded at debug and counted as zero — a size probe must never fail a conversion, and it must
+/// not hide that it could not read either.
+pub fn staging_size(root: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(root) else {
+        return 0;
+    };
+    if meta.file_type().is_symlink() {
+        return 0;
+    }
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(err) => {
+            log::debug!(
+                "chart: the staging folder {} could not be measured ({err})",
+                root.display()
+            );
+            return 0;
+        }
+    };
+    let mut total = 0u64;
+    for entry in entries {
+        match entry {
+            Ok(entry) => total = total.saturating_add(staging_size(&entry.path())),
+            Err(err) => log::debug!(
+                "chart: a staging entry under {} could not be read ({err})",
+                root.display()
+            ),
+        }
+    }
+    total
+}
+
+/// A runner event carrying the measured sample and the bounds actually in force
+/// (heartbeat / stall / timeout / timed_out).
+fn sample_event(
     base: &dyn Fn(&str) -> ChartConversionProgress,
     phase: &str,
-    elapsed: Duration,
-    idle: Duration,
+    sample: &WatchdogSample,
+    budget: &WatchdogBudget,
 ) -> ChartConversionProgress {
     let mut event = base(phase);
-    event.elapsed_secs = Some(elapsed.as_secs());
-    event.idle_secs = Some(idle.as_secs());
+    event.elapsed_secs = Some(sample.elapsed.as_secs());
+    event.idle_secs = Some(sample.idle.as_secs());
+    event.staging_bytes = Some(sample.staging_bytes);
+    event.ms_since_growth = Some(sample.ms_since_growth);
+    event.growth_bytes = Some(sample.growth_bytes);
+    event.quiet_timeout_secs = budget.quiet_secs();
+    event.hard_timeout_secs = budget.hard_secs();
+    event.min_growth_bytes = Some(budget.min_growth);
     event
+}
+
+/// `12 B` / `1.5 kB` / `42 MB` — the operator-readable size in a timeout reason (the same 1024
+/// steps the front end's `formatBytes` uses).
+fn format_bytes(bytes: u64) -> String {
+    if bytes == 0 {
+        return "0 B".to_string();
+    }
+    let units = ["B", "kB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit < units.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{} {}", bytes, units[unit])
+    } else if value < 10.0 {
+        format!("{:.1} {}", value, units[unit])
+    } else {
+        format!("{:.0} {}", value, units[unit])
+    }
+}
+
+/// The "no growth" clause: with a floor in force it names the measured trickle against the floor.
+fn quiet_clause(sample: &WatchdogSample, budget: &WatchdogBudget) -> String {
+    let seconds = sample.ms_since_growth / 1000;
+    if budget.min_growth > 0 {
+        format!(
+            "no meaningful staging growth for {seconds}s (grew {} of {} since the last counted growth)",
+            format_bytes(sample.growth_bytes),
+            format_bytes(budget.min_growth),
+        )
+    } else {
+        format!("no staging growth for {seconds}s")
+    }
+}
+
+/// The sentence a timeout carries into the log and the terminal event.
+fn timeout_reason(bound: TimeoutBound, sample: &WatchdogSample, budget: &WatchdogBudget) -> String {
+    let growth = quiet_clause(sample, budget);
+    match bound {
+        TimeoutBound::Quiet => format!(
+            "{growth} (quiet bound {}s, {} staged) — the converter tree was terminated and its staging swept",
+            budget.quiet.map(|limit| limit.as_secs()).unwrap_or(0),
+            format_bytes(sample.staging_bytes),
+        ),
+        TimeoutBound::Hard => format!(
+            "the cell exceeded the {}s hard ceiling ({growth}, {} staged) — the converter tree was terminated and its staging swept",
+            budget.hard.map(|limit| limit.as_secs()).unwrap_or(0),
+            format_bytes(sample.staging_bytes),
+        ),
+    }
 }
 
 /// Resolves the downloaded bundle and the converted-inbox paths for one NOAA ENC catalog entry.
@@ -331,10 +661,14 @@ pub struct ConversionCommand {
 
 /// The explicit argv passed to Node (the script path is argv[1]).  Every dynamic value is its own
 /// argument — no shell, no interpolation.
+/// The explicit argv passed to Node (the script path is argv[1]).  Every dynamic value is its own
+/// argument — no shell, no interpolation.  `ignore_updates` appends `--ignore-updates` so the
+/// converter passes `-oo UPDATES=IGNORE` and reads the `.000` alone (the bisect probe).
 pub fn conversion_args(
     target: &ConversionTarget,
     script: &Path,
     scratch_dir: &Path,
+    ignore_updates: bool,
 ) -> Vec<OsString> {
     let name = {
         let title = target.entry.title.trim();
@@ -344,7 +678,7 @@ pub fn conversion_args(
             title.to_string()
         }
     };
-    vec![
+    let mut args: Vec<OsString> = vec![
         script.as_os_str().to_os_string(),
         OsString::from("--cells"),
         OsString::from(&target.cell),
@@ -362,19 +696,37 @@ pub fn conversion_args(
         target.receipt_path.as_os_str().to_os_string(),
         OsString::from("--scratch"),
         scratch_dir.as_os_str().to_os_string(),
-    ]
+    ];
+    if ignore_updates {
+        args.push(OsString::from("--ignore-updates"));
+    }
+    args
 }
 
-/// Builds the Node command for one conversion target (script resolved and validated here).
+/// The same target pointed at an isolated probe folder (the update bisect): the bundle it reads and
+/// the inbox it would write both live inside the probe, so a probe can never reach the real
+/// converted inbox even if a future edit turned publishing back on.
+pub fn conversion_probe_target(target: &ConversionTarget, bundle_dir: &Path) -> ConversionTarget {
+    let probe_inbox = bundle_dir.join("probe-inbox");
+    ConversionTarget {
+        bundle_dir: bundle_dir.to_path_buf(),
+        archive_path: probe_inbox.join("probe.pmtiles"),
+        receipt_path: probe_inbox.join("probe.json"),
+        ..target.clone()
+    }
+}
+
+/// Builds the Node command for one conversion target from an already-resolved script path.
 pub fn build_conversion_command(
     target: &ConversionTarget,
+    script: &Path,
     scratch_dir: &Path,
-) -> Result<ConversionCommand, String> {
-    let script = resolve_conversion_script()?;
-    Ok(ConversionCommand {
+    ignore_updates: bool,
+) -> ConversionCommand {
+    ConversionCommand {
         program: resolve_node(),
-        args: conversion_args(target, &script, scratch_dir),
-    })
+        args: conversion_args(target, script, scratch_dir, ignore_updates),
+    }
 }
 
 /// Verifies the converted `.pmtiles` + receipt against the requested entry and revision.
@@ -585,19 +937,7 @@ pub fn publish_converted(
     staged_archive: &Path,
     staged_receipt: &Path,
 ) -> Result<(), String> {
-    let receipt = chart_acquire::read_receipt(staged_receipt)?;
-    chart_acquire::validate_receipt(&receipt, &target.entry)?;
-    if !staged_archive.is_file() {
-        return Err(format!(
-            "the converter wrote no archive at {} — the previous converted pair is unchanged",
-            staged_archive.display()
-        ));
-    }
-    chart_acquire::verify_payload(
-        staged_archive,
-        &receipt.archive_sha256,
-        Some(receipt.archive_bytes),
-    )?;
+    verify_staged_pair(&target.entry, staged_archive, staged_receipt)?;
     if let Some(parent) = target.archive_path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
             format!(
@@ -612,6 +952,30 @@ pub fn publish_converted(
         staged_archive,
         staged_receipt,
     )
+}
+
+/// The checks a publish performs before anything in the converted inbox changes: the staged
+/// receipt names this entry and revision, the staged archive exists and hashes to the stated value.
+/// A probe run (`ConversionOptions::publish == false`) stops here and discards the scratch.
+fn verify_staged_pair(
+    entry: &CatalogEntryRow,
+    staged_archive: &Path,
+    staged_receipt: &Path,
+) -> Result<(), String> {
+    let receipt = chart_acquire::read_receipt(staged_receipt)?;
+    chart_acquire::validate_receipt(&receipt, entry)?;
+    if !staged_archive.is_file() {
+        return Err(format!(
+            "the converter wrote no archive at {} — the previous converted pair is unchanged",
+            staged_archive.display()
+        ));
+    }
+    chart_acquire::verify_payload(
+        staged_archive,
+        &receipt.archive_sha256,
+        Some(receipt.archive_bytes),
+    )?;
+    Ok(())
 }
 
 /// Forwards one converter pipe to the event channel: one lossy UTF-8 line per sample, and a
@@ -659,10 +1023,9 @@ fn emit_failure(
     ConversionRunResult::Failed(reason)
 }
 
-/// Runs the converter for one target: streams stdout/stderr lines, enforces cancellation, then
-/// verifies the staged receipt + PMTiles and publishes them into the converted inbox.  The inbox
-/// pair from any previous run is untouched until this run has verified (Rule 11 §6: either both
-/// agree, or the previous pair stands).
+/// Runs the converter for one target with the shipped watchdog budget, streams stdout/stderr
+/// lines, enforces cancellation, then verifies the staged receipt + PMTiles and publishes them into
+/// the converted inbox.  `run_conversion_with` is the injectable form (budget, update mode, script).
 pub fn run_conversion(
     target: &ConversionTarget,
     job_id: &str,
@@ -670,6 +1033,35 @@ pub fn run_conversion(
     entry_count: usize,
     cancel: &CancelFlag,
     emit: &dyn Fn(ChartConversionProgress),
+) -> ConversionRunResult {
+    run_conversion_with(
+        target,
+        job_id,
+        entry_index,
+        entry_count,
+        cancel,
+        emit,
+        ConversionOptions::from_env(),
+        None,
+    )
+}
+
+/// Runs the converter for one target: streams stdout/stderr lines, enforces cancellation and the
+/// watchdog (a quiet/no-growth bound and a hard per-cell ceiling — either terminates the child tree
+/// through `terminate_child`, sweeps this job's staging and answers `TimedOut`), then verifies the
+/// staged receipt + PMTiles and publishes them into the converted inbox.  The inbox pair from any
+/// previous run is untouched until this run has verified (Rule 11 §6: either both agree, or the
+/// previous pair stands).  `options` injects the budget and the update mode; `script` overrides the
+/// resolved converter path (tests).
+pub fn run_conversion_with(
+    target: &ConversionTarget,
+    job_id: &str,
+    entry_index: usize,
+    entry_count: usize,
+    cancel: &CancelFlag,
+    emit: &dyn Fn(ChartConversionProgress),
+    options: ConversionOptions,
+    script: Option<&Path>,
 ) -> ConversionRunResult {
     let entry_id = target.entry.entry_id.as_str();
     let base = |phase: &str| job_event(job_id, Some(entry_id), phase, entry_index, entry_count);
@@ -700,10 +1092,19 @@ pub fn run_conversion(
     let mut staged_target = target.clone();
     staged_target.archive_path = staged_archive.clone();
     staged_target.receipt_path = staged_receipt.clone();
-    let command = match build_conversion_command(&staged_target, &scratch_dir) {
-        Ok(value) => value,
-        Err(reason) => return emit_failure(&base, emit, reason, &scratch_dir),
+    let resolved_script = match script {
+        Some(path) => path.to_path_buf(),
+        None => match resolve_conversion_script() {
+            Ok(path) => path,
+            Err(reason) => return emit_failure(&base, emit, reason, &scratch_dir),
+        },
     };
+    let command = build_conversion_command(
+        &staged_target,
+        &resolved_script,
+        &scratch_dir,
+        options.ignore_updates,
+    );
     let mut child = match Command::new(&command.program)
         .args(&command.args)
         .stdin(Stdio::null())
@@ -731,82 +1132,74 @@ pub fn run_conversion(
         .map(|pipe| spawn_stream_reader(pipe, "stderr", tx.clone()));
     drop(tx);
 
-    let cell_started = Instant::now();
-    let mut last_output = Instant::now();
-    let mut last_heartbeat = Instant::now();
-    let mut stall_reported = false;
-    let timeout = conversion_timeout();
+    let budget = options.budget;
+    let started = Instant::now();
+    let mut watchdog = WatchdogState::new(started);
+    let mut last_heartbeat = started;
     let mut exit_status = None;
     let mut cancelled = false;
-    let mut timed_out: Option<String> = None;
+    let mut timed_out: Option<(TimeoutBound, String)> = None;
     loop {
         if cancel.is_cancelled() {
             terminate_child(&mut child, job_id);
             cancelled = true;
             break;
         }
-        let watchdog = watchdog_action(
-            cell_started.elapsed(),
-            last_output.elapsed(),
-            stall_reported,
-            timeout,
-        );
-        if watchdog == WatchdogAction::Timeout {
-            let limit_secs = timeout.map(|limit| limit.as_secs()).unwrap_or_default();
-            let reason = format!(
-                "the converter exceeded the {limit_secs}s safety timeout for {entry_id} — the process was stopped and its staging folder removed"
-            );
-            let mut event = timing_event(
-                &base,
-                "timeout",
-                cell_started.elapsed(),
-                last_output.elapsed(),
-            );
-            event.line = Some(reason.clone());
-            emit(event);
-            log::warn!(
-                "chart: conversion job {job_id} ({entry_id}) timed out after {}s — stopping the converter",
-                cell_started.elapsed().as_secs()
-            );
-            terminate_child(&mut child, job_id);
-            timed_out = Some(reason);
-            break;
+        let now = Instant::now();
+        if now.saturating_duration_since(last_heartbeat) >= HEARTBEAT_INTERVAL {
+            last_heartbeat = now;
+            watchdog.observe_bytes(staging_size(&scratch_dir), now, budget.min_growth);
+            emit(sample_event(&base, "heartbeat", &watchdog.sample(now), &budget));
         }
-        if watchdog == WatchdogAction::Stall {
-            stall_reported = true;
-            let idle_secs = last_output.elapsed().as_secs();
-            let mut event = timing_event(
-                &base,
-                "stall",
-                cell_started.elapsed(),
-                last_output.elapsed(),
-            );
-            event.line = Some(format!(
-                "no converter output for {idle_secs}s — still running (Cancel stays available)"
-            ));
-            emit(event);
-            log::warn!(
-                "chart: conversion job {job_id} ({entry_id}) has produced no output for {idle_secs}s — still running"
-            );
-        }
-        if last_heartbeat.elapsed() >= HEARTBEAT_INTERVAL {
-            last_heartbeat = Instant::now();
-            let event = timing_event(
-                &base,
-                "heartbeat",
-                cell_started.elapsed(),
-                last_output.elapsed(),
-            );
-            emit(event);
+        let sample = watchdog.sample(now);
+        let action = watchdog_action(sample, watchdog.stall_reported, &budget);
+        match action {
+            WatchdogAction::QuietTimeout | WatchdogAction::HardTimeout => {
+                let bound = if action == WatchdogAction::HardTimeout {
+                    TimeoutBound::Hard
+                } else {
+                    TimeoutBound::Quiet
+                };
+                let reason = timeout_reason(bound, &sample, &budget);
+                let mut trigger = sample_event(&base, "timeout", &sample, &budget);
+                trigger.line = Some(reason.clone());
+                emit(trigger);
+                log::warn!(
+                    "chart: conversion job {job_id} ({entry_id}) timed out after {}s on the {} bound — {reason}",
+                    sample.elapsed.as_secs(),
+                    bound.key()
+                );
+                terminate_child(&mut child, job_id);
+                timed_out = Some((bound, reason));
+                break;
+            }
+            WatchdogAction::Stall => {
+                watchdog.stall_reported = true;
+                let mut event = sample_event(&base, "stall", &sample, &budget);
+                event.line = Some(format!(
+                    "no converter output for {}s; {}; {} staged — still running (Cancel stays available)",
+                    sample.idle.as_secs(),
+                    quiet_clause(&sample, &budget),
+                    format_bytes(sample.staging_bytes),
+                ));
+                emit(event);
+                log::warn!(
+                    "chart: conversion job {job_id} ({entry_id}) has produced no output for {}s; {}; {} staged — still running",
+                    sample.idle.as_secs(),
+                    quiet_clause(&sample, &budget),
+                    format_bytes(sample.staging_bytes)
+                );
+            }
+            WatchdogAction::None => {}
         }
         match rx.recv_timeout(CANCEL_POLL) {
             Ok((stream, line)) => {
-                last_output = Instant::now();
-                stall_reported = false;
+                let now = Instant::now();
+                watchdog.note_output(now);
                 let mut event = base(if stream == "stderr" { "stderr" } else { "stdout" });
                 event.stream = Some(stream);
                 event.line = Some(line);
-                event.elapsed_secs = Some(cell_started.elapsed().as_secs());
+                event.elapsed_secs = Some(watchdog.sample(now).elapsed.as_secs());
                 event.idle_secs = Some(0);
                 emit(event);
             }
@@ -826,14 +1219,24 @@ pub fn run_conversion(
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    if let Some(reason) = timed_out {
-        // Do not join the readers: the killed child tree may still hold the pipes.  The failed
-        // event is emitted first, then every staging folder this run created is swept.
+    if let Some((bound, reason)) = timed_out {
+        // Do not join the readers: the killed child tree may still hold the pipes.  The trigger
+        // event went out first; the terminal `timed_out` precedes the staging sweep, which is the
+        // same teardown a cancel runs.
         drop(stdout_reader);
         drop(stderr_reader);
-        emit_failure(&base, emit, reason.clone(), &scratch_dir);
+        let now = Instant::now();
+        let sample = watchdog.sample(now);
+        let mut terminal = sample_event(&base, "timed_out", &sample, &budget);
+        terminal.line = Some(reason.clone());
+        emit(terminal);
+        cleanup_scratch(&scratch_dir);
         cleanup_job_staging(&target.charts_root, job_id);
-        return ConversionRunResult::Failed(reason);
+        log::warn!(
+            "chart: conversion job {job_id} ({entry_id}) timed out on the {} bound — converter child tree terminated and staging swept",
+            bound.key()
+        );
+        return ConversionRunResult::TimedOut { bound, reason };
     }
     if cancelled {
         // Do not join the readers: a killed converter may leave a grandchild (GDAL) holding the
@@ -879,10 +1282,16 @@ pub fn run_conversion(
     }
     let mut receipt_event = base("receipt");
     // The confirmation re-hash is fail-closed: if the published pair does not verify, the job
-    // reports Failed (the published files stay; install re-validates them anyway).
-    match publish_converted(target, &staged_archive, &staged_receipt)
-        .and_then(|()| verify_converted(&target.charts_root, &target.entry))
-    {
+    // reports Failed (the published files stay; install re-validates them anyway).  A probe run
+    // verifies the staged pair and stops — nothing reaches the converted inbox.
+    let verified = if options.publish {
+        publish_converted(target, &staged_archive, &staged_receipt)
+            .and_then(|()| verify_converted(&target.charts_root, &target.entry))
+            .map(|_| ())
+    } else {
+        verify_staged_pair(&target.entry, &staged_archive, &staged_receipt)
+    };
+    match verified {
         Ok(_path) => {
             receipt_event.receipt_ok = Some(true);
             emit(receipt_event);
@@ -967,84 +1376,485 @@ mod tests {
         jobs.finish("conv-b");
     }
 
+    fn node_available() -> bool {
+        Command::new(resolve_node())
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
     #[test]
-    fn watchdog_reports_a_single_stall_and_an_optional_timeout() {
-        let idle_high = STALL_IDLE + Duration::from_secs(5);
+    fn watchdog_bounds_fire_on_growth_and_hard_ceiling_only_at_their_boundaries() {
+        let budget = WatchdogBudget::defaults();
         assert_eq!(
-            watchdog_action(
-                Duration::from_secs(10),
-                Duration::from_secs(59),
-                false,
-                None
-            ),
+            budget,
+            WatchdogBudget {
+                stall_warn: STALL_IDLE,
+                quiet: Some(QUIET_TIMEOUT_DEFAULT),
+                hard: Some(HARD_TIMEOUT_DEFAULT),
+                min_growth: MIN_GROWTH_DEFAULT,
+            },
+            "the shipped defaults are the bounds under test"
+        );
+        let sample = |elapsed: u64, idle: u64, no_growth: u64| WatchdogSample {
+            elapsed: Duration::from_secs(elapsed),
+            idle: Duration::from_secs(idle),
+            ms_since_growth: no_growth * 1000,
+            staging_bytes: 0,
+            growth_bytes: 0,
+        };
+        assert_eq!(
+            watchdog_action(sample(600, 600, 2), false, &budget),
+            WatchdogAction::Stall,
+            "a long silent pass that keeps growing a staging file is warned about, never killed"
+        );
+        assert_eq!(
+            watchdog_action(sample(600, 600, 2), true, &budget),
+            WatchdogAction::None,
+            "the warning is reported once and the growing pass is left alone"
+        );
+        assert_eq!(
+            watchdog_action(sample(10, 5, 180), false, &budget),
+            WatchdogAction::QuietTimeout,
+            "a chatty converter whose staged bytes stopped growing is stuck at the bound"
+        );
+        assert_eq!(
+            watchdog_action(sample(10, 5, 179), false, &budget),
+            WatchdogAction::None,
+            "the quiet bound is not early"
+        );
+        assert_eq!(
+            watchdog_action(sample(1800, 1, 1), false, &budget),
+            WatchdogAction::HardTimeout,
+            "the hard ceiling fires even while staged bytes keep growing"
+        );
+        assert_eq!(
+            watchdog_action(sample(1799, 1, 1), false, &budget),
+            WatchdogAction::None,
+            "the hard ceiling is not early"
+        );
+        assert_eq!(
+            watchdog_action(sample(1800, 5, 400), false, &budget),
+            WatchdogAction::HardTimeout,
+            "the absolute ceiling wins when both bounds are true on one tick"
+        );
+        assert_eq!(
+            watchdog_action(sample(70, 59, 1), false, &budget),
             WatchdogAction::None,
             "before the idle threshold nothing is reported"
         );
         assert_eq!(
-            watchdog_action(Duration::from_secs(10), STALL_IDLE, false, None),
+            watchdog_action(sample(70, 60, 1), false, &budget),
             WatchdogAction::Stall,
             "the idle threshold itself raises the stall warning"
         );
         assert_eq!(
-            watchdog_action(Duration::from_secs(10), idle_high, true, None),
+            watchdog_action(sample(70, 120, 1), true, &budget),
             WatchdogAction::None,
-            "a stall is reported once per idle streak"
+            "a stall is reported once per quiet streak"
         );
+        let open = WatchdogBudget {
+            stall_warn: STALL_IDLE,
+            quiet: None,
+            hard: None,
+            min_growth: MIN_GROWTH_DEFAULT,
+        };
         assert_eq!(
-            watchdog_action(
-                Duration::from_secs(300),
-                Duration::from_secs(1),
-                false,
-                Some(Duration::from_secs(300))
-            ),
-            WatchdogAction::Timeout,
-            "the safety timeout wins over a stall"
-        );
-        assert_eq!(
-            watchdog_action(
-                Duration::from_secs(299),
-                Duration::from_secs(1),
-                false,
-                Some(Duration::from_secs(300))
-            ),
+            watchdog_action(sample(10_000, 5, 9_000), false, &open),
             WatchdogAction::None,
-            "the timeout is not early"
+            "disabled bounds never fire"
         );
+        let quiet_only = WatchdogBudget {
+            stall_warn: STALL_IDLE,
+            quiet: Some(Duration::from_secs(180)),
+            hard: None,
+            min_growth: MIN_GROWTH_DEFAULT,
+        };
         assert_eq!(
-            watchdog_action(Duration::from_secs(10_000), Duration::from_secs(1), false, None),
-            WatchdogAction::None,
-            "the safety timeout is disabled by default"
+            watchdog_action(sample(99_999, 1, 200), false, &quiet_only),
+            WatchdogAction::QuietTimeout,
+            "the quiet bound stands on its own when the ceiling is disabled"
         );
     }
 
     #[test]
-    fn safety_timeout_override_is_opt_in_and_parsed_strictly() {
-        assert_eq!(parse_timeout_override(None), None);
-        assert_eq!(parse_timeout_override(Some("")), None);
-        assert_eq!(parse_timeout_override(Some("0")), None, "0 disables the timeout");
-        assert_eq!(parse_timeout_override(Some("-5")), None);
-        assert_eq!(parse_timeout_override(Some("abc")), None);
+    fn watchdog_bounds_parse_strictly_with_defaults_and_zero_disables() {
+        let default = Duration::from_secs(180);
+        assert_eq!(parse_timeout_override(None, default, "X"), Some(default));
+        assert_eq!(parse_timeout_override(Some(""), default, "X"), Some(default));
+        assert_eq!(parse_timeout_override(Some("  "), default, "X"), Some(default));
         assert_eq!(
-            parse_timeout_override(Some(" 120 ")),
+            parse_timeout_override(Some("0"), default, "X"),
+            None,
+            "0 disables the bound"
+        );
+        assert_eq!(
+            parse_timeout_override(Some(" 120 "), default, "X"),
             Some(Duration::from_secs(120))
         );
+        assert_eq!(
+            parse_timeout_override(Some("-5"), default, "X"),
+            Some(default),
+            "a malformed value keeps the default rather than disabling the bound"
+        );
+        assert_eq!(parse_timeout_override(Some("abc"), default, "X"), Some(default));
+        assert_eq!(QUIET_TIMEOUT_DEFAULT, Duration::from_secs(180));
+        assert_eq!(HARD_TIMEOUT_DEFAULT, Duration::from_secs(1800));
+        assert_eq!(CONVERSION_QUIET_ENV, "TMT_CONVERT_QUIET_SECS");
+        assert_eq!(CONVERSION_TIMEOUT_ENV, "TMT_CONVERT_TIMEOUT_SECS");
+        assert_eq!(CONVERSION_MIN_GROWTH_ENV, "TMT_CONVERT_MIN_GROWTH_BYTES");
+        assert_eq!(MIN_GROWTH_DEFAULT, 1024 * 1024);
+        assert_eq!(
+            parse_min_growth_bytes(None, MIN_GROWTH_DEFAULT),
+            MIN_GROWTH_DEFAULT
+        );
+        assert_eq!(
+            parse_min_growth_bytes(Some(""), MIN_GROWTH_DEFAULT),
+            MIN_GROWTH_DEFAULT
+        );
+        assert_eq!(
+            parse_min_growth_bytes(Some("0"), MIN_GROWTH_DEFAULT),
+            0,
+            "0 makes any byte count as growth"
+        );
+        assert_eq!(parse_min_growth_bytes(Some(" 2048 "), MIN_GROWTH_DEFAULT), 2048);
+        assert_eq!(
+            parse_min_growth_bytes(Some("abc"), MIN_GROWTH_DEFAULT),
+            MIN_GROWTH_DEFAULT,
+            "a malformed floor keeps the default"
+        );
     }
 
     #[test]
-    fn progress_events_carry_optional_timing_fields() {
-        let plain = job_event("conv-a", Some("noaa-enc:US5HOUCH"), "stdout", 0, 1);
-        assert_eq!(plain.elapsed_secs, None);
-        assert_eq!(plain.idle_secs, None);
-        let base = |phase: &str| job_event("conv-a", Some("noaa-enc:US5HOUCH"), phase, 0, 1);
-        let heartbeat = timing_event(
-            &base,
-            "heartbeat",
-            Duration::from_secs(12),
-            Duration::from_secs(3),
+    fn staging_growth_resets_the_quiet_clock_only_at_the_floor() {
+        let t0 = Instant::now();
+        let mut state = WatchdogState::new(t0);
+        let floor = 1024u64;
+        let later = t0 + Duration::from_secs(200);
+        assert_eq!(
+            state.sample(later).ms_since_growth,
+            200_000,
+            "no growth counts from process start"
         );
-        assert_eq!(heartbeat.phase, "heartbeat");
-        assert_eq!(heartbeat.elapsed_secs, Some(12));
-        assert_eq!(heartbeat.idle_secs, Some(3));
+        // A trickle of bytes is not progress: the quiet clock keeps running (the US1GLBCF hang).
+        assert!(!state.observe_bytes(512, later, floor), "512 B is a trickle");
+        assert_eq!(
+            state.sample(later).ms_since_growth,
+            200_000,
+            "a trickle never resets the quiet clock"
+        );
+        assert_eq!(
+            state.sample(later).staging_bytes,
+            512,
+            "the true size is still reported"
+        );
+        assert_eq!(
+            state.sample(later).growth_bytes,
+            512,
+            "and how far the trickle got toward the floor"
+        );
+        assert!(
+            !state.observe_bytes(1023, later, floor),
+            "one byte short of the floor is still a trickle"
+        );
+        // Reaching the floor is growth: the quiet clock resets and the baseline moves.
+        assert!(state.observe_bytes(1024, later, floor));
+        assert_eq!(state.sample(later).ms_since_growth, 0);
+        assert_eq!(state.sample(later).growth_bytes, 0);
+        assert!(
+            !state.observe_bytes(1024, later, floor),
+            "the same byte count is not growth"
+        );
+        assert_eq!(
+            state.sample(later + Duration::from_secs(30)).ms_since_growth,
+            30_000
+        );
+        // A shrink (a pass replacing a staged file) rebases the baseline without resetting the
+        // clock: it is neither growth nor a stall.
+        let after_shrink = later + Duration::from_secs(40);
+        assert!(!state.observe_bytes(256, after_shrink, floor));
+        assert_eq!(state.sample(after_shrink).staging_bytes, 256);
+        assert_eq!(
+            state.sample(after_shrink).ms_since_growth,
+            40_000,
+            "a shrink is not growth"
+        );
+        assert!(
+            state.observe_bytes(256 + floor, after_shrink, floor),
+            "growth from the rebased baseline counts"
+        );
+        assert_eq!(state.sample(after_shrink).ms_since_growth, 0);
+        // A zero floor means any byte counts (the pre-floor semantics).
+        assert!(state.observe_bytes(256 + floor + 1, after_shrink, 0));
+        assert!(!state.observe_bytes(256 + floor + 1, after_shrink, 0));
+        state.note_output(later);
+        assert_eq!(state.sample(later).idle, Duration::ZERO);
+        assert!(!state.stall_reported);
+        state.stall_reported = true;
+        state.note_output(later);
+        assert!(!state.stall_reported, "output clears the stall flag for the next streak");
+        assert_eq!(
+            state.sample(later).elapsed,
+            Duration::from_secs(200),
+            "elapsed runs from process start"
+        );
+    }
+
+    #[test]
+    fn staging_size_walks_nested_scratch_files_and_ignores_links() {
+        let root = temp_dir("staging-size");
+        let stage = root.join("gpkg").join("stem");
+        fs::create_dir_all(&stage).expect("stage folder");
+        fs::write(stage.join("US5HOUCH.gpkg"), vec![0u8; 1024]).expect("gpkg");
+        fs::write(root.join("out.pmtiles"), vec![0u8; 512]).expect("archive");
+        assert_eq!(staging_size(&root), 1536, "nested staging files are summed");
+        assert_eq!(
+            staging_size(&root.join("missing")),
+            0,
+            "a missing folder measures zero"
+        );
+        assert_eq!(
+            staging_size(&root.join("out.pmtiles")),
+            512,
+            "a single file measures its own length"
+        );
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("out.pmtiles"), root.join("link.pmtiles"))
+                .expect("symlink");
+            assert_eq!(
+                staging_size(&root),
+                1536,
+                "a symbolic link is never followed"
+            );
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn timeout_terminates_the_child_tree_sweeps_staging_and_reports_timed_out() {
+        if !node_available() {
+            eprintln!("skipping: node is not available to run the conversion fixture");
+            return;
+        }
+        let root = temp_dir("timeout");
+        let charts = root.join("charts");
+        fs::create_dir_all(charts.join("converted")).expect("charts root");
+        let fixture = root.join("hang-fixture.mjs");
+        fs::write(
+            &fixture,
+            "import { mkdirSync, writeFileSync } from \"node:fs\";\n\
+             import { join } from \"node:path\";\n\
+             const argv = process.argv.slice(2);\n\
+             const at = (flag) => argv[argv.indexOf(flag) + 1];\n\
+             const scratch = at(\"--scratch\");\n\
+             mkdirSync(join(scratch, \"gpkg\"), { recursive: true });\n\
+             writeFileSync(join(scratch, \"gpkg\", \"probe.bin\"), Buffer.alloc(8));\n\
+             console.log(\"[fixture] staged 8 bytes, now hanging\");\n\
+             setInterval(() => {}, 1000);\n",
+        )
+        .expect("fixture script");
+        let target = ConversionTarget {
+            charts_root: charts.clone(),
+            entry: entry(),
+            cell: "US5HOUCH".to_string(),
+            revision: "6.0".to_string(),
+            bundle_dir: root.join("bundle"),
+            archive_path: charts.join("converted").join("key.pmtiles"),
+            receipt_path: charts.join("converted").join("key.json"),
+        };
+        let events: std::cell::RefCell<Vec<ChartConversionProgress>> =
+            std::cell::RefCell::new(Vec::new());
+        let collect = |event: ChartConversionProgress| events.borrow_mut().push(event);
+        let cancel = CancelFlag::new();
+        let budget = WatchdogBudget {
+            stall_warn: STALL_IDLE,
+            quiet: Some(Duration::from_secs(3)),
+            hard: None,
+            min_growth: MIN_GROWTH_DEFAULT,
+        };
+        let started = Instant::now();
+        let result = run_conversion_with(
+            &target,
+            "conv-timeout",
+            0,
+            1,
+            &cancel,
+            &collect,
+            ConversionOptions {
+                budget,
+                ignore_updates: false,
+                publish: true,
+            },
+            Some(&fixture),
+        );
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(30),
+            "the child tree was terminated promptly ({elapsed:?})"
+        );
+        match &result {
+            ConversionRunResult::TimedOut { bound, reason } => {
+                assert_eq!(*bound, TimeoutBound::Quiet, "{reason}");
+                assert!(reason.contains("no meaningful staging growth"), "{reason}");
+                assert!(reason.contains("8 B of 1.0 MB"), "{reason}");
+            }
+            other => panic!("expected TimedOut, got {other:?}"),
+        }
+        let captured = events.borrow();
+        let phases: Vec<&str> = captured.iter().map(|event| event.phase.as_str()).collect();
+        let trigger = phases
+            .iter()
+            .position(|phase| *phase == "timeout")
+            .expect("the timeout trigger was emitted");
+        let terminal = phases
+            .iter()
+            .position(|phase| *phase == "timed_out")
+            .expect("the terminal timed_out event was emitted");
+        assert!(
+            trigger < terminal,
+            "the trigger precedes the terminal event: {phases:?}"
+        );
+        let last = captured.last().expect("events");
+        assert_eq!(last.phase, "timed_out");
+        assert_eq!(
+            last.staging_bytes,
+            Some(8),
+            "the terminal event carries the measured staging bytes"
+        );
+        assert!(
+            last.ms_since_growth.unwrap_or(0) >= 3_000,
+            "ms_since_growth: {:?}",
+            last.ms_since_growth
+        );
+        assert_eq!(last.quiet_timeout_secs, Some(3));
+        assert_eq!(
+            last.hard_timeout_secs, None,
+            "a disabled bound is reported as none, never 0"
+        );
+        assert_eq!(
+            last.growth_bytes,
+            Some(8),
+            "the 8-byte trickle is measured, and it never counted as growth"
+        );
+        assert_eq!(last.min_growth_bytes, Some(MIN_GROWTH_DEFAULT));
+        assert!(
+            !charts.join(".staging").join("convert-conv-timeout-0").exists(),
+            "the staging folder was swept"
+        );
+        assert!(
+            !target.archive_path.exists() && !target.receipt_path.exists(),
+            "nothing reached the converted inbox"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_probe_run_verifies_the_staged_pair_without_touching_the_converted_inbox() {
+        let root = temp_dir("probe-verify");
+        let charts = root.join("charts");
+        let inbox = charts.join("converted");
+        fs::create_dir_all(&inbox).expect("inbox");
+        let entry = entry();
+        let key = entry_key(&entry.entry_id).expect("key");
+        let target = ConversionTarget {
+            charts_root: charts.clone(),
+            entry: entry.clone(),
+            cell: "US5HOUCH".to_string(),
+            revision: entry.source_revision.clone(),
+            bundle_dir: root.join("bundle"),
+            archive_path: inbox.join(format!("{key}.pmtiles")),
+            receipt_path: inbox.join(format!("{key}.json")),
+        };
+        let scratch = charts.join(".staging").join("convert-probe-0");
+        fs::create_dir_all(&scratch).expect("scratch");
+        let staged_archive = scratch.join("out.pmtiles");
+        let staged_receipt = scratch.join("out.json");
+        write_converted_pair(&entry, &staged_archive, b"probe-archive", &staged_receipt);
+
+        verify_staged_pair(&entry, &staged_archive, &staged_receipt)
+            .expect("a valid staged pair verifies without publishing");
+        assert!(
+            !target.archive_path.exists() && !target.receipt_path.exists(),
+            "a probe run publishes nothing into the converted inbox"
+        );
+        let probe = conversion_probe_target(&target, &root.join("probe"));
+        assert!(
+            probe.archive_path.starts_with(root.join("probe"))
+                && probe.receipt_path.starts_with(root.join("probe")),
+            "a probe target's output stays inside the probe folder"
+        );
+        assert_eq!(
+            probe.archive_path, root.join("probe").join("probe-inbox").join("probe.pmtiles")
+        );
+
+        fs::remove_file(&staged_archive).expect("remove archive");
+        let err = verify_staged_pair(&entry, &staged_archive, &staged_receipt)
+            .expect_err("a missing staged archive is refused");
+        assert!(err.contains("no archive"), "{err}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn timed_out_events_carry_the_staging_and_bound_fields() {
+        let base = |phase: &str| job_event("conv-a", Some("noaa-enc:US5HOUCH"), phase, 0, 1);
+        let budget = WatchdogBudget::defaults();
+        let sample = WatchdogSample {
+            elapsed: Duration::from_secs(42),
+            idle: Duration::from_secs(7),
+            ms_since_growth: 200_500,
+            staging_bytes: 4096,
+            growth_bytes: 2048,
+        };
+        let event = sample_event(&base, "heartbeat", &sample, &budget);
+        assert_eq!(event.phase, "heartbeat");
+        assert_eq!(event.elapsed_secs, Some(42));
+        assert_eq!(event.idle_secs, Some(7));
+        assert_eq!(event.staging_bytes, Some(4096));
+        assert_eq!(event.ms_since_growth, Some(200_500));
+        assert_eq!(event.quiet_timeout_secs, Some(180));
+        assert_eq!(event.hard_timeout_secs, Some(1800));
+        assert_eq!(event.growth_bytes, Some(2048));
+        assert_eq!(event.min_growth_bytes, Some(MIN_GROWTH_DEFAULT));
+        let open = WatchdogBudget {
+            stall_warn: STALL_IDLE,
+            quiet: None,
+            hard: None,
+            min_growth: 0,
+        };
+        let bare = sample_event(&base, "heartbeat", &sample, &open);
+        assert_eq!(
+            bare.quiet_timeout_secs, None,
+            "a disabled bound is reported as none, never 0"
+        );
+        assert_eq!(bare.hard_timeout_secs, None);
+        assert_eq!(
+            bare.min_growth_bytes,
+            Some(0),
+            "a zero floor is reported as 0 — any byte counts"
+        );
+        let line = base("stdout");
+        assert_eq!(line.staging_bytes, None, "line events carry no sample");
+        assert_eq!(line.ms_since_growth, None);
+        let quiet = timeout_reason(TimeoutBound::Quiet, &sample, &budget);
+        assert!(
+            quiet.contains("200s") && quiet.contains("180s") && quiet.contains("4.0 kB"),
+            "{quiet}"
+        );
+        let hard = timeout_reason(TimeoutBound::Hard, &sample, &budget);
+        assert!(hard.contains("1800s"), "{hard}");
+        let plain = timeout_reason(TimeoutBound::Quiet, &sample, &open);
+        assert!(
+            plain.contains("no staging growth for 200s") && !plain.contains("meaningful"),
+            "with a zero floor the reason keeps the plain no-growth wording: {plain}"
+        );
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(12), "12 B");
+        assert_eq!(format_bytes(40 * 1024 * 1024), "40 MB");
     }
 
     #[test]
@@ -1083,6 +1893,7 @@ mod tests {
             &target,
             Path::new("scripts/chart-pipeline/convert-enc.mjs"),
             Path::new("scratch"),
+            false,
         );
         let text: Vec<String> = args
             .iter()
@@ -1117,6 +1928,24 @@ mod tests {
         assert!(
             !text.iter().any(|value| value.eq_ignore_ascii_case("/c")),
             "argv must not carry a cmd /c switch"
+        );
+        assert!(
+            !text.contains(&"--ignore-updates".to_string()),
+            "an ordinary conversion leaves the S-57 updates applied"
+        );
+        let probe: Vec<String> = conversion_args(
+            &target,
+            Path::new("scripts/chart-pipeline/convert-enc.mjs"),
+            Path::new("scratch"),
+            true,
+        )
+        .iter()
+        .map(|value| value.to_string_lossy().into_owned())
+        .collect();
+        assert_eq!(
+            probe.last().map(String::as_str),
+            Some("--ignore-updates"),
+            "the bisect probe tells the converter to ignore updates"
         );
         let _ = fs::remove_dir_all(&root);
     }
