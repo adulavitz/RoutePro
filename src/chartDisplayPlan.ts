@@ -23,7 +23,8 @@
  *       active, and its zoom band fits the sensed zoom (via pickChartForView).
  *   I5  coverageState matches the Sense rule for (active, view).
  *   I6  planKey is structural only — archive / MLT underlay / backdrop / sorted coverage ids /
- *       scheme / layer bands — never brightness (paint-only), timestamps or reason strings.
+ *       scheme / layer bands / the S-52 preset (display category, shade count, contour
+ *       thresholds) — never brightness (paint-only), timestamps or reason strings.
  *   I7  `sources` order is fixed: chart → mlt-backdrop → backdrop → chart-coverage.
  *   I8  notices are unique by id, in the fixed chart-none → chart-backdrop → chart-coverage
  *       order, with the levels ChartView renders.
@@ -33,6 +34,12 @@
  */
 import { pickMltBackdrop } from "./chartMltBackdrop.ts";
 import { pickChartForView } from "./chartViewSwitch.ts";
+import {
+  DEFAULT_CHART_PRESET,
+  normalizeChartPreset,
+  stylePresetKey,
+  type ChartPreset,
+} from "./chartPreset.ts";
 import { coverageNotice } from "./chartTelemetry.ts";
 import { coverageStateForView } from "./chartViewState.ts";
 import type { ChartCoverageState } from "./chartTelemetry";
@@ -113,6 +120,11 @@ export interface DisplayInput {
   active: ChartArchiveInfo | null;
   backdrop: ChartArchiveInfo | null;
   display: ChartDisplay;
+  /**
+   * The S-52 mariner preset (display category, depth shading, contour thresholds).  Optional so a
+   * caller that predates the preset keeps the default — everything shown, four shades, 5/10/30 m.
+   */
+  stylePreset?: ChartPreset;
   guards: SwitchGuards;
   intent: DisplayIntent;
   noArchiveReason?: string | null;
@@ -120,7 +132,10 @@ export interface DisplayInput {
 }
 
 export interface DisplayPlan {
-  /** Structural identity — archive / MLT underlay / backdrop / coverage ids / scheme / layer bands. */
+  /**
+   * Structural identity — archive / MLT underlay / backdrop / coverage ids / scheme / layer bands
+   * / the S-52 preset (`stylePresetKey`), so a category, shading or contour change rebuilds.
+   */
   planKey: string;
   activeArchiveId: string | null;
   /**
@@ -134,6 +149,8 @@ export interface DisplayPlan {
   /** Expected style source ids in fixed order: chart → mlt-backdrop → backdrop → chart-coverage. */
   sources: string[];
   display: ChartDisplay;
+  /** The normalised S-52 preset the style is built with — carried so Apply never re-derives it. */
+  stylePreset: ChartPreset;
   coverageState: ChartCoverageState;
   layerBands: PlanLayerBand[];
   switchDecision: SwitchDecision;
@@ -306,6 +323,7 @@ function planKeyFor(
   coverageArchiveIds: readonly string[],
   scheme: ChartDisplay["scheme"],
   bands: readonly PlanLayerBand[],
+  stylePreset: string,
 ): string {
   return [
     "plan-v1",
@@ -315,6 +333,7 @@ function planKeyFor(
     coverageArchiveIds.join(","),
     scheme,
     bands.map((band) => `${band.id}:${band.minZoom}-${band.maxZoom}`).join(","),
+    stylePreset,
   ].join("|");
 }
 
@@ -432,6 +451,7 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
   const backdropArchiveId = input.backdrop?.archive_id ?? null;
   const coverageArchiveIds = uniqueSorted(input.archives.map((archive) => archive.archive_id));
   const scheme = input.display.scheme;
+  const stylePreset = normalizeChartPreset(input.stylePreset ?? DEFAULT_CHART_PRESET);
   const coverageState = coverageStateForView(input.view, input.active);
   const layerBands = layerBandsFor(input.active);
   const sources: string[] = [];
@@ -459,6 +479,7 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
       coverageArchiveIds,
       scheme,
       layerBands,
+      stylePresetKey(stylePreset),
     ),
     activeArchiveId,
     mltBackdropArchiveId,
@@ -466,6 +487,7 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
     coverageArchiveIds,
     sources,
     display: { scheme, brightness: input.display.brightness },
+    stylePreset,
     coverageState,
     layerBands,
     switchDecision,

@@ -1,0 +1,330 @@
+/**
+ * chartPreset.ts — the S-52 mariner display preset: **display category** (Base / Standard /
+ * Other), **depth shading** (2 or 4 shades of water) and the **contour thresholds** (shallow,
+ * safety, deep — metres).
+ *
+ * Naming parity with tile57's `tile57_mariner` struct (beetlebug.org/tile57/c-api/style/):
+ * `display_base` / `display_standard` / `display_other`, the four-shade water option and
+ * `shallow_contour` / `safety_contour` / `deep_contour`.  Reference for parity only — no schema,
+ * no dependency: this module names the settings and derives the style expressions they imply.
+ *
+ * Three rules:
+ *
+ *   • **Base is always active.**  `display_base` draws the chart essentials (land, depth areas and
+ *     contours, soundings, aids to navigation, hazards); `display_standard` adds routeing, fairway
+ *     and area information and chart text; `display_other` adds the remaining detail (MLT pattern
+ *     fills).  A layer is visible when its own category rank is at or below the selected one.
+ *   • **Two shades or four.**  Four shades step the water tint on all three thresholds (shallow →
+ *     mid → deep → sea background); two shades keep the shallow band below the shallow contour and
+ *     the background above it.  The defaults (5 / 10 / 30 m, four shades) reproduce the style the
+ *     chart shipped with before this preset existed.
+ *   • **Never a fabricated depth.**  A non-finite threshold falls back to its default, each
+ *     threshold clamps into `DEPTH_CONTOUR_LIMITS`, and the order shallow ≤ safety ≤ deep is
+ *     enforced (a deeper shallow contour raises the safety contour with it) so a step expression
+ *     can never be built with inverted stops.
+ *
+ * Pure: no DOM, no MapLibre value import, no logging — the style maths is asserted by
+ * `npm run check:view`.
+ */
+import type { ChartPalette } from "./chartPalette.ts";
+import type { DepthShades, DisplayCategory } from "./types.ts";
+
+/** The S-52 display categories, least to most detail — mirrors `DISPLAY_CATEGORIES` in Rust. */
+export const DISPLAY_CATEGORIES: ReadonlyArray<DisplayCategory> = [
+  "display_base",
+  "display_standard",
+  "display_other",
+];
+
+/** Every category in effect when the operator has asked for nothing narrower (today's look). */
+export const DEFAULT_DISPLAY_CATEGORY: DisplayCategory = "display_other";
+
+/** The depth-shading modes — mirrors `DEPTH_SHADES` in Rust. */
+export const DEPTH_SHADE_MODES: ReadonlyArray<DepthShades> = [2, 4];
+
+/** Default shading: the four S-52 water tiers the chart has always drawn. */
+export const DEFAULT_DEPTH_SHADES: DepthShades = 4;
+
+/** One contour set, in metres — mirrors the `shallow_contour` / `safety_contour` / `deep_contour` settings. */
+export interface DepthContours {
+  /** Depths shallower than this are the shallowest tint. */
+  shallow: number;
+  /** The safety contour — the boundary between the mid and deep tints, and the highlighted contour. */
+  safety: number;
+  /** Depths at or deeper than this are the sea background (deep water). */
+  deep: number;
+}
+
+/** Accepted contour range in metres (`CONTOUR_MIN_METRES` / `CONTOUR_MAX_METRES` in Rust). */
+export const DEPTH_CONTOUR_LIMITS = { min: 0, max: 500 } as const;
+
+/** The defaults — the 5 / 10 / 30 m tiers the `depare` step carried before the preset existed. */
+export const DEFAULT_DEPTH_CONTOURS: DepthContours = { shallow: 5, safety: 10, deep: 30 };
+
+/** The whole preset: what the style builder needs to render one chart. */
+export interface ChartPreset {
+  category: DisplayCategory;
+  shades: DepthShades;
+  contours: DepthContours;
+}
+
+export const DEFAULT_CHART_PRESET: ChartPreset = {
+  category: DEFAULT_DISPLAY_CATEGORY,
+  shades: DEFAULT_DEPTH_SHADES,
+  contours: DEFAULT_DEPTH_CONTOURS,
+};
+
+/** The `settings.json` fields the preset is derived from (structural, so `AppSettings` fits). */
+export interface StylePresetSettings {
+  display_category?: string | null;
+  depth_shades?: number | null;
+  shallow_contour?: number | null;
+  safety_contour?: number | null;
+  deep_contour?: number | null;
+}
+
+/** The depth tolerance the safety-contour highlight matches with (±0.05 m). */
+export const SAFETY_CONTOUR_TOLERANCE_M = 0.05;
+
+/**
+ * A numeric reading of a stored value: a number passes through, a non-blank numeric string is
+ * parsed, and anything else (`null`, `undefined`, `""`, a boolean) is `NaN` so the caller answers
+ * its default — `Number(null)` and `Number("")` are `0`, which would silently paint a 0 m contour.
+ */
+function toFiniteNumber(value: unknown): number {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && value.trim() !== "") return Number(value);
+  return Number.NaN;
+}
+
+/** One finite contour clamped into the accepted range; a non-finite value answers its default. */
+function clampContour(value: unknown, fallback: number): number {
+  const numeric = toFiniteNumber(value);
+  if (!Number.isFinite(numeric)) return fallback;
+  return Math.min(DEPTH_CONTOUR_LIMITS.max, Math.max(DEPTH_CONTOUR_LIMITS.min, numeric));
+}
+
+/**
+ * Normalises a contour set: clamps each threshold, then enforces shallow ≤ safety ≤ deep by
+ * raising the later threshold — an inverted pair can never reach a `step` expression.
+ */
+export function normalizeDepthContours(
+  raw: Partial<DepthContours> | null | undefined,
+): DepthContours {
+  const shallow = clampContour(raw?.shallow, DEFAULT_DEPTH_CONTOURS.shallow);
+  const safety = Math.max(shallow, clampContour(raw?.safety, DEFAULT_DEPTH_CONTOURS.safety));
+  const deep = Math.max(safety, clampContour(raw?.deep, DEFAULT_DEPTH_CONTOURS.deep));
+  return { shallow, safety, deep };
+}
+
+/** Normalises a whole preset — an unknown category or shade count falls back to the default. */
+export function normalizeChartPreset(
+  raw: Partial<ChartPreset> | null | undefined,
+): ChartPreset {
+  const category = DISPLAY_CATEGORIES.includes(raw?.category as DisplayCategory)
+    ? (raw?.category as DisplayCategory)
+    : DEFAULT_DISPLAY_CATEGORY;
+  const shades = DEPTH_SHADE_MODES.includes(raw?.shades as DepthShades)
+    ? (raw?.shades as DepthShades)
+    : DEFAULT_DEPTH_SHADES;
+  return { category, shades, contours: normalizeDepthContours(raw?.contours) };
+}
+
+/** The preset a persisted settings record describes (a missing or stale field takes its default). */
+export function stylePresetFromSettings(settings: StylePresetSettings): ChartPreset {
+  return normalizeChartPreset({
+    category: settings.display_category as DisplayCategory | undefined,
+    shades: settings.depth_shades as DepthShades | undefined,
+    contours: {
+      shallow: settings.shallow_contour as number,
+      safety: settings.safety_contour as number,
+      deep: settings.deep_contour as number,
+    },
+  });
+}
+
+/** The structural identity of a preset — the part of the plan key a preset change moves. */
+export function stylePresetKey(preset: ChartPreset): string {
+  const { shallow, safety, deep } = preset.contours;
+  return `${preset.category}/${preset.shades}/${shallow}/${safety}/${deep}`;
+}
+
+/* ---------------------------------------------------------------- display category -- */
+
+const CATEGORY_RANK: Readonly<Record<DisplayCategory, number>> = {
+  display_base: 0,
+  display_standard: 1,
+  display_other: 2,
+};
+
+/**
+ * Every chart layer id → the S-52 display category it belongs to.
+ *
+ * Base: land, depth areas and contours, soundings, aids to navigation and hazards — the chart
+ * essentials a mariner never switches off.  Standard: routeing measures, fairways, anchorages,
+ * pipelines/areas, restricted areas, moorings and chart text.  Other: the remaining detail (the
+ * MLT pattern fills).  An MLT backdrop layer carries the `mlt-backdrop-` prefix; `chartStyle`
+ * strips it before asking, so one table covers both tiers.  `check:view` asserts every layer id
+ * the style builders can emit is registered here.  The background, the land backdrop and the
+ * coverage outlines are map context, not chart layers, and are never filtered.
+ *
+ * **Category granularity is per style layer, and the two chart tiers differ (measured limit).**
+ * A converted-NOAA (MVT) chart has one style layer per S-57 object class (`pipsol`, `fairwy`,
+ * `tsslpt` …), so Base hides its routeing/pipeline/fairway layers and the filter is exact.  An MLT
+ * chart carries tile57's coarse source-layers instead: `lines`, `point_symbols` and `text` each mix
+ * every class inside ONE style layer.  So in Base an MLT chart still draws the pipeline/cable and
+ * boundary linework in `mlt-lines-*` and the neutral dots of `mlt-point-symbols`, and in Standard
+ * `mlt-text` includes light-sector legend text (`SEGMENT …`) — S-52 keeps those in separate
+ * mariner groups (`text_names`, `show_light_descriptions`, `text_other`) this build has not split
+ * yet.  Those three MLT layers are therefore classified by their dominant content (lines and marks
+ * Base, text Standard) until Phase D adds class-level filters from the measured `class`
+ * vocabulary — never by guessing class names here.
+ */
+export const CHART_LAYER_DISPLAY_CATEGORIES: Readonly<Record<string, DisplayCategory>> = {
+  // Converted NOAA (S-57) chart layers.
+  depare: "display_base",
+  depcnt: "display_base",
+  "depcnt-safety": "display_base",
+  lndare: "display_base",
+  uwtroc: "display_base",
+  obstrn: "display_base",
+  lights: "display_base",
+  soundg: "display_base",
+  "depcnt-label": "display_base",
+  "soundg-label": "display_base",
+  // Route / area context layers.
+  "pipeline-active": "display_standard",
+  "pipeline-disused": "display_standard",
+  "pipeline-overhead": "display_standard",
+  "pipeline-area-fill": "display_standard",
+  "pipeline-area-outline": "display_standard",
+  "fairway-fill": "display_standard",
+  "fairway-boundary": "display_standard",
+  "anchorage-fill": "display_standard",
+  "anchorage-boundary": "display_standard",
+  // Sprite layers — aids to navigation and hazards (Base).
+  "boylat-port-can": "display_base",
+  "boylat-port-pillar": "display_base",
+  "boylat-starboard-conical": "display_base",
+  "boylat-starboard-pillar": "display_base",
+  "boylat-pref-starboard": "display_base",
+  "bcnlat-port-stake": "display_base",
+  "bcnlat-port-pile": "display_base",
+  "bcnlat-starboard-stake": "display_base",
+  "bcnlat-starboard-pile": "display_base",
+  "bcnlat-starboard-lattice": "display_base",
+  boysaw: "display_base",
+  boyisd: "display_base",
+  "lights-white": "display_base",
+  "lights-red": "display_base",
+  "lights-green": "display_base",
+  "lights-yellow": "display_base",
+  "wrecks-dangerous": "display_base",
+  "wrecks-non-dangerous": "display_base",
+  "wrecks-hull-showing": "display_base",
+  "wrecks-mast-showing": "display_base",
+  "wrecks-distributed-remains": "display_base",
+  "obstrn-wellhead": "display_base",
+  "obstrn-foul-area": "display_base",
+  "obstrn-generic": "display_base",
+  "obstrn-snag": "display_base",
+  "obstrn-fish-haven": "display_base",
+  "ofsplf-production": "display_base",
+  "ofsplf-generic": "display_base",
+  "boyspp-leading": "display_base",
+  "bcnsp-leading": "display_base",
+  "boyspp-general": "display_base",
+  "bcnsp-general": "display_base",
+  "uwtroc-awash": "display_base",
+  "uwtroc-submerged": "display_base",
+  "pilpnt-boarding": "display_base",
+  "daymar-mark": "display_base",
+  "topmar-mark": "display_base",
+  "rtpbcn-racon": "display_base",
+  "fogsig-signal": "display_base",
+  // Sprite layers — routeing, areas and moorings (Standard).
+  "pipeline-active-symbol": "display_standard",
+  "pipeline-disused-symbol": "display_standard",
+  "pipeline-overhead-symbol": "display_standard",
+  "pipeline-area-symbol": "display_standard",
+  "fairway-symbol": "display_standard",
+  "anchorage-symbol": "display_standard",
+  "tsslpt-lane": "display_standard",
+  "tsezne-lane": "display_standard",
+  "tssbnd-boundary": "display_standard",
+  "boyspp-anchorage": "display_standard",
+  "bcnsp-anchorage": "display_standard",
+  "boyspp-pipeline": "display_standard",
+  "bcnsp-pipeline": "display_standard",
+  "morfac-dolphin": "display_standard",
+  "morfac-buoy": "display_standard",
+  "morfac-post": "display_standard",
+  "resare-safety-zone": "display_standard",
+  "resare-restricted": "display_standard",
+  // MLT chart layers (the `mlt-backdrop-` tier resolves through the same ids).
+  "mlt-areas": "display_base",
+  "mlt-depare-depth": "display_base",
+  "mlt-lines-solid": "display_base",
+  "mlt-lines-dashed": "display_base",
+  "mlt-lines-safety": "display_base",
+  "mlt-point-symbols": "display_base",
+  "mlt-point-symbols-icons": "display_base",
+  "mlt-soundings": "display_base",
+  "mlt-soundings-label": "display_base",
+  "mlt-text": "display_standard",
+  "mlt-area-patterns": "display_other",
+};
+
+/** An unregistered layer is treated as a chart essential — never silently hidden. */
+const UNREGISTERED_LAYER_CATEGORY: DisplayCategory = "display_base";
+
+/** The display category a chart layer (canonical id — no tier prefix) belongs to. */
+export function layerDisplayCategory(layerId: string): DisplayCategory {
+  return Object.prototype.hasOwnProperty.call(CHART_LAYER_DISPLAY_CATEGORIES, layerId)
+    ? CHART_LAYER_DISPLAY_CATEGORIES[layerId]
+    : UNREGISTERED_LAYER_CATEGORY;
+}
+
+/** True when a layer is drawn under the selected display category (Base is always drawn). */
+export function layerVisibleInCategory(layerId: string, category: DisplayCategory): boolean {
+  return CATEGORY_RANK[layerDisplayCategory(layerId)] <= CATEGORY_RANK[category];
+}
+
+/* ------------------------------------------------------------------ depth shading -- */
+
+/**
+ * The water-tint `step` expression for one depth value expression.
+ *
+ * Four shades step on all three thresholds — shallow → mid → deep → the sea background (S-52
+ * defines deep water as the background colour).  Two shades step on the shallow contour alone:
+ * the shallow band below it and the background above.  With the defaults (5 / 10 / 30 m, four
+ * shades) the expression is the one the `depare` layer carried before the preset existed.
+ */
+export function depthShadeStep(
+  palette: ChartPalette,
+  preset: ChartPreset,
+  valueExpression: unknown,
+): unknown {
+  const { shallow, safety, deep } = normalizeDepthContours(preset.contours);
+  const step: unknown[] = ["step", valueExpression, palette.water];
+  if (preset.shades === 2) {
+    step.push(shallow, palette.sea);
+  } else {
+    step.push(shallow, palette.waterMid, safety, palette.waterDeep, deep, palette.sea);
+  }
+  return step;
+}
+
+/**
+ * The value range that marks the charted contours at the safety threshold (`safety ±
+ * SAFETY_CONTOUR_TOLERANCE_M`).  A MapLibre filter cannot pick "the next deeper charted contour",
+ * so the highlight marks the contour(s) at the mariner's threshold — the depth shading still
+ * follows the threshold when a chart carries no contour at that value.
+ */
+export function safetyContourRange(preset: ChartPreset): { min: number; max: number } {
+  const { safety } = normalizeDepthContours(preset.contours);
+  return {
+    min: safety - SAFETY_CONTOUR_TOLERANCE_M,
+    max: safety + SAFETY_CONTOUR_TOLERANCE_M,
+  };
+}

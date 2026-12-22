@@ -7,8 +7,11 @@ import {
 } from "react";
 
 import type { ChartDisplay } from "../chartPalette";
+import type { ChartPreset } from "../chartPreset";
+import type { DepthUnit } from "../types";
 import { ContextDrawer, type DrawerWidth } from "./ContextDrawer";
 import { SetupChartsSection, type SetupChartArchive } from "./SetupChartsSection";
+import { SetupDepthsSection } from "./SetupDepthsSection";
 import { SetupDisplaySection } from "./SetupDisplaySection";
 import {
   SetupWorkspaceSection,
@@ -34,16 +37,18 @@ import { Button } from "./ui";
  * inside the panel, opening a section focuses its back chevron, and stepping back lands on the
  * rail entry the section came from.
  *
- * **Wired Display, Charts and Workspace, honest stubs.**  The Display section renders the chart's
- * real controls (`SetupDisplaySection`: Day / Dusk / Night plus the brightness slider and the
- * `Alt+Shift+B` bailout note); the Charts section is the archive record and its two actions
- * (`SetupChartsSection`: install/swap, return to chart — the home the retired chart bar and note
- * moved into); the Workspace section carries the Settings / Vessel / Support / About /
- * Documentation shortcuts the retired top header bar used to hold (`SetupWorkspaceSection`).
- * `ChartDisplay` and the archive state are handed down as props; the two remaining sections
- * (Depths, Text & Symbols) are honest placeholders — no fake controls and no data of their own
- * (Rules 1/2/11).  WRT Settings and the Vessel Setup stub were trimmed: the vessel record lives
- * in Settings → Setup → Vessel, and WRT integration belongs to its own testbed.
+ * **Four wired sections, one honest stub.**  The Display section renders the chart's real controls
+ * (`SetupDisplaySection`: Day / Dusk / Night, the brightness slider with the `Alt+Shift+B` bailout
+ * note and the S-52 display category); the Depths section holds the depth shading (2 / 4 shades),
+ * the three contour thresholds and the sounding-unit quick toggle (`SetupDepthsSection`); the
+ * Charts section is the archive record and its two actions (`SetupChartsSection`: install/swap,
+ * return to chart — the home the retired chart bar and note moved into); the Workspace section
+ * carries the Settings / Vessel / Support / About / Documentation shortcuts the retired top header
+ * bar used to hold (`SetupWorkspaceSection`).  `ChartDisplay`, the S-52 preset (`ChartPreset`) and
+ * the archive state are handed down as props; the remaining section (Text & Symbols) is an honest
+ * placeholder — no fake controls and no data of its own (Rules 1/2/11).  WRT Settings and the
+ * Vessel Setup stub were trimmed: the vessel record lives in Settings → Setup → Vessel, and WRT
+ * integration belongs to its own testbed.
  */
 
 /** The setup sections, in rail order. */
@@ -67,7 +72,6 @@ const SETUP_SECTIONS: ReadonlyArray<SetupSection> = [
     id: "depths",
     label: "Depths",
     glyph: "≋",
-    stub: "Depth shading and sounding settings are not wired yet.",
   },
   {
     id: "text-symbols",
@@ -159,13 +163,30 @@ export interface SetupDrawerProps {
   display: ChartDisplay;
   /** Applies the next display state; the shell clamps through `withScheme`. */
   onDisplayChange: (next: ChartDisplay) => void;
+  /** The persisted S-52 preset (display category, depth shading, contour thresholds). */
+  stylePreset: ChartPreset;
+  /** Persists the next preset — the Display section edits the category, Depths the rest. */
+  onStylePresetChange: (next: ChartPreset) => void;
+  /** Persisted `units_depth` — the Depths section's sounding-unit quick toggle reads it. */
+  depthUnit: DepthUnit;
+  /** Persists the next sounding unit (`m` | `ft`). */
+  onDepthUnitChange: (next: DepthUnit) => void;
   /** The archive record and its actions for the wired Charts section — owned by `ChartView`. */
   chart: SetupChartArchive;
   /** The workspace shortcuts (Settings / Documentation / …) the retired header carried. */
   workspace: SetupWorkspaceActions;
 }
 
-export function SetupDrawer({ display, onDisplayChange, chart, workspace }: SetupDrawerProps) {
+export function SetupDrawer({
+  display,
+  onDisplayChange,
+  stylePreset,
+  onStylePresetChange,
+  depthUnit,
+  onDepthUnitChange,
+  chart,
+  workspace,
+}: SetupDrawerProps) {
   const [state, dispatch] = useReducer(setupReducer, INITIAL_SETUP_STATE);
   const dragRef = useRef<{ pointerId: number; startX: number; dragged: boolean } | null>(null);
   const suppressClickRef = useRef(false);
@@ -280,7 +301,23 @@ export function SetupDrawer({ display, onDisplayChange, chart, workspace }: Setu
       </div>
     );
   } else if (activeSection.id === "display") {
-    body = <SetupDisplaySection display={display} onDisplayChange={onDisplayChange} />;
+    body = (
+      <SetupDisplaySection
+        display={display}
+        onDisplayChange={onDisplayChange}
+        preset={stylePreset}
+        onPresetChange={onStylePresetChange}
+      />
+    );
+  } else if (activeSection.id === "depths") {
+    body = (
+      <SetupDepthsSection
+        preset={stylePreset}
+        onPresetChange={onStylePresetChange}
+        depthUnit={depthUnit}
+        onDepthUnitChange={onDepthUnitChange}
+      />
+    );
   } else if (activeSection.id === "charts") {
     body = <SetupChartsSection display={display} {...chart} />;
   } else if (activeSection.id === "workspace") {

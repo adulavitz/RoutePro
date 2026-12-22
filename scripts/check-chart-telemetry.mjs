@@ -66,6 +66,7 @@ const DISPLAY_SECTION = path.join(
   "SetupDisplaySection.tsx",
 );
 const CHARTS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupChartsSection.tsx");
+const DEPTHS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupDepthsSection.tsx");
 const WORKSPACE_SECTION = path.join(
   REPO_ROOT,
   "src",
@@ -721,12 +722,12 @@ if (!/\.observe\([^)]*frame/i.test(chartView)) {
   fail("the ResizeObserver must observe the .chart-view__map-frame element");
 }
 if (
-  !/<SetupDrawer\s+display=\{display\}\s+onDisplayChange=\{onDisplayChange\}\s+chart=\{\{[\s\S]*?workspace=\{\{/.test(
+  !/<SetupDrawer\s+display=\{display\}\s+onDisplayChange=\{onDisplayChange\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{onStylePresetChange\}\s+depthUnit=\{unitsDepth\}\s+onDepthUnitChange=\{onDepthUnitChange\}\s+chart=\{\{[\s\S]*?workspace=\{\{/.test(
     chartView,
   )
 ) {
   fail(
-    "ChartView.tsx must pass the persisted display, onDisplayChange, the archive model and the workspace actions to SetupDrawer",
+    "ChartView.tsx must pass the persisted display, onDisplayChange, the S-52 preset, the sounding unit and the archive/workspace models to SetupDrawer",
   );
 }
 if (/const \[display, setDisplay\] = useState/.test(chartView)) {
@@ -772,6 +773,31 @@ if (!displaySection.includes("Slider")) {
 if (!displaySection.includes("BRIGHTNESS_PERCENT_MIN")) {
   fail("the brightness slider must use the shared BRIGHTNESS_PERCENT_MIN floor");
 }
+// The S-52 display category lives in the Display section (Base always drawn), and the Depths
+// section is wired: depth shading, the three contour thresholds and the sounding-unit quick toggle.
+if (!displaySection.includes("Display category") || !displaySection.includes("CATEGORY_OPTIONS")) {
+  fail("SetupDisplaySection.tsx must offer the S-52 display category (Base / Standard / Other)");
+}
+for (const category of ['"display_base"', '"display_standard"', '"display_other"']) {
+  if (!displaySection.includes(category)) {
+    fail(`SetupDisplaySection.tsx must offer the ${category} option`);
+  }
+}
+const depthsSection = read(DEPTHS_SECTION);
+for (const needle of [
+  "Depth shading",
+  "SHADE_OPTIONS",
+  "shallow",
+  "safety",
+  "deep",
+  "Soundings in feet",
+  "onDepthUnitChange",
+  "DEPTH_CONTOUR_LIMITS",
+]) {
+  if (!depthsSection.includes(needle)) {
+    fail(`SetupDepthsSection.tsx must provide the depth controls (${needle})`);
+  }
+}
 
 const statusBar = read(STATUS_BAR);
 if (statusBar.includes("MODE_LABELS") || /app__statusbar__mode/.test(statusBar)) {
@@ -807,12 +833,12 @@ if (!appTsx.includes("themeForScheme(")) {
   fail("App.tsx must derive the UI theme from the chart scheme (themeForScheme)");
 }
 if (
-  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+zoomControls=\{settings\.chart_zoom_controls\}\s+unitsDepth=\{settings\.units_depth\}\s+roundSoundings=\{settings\.round_soundings\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
+  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+zoomControls=\{settings\.chart_zoom_controls\}\s+unitsDepth=\{settings\.units_depth\}\s+onDepthUnitChange=\{changeDepthUnit\}\s+roundSoundings=\{settings\.round_soundings\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{changeStylePreset\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
     appTsx,
   )
 ) {
   fail(
-    "App.tsx must pass the persisted display state, catalog staleness threshold, conversion preference, zoom-controls visibility, sounding unit, sounding rounding and workspace callbacks to ChartView",
+    "App.tsx must pass the persisted display state, catalog staleness threshold, conversion preference, zoom-controls visibility, sounding unit + rounding, S-52 preset and workspace callbacks to ChartView",
   );
 }
 
@@ -885,6 +911,20 @@ for (const needle of [
 }
 
 /* Report --------------------------------------------------------------------- */
+
+if (!setupDrawer.includes("SetupDepthsSection")) {
+  fail("SetupDrawer.tsx must mount SetupDepthsSection for the Depths section");
+}
+if (!/activeSection\.id === "depths"/.test(setupDrawer)) {
+  fail("SetupDrawer.tsx must route the depths section to SetupDepthsSection");
+}
+const depthsEntryStart = setupDrawer.indexOf('id: "depths",');
+const depthsEntryEnd = depthsEntryStart === -1 ? -1 : setupDrawer.indexOf("},", depthsEntryStart);
+if (depthsEntryStart === -1 || depthsEntryEnd === -1) {
+  fail("SetupDrawer.tsx must keep the depths entry in SETUP_SECTIONS");
+} else if (setupDrawer.slice(depthsEntryStart, depthsEntryEnd).includes("stub:")) {
+  fail("the depths section must be wired — no stub text on its entry");
+}
 
 if (problems.length > 0) {
   console.error("Chart telemetry FAILED:");

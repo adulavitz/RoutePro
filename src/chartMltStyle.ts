@@ -59,6 +59,13 @@ import {
   pointSymbolIconFilter,
 } from "./chartMltSymbols.ts";
 import { CHART_FONT_STACK } from "./chartFonts.ts";
+import {
+  DEFAULT_CHART_PRESET,
+  depthShadeStep,
+  normalizeChartPreset,
+  safetyContourRange,
+  type ChartPreset,
+} from "./chartPreset.ts";
 import type { ChartStyle } from "./chartStyle";
 import type { ChartArchiveInfo } from "./types";
 
@@ -131,7 +138,10 @@ export const MLT_UNDERLAY_OPACITY = {
   text: 0.72,
 } as const;
 
-/** Options for `mltChartLayers`: the detail zoom floor the group carries and the tier it belongs to. */
+/**
+ * Options for `mltChartLayers`: the detail zoom floor the group carries, the tier it belongs to
+ * and the S-52 preset whose depth shading / contour thresholds the two preset layers follow.
+ */
 export interface MltLayerOptions {
   /** The archive's effective band floor (`ChartCoverage.min_zoom`) — the detail floor; absent → the default. */
   detailMinZoom?: number | null;
@@ -141,6 +151,8 @@ export interface MltLayerOptions {
   idPrefix?: string;
   /** De-emphasise the group as an underlay beneath the active chart (opacities only). */
   underlay?: boolean;
+  /** The S-52 depth shading / contour preset the depth tint and safety contour follow. */
+  preset?: ChartPreset;
 }
 
 /** The archive fields the detail zoom floor reads (both optional — a fixture may omit them). */
@@ -332,6 +344,12 @@ export function textOffsetExpression(): unknown {
  * and keep their layer-type role.  Every layer carries the detail zoom floor as its `minzoom`
  * (the archive's effective band floor, never the pre-baked header's 0), so below the floor the
  * group draws nothing.
+ *
+ * The S-52 preset (`options.preset`, `chartPreset`) adds two layers to the group: `depare-depth`
+ * paints the water polygons (`class` DEPARE) with the preset's depth-shade `step` over tile57's
+ * `drval1` (metres), directly above `areas` so the token fill of land and the rest is untouched;
+ * `lines-safety` draws the DEPCNT contour(s) at the safety threshold solid and heavier over the
+ * dashed contour linework.
  */
 export function mltChartLayers(
   archive: Pick<ChartArchiveInfo, "vector_layers"> & MltZoomLike,
@@ -356,11 +374,20 @@ export function mltChartLayers(
     archive,
     Math.max(MLT_SOUNDINGS_LABEL_MIN_ZOOM, detailFloor),
   );
+  // The S-52 preset: depth shading (2 / 4 shades + contour thresholds) and the safety-contour
+  // highlight.  Normalised once so an unvalidated caller cannot reach the step expression.
+  const preset = normalizeChartPreset(options.preset ?? DEFAULT_CHART_PRESET);
+  const safetyContour = safetyContourRange(preset);
   const colourByToken = (fallback: ChartColorRole) =>
     tokenMatch("color_token", CHART_COLOR_TOKEN_ROLES, palette, fallback);
 
   if (present.has(MLT_SOURCE_LAYERS.areas)) {
     const fill = colourByToken(layerFallbackRole(MLT_SOURCE_LAYERS.areas)) as FillPaint["fill-color"];
+    const depthFill = depthShadeStep(palette, preset, [
+      "to-number",
+      ["get", "drval1"],
+      0,
+    ]) as FillPaint["fill-color"];
     layers.push({
       id: `${prefix}areas`,
       type: "fill",
@@ -374,6 +401,25 @@ export function mltChartLayers(
       paint: {
         "fill-color": fill,
         "fill-outline-color": fill,
+        ...(underlay ? { "fill-opacity": MLT_UNDERLAY_OPACITY.fill } : {}),
+      },
+    });
+    layers.push({
+      // Depth shading on the water areas: the tile57 `areas` source-layer carries tile57's
+      // `drval1` (metres) on a DEPARE feature, so the S-52 water tiers are stepped on it exactly
+      // as the converted-NOAA `depare` layer steps on DRVAL1.  Painted directly above `areas` so it
+      // overpaints the token fill of the water polygons only — land and the rest keep their token.
+      // `to-number` accepts a numeric string as well as a number; a DEPARE with no usable `drval1`
+      // falls back to 0 m, the conservative shallowest tint (never "deep").
+      id: `${prefix}depare-depth`,
+      type: "fill",
+      source: sourceId,
+      "source-layer": MLT_SOURCE_LAYERS.areas,
+      minzoom: detailFloor,
+      filter: ["==", ["get", "class"], "DEPARE"],
+      paint: {
+        "fill-color": depthFill,
+        "fill-outline-color": depthFill,
         ...(underlay ? { "fill-opacity": MLT_UNDERLAY_OPACITY.fill } : {}),
       },
     });
@@ -422,6 +468,28 @@ export function mltChartLayers(
         minzoom: detailFloor,
         filter: ["==", ["get", "dash"], "dashed"],
         paint: linePaint(true),
+      },
+      {
+        // The safety contour, emphasised: an S-52 depth contour (`class` DEPCNT) whose `valdco`
+        // sits at the mariner's safety threshold (± SAFETY_CONTOUR_TOLERANCE_M) is drawn solid and
+        // heavier over the dashed contour linework.  `to-number` accepts the measured numeric
+        // string; a line with no `valdco` falls back to -1, which is never inside the range.
+        id: `${prefix}lines-safety`,
+        type: "line",
+        source: sourceId,
+        "source-layer": MLT_SOURCE_LAYERS.lines,
+        minzoom: detailFloor,
+        filter: [
+          "all",
+          ["==", ["get", "class"], "DEPCNT"],
+          [">=", ["to-number", ["get", "valdco"], -1], safetyContour.min],
+          ["<=", ["to-number", ["get", "valdco"], -1], safetyContour.max],
+        ] as FilterSpecification,
+        paint: {
+          "line-color": palette.contour,
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.4, 14, 2.4],
+          "line-opacity": underlay ? MLT_UNDERLAY_OPACITY.line : 0.95,
+        },
       },
     );
   }

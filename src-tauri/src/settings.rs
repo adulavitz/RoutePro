@@ -34,6 +34,18 @@ pub const SPEED_UNITS: [&str; 2] = ["kt", "kmh"];
 /// Reserved placeholder for the meteorological units preference: no vocabulary exists yet, so
 /// nothing validates or reads it — the field exists so the persisted record already has its slot.
 pub const METEOROLOGY_UNITS_PLACEHOLDER: &str = "";
+/// S-52 display categories — mirrors `DISPLAY_CATEGORIES` in `src/chartPreset.ts`.  Base is
+/// always drawn; Standard adds routeing/areas/text; Other adds the remaining detail.  The default
+/// is Other (everything), which is the style the chart drew before the setting existed.
+pub const DISPLAY_CATEGORIES: [&str; 3] = ["display_base", "display_standard", "display_other"];
+pub const DISPLAY_CATEGORY_DEFAULT: &str = "display_other";
+/// Depth-shading modes (shades of water) — mirrors `DEPTH_SHADE_MODES`.
+pub const DEPTH_SHADES: [i64; 2] = [2, 4];
+pub const DEPTH_SHADES_DEFAULT: i64 = 4;
+/// Contour thresholds in metres: `[shallow, safety, deep]` — mirrors `DEFAULT_DEPTH_CONTOURS`.
+pub const CONTOUR_MIN_METRES: f64 = 0.0;
+pub const CONTOUR_MAX_METRES: f64 = 500.0;
+pub const CONTOUR_DEFAULTS: [f64; 3] = [5.0, 10.0, 30.0];
 /// Settings file name inside the app data directory.
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
 
@@ -53,6 +65,15 @@ pub fn get_current_epoch_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|delta| delta.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// One contour threshold clamped into the accepted range; a non-finite value answers its default.
+fn clamp_contour(value: f64, fallback: f64) -> f64 {
+    if !value.is_finite() {
+        fallback
+    } else {
+        value.clamp(CONTOUR_MIN_METRES, CONTOUR_MAX_METRES)
+    }
 }
 
 /// Everything the Settings window can change.
@@ -88,6 +109,16 @@ pub struct AppSettings {
     pub round_soundings: bool,
     /// Reserved placeholder for the meteorological units preference (no vocabulary yet).
     pub meteorology_units: String,
+    /// S-52 display category: "display_base" | "display_standard" | "display_other".
+    pub display_category: String,
+    /// Depth shading: 2 or 4 shades of water.
+    pub depth_shades: i64,
+    /// Shallow contour threshold in metres — the boundary of the shallowest water tint.
+    pub shallow_contour: f64,
+    /// Safety contour threshold in metres — the mid/deep tint boundary and the highlighted contour.
+    pub safety_contour: f64,
+    /// Deep contour threshold in metres — at or below it the water is the sea background.
+    pub deep_contour: f64,
     /// Master switch for every audible cue.
     pub alerts_enabled: bool,
     /// Cue on a provider swap.
@@ -123,6 +154,11 @@ impl Default for AppSettings {
             units_speed: SPEED_UNITS[0].to_string(),
             round_soundings: false,
             meteorology_units: METEOROLOGY_UNITS_PLACEHOLDER.to_string(),
+            display_category: DISPLAY_CATEGORY_DEFAULT.to_string(),
+            depth_shades: DEPTH_SHADES_DEFAULT,
+            shallow_contour: CONTOUR_DEFAULTS[0],
+            safety_contour: CONTOUR_DEFAULTS[1],
+            deep_contour: CONTOUR_DEFAULTS[2],
             alerts_enabled: true,
             alert_provider_switch: true,
             alert_link_loss: true,
@@ -205,6 +241,24 @@ impl AppSettings {
         }
         if !SPEED_UNITS.contains(&self.units_speed.as_str()) {
             self.units_speed = SPEED_UNITS[0].to_string();
+        }
+        // Display category / depth shading / contours: an unknown identifier or shade count falls
+        // back to the default (Other, four shades), each threshold clamps into the accepted range,
+        // and shallow <= safety <= deep is enforced so the style's `step` stops are never inverted.
+        if !DISPLAY_CATEGORIES.contains(&self.display_category.as_str()) {
+            self.display_category = DISPLAY_CATEGORY_DEFAULT.to_string();
+        }
+        if !DEPTH_SHADES.contains(&self.depth_shades) {
+            self.depth_shades = DEPTH_SHADES_DEFAULT;
+        }
+        self.shallow_contour = clamp_contour(self.shallow_contour, CONTOUR_DEFAULTS[0]);
+        self.safety_contour = clamp_contour(self.safety_contour, CONTOUR_DEFAULTS[1]);
+        self.deep_contour = clamp_contour(self.deep_contour, CONTOUR_DEFAULTS[2]);
+        if self.safety_contour < self.shallow_contour {
+            self.safety_contour = self.shallow_contour;
+        }
+        if self.deep_contour < self.safety_contour {
+            self.deep_contour = self.safety_contour;
         }
         // The UI theme follows the chart scheme (Day → light, Dusk/Night → dark), so the two
         // persisted fields cannot disagree: dashboard, Settings window and native chrome follow
@@ -445,5 +499,100 @@ mod tests {
         assert_eq!(partial.units_distance, "nm");
         assert_eq!(partial.units_speed, "kt");
         assert!(!partial.round_soundings);
+    }
+
+    #[test]
+    fn legacy_settings_get_the_default_s52_preset() {
+        let parsed: AppSettings =
+            serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy settings.json parses");
+        assert_eq!(parsed.display_category, "display_other");
+        assert_eq!(parsed.depth_shades, 4);
+        assert_eq!(parsed.shallow_contour, 5.0);
+        assert_eq!(parsed.safety_contour, 10.0);
+        assert_eq!(parsed.deep_contour, 30.0);
+        let defaults = AppSettings::default();
+        assert_eq!(defaults.display_category, DISPLAY_CATEGORY_DEFAULT);
+        assert_eq!(defaults.depth_shades, DEPTH_SHADES_DEFAULT);
+        assert_eq!(
+            [
+                defaults.shallow_contour,
+                defaults.safety_contour,
+                defaults.deep_contour
+            ],
+            CONTOUR_DEFAULTS
+        );
+    }
+
+    #[test]
+    fn an_unknown_display_category_or_shade_count_falls_back_to_the_default() {
+        let settings = AppSettings {
+            display_category: "display_custom".to_string(),
+            depth_shades: 3,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(settings.display_category, "display_other");
+        assert_eq!(settings.depth_shades, 4);
+
+        for category in ["display_base", "display_standard", "display_other"] {
+            let chosen = AppSettings {
+                display_category: category.to_string(),
+                depth_shades: 2,
+                ..AppSettings::default()
+            }
+            .normalized();
+            assert_eq!(chosen.display_category, category);
+            assert_eq!(chosen.depth_shades, 2);
+        }
+    }
+
+    #[test]
+    fn contour_thresholds_clamp_and_keep_shallow_safety_deep_order() {
+        let clamped = AppSettings {
+            shallow_contour: -12.5,
+            safety_contour: 9999.0,
+            deep_contour: f64::NAN,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(clamped.shallow_contour, CONTOUR_MIN_METRES);
+        assert_eq!(clamped.safety_contour, CONTOUR_MAX_METRES);
+        // A NaN deep contour takes its default and is then raised to the safety contour.
+        assert_eq!(clamped.deep_contour, CONTOUR_MAX_METRES);
+
+        // An inverted pair is repaired by raising the later threshold, never by lowering the first.
+        let inverted = AppSettings {
+            shallow_contour: 20.0,
+            safety_contour: 10.0,
+            deep_contour: 5.0,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(
+            [
+                inverted.shallow_contour,
+                inverted.safety_contour,
+                inverted.deep_contour
+            ],
+            [20.0, 20.0, 20.0]
+        );
+
+        // A chosen, ordered set round-trips through the persisted record.
+        let chosen = AppSettings {
+            display_category: "display_standard".to_string(),
+            depth_shades: 2,
+            shallow_contour: 2.0,
+            safety_contour: 15.5,
+            deep_contour: 50.0,
+            ..AppSettings::default()
+        }
+        .normalized();
+        let json = serde_json::to_string(&chosen).expect("settings serialize");
+        let reparsed: AppSettings = serde_json::from_str(&json).expect("settings reparse");
+        assert_eq!(reparsed.display_category, "display_standard");
+        assert_eq!(reparsed.depth_shades, 2);
+        assert_eq!(reparsed.shallow_contour, 2.0);
+        assert_eq!(reparsed.safety_contour, 15.5);
+        assert_eq!(reparsed.deep_contour, 50.0);
     }
 }

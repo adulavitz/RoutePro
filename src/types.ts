@@ -18,6 +18,15 @@ export type DepthUnit = "m" | "ft";
 /** Speed display unit — mirrors `SPEED_UNITS`. */
 export type SpeedUnit = "kt" | "kmh";
 
+/**
+ * S-52 display category — mirrors `DISPLAY_CATEGORIES` in `src-tauri/src/settings.rs`.
+ * Base is always drawn; Standard adds routeing/areas/chart text; Other adds the remaining detail.
+ */
+export type DisplayCategory = "display_base" | "display_standard" | "display_other";
+
+/** Shades of water — mirrors `DEPTH_SHADES` (`2` | `4`). */
+export type DepthShades = 2 | 4;
+
 /** Every field the Settings window can change; timestamps are i64 epoch seconds (Rule 3). */
 export interface AppSettings {
   /** Derived from `chart_scheme` by Rust `normalized()` — Day → light, Dusk/Night → dark. */
@@ -42,6 +51,16 @@ export interface AppSettings {
   round_soundings: boolean;
   /** Reserved placeholder for meteorological units — no vocabulary yet, nothing reads it. */
   meteorology_units: string;
+  /** S-52 display category (Base is always active; Standard/Other add detail). */
+  display_category: DisplayCategory;
+  /** Depth shading: 2 or 4 shades of water. */
+  depth_shades: DepthShades;
+  /** Shallow contour threshold in metres (mirrors Rust `CONTOUR_MIN_METRES`..`CONTOUR_MAX_METRES`). */
+  shallow_contour: number;
+  /** Safety contour threshold in metres — the mid/deep tint boundary and the highlighted contour. */
+  safety_contour: number;
+  /** Deep contour threshold in metres — at or below it the water is the sea background. */
+  deep_contour: number;
   alerts_enabled: boolean;
   alert_provider_switch: boolean;
   alert_link_loss: boolean;
@@ -67,6 +86,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   units_speed: "kt",
   round_soundings: false,
   meteorology_units: "",
+  display_category: "display_other",
+  depth_shades: 4,
+  shallow_contour: 5,
+  safety_contour: 10,
+  deep_contour: 30,
   alerts_enabled: true,
   alert_provider_switch: true,
   alert_link_loss: true,

@@ -97,6 +97,7 @@ import {
 } from "../chartDisplayPlan";
 import { coverageStateForView } from "../chartViewState";
 import { decideMltBackdrop, describeMltBackdrop } from "../chartMltBackdrop";
+import type { ChartPreset } from "../chartPreset";
 import { pickFile } from "../fileOps";
 import { logDebug, logError, logInfo, logWarn } from "../logging";
 import { useStatusActions } from "../status";
@@ -203,8 +204,14 @@ export interface ChartViewProps {
   zoomControls: boolean;
   /** Persisted `units_depth`: the unit the sounding readouts speak (`m` or `ft`). */
   unitsDepth: DepthUnit;
+  /** Persists the next sounding unit (`m` | `ft`) — the Depths section's quick toggle. */
+  onDepthUnitChange: (next: DepthUnit) => void;
   /** Persisted `round_soundings`: round sounding readouts to whole display units. */
   roundSoundings: boolean;
+  /** The persisted S-52 preset (display category, depth shading, contour thresholds). */
+  stylePreset: ChartPreset;
+  /** Persists the next S-52 preset — a preset change rebuilds the style (`reconcile`). */
+  onStylePresetChange: (next: ChartPreset) => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onOpenDocs: () => void;
 }
@@ -216,7 +223,10 @@ export function ChartView({
   autoConvert,
   zoomControls,
   unitsDepth,
+  onDepthUnitChange,
   roundSoundings,
+  stylePreset,
+  onStylePresetChange,
   onOpenSettings,
   onOpenDocs,
 }: ChartViewProps) {
@@ -326,6 +336,7 @@ export function ChartView({
       active: status.active,
       backdrop: status.backdrop,
       display: currentDisplay,
+      stylePreset,
       guards: {
         programmaticMove: guards?.programmaticMove ?? false,
         inFlightTarget: guards?.inFlightTarget ?? autoSwitchTargetRef.current,
@@ -580,7 +591,8 @@ export function ChartView({
   }, [active?.archive_id]);
 
   // The style is rebuilt only when the pure diff says so — an archive change, a scheme change or a
-  // measured drift (`reconcile`); the dimmer never enters this effect, it is paint-only (below).
+  // measured drift (`reconcile`, which is also how an S-52 preset change arrives: the preset is in
+  // the plan key); the dimmer never enters this effect, it is paint-only (below).
   // Only an archive change moves the view (M1): a scheme change repaints the same tiles, and
   // re-centring would throw away wherever the operator had panned to.
   //
@@ -628,7 +640,7 @@ export function ChartView({
       cancelled = true;
       map.off("style.load", apply);
     };
-  }, [status, display.scheme, underlayTrigger]);
+  }, [status, display.scheme, stylePreset, underlayTrigger]);
 
   // The dimmer arrives here as a paint-only update: Apply pushes the colours onto the layers that
   // already exist (`setPaintProperty`), so the tiles, the glyph atlas and the camera stay put.
@@ -1174,6 +1186,10 @@ export function ChartView({
         <SetupDrawer
           display={display}
           onDisplayChange={onDisplayChange}
+          stylePreset={stylePreset}
+          onStylePresetChange={onStylePresetChange}
+          depthUnit={unitsDepth}
+          onDepthUnitChange={onDepthUnitChange}
           chart={{
             active,
             activeKind: status.active_kind,

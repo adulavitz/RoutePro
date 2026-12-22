@@ -228,6 +228,49 @@ expect(
   planDisplay(baseInput({ display: display({ scheme: "dusk" }) })).planKey !== planA.planKey,
   "planKey must change with the scheme",
 );
+// The S-52 preset (display category, depth shading, contour thresholds) is structural: it changes
+// which layers exist and what the depth step paints, so it enters the plan key — and a preset
+// change must ask for a reconcile rebuild, never a paint-only pass.
+const basePreset = planDisplay(baseInput()).stylePreset;
+expect(
+  basePreset.category === "display_other" &&
+    basePreset.shades === 4 &&
+    basePreset.contours.shallow === 5 &&
+    basePreset.contours.safety === 10 &&
+    basePreset.contours.deep === 30,
+  "an input without a preset plans the default (Other, four shades, 5/10/30 m)",
+);
+expect(
+  planDisplay(baseInput({ stylePreset: undefined })).planKey === planA.planKey,
+  "an absent preset keeps the same structural plan key as the default",
+);
+const baseCategoryPlan = planDisplay(
+  baseInput({ stylePreset: { ...basePreset, category: "display_base" } }),
+);
+expect(
+  baseCategoryPlan.planKey !== planA.planKey,
+  "planKey must change with the display category",
+);
+const categoryDiff = diffDisplayPlan(appliedOf(planA), baseCategoryPlan);
+expect(
+  categoryDiff.needsStyleRebuild &&
+    categoryDiff.rebuildReason === "reconcile" &&
+    !categoryDiff.paintOnly,
+  "a display-category change must ask for a style rebuild (reconcile), never paint-only",
+);
+expect(
+  planDisplay(baseInput({ stylePreset: { ...basePreset, shades: 2 } })).planKey !== planA.planKey,
+  "planKey must change with the depth shading mode",
+);
+expect(
+  planDisplay(baseInput({ stylePreset: { ...basePreset, contours: { shallow: 5, safety: 12, deep: 30 } } }))
+    .planKey !== planA.planKey,
+  "planKey must change with a contour threshold",
+);
+expect(
+  planDisplay(baseInput({ stylePreset: { ...basePreset, shadows: 1 } })).planKey === planA.planKey,
+  "an unknown preset field is ignored — the plan key stays structural",
+);
 expect(
   planDisplay(baseInput({ archives: [coverage("a", { is_active: true }), coverage("b")] })).planKey !== planA.planKey,
   "planKey must change when the installed coverage set changes",
@@ -886,7 +929,7 @@ expect(
 
 /* 6 — Static purity and wiring ------------------------------------------------ */
 
-const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts", "src/chartMltBackdrop.ts"];
+const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts", "src/chartMltBackdrop.ts", "src/chartPreset.ts"];
 const forbiddenPure = [
   /from "maplibre-gl"/,
   /\bdocument\./,

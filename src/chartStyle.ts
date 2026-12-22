@@ -51,6 +51,14 @@ import {
   vectorSourceEncoding,
 } from "./chartMltStyle";
 import { usableMltCoverageRow } from "./chartMltBackdrop";
+import {
+  DEFAULT_CHART_PRESET,
+  depthShadeStep,
+  layerVisibleInCategory,
+  normalizeChartPreset,
+  safetyContourRange,
+  type ChartPreset,
+} from "./chartPreset";
 import { logWarn } from "./logging";
 import type { ChartArchiveInfo, ChartBounds, ChartCoverage } from "./types";
 
@@ -180,6 +188,7 @@ interface ChartSymbolLayerSpec {
 }
 
 type ChartLayer = ChartStyle["layers"][number];
+type ChartFillPaint = NonNullable<Extract<ChartLayer, { type: "fill" }>["paint"]>;
 type ChartSymbolLayer = Extract<ChartLayer, { type: "symbol" }>;
 
 /**
@@ -676,41 +685,39 @@ function effectiveFloorFor(archive: ChartArchiveInfo, coverage: ChartCoverage[])
  * `detailMinZoom` is the archive's effective band floor (`effectiveFloorFor`); the MLT branch hands
  * it to `mltChartLayers` so every layer of the group carries the detail zoom guard.  It plays no
  * part in the S-57 (MVT) branch, whose layer zoom bands come from the archive metadata.
+ *
+ * `preset` is the S-52 mariner preset: the MVT `depare` water step and the `depcnt-safety` line
+ * follow its contour thresholds and shade count, and the MLT branch hands it to `mltChartLayers`
+ * (`mlt-depare-depth` / `mlt-lines-safety`).  The display-category filter is applied by
+ * `buildChartStyle` over the chart-base slot after both tiers are built.
  */
 function chartSourceAndLayers(
   archive: ChartArchiveInfo,
   palette: ChartPalette,
   detailMinZoom: number | null = null,
+  preset: ChartPreset = DEFAULT_CHART_PRESET,
 ): {
   source: ChartStyle["sources"];
   layers: ChartStyle["layers"];
 } {
   const halo = haloFor(palette);
+  const safetyContour = safetyContourRange(preset);
+  const depthFill = depthShadeStep(palette, preset, ["get", "DRVAL1"]) as ChartFillPaint["fill-color"];
 
   const layers: ChartStyle["layers"] = [
     {
-      // Depth areas: the S-52 opaque tiers, stepped on DRVAL1 shallowest-first.  The deepest tier
-      // is DEPDW — the sea background's own value, because S-52 defines deep water as the
-      // background colour.  Opaque fills also end the doubled-alpha band the old translucent ramp
-      // left on buffered adjacent-tile edges, and they are what makes dusk/night legible: a
-      // near-black night tier at 0.06 opacity over a black sea is simply nothing.
+      // Depth areas: the S-52 opaque tiers, stepped on DRVAL1 shallowest-first — the thresholds
+      // and the shade count come from the mariner's preset (`chartPreset`: shallow / safety /
+      // deep contour, 2 or 4 shades of water).  The deepest tier is DEPDW — the sea background's
+      // own value, because S-52 defines deep water as the background colour.  Opaque fills also
+      // end the doubled-alpha band the old translucent ramp left on buffered adjacent-tile edges,
+      // and they are what makes dusk/night legible: a near-black night tier at 0.06 opacity over a
+      // black sea is simply nothing.
       id: "depare",
       type: "fill",
       source: "chart",
       "source-layer": "depare",
-      paint: {
-        "fill-color": [
-          "step",
-          ["get", "DRVAL1"],
-          palette.water,
-          5,
-          palette.waterMid,
-          10,
-          palette.waterDeep,
-          30,
-          palette.sea,
-        ],
-      },
+      paint: { "fill-color": depthFill },
     },
     {
       id: "lndare",
@@ -729,6 +736,25 @@ function chartSourceAndLayers(
         "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 1],
         "line-opacity": 0.7,
         "line-dasharray": [3, 2],
+      },
+    },
+    {
+      // The safety contour, emphasised: the charted contour(s) at the mariner's safety threshold
+      // (`chartPreset.safetyContourRange` — VALDCO within ±0.05 m) drawn solid and heavier
+      // over the dashed contour linework, the S-52 convention for the safety contour.
+      id: "depcnt-safety",
+      type: "line",
+      source: "chart",
+      "source-layer": "depcnt",
+      filter: [
+        "all",
+        [">=", ["get", "VALDCO"], safetyContour.min],
+        ["<=", ["get", "VALDCO"], safetyContour.max],
+      ] as FilterSpecification,
+      paint: {
+        "line-color": palette.contour,
+        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.2, 14, 2.2],
+        "line-opacity": 0.95,
       },
     },
     {
@@ -840,7 +866,7 @@ function chartSourceAndLayers(
   // layer references is never fetched.  So the MLT group replaces the S-57 group instead.
   const filtered =
     archive.tile_type === "mlt"
-      ? mltChartLayers(archive, palette, { detailMinZoom })
+      ? mltChartLayers(archive, palette, { detailMinZoom, preset })
       : layers.filter((layer) => {
           const sourceLayer = "source-layer" in layer ? layer["source-layer"] : undefined;
           return present.has(String(sourceLayer ?? ""));
@@ -884,6 +910,7 @@ function mltBackdropSourceAndLayers(
   coverage: ChartCoverage[],
   mltBackdropArchiveId: string,
   palette: ChartPalette,
+  preset: ChartPreset = DEFAULT_CHART_PRESET,
 ): { source: ChartStyle["sources"]; layers: ChartStyle["layers"] } | null {
   if (active.tile_type !== "mlt") return null;
   const row = coverage.find((entry) => entry.archive_id === mltBackdropArchiveId);
@@ -921,6 +948,7 @@ function mltBackdropSourceAndLayers(
         sourceId: MLT_BACKDROP_SOURCE_ID,
         idPrefix: MLT_BACKDROP_LAYER_PREFIX,
         underlay: true,
+        preset,
       },
     ),
   };
@@ -936,6 +964,13 @@ function mltBackdropSourceAndLayers(
  * `mltBackdropArchiveId` is the coarser MLT coverage row the plan chose for the current view (or
  * `null`); the underlay is built only beneath an MLT active archive.  `palette` is the scheme's
  * resolved colours (`resolvePalette(readChartPalette(), display)`).
+ *
+ * `preset` is the S-52 mariner preset (`chartPreset`): the depth shading and contour
+ * thresholds both chart tiers paint, and the **display category** the chart layer group is
+ * filtered by — Base is always drawn, Standard adds routeing/areas/text, Other adds the rest.
+ * The default preset reproduces the style the chart shipped with: everything shown, four shades,
+ * 5 / 10 / 30 m contours.  The background, the land backdrop and the coverage outlines are map
+ * context, not chart layers, so the category filter never touches them.
  */
 export function buildChartStyle(
   chart: ChartArchiveInfo | null,
@@ -943,7 +978,9 @@ export function buildChartStyle(
   coverage: ChartCoverage[],
   palette: ChartPalette,
   mltBackdropArchiveId: string | null = null,
+  preset: ChartPreset = DEFAULT_CHART_PRESET,
 ): ChartStyle {
+  const stylePreset = normalizeChartPreset(preset);
   const sources: ChartStyle["sources"] = {};
   const layers: ChartStyle["layers"] = [
     { id: "background", type: "background", paint: { "background-color": palette.sea } },
@@ -991,15 +1028,33 @@ export function buildChartStyle(
     // group keeps its own ids (`mlt-*` on `chart`); the backdrop group is `mlt-backdrop-*` on
     // `mlt-backdrop`, so the two tiers can never collide.
     if (mltBackdropArchiveId !== null) {
-      const underlay = mltBackdropSourceAndLayers(chart, coverage, mltBackdropArchiveId, palette);
+      const underlay = mltBackdropSourceAndLayers(
+        chart,
+        coverage,
+        mltBackdropArchiveId,
+        palette,
+        stylePreset,
+      );
       if (underlay) {
         Object.assign(sources, underlay.source);
         slotLayers[CHART_STYLE_SLOTS.chartBase].push(...underlay.layers);
       }
     }
-    const built = chartSourceAndLayers(chart, palette, effectiveFloorFor(chart, coverage));
+    const built = chartSourceAndLayers(chart, palette, effectiveFloorFor(chart, coverage), stylePreset);
     Object.assign(sources, built.source);
     slotLayers[CHART_STYLE_SLOTS.chartBase].push(...built.layers);
+    // The S-52 display category filters the chart layer group (both MLT tiers included): an MLT
+    // backdrop layer carries the `mlt-backdrop-` prefix, so the prefix is stripped before the
+    // category table is asked — one table covers the foreground and the underlay.
+    slotLayers[CHART_STYLE_SLOTS.chartBase] = slotLayers[CHART_STYLE_SLOTS.chartBase].filter(
+      (layer) =>
+        layerVisibleInCategory(
+          layer.id.startsWith(MLT_BACKDROP_LAYER_PREFIX)
+            ? layer.id.slice(MLT_BACKDROP_LAYER_PREFIX.length)
+            : layer.id,
+          stylePreset.category,
+        ),
+    );
   }
 
   if (coverage.length > 0) {

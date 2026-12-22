@@ -210,6 +210,7 @@ export function applyDisplayPlan(
       data.coverage,
       palette,
       plan.mltBackdropArchiveId,
+      plan.stylePreset,
     );
     // `diff: false` forces the full `_updateStyle` path: an inline diff succeeds when the old
     // style is loaded but MapLibre does not emit `style.load` for it, and the symbol pack waits
@@ -272,6 +273,7 @@ export function applyDisplayPlan(
         data.coverage,
         palette,
         plan.mltBackdropArchiveId,
+        plan.stylePreset,
       ),
     );
     // The dimmer multiplies the sprite colours too: the pack is re-rasterized from the resolved

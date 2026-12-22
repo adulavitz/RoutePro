@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppStatusBar } from "./components/AppStatusBar";
 import { ChartView } from "./components/ChartView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -12,9 +12,10 @@ import {
 } from "./chartPalette";
 import { openDocsWindow } from "./docsWindow";
 import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
+import { stylePresetFromSettings, type ChartPreset } from "./chartPreset";
 import { StatusProvider, statusMessage, useStatusActions } from "./status";
 import { applyTheme, loadTheme } from "./theme";
-import { DEFAULT_SETTINGS, type AppSettings, type Theme } from "./types";
+import { DEFAULT_SETTINGS, type AppSettings, type DepthUnit, type Theme } from "./types";
 
 /** Event Rust broadcasts after a successful save (see src-tauri/src/lib.rs). */
 const SETTINGS_EVENT = "settings:changed";
@@ -44,6 +45,28 @@ function Dashboard() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [theme, setTheme] = useState<Theme>(loadTheme());
   const [display, setDisplay] = useState<ChartDisplay>(DEFAULT_CHART_DISPLAY);
+  /**
+   * The S-52 mariner preset, derived from the persisted settings record (display category, depth
+   * shading, contour thresholds).  A memo, so `ChartView` sees the same object identity until one
+   * of the five fields actually moves — the style effect keys on it.
+   */
+  const stylePreset = useMemo<ChartPreset>(
+    () =>
+      stylePresetFromSettings({
+        display_category: settings.display_category,
+        depth_shades: settings.depth_shades,
+        shallow_contour: settings.shallow_contour,
+        safety_contour: settings.safety_contour,
+        deep_contour: settings.deep_contour,
+      }),
+    [
+      settings.display_category,
+      settings.depth_shades,
+      settings.shallow_contour,
+      settings.safety_contour,
+      settings.deep_contour,
+    ],
+  );
   const [error, setError] = useState<string | null>(null);
   // Resolved once: without the Tauri bridge this dashboard loads DEFAULT_SETTINGS and banners
   // it, so it stays usable instead of throwing on every command it issues.
@@ -145,7 +168,10 @@ function Dashboard() {
    * `updated_epoch_secs` stamp lives in Rust (Rule 3), so the patch is merged onto the latest
    * known settings and the authoritative reply is adopted.
    */
-  async function saveSettings(patch: Partial<AppSettings>): Promise<void> {
+  async function saveSettings(
+    patch: Partial<AppSettings>,
+    savedMessage?: string,
+  ): Promise<void> {
     const merged: AppSettings = { ...settingsRef.current, ...patch };
     let failure: string | null = null;
     const saved = await safeInvoke<AppSettings>(
@@ -171,10 +197,36 @@ function Dashboard() {
         push({
           variant: "success",
           title: "Display saved",
-          message: `Chart ${saved.chart_scheme}${brightness}.`,
+          message: savedMessage ?? `Chart ${saved.chart_scheme}${brightness}.`,
         });
       }
     }
+  }
+
+  /**
+   * Persists a chart-display preset change (display category, depth shading, contour thresholds).
+   * Not debounced — every control is a discrete choice, so one change is one write; the reply is
+   * authoritative (Rust clamps the thresholds and repairs the shallow ≤ safety ≤ deep order, and
+   * `stylePreset` is re-derived from the saved record).
+   */
+  function changeStylePreset(next: ChartPreset): void {
+    const { shallow, safety, deep } = next.contours;
+    void saveSettings(
+      {
+        display_category: next.category,
+        depth_shades: next.shades,
+        shallow_contour: shallow,
+        safety_contour: safety,
+        deep_contour: deep,
+      },
+      `${next.category.replace("display_", "")} · ${next.shades} shades · ${shallow}/${safety}/${deep} m contours.`,
+    );
+  }
+
+  /** Persists the sounding unit from the Depths section's quick toggle (`m` | `ft`). */
+  function changeDepthUnit(next: DepthUnit): void {
+    if (next === settingsRef.current.units_depth) return;
+    void saveSettings({ units_depth: next }, `Soundings in ${next}.`);
   }
 
   /**
@@ -266,7 +318,10 @@ function Dashboard() {
             autoConvert={settings.chart_conversion_auto}
             zoomControls={settings.chart_zoom_controls}
             unitsDepth={settings.units_depth}
+            onDepthUnitChange={changeDepthUnit}
             roundSoundings={settings.round_soundings}
+            stylePreset={stylePreset}
+            onStylePresetChange={changeStylePreset}
             onOpenSettings={openSettings}
             onOpenDocs={openDocs}
           />

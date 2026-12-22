@@ -131,7 +131,15 @@
   chart scheme** (Day → light, Dusk/Night → dark; `themeForScheme` mirrored by `theme_for_scheme` in
   `src-tauri/src/settings.rs`), and `chart_scheme` + `chart_brightness` persisted in `AppSettings`
   are the one display preference — one control drives chart palette, chrome, both windows and the
-  native frame. The dashboard has **no top header bar**: the full-bleed chart runs to the window
+  native frame. **The S-52 mariner preset** is the other persisted chart-style preference:
+  `display_category` (`display_base` | `display_standard` | `display_other`, Base always drawn),
+  `depth_shades` (2 | 4) and the contour thresholds `shallow_contour` / `safety_contour` /
+  `deep_contour` (metres) — `src/chartPreset.ts` owns the layer-category table, the water-tint
+  `step` (four shades step all three contours, two step the shallow contour alone) and the
+  safety-contour range, the plan key carries the preset so a change rebuilds the style
+  (`reconcile`), the Display section edits the category and the Depths section the shading,
+  contours and sounding unit; `npm run check:view` asserts every layer id is registered in the
+  category table. The dashboard has **no top header bar**: the full-bleed chart runs to the window
   edge and the slide-out `SetupDrawer` carries the workspace actions (Settings, Vessel settings,
   Support, About, Documentation) in its Workspace section. `npm run check:telemetry` and
   `npm run check:palette` enforce the mechanical half.

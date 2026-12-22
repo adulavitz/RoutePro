@@ -2361,3 +2361,45 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `tile-sandbox-eval/21-phase-b-status-bar-units-review.md`.
 - **Not run:** `npm run tauri:dev` visual pass (the new strip and the Appearance units controls in
   Day/Dusk/Night) and `npm run tauri build`.
+
+## What Works & Verified Gates — S-52 display presets: category, depth shading, contours (Phase C, 2026-12-22)
+
+- [x] **Preset module** `src/chartPreset.ts` (pure, in `check:display`'s `pureFiles`):
+  display categories `display_base` | `display_standard` | `display_other` (Base always drawn),
+  depth shading 2 | 4, contour thresholds shallow / safety / deep in metres (0–500 m, shallow ≤
+  safety ≤ deep enforced; non-finite → default), the layer-category table
+  (`CHART_LAYER_DISPLAY_CATEGORIES` — every MVT + MLT id, Base fail-open for an unregistered id,
+  `Object.prototype.hasOwnProperty.call` guarded), `depthShadeStep`, `safetyContourRange` (± 0.05 m),
+  `stylePresetFromSettings`, `stylePresetKey`.  Naming parity with tile57's `tile57_mariner`.
+- [x] **Settings** (no SQLite migration): Rust `display_category`, `depth_shades`, `shallow_contour`,
+  `safety_contour`, `deep_contour` with vocabularies, clamps and `#[serde(default)]` + 3 new tests;
+  `src/types.ts` mirror (`DisplayCategory`, `DepthShades`, `DEFAULT_SETTINGS`).
+- [x] **Style wiring**: `buildChartStyle(..., preset)` — MVT `depare` via `depthShadeStep(DRVAL1)`,
+  new `depcnt-safety` line at the safety threshold, MLT `mlt-depare-depth` (DEPARE-only fill over
+  tile57 `drval1`, `to-number` with 0 m fallback) and `mlt-lines-safety` (DEPCNT `valdco` ± tol),
+  chart-base category filter (prefix-stripped `mlt-backdrop-` tier; context layers untouched).
+- [x] **Plan**: `DisplayInput.stylePreset?` → normalised `DisplayPlan.stylePreset` → `planKey` suffix
+  (preset change = `reconcile` rebuild; brightness stays paint-only); `applyDisplayPlan` passes it to
+  both style builds.
+- [x] **UI**: Display section gains the category `RadioGroup`; the **Depths** section is wired
+  (`SetupDepthsSection.tsx` — shading radios, three contour drafts committing on blur/Enter, the
+  `Soundings in feet` quick toggle on `units_depth`), stub removed.  No new CSS / token / dependency.
+- [x] **Phase B units audit** (report `tile-sandbox-eval/22-phase-c-preset-review.md`): `units_depth`
+  + `round_soundings` drive chart readouts (strip unit, inspector depths); `units_distance` /
+  `units_speed` are Settings-only preferences with no reader yet; `meteorology_units` stays a
+  non-interactive placeholder.
+- **Gates:** `cargo test --lib` **247 passed / 0 failed / 2 ignored** (249 tests; +3);
+  `cargo check --all-targets` **0 warnings** (the operator's `tauri dev` tree was stopped first —
+  mistake §24); `npx tsc --noEmit` 0; `check:view` **263**; `check:display` **266**; `check:palette`
+  OK; `check:tokens` **145/4**; `check:symbols` OK; `check:telemetry` OK; `check:catalog` OK;
+  `check:settings` 6; `npm run build` exit 0 — 160 modules, CSS 113.43 kB (unchanged), JS
+  1,552.83 kB, docs 40 files / 0.89 MB; `git diff --check` clean.
+- **Review (2 rounds):** `ocr review` unavailable (OpenRouter provider not configured) → `ocr
+  delegate preview` / `delegate rule` + self-review; report
+  `tile-sandbox-eval/22-phase-c-preset-review.md`.  Round 2 (pre-commit): fixed the `null` / `""`
+  contour coercion (`toFiniteNumber` → default, never a fabricated 0 m), 6 stale comments, and
+  documented the MLT category-granularity limit — Base still draws MLT pipeline linework / marks
+  and Standard draws `SEGMENT …` light-sector text because tile57's `lines` / `point_symbols` /
+  `text` source-layers each mix every class in one style layer (Phase D follow-up).
+- **Not run:** `npm run tauri:dev` visual pass (depth shading Day/Dusk/Night on MLT + MVT, the
+  safety-contour highlight, the category switch, the Depths controls) and `npm run tauri build`.

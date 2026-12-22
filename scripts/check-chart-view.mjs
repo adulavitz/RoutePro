@@ -80,6 +80,17 @@ import {
   inspectRows,
   parseS57Fact,
 } from "../src/chartInspect.ts";
+import {
+  CHART_LAYER_DISPLAY_CATEGORIES,
+  DEFAULT_CHART_PRESET,
+  DEPTH_SHADE_MODES,
+  DISPLAY_CATEGORIES,
+  SAFETY_CONTOUR_TOLERANCE_M,
+  layerVisibleInCategory,
+  normalizeChartPreset,
+  stylePresetFromSettings,
+  stylePresetKey,
+} from "../src/chartPreset.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative) => fs.readFileSync(path.join(REPO_ROOT, relative), "utf8");
@@ -357,7 +368,7 @@ for (const needle of [
   "setUnderlayTrigger(",
   "decideMltBackdrop(input)",
   "describeMltBackdrop(input, decision)",
-  "}, [status, display.scheme, underlayTrigger]);",
+  "}, [status, display.scheme, stylePreset, underlayTrigger]);",
   // Low-zoom / world-copy guards and the bottom-right zoom buttons.
   "renderWorldCopies: false",
   "map.zoomTo(",
@@ -381,12 +392,12 @@ for (const needle of ["switchDecision", "blockedBy", "inFlightTarget", "programm
 // Decide exposes the one "chart" source, Apply builds the style from the one active archive plus
 // the optional coarser MLT underlay the plan names (`mlt-backdrop`).
 if (
-  !/buildChartStyle\(\s*current,\s*data\.backdrop,\s*data\.coverage,\s*palette,\s*plan\.mltBackdropArchiveId,?\s*\)/.test(
+  !/buildChartStyle\(\s*current,\s*data\.backdrop,\s*data\.coverage,\s*palette,\s*plan\.mltBackdropArchiveId,\s*plan\.stylePreset,?\s*\)/.test(
     applyModule,
   )
 ) {
   fail(
-    "chartDisplayApply.ts must build the style from the one active archive and the plan's optional MLT underlay",
+    "chartDisplayApply.ts must build the style from the one active archive, the plan's optional MLT underlay and the plan's S-52 preset",
   );
 }
 // The opening zoom is the active coverage row's effective band floor (never the pre-baked header's
@@ -459,12 +470,12 @@ expect(
   "no MLT layer may reference `pick_areas` — it duplicates `areas`",
 );
 expect(
-  mltLayers.length === 9,
-  `the full seven-layer archive must produce nine layers (got ${mltLayers.length})`,
+  mltLayers.length === 11,
+  `the full seven-layer archive must produce eleven layers (got ${mltLayers.length})`,
 );
 expect(
   mltLayerIds.join(",") ===
-    "mlt-areas,mlt-area-patterns,mlt-lines-solid,mlt-lines-dashed,mlt-point-symbols,mlt-point-symbols-icons,mlt-soundings,mlt-soundings-label,mlt-text",
+    "mlt-areas,mlt-depare-depth,mlt-area-patterns,mlt-lines-solid,mlt-lines-dashed,mlt-lines-safety,mlt-point-symbols,mlt-point-symbols-icons,mlt-soundings,mlt-soundings-label,mlt-text",
   `MLT layer order changed: ${mltLayerIds.join(",")}`,
 );
 const mltTypes = mltLayers.map((layer) => layer.type);
@@ -601,8 +612,8 @@ const subsetLayers = mltChartLayers(
   palette,
 );
 expect(
-  subsetLayers.length === 3,
-  `a two-layer archive must produce three layers (got ${subsetLayers.length})`,
+  subsetLayers.length === 5,
+  `a two-layer archive must produce five layers (got ${subsetLayers.length})`,
 );
 expect(
   subsetLayers.every((layer) => ["areas", "lines"].includes(layer["source-layer"])),
@@ -912,7 +923,7 @@ expect(
   'the underlay source/layer ids are namespaced "mlt-backdrop"',
 );
 expect(
-  underlayLayers.length === 9 && underlayLayers.every((layer) => layer.source === MLT_BACKDROP_SOURCE_ID),
+  underlayLayers.length === 11 && underlayLayers.every((layer) => layer.source === MLT_BACKDROP_SOURCE_ID),
   "the underlay group references its own source — never the foreground `chart` source",
 );
 expect(
@@ -1169,8 +1180,8 @@ for (const needle of ['if (event.code !== "KeyB") return;', "withScheme(current.
 // global `encoding: "mlt"` cannot appear by accident.
 const styleModule = read("src/chartStyle.ts");
 expect(
-  styleModule.includes("mltChartLayers(archive, palette, { detailMinZoom })"),
-  "chartStyle.ts must build the MLT layer group through mltChartLayers (with the detail floor)",
+  styleModule.includes("mltChartLayers(archive, palette, { detailMinZoom, preset })"),
+  "chartStyle.ts must build the MLT layer group through mltChartLayers (with the detail floor and the S-52 preset)",
 );
 expect(
   styleModule.includes("vectorSourceEncoding(archive)"),
@@ -1365,6 +1376,160 @@ expect(
 expect(
   inspectorSource.includes('from "./ui"'),
   "the inspector must compose the approved primitives through the barrel",
+);
+
+/* 8 — the S-52 presets: display category, depth shading, contour thresholds --------- */
+
+const defaultPresetLayers = mltChartLayers(fullMltArchive, palette);
+const depthLayer = defaultPresetLayers.find((layer) => layer.id === "mlt-depare-depth");
+const defaultStep = depthLayer?.paint?.["fill-color"];
+expect(
+  JSON.stringify(defaultStep) ===
+    JSON.stringify(["step", ["to-number", ["get", "drval1"], 0], palette.water, 5, palette.waterMid, 10, palette.waterDeep, 30, palette.sea]),
+  "the default preset keeps the shipped four-shade 5/10/30 m water step (over tile57 `drval1`)",
+);
+expect(
+  JSON.stringify(depthLayer?.filter) === JSON.stringify(["==", ["get", "class"], "DEPARE"]),
+  "the MLT depth tint paints the DEPARE features only — land keeps its color_token fill",
+);
+const twoShadeLayers = mltChartLayers(fullMltArchive, palette, {
+  preset: { ...DEFAULT_CHART_PRESET, shades: 2 },
+});
+const twoShadeStep = twoShadeLayers.find((layer) => layer.id === "mlt-depare-depth")?.paint?.["fill-color"];
+expect(
+  JSON.stringify(twoShadeStep) === JSON.stringify(["step", ["to-number", ["get", "drval1"], 0], palette.water, 5, palette.sea]),
+  `two shades step on the shallow contour alone (got ${JSON.stringify(twoShadeStep)})`,
+);
+const customContours = mltChartLayers(fullMltArchive, palette, {
+  preset: { ...DEFAULT_CHART_PRESET, contours: { shallow: 2, safety: 15, deep: 50 } },
+});
+const customStep = customContours.find((layer) => layer.id === "mlt-depare-depth")?.paint?.["fill-color"];
+expect(
+  JSON.stringify(customStep) ===
+    JSON.stringify(["step", ["to-number", ["get", "drval1"], 0], palette.water, 2, palette.waterMid, 15, palette.waterDeep, 50, palette.sea]),
+  "the contour thresholds drive the step stops",
+);
+const invertedPreset = normalizeChartPreset({
+  category: "display_other",
+  shades: 4,
+  contours: { shallow: 20, safety: 10, deep: 5 },
+});
+expect(
+  invertedPreset.contours.shallow === 20 &&
+    invertedPreset.contours.safety === 20 &&
+    invertedPreset.contours.deep === 20,
+  "an inverted contour set is repaired by raising the later thresholds (shallow <= safety <= deep)",
+);
+expect(
+  normalizeChartPreset({ category: "display_nope", shades: 3 }).category === "display_other" &&
+    normalizeChartPreset({ category: "display_nope", shades: 3 }).shades === 4,
+  "an unknown display category or shade count falls back to the default (Other, four shades)",
+);
+const badContours = normalizeChartPreset({ contours: { shallow: -4, safety: Number.NaN, deep: 9999 } });
+expect(
+  badContours.contours.shallow === 0 &&
+    badContours.contours.safety === 10 &&
+    badContours.contours.deep === 500,
+  "contours clamp into 0..500 m and a non-finite threshold answers its default",
+);
+// `Number(null)` and `Number("")` are 0 — a missing/blank stored contour must answer its default,
+// never a silently fabricated 0 m threshold.
+const blankContours = normalizeChartPreset({
+  contours: { shallow: null, safety: undefined, deep: "" },
+});
+expect(
+  blankContours.contours.shallow === 5 &&
+    blankContours.contours.safety === 10 &&
+    blankContours.contours.deep === 30,
+  "a null, undefined or blank stored contour answers its default (never 0)",
+);
+const stringContours = normalizeChartPreset({ contours: { shallow: "2", safety: "10.5", deep: "40" } });
+expect(
+  stringContours.contours.shallow === 2 &&
+    stringContours.contours.safety === 10.5 &&
+    stringContours.contours.deep === 40,
+  "a numeric string contour is parsed (a settings record may carry one)",
+);
+const safetyLayer = defaultPresetLayers.find((layer) => layer.id === "mlt-lines-safety");
+expect(
+  JSON.stringify(safetyLayer?.filter).includes('["==",["get","class"],"DEPCNT"]') &&
+    JSON.stringify(safetyLayer?.filter).includes(String(10 - SAFETY_CONTOUR_TOLERANCE_M)) &&
+    JSON.stringify(safetyLayer?.filter).includes(String(10 + SAFETY_CONTOUR_TOLERANCE_M)),
+  "the safety contour highlight filters DEPCNT lines at the safety threshold ± tolerance",
+);
+expect(
+  defaultPresetLayers.every((layer) => Object.hasOwn(CHART_LAYER_DISPLAY_CATEGORIES, layer.id)),
+  "every MLT layer id must be registered in the display-category table",
+);
+expect(
+  layerVisibleInCategory("mlt-areas", "display_base") &&
+    layerVisibleInCategory("mlt-text", "display_standard") &&
+    !layerVisibleInCategory("mlt-text", "display_base") &&
+    layerVisibleInCategory("mlt-area-patterns", "display_other") &&
+    !layerVisibleInCategory("mlt-area-patterns", "display_standard") &&
+    layerVisibleInCategory("depare", "display_base"),
+  "display categories: Base always drawn, Standard adds text/routeing, Other adds patterns",
+);
+expect(
+  DISPLAY_CATEGORIES.join(",") === "display_base,display_standard,display_other" &&
+    DEPTH_SHADE_MODES.join(",") === "2,4" &&
+    DEFAULT_CHART_PRESET.category === "display_other" &&
+    DEFAULT_CHART_PRESET.shades === 4 &&
+    DEFAULT_CHART_PRESET.contours.shallow === 5 &&
+    DEFAULT_CHART_PRESET.contours.safety === 10 &&
+    DEFAULT_CHART_PRESET.contours.deep === 30,
+  "the S-52 vocabularies and defaults match Rust (display_base/standard/other, 2|4, 5/10/30 m)",
+);
+expect(
+  stylePresetFromSettings({
+    display_category: "display_base",
+    depth_shades: 2,
+    shallow_contour: 2,
+    safety_contour: 12,
+    deep_contour: 40,
+  }).contours.safety === 12 &&
+    stylePresetFromSettings({}).category === "display_other" &&
+    stylePresetFromSettings({}).shades === 4,
+  "the settings record maps onto the preset, and a partial record keeps the defaults",
+);
+expect(
+  stylePresetKey(DEFAULT_CHART_PRESET) !==
+    stylePresetKey({ ...DEFAULT_CHART_PRESET, category: "display_base" }) &&
+    stylePresetKey(DEFAULT_CHART_PRESET) !==
+      stylePresetKey({ ...DEFAULT_CHART_PRESET, shades: 2 }) &&
+    stylePresetKey(DEFAULT_CHART_PRESET) !==
+      stylePresetKey({ ...DEFAULT_CHART_PRESET, contours: { shallow: 5, safety: 10, deep: 31 } }),
+  "the preset key moves with the category, the shade count and each contour",
+);
+// Every layer id the style builders can emit must be registered — a new layer that skipped the
+// table would fall through to the unregistered default.  `chartStyle.ts` cannot be imported by a
+// gate (it pulls the logging bridge), so the ids are swept from its source.
+const styleLayerIds = [...styleModule.matchAll(/\bid:\s*"([a-z0-9-]+)"/g)].map((match) => match[1]);
+const nonChartLayerIds = [
+  "background",
+  "backdrop-land",
+  "chart-coverage-outline",
+  "chart-coverage-outline-active",
+];
+const unregistered = [...new Set(styleLayerIds)].filter(
+  (id) => !nonChartLayerIds.includes(id) && !Object.hasOwn(CHART_LAYER_DISPLAY_CATEGORIES, id),
+);
+expect(
+  styleLayerIds.length >= 60 && unregistered.length === 0,
+  `every chart layer id in chartStyle.ts must be registered in the display-category table (unregistered: ${unregistered.join(", ") || "none"})`,
+);
+for (const needle of [
+  "layerVisibleInCategory(",
+  "depthShadeStep(palette, preset,",
+  "safetyContourRange(preset)",
+  "normalizeChartPreset(preset)",
+]) {
+  expect(styleModule.includes(needle), `chartStyle.ts must apply the S-52 preset (${needle})`);
+}
+expect(
+  styleModule.includes("stylePreset.category") &&
+    styleModule.includes("MLT_BACKDROP_LAYER_PREFIX.length"),
+  "the display category filter strips the MLT backdrop tier prefix before asking the table",
 );
 
 if (problems.length > 0) {

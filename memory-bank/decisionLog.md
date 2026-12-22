@@ -3093,3 +3093,114 @@
   session was stopped for the Cargo gates (mistake §24) and must be restarted for the visual
   pass.  Not run: `npm run tauri:dev` visual pass (the new strip and the Appearance units controls
   in Day/Dusk/Night), `npm run tauri build`.
+
+## [2026-12-22] Phase C — S-52 Display Presets (Category / Depth Shading / Contours) + Units UI Audit
+
+- **Decision (preset module):** new pure `src/chartPreset.ts` (type-only imports; no DOM, no
+  MapLibre value import, no logging — added to `check:display`'s `pureFiles`) owns the S-52 mariner
+  preset: `DISPLAY_CATEGORIES` (`display_base` | `display_standard` | `display_other`, default
+  Other = today's look), `DEPTH_SHADE_MODES` (2 | 4, default 4), `DEPTH_CONTOUR_LIMITS` (0–500 m),
+  `DEFAULT_DEPTH_CONTOURS` (5 / 10 / 30 m — the `depare` step the chart shipped with),
+  `normalizeDepthContours` / `normalizeChartPreset` / `stylePresetFromSettings` / `stylePresetKey`,
+  `CHART_LAYER_DISPLAY_CATEGORIES` (every MVT + MLT layer id → its category; Base always drawn),
+  `layerDisplayCategory` / `layerVisibleInCategory`, `depthShadeStep` (four shades step all three
+  contours; two step the shallow contour alone) and `safetyContourRange` (± 0.05 m).  The module is
+  named `chartPreset` (not `chartStyle*`) because `chartDisplayPlan.ts` is forbidden from reaching
+  `chartStyle` by `check:display`.  Naming parity with tile57's `tile57_mariner` struct
+  (beetlebug.org/tile57/c-api/style/) — reference only, no schema or dependency.
+- **Decision (style wiring):** `buildChartStyle(…, mltBackdropArchiveId, preset)` (default
+  `DEFAULT_CHART_PRESET`) applies the preset: the MVT `depare` fill is `depthShadeStep` over
+  `DRVAL1`, a new `depcnt-safety` line highlights the charted contour at the safety threshold, the
+  MLT group gets `mlt-depare-depth` (a fill over `areas` filtered to `class == "DEPARE"`, stepped
+  on tile57's `drval1` via `to-number`, 0 m fallback = conservative shallowest tint) and
+  `mlt-lines-safety` (DEPCNT lines at the safety threshold, `valdco` −1 fallback), and the
+  chart-base slot is filtered by category after both tiers are pushed (the `mlt-backdrop-` prefix
+  is stripped first; background, land backdrop and coverage outlines are context and never
+  filtered).  An unregistered layer id is treated as Base (fail-open) and `check:view` sweeps every
+  `id:` literal in `chartStyle.ts` + the built MLT group and asserts registration.
+- **Decision (plan / rebuild):** `DisplayInput.stylePreset?` (optional → default),
+  `DisplayPlan.stylePreset` (normalised, carried so Apply never re-derives it), `planKeyFor` gains a
+  `stylePresetKey` suffix — so a category / shading / contour change is a `reconcile` style rebuild
+  and brightness stays paint-only.  `applyDisplayPlan` passes `plan.stylePreset` into both
+  `buildChartStyle` calls; `ChartView` takes `stylePreset` / `onStylePresetChange` /
+  `onDepthUnitChange` and adds `stylePreset` to the style effect's dependency list; `App.tsx`
+  memoises the preset from the five settings fields and persists a change through
+  `saveSettings(patch, message?)`.
+- **Decision (settings, no migration):** `AppSettings` gains `display_category`, `depth_shades`
+  (2 | 4), `shallow_contour`, `safety_contour`, `deep_contour` (f64 metres) — Rust vocabularies +
+  defaults, unknown values fall back, thresholds clamp into 0–500 m and shallow ≤ safety ≤ deep is
+  enforced by raising the later threshold; `#[serde(default)]` covers older records; 3 new tests
+  (`legacy_settings_get_the_default_s52_preset`,
+  `an_unknown_display_category_or_shade_count_falls_back_to_the_default`,
+  `contour_thresholds_clamp_and_keep_shallow_safety_deep_order`).  Preferences stay in
+  `settings.json` — no SQLite migration (Rule 11 untouched).
+- **Decision (UI + Phase B audit):** the `SetupDrawer` **Display** section gains the display
+  category `RadioGroup` (`SetupDisplaySection` now takes `preset` / `onPresetChange`); the
+  **Depths** section is wired (`SetupDepthsSection.tsx`, stub removed): depth-shading `RadioGroup`
+  (2 / 4), three contour `Input`s as controlled drafts committing on blur/Enter (a typo restores
+  the persisted value; the equal-value branch canonicalises the text), and a `Soundings in feet`
+  `Toggle` quick toggle writing the same persisted `units_depth`.  The audit found `units_depth` /
+  `round_soundings` affect chart readouts (strip unit, inspector depths) while `units_distance` /
+  `units_speed` are surfaced only in Settings → Appearance (no reader yet) and `meteorology_units`
+  stays a non-interactive placeholder (no vocabulary, no reader, no UI).  No new CSS, token,
+  dependency or capability scope.
+- **Rule surface:** `MASTER_GUARDRAILS.md` Rule 7, `.cline/rules/tauri-standards.md` Rule 7 and
+  `.cline/rules/ui-standards.md` §4d (four wired sections, the new props) + `AGENTS.md` table row.
+- **Review:** `ocr review` unavailable (OpenRouter provider not configured) → `ocr delegate preview`
+  (15 reviewable files, +1180 / −53) + `ocr delegate rule` + self-review; 3 findings fixed
+  (prototype-chain lookup guarded with `hasOwnProperty.call` — `Object.hasOwn` is outside the TS lib
+  target; contour-draft canonicalisation; the `chartPreset` naming for the plan purity rule);
+  report `tile-sandbox-eval/22-phase-c-preset-review.md`.
+- **Verification:** `cargo test --lib` **247 passed / 0 failed / 2 ignored** (249 tests; +3);
+  `cargo check --all-targets` 0 warnings (the operator's `tauri dev` tree was stopped first —
+  mistake §24); `npx tsc --noEmit` 0; `check:view` **261** (+19: depth step / 2 shades / custom +
+  inverted contours / normalisation / safety filter / category visibility / category-table
+  registration / style wiring); `check:display` **266** (+7: default preset, absent-preset key,
+  category/shades/contour key changes, reconcile rebuild, unknown-field stability); `check:palette`
+  OK; `check:tokens` 145/4; `check:symbols` OK; `check:telemetry` OK (+ display-category and
+  Depths-section wiring checks); `check:catalog` OK; `check:settings` 6; `npm run build` exit 0
+  (160 modules, docs 40 files / 0.89 MB, CSS 113.43 kB — unchanged, JS 1,552.83 kB); `git diff
+  --check` clean.  Not run: `npm run tauri:dev` visual pass (restart the stopped session: depth
+  shading in Day/Dusk/Night on MLT + MVT, the safety-contour highlight, the category switch, the
+  Depths controls) and `npm run tauri build`.
+
+## [2026-12-22] Phase C pre-commit review (round 2) — category granularity limit, contour coercion, stale docs
+
+- **Finding (documented limit, not patched — Phase D):** `display_category` filtering is per style
+  layer.  Converted-NOAA (MVT) charts have one layer per S-57 class, so Base hides `pipsol` /
+  `pipohd` / `pipare` / `fairwy` / `achare` / `tsslpt` / `tsezne` / `tssbnd` / `resare` / `morfac`
+  exactly.  MLT charts carry tile57's coarse source-layers — `lines`, `point_symbols` and `text`
+  each mix every class inside ONE style layer — so Base still draws pipeline/cable linework in
+  `mlt-lines-*` and the neutral dots of `mlt-point-symbols`, and Standard still draws light-sector
+  `SEGMENT …` text through `mlt-text`.  Fixing it needs class-level filters built from the measured
+  MLT `class` vocabulary (never guessed) plus the S-52 text groups (`text_names` /
+  `show_light_descriptions` / `text_other`); recorded in the `chartPreset.ts` category-table doc,
+  the review report and the Phase D hand-off.
+- **Fix (contour coercion):** `clampContour` read a stored value with `Number(value)`, and
+  `Number(null)` / `Number("")` are `0` — a null or blank contour became a fabricated 0 m threshold
+  instead of its default.  New `toFiniteNumber` helper (number passes, non-blank numeric string
+  parses, anything else → `NaN` → default); two `check:view` assertions added (`check:view` 263).
+- **Fix (stale comments, 6):** `SetupDrawer.tsx` module header ("two remaining sections (Depths,
+  Text & Symbols)" → four wired sections + the Text & Symbols stub); `chartDisplayPlan.ts` I6 and
+  the `planKey` field doc (now name the S-52 preset); `ChartView.tsx` style-effect comment (a
+  preset change arrives via `reconcile`); `MltLayerOptions` doc and `chartSourceAndLayers` doc
+  (name `preset`); `ui-standards.md` §7 gate description (Display, **Depths**, Charts, Workspace).
+- **Verified in this round:** `chartPreset.ts` purity (type-only imports; `check:display`
+  `pureFiles`) and `chartDisplayPlan.ts` importing `chartPreset` (never `chartStyle`); contour
+  bounds `0 <= shallow <= safety <= deep <= 500` in both normalisers; prototype-safe
+  `layerDisplayCategory`; the category filter touching the chart-base slot only (`background`,
+  `backdrop-land`, `chart-coverage-outline*` are context; the `mlt-backdrop-*` tier **is**
+  filtered through its prefix-stripped id); `AppSettings` container `#[serde(default)]` with all
+  five new fields in `Default`; `meteorology_units` still a placeholder with no reader and no UI;
+  `src-tauri/migrations/` untouched (no SQLite change).
+- **Review tooling:** `ocr review` still unavailable (OpenRouter not configured) → `ocr delegate
+  preview` (15 reviewable files, +1423 / −54) + `ocr delegate rule` + self-review; report
+  `tile-sandbox-eval/22-phase-c-preset-review.md` (Review round 2 section).  The operator's
+  restarted `tauri dev` tree (exe PID 54704 + node/cargo children) was stopped for the Cargo
+  gates (mistake §24).
+- **Verification:** `cargo test --lib` **247 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings; `npx tsc --noEmit` 0; `check:view` **263**; `check:display` **266**;
+  `check:palette` OK; `check:tokens` 145/4; `check:symbols` OK; `check:telemetry` OK;
+  `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 (160 modules, CSS 113.43 kB, JS
+  1,552.83 kB); `git diff --check` clean.  Not run: `npm run tauri:dev` visual pass (restart the
+  stopped session) and `npm run tauri build`.

@@ -1,7 +1,30 @@
 # Active Context
 
 ## Current Focus
-- **HEAD — Phase B: mariner status bar (datum + sounding units) and units/rounding settings
+- **HEAD (uncommitted) — Phase C: S-52 display presets (category / depth shading / contour
+  thresholds) + Phase B units UI audit (2026-12-22).**  New pure `src/chartPreset.ts` owns the
+  preset: `display_base` | `display_standard` | `display_other` (Base always drawn),
+  `depth_shades` 2 | 4, contour thresholds shallow / safety / deep (0–500 m, ordered), the
+  layer-category table (every MVT + MLT id, gate-enforced), `depthShadeStep` and
+  `safetyContourRange`.  `buildChartStyle(..., preset)` applies it: MVT `depare` step on `DRVAL1`,
+  new `depcnt-safety` + MLT `mlt-depare-depth` (DEPARE-only fill over tile57 `drval1`) and
+  `mlt-lines-safety`, and a chart-base layer filter by category.  The preset enters `planKey`
+  (change → `reconcile` rebuild); `AppSettings` gained `display_category`, `depth_shades`,
+  `shallow_contour`, `safety_contour`, `deep_contour` (Rust vocabularies/clamps + 3 tests, no
+  SQLite migration); the Display section gained the category radios and the **Depths** section is
+  wired (shading, three contour drafts, `Soundings in feet` quick toggle on `units_depth`).
+  Gates: `cargo test --lib` **247 passed / 0 failed / 2 ignored** (249 tests);
+  `cargo check --all-targets` 0 warnings; `tsc` 0; `check:view` **263**; `check:display` **266**;
+  `check:telemetry`/`check:catalog`/`check:palette`/`check:symbols`/`check:settings` OK;
+  `check:tokens` 145/4; `npm run build` OK (160 modules, CSS 113.43 kB, JS 1,552.83 kB);
+  `git diff --check` clean.  Review (2 rounds): `ocr review` unavailable → `ocr delegate` +
+  self-review, reports `tile-sandbox-eval/22-phase-c-preset-review.md`; round 2 fixed the
+  `null`/`""` contour coercion (`toFiniteNumber`), 6 stale comments, and documented the MLT
+  category-granularity limit (tile57 `lines` / `point_symbols` / `text` each mix classes in one
+  style layer → Base still draws MLT pipeline linework/marks, Standard draws `SEGMENT …` text) as
+  the Phase D follow-up.  Owed: restart `npm run tauri:dev` for the visual pass (the operator's
+  session was stopped for the Cargo gates — mistake §24) + `npm run tauri build`.
+- **Prior HEAD `5ceaa67` — Phase B: mariner status bar (datum + sounding units) and units/rounding settings
   (2026-12-22).**  The chart telemetry strip's archive-ID and `gzip` compression readouts are
   retired: `chartStatusTelemetry(archive, coverage, sounding)` posts `chart-title | chart-datum |
   chart-zoom | chart-soundings` — the datum is `archive.sounding_datum` or `not recorded` (never a
