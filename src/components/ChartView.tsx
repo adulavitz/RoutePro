@@ -95,12 +95,13 @@ import {
   type ZoomBand,
 } from "../chartDisplayPlan";
 import { coverageStateForView } from "../chartViewState";
+import { decideMltBackdrop, describeMltBackdrop } from "../chartMltBackdrop";
 import { pickFile } from "../fileOps";
-import { logError, logInfo, logWarn } from "../logging";
+import { logDebug, logError, logInfo, logWarn } from "../logging";
 import { useStatusActions } from "../status";
 import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartBounds, type ChartStatus } from "../types";
 import type { SettingsTab } from "./settings";
-import { Toast } from "./ui";
+import { Button, Toast } from "./ui";
 import { ChartCatalogModal } from "./ChartCatalogModal";
 import { ChartFeatureInspector } from "./ChartFeatureInspector";
 import { SetupDrawer } from "./SetupDrawer";
@@ -114,6 +115,10 @@ setWorkerUrl(workerUrl);
  * asking for a switch on every intermediate stop.
  */
 const AUTO_SWITCH_DEBOUNCE_MS = 350;
+
+/** One zoom-button step's animation, milliseconds (short enough to feel immediate, long enough
+ *  that a tile boundary is not crossed in a single frame). */
+const ZOOM_BUTTON_MS = 180;
 
 /**
  * MapLibre tile-cache budget (Step 3).  The Phase 1 spike measured two sources × ~20 visible
@@ -187,6 +192,8 @@ export interface ChartViewProps {
   catalogStaleAfterDays: number;
   /** Persisted `chart_conversion_auto`: start conversion right after a bundle download. */
   autoConvert: boolean;
+  /** Persisted `chart_zoom_controls`: show the bottom-right `+` / `−` zoom buttons on the chart. */
+  zoomControls: boolean;
   onOpenSettings: (tab: SettingsTab) => void;
   onOpenDocs: () => void;
 }
@@ -196,6 +203,7 @@ export function ChartView({
   onDisplayChange,
   catalogStaleAfterDays,
   autoConvert,
+  zoomControls,
   onOpenSettings,
   onOpenDocs,
 }: ChartViewProps) {
@@ -380,6 +388,10 @@ export function ChartView({
       center: [0, 0],
       zoom: 1,
       attributionControl: false,
+      // One world only: at the opening zoom a wide window rendered the same world (and the one
+      // chart cell on it) several times side by side — the "repeated chart" part of the low-zoom
+      // explosion.  A chart archive is a bounded cell, so a copy at ±360° is noise.
+      renderWorldCopies: false,
       // Tile-cache budget (Rule 9/Step 3): bounded history for the two-source peak and no stale
       // queued tile requests after a zoom change.
       maxTileCacheSize: MAX_TILE_CACHE_SIZE,
@@ -818,8 +830,22 @@ export function ChartView({
     let timer: number | null = null;
     const evaluate = () => {
       timer = null;
-      const next = planFor(map, displayRef.current).mltBackdropArchiveId;
-      if (next === (appliedRef.current?.mltBackdropArchiveId ?? null)) return;
+      const input = {
+        active: status.active,
+        archives: status.coverage,
+        view: readViewSnapshot(map, nowEpochSecs()),
+      };
+      const decision = decideMltBackdrop(input);
+      // `logDebug`: one trace line per camera settle (dev builds write it to the log file; release
+      // keeps Info).  It names the active archive, the view zoom and every candidate's verdict —
+      // including `floor z9 > view z7.5` rejections and the non-MLT row count.
+      logDebug(`[chart] MLT backdrop trace — ${describeMltBackdrop(input, decision)}`);
+      const next = decision.archive?.archive_id ?? null;
+      const applied = appliedRef.current?.mltBackdropArchiveId ?? null;
+      if (next === applied) return;
+      logInfo(
+        `[chart] MLT backdrop underlay ${next ?? "off"} (was ${applied ?? "off"}) — ${decision.reason}`,
+      );
       setUnderlayTrigger((count) => count + 1);
     };
     const schedule = () => {
@@ -865,6 +891,17 @@ export function ChartView({
       { padding: 48, maxZoom: archive.max_zoom },
     );
     logInfo(`[chart] returned to archive ${archive.archive_id}`);
+  }
+
+  /**
+   * The bottom-right `+` / `−` zoom buttons: one map zoom step (the same step the keyboard `+/−`
+   * and the wheel take).  Deliberately NOT marked as a programmatic move — this is an operator
+   * gesture, so the viewport's auto-switch and the MLT underlay re-plan evaluate it normally.
+   */
+  function zoomBy(delta: number): void {
+    const map = mapRef.current;
+    if (!map) return;
+    map.zoomTo(map.getZoom() + delta, { duration: ZOOM_BUTTON_MS });
   }
 
   /**
@@ -1053,6 +1090,43 @@ export function ChartView({
               </Toast>
             ))}
         </div>
+
+        {/* The bottom-right zoom buttons: two circular `Button`s (radius `full`) in a token-styled
+            `chart-zoom` cluster — a sibling of the MapLibre container, above the status bar and
+            clear of the HUD (bottom-centre) and the ruler (bottom-left).  The plate reads the
+            scheme-switched `--chart-*` chrome tokens like the HUD; `chart-zoom--transparent` swaps
+            the plate for bare glyphs.  Visibility is the persisted `chart_zoom_controls`
+            preference. */}
+        {zoomControls && (
+          <div className="chart-zoom" role="group" aria-label="Map zoom">
+            <Button
+              variant="secondary"
+              size="lg"
+              radius="full"
+              className="chart-zoom__btn"
+              aria-label="Zoom in"
+              title="Zoom in"
+              onClick={() => zoomBy(1)}
+            >
+              <span className="ui-btn__glyph" aria-hidden="true">
+                +
+              </span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="lg"
+              radius="full"
+              className="chart-zoom__btn"
+              aria-label="Zoom out"
+              title="Zoom out"
+              onClick={() => zoomBy(-1)}
+            >
+              <span className="ui-btn__glyph" aria-hidden="true">
+                −
+              </span>
+            </Button>
+          </div>
+        )}
 
         {/* The click-to-inspect panel: a sibling of the MapLibre container, bottom-right, so it
             never fights the HUD (bottom-centre), the ruler (bottom-left) or the notices

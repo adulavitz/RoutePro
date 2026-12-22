@@ -33,8 +33,11 @@ import {
 } from "../src/chartDisplayPlan.ts";
 import { zoomFitsArchive } from "../src/chartViewSwitch.ts";
 import {
+  MLT_BACKDROP_TRACE_LIMIT,
   boundsFinite,
   boundsContainBounds,
+  decideMltBackdrop,
+  describeMltBackdrop,
   pickMltBackdrop,
   usableMltCoverageRow,
 } from "../src/chartMltBackdrop.ts";
@@ -263,6 +266,7 @@ expect(backdropDiff.rebuildReason === "archive", "an appearing backdrop is part 
 // non-overlapping MLT overview cell far away.
 const mltActive = archiveInfo("harbour-mlt", {
   tile_type: "mlt",
+  band: "general",
   min_zoom: 0,
   max_zoom: 16,
   bounds: bounds(-93.5, 29.5, -93.35, 29.6),
@@ -462,6 +466,72 @@ expect(
 expect(
   mltPlan.planKey !== mltOffPlan.planKey,
   "the underlay archive id is part of the structural plan key",
+);
+
+// The decision trace: every rejection names its measured reason, so the live debug line says why
+// an underlay was not chosen (the operator's z7.5 investigation).
+const traceInput = {
+  active: mltActive,
+  archives: [harbourRow, coastalRow, coverage("far-mvt", { bounds: bounds(10, 10, 12, 12) })],
+  view: { zoom: 7.5, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+};
+const traceDecision = decideMltBackdrop(traceInput);
+expect(
+  traceDecision.archive === null,
+  "a coastal row whose floor (9) is above the view zoom (7.5) is not drawn",
+);
+const floorVerdict =
+  traceDecision.candidates.find((candidate) => candidate.archive_id === "coastal-mlt")?.verdict ?? "";
+expect(
+  floorVerdict.includes("floor z9 > view z7.5"),
+  `the trace must name the floor rejection (got ${floorVerdict})`,
+);
+expect(
+  traceDecision.reason.includes("z7.5") && traceDecision.nonMltRows === 1,
+  `the null reason names the zoom and the non-MLT row count (got ${traceDecision.reason})`,
+);
+const traceLine = describeMltBackdrop({
+  active: mltActive,
+  archives: [harbourRow, coastalRow, overviewRow],
+  view: { zoom: 7.5, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+});
+expect(
+  traceLine.includes("active harbour-mlt(general, z0-16)") &&
+    traceLine.includes("view z7.5") &&
+    traceLine.includes("overview-mlt[eligible]") &&
+    traceLine.includes("coastal-mlt[floor z9 > view z7.5]"),
+  `the trace line must name the inputs, the winner and each candidate verdict (got ${traceLine})`,
+);
+const fillsDecision = decideMltBackdrop({
+  active: mltActive,
+  archives: mltArchives,
+  view: view({ zoom: 14, west: -93.45, south: 29.52, east: -93.4, north: 29.58 }),
+});
+expect(
+  fillsDecision.archive === null && fillsDecision.reason.includes("fills the viewport"),
+  `the fills-viewport decision states its reason (got ${fillsDecision.reason})`,
+);
+// The trace is bounded (a 341-cell install must not flood the log) and lists eligible rows first.
+const manyCoastal = Array.from({ length: MLT_BACKDROP_TRACE_LIMIT + 4 }, (_value, index) =>
+  coverage(`coastal-${String(index).padStart(2, "0")}`, {
+    tile_type: "mlt",
+    band: "coastal",
+    band_priority: 2,
+    min_zoom: 9,
+    max_zoom: 12,
+    bounds: bounds(-94.5 + index * 0.01, 28.5, -92.5 + index * 0.01, 30.5),
+  }),
+);
+const boundedDecision = decideMltBackdrop({
+  active: mltActive,
+  archives: [harbourRow, ...manyCoastal],
+  view: { zoom: 11, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+});
+expect(
+  boundedDecision.archive !== null &&
+    boundedDecision.candidates.length === MLT_BACKDROP_TRACE_LIMIT &&
+    boundedDecision.candidates.every((candidate) => candidate.verdict === "eligible"),
+  `the trace must be bounded to ${MLT_BACKDROP_TRACE_LIMIT} rows with eligible rows first (got ${boundedDecision.candidates.length})`,
 );
 
 
@@ -890,7 +960,9 @@ if (!chartsSection.includes("stay free")) {
   fail("SetupChartsSection.tsx must state that pan and zoom stay free under the scale lock");
 }
 for (const needle of [
-  "buildChartStyle(current, data.backdrop, data.coverage, palette, plan.mltBackdropArchiveId)",
+  "buildChartStyle(",
+  "plan.mltBackdropArchiveId",
+  "openingFloor",
   "diff: false",
   "applyStylePaint(",
   "plan.mltBackdropArchiveId",
@@ -923,7 +995,8 @@ console.log(
   `Chart display OK — ${checks} checks: senseView clamping/antimeridian + coverage; planDisplay determinism/idempotency; ` +
     "diff minimal-op (paintOnly brightness, scheme/archive/reconcile rebuilds); switch precedence/guards/keep-view; " +
     "I1–I10 invariants; Sense/Decide purity; Apply owns setStyle/jumpTo; single chart source preserved " +
-    "(+ optional mlt-backdrop 2-tier MLT underlay: coarser-only, fills-viewport gate, NaN/inverted guards, deterministic pick).",
+    "(+ optional mlt-backdrop 2-tier MLT underlay: coarser-only, fills-viewport gate, NaN/inverted guards, " +
+    "deterministic pick, bounded decision trace with per-candidate verdicts); opening zoom = active band floor.",
 );
 
 

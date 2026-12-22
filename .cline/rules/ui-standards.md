@@ -18,6 +18,8 @@ when it looks right.
   `chart-view__*` (the Tile Manager chart surface: the full-bleed map frame, the absolute map
   canvas and the overlay notice stack — the facts bar and note are retired), `chart-hud*` (the
   floating cursor capsule), `chart-scale*` (the frameless adaptive nautical ruler),
+  `chart-zoom*` (the bottom-right `+` / `−` zoom buttons: a `Button` radius `full` cluster styled
+  from the `--chart-*` chrome tokens, with the `chart-zoom--transparent` no-plate modifier),
   `chart-catalog__*` (the chart catalog dialog's head, filters, selection row, entry list and the
   `chart-catalog__installed` scan cue — bold accent text for an installed chart, a plain-text fact,
   not a `Badge`) and
@@ -67,7 +69,7 @@ Forbidden, without exception:
 ## 4. Approved Inventory
 | Component | File | Variants / props worth knowing | Use it for |
 | --- | --- | --- | --- |
-| `Button` | `Button.tsx` | `primary` / `secondary` / `ghost` / `icon`; `size` sm·md·lg; `radius` md·lg; `align`; `block`; `active` | every clickable action, rail entry, header glyph |
+| `Button` | `Button.tsx` | `primary` / `secondary` / `ghost` / `icon`; `size` sm·md·lg; `radius` md·lg·full (`--radius-full`: pill/circle); `align`; `block`; `active`; `ui-btn__glyph` = centred glyph | every clickable action, rail entry, header glyph, round map control |
 | `Input` | `Input.tsx` | `label` / `hint` / `invalid` / `inputSize` / `mono` | single-line text entry |
 | `Switch` (+ `SwitchControl`) | `Switch.tsx` | `checked` / `onChange` / `disabled` / `ariaLabel` / `onIcon` / `offIcon` | the standalone switch ("Switch 10": gradient track, glyph thumb) |
 | `Toggle` (+ `ToggleList`) | `Toggle.tsx` | `title` / `description` / `checked` / `disabled`; list `label` | preference rows ("Switch 12": copy left, switch right) and their stacked group |
@@ -234,7 +236,7 @@ drawer's reading width stays internal, released the moment the panel closes.
 
 ## 7. Instrument-panel & telemetry conventions
 
-The chart surface (`chart-view__*`, `chart-hud*`, `chart-scale*` in `App.css`), the status bar
+The chart surface (`chart-view__*`, `chart-hud*`, `chart-scale*`, `chart-zoom*` in `App.css`), the status bar
 (`app__statusbar*`) and any future live readout are an **instrument panel**, not a dashboard of
 alerts. Four rules apply to every one of them:
 
@@ -273,7 +275,11 @@ alerts. Four rules apply to every one of them:
    card, a **bold** distance label (`--weight-semibold`) carrying a scheme-scoped halo
    (`--chart-halo-light` in Day, `--chart-halo-dark` under `[data-chart-scheme="dusk"]` /
    `"night"`), and the alternating `--chart-rim` / `--chart-hud-surface` tick segments with rim
-   dividers. **The UI theme follows the chart scheme**: `themeForScheme` (Day → light, Dusk/Night →
+   dividers. The bottom-right `+` / `−` zoom buttons (`chart-zoom*`, the approved `Button` with
+   `radius="full"`) read the same three roles — `--chart-hud-surface` plate, `--chart-rim` hairline,
+   `--chart-text` ink — with the `chart-zoom--transparent` modifier dropping the plate for bare
+   glyphs, and the cluster steps aside while the inspector is open. **The UI theme follows the
+   chart scheme**: `themeForScheme` (Day → light, Dusk/Night →
    dark) is mirrored by `theme_for_scheme` in `src-tauri/src/settings.rs`, and the persisted
    `chart_scheme` / `chart_brightness` in `AppSettings` are the one display preference — one control
    drives chart palette, application chrome, both windows and the native frame.

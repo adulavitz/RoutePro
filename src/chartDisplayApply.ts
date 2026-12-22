@@ -192,21 +192,31 @@ export function applyDisplayPlan(
     const current = data.active;
     // The 2-tier MLT underlay is part of the style's structural identity: the rebuild carries the
     // plan's backdrop archive id (null when the active cell fills the viewport), so a view that
-    // crosses the fill boundary rebuilds with or without it.
-    if (plan.mltBackdropArchiveId !== null && applied.mltBackdropArchiveId !== plan.mltBackdropArchiveId) {
+    // crosses the fill boundary rebuilds with or without it.  The log names the underlay row's band
+    // and zoom range so the live trace shows what was chosen, and the built style's source order
+    // proves the plan and the style agree (`chart → mlt-backdrop → backdrop → chart-coverage`).
+    const underlayRow =
+      plan.mltBackdropArchiveId === null
+        ? null
+        : (data.coverage.find((row) => row.archive_id === plan.mltBackdropArchiveId) ?? null);
+    if (underlayRow !== null && applied.mltBackdropArchiveId !== plan.mltBackdropArchiveId) {
       logInfo(
-        `[chart] MLT backdrop underlay ${plan.mltBackdropArchiveId} beneath ${plan.activeArchiveId ?? "(no active archive)"}`,
+        `[chart] MLT backdrop underlay ${underlayRow.archive_id} (${underlayRow.band || "no band"}, z${underlayRow.min_zoom}-${underlayRow.max_zoom}) beneath ${plan.activeArchiveId ?? "(no active archive)"}`,
       );
     }
+    const style = buildChartStyle(
+      current,
+      data.backdrop,
+      data.coverage,
+      palette,
+      plan.mltBackdropArchiveId,
+    );
     // `diff: false` forces the full `_updateStyle` path: an inline diff succeeds when the old
     // style is loaded but MapLibre does not emit `style.load` for it, and the symbol pack waits
     // for `style.load` (the caller already defers until the current style is loaded).
-    map.setStyle(
-      buildChartStyle(current, data.backdrop, data.coverage, palette, plan.mltBackdropArchiveId),
-      {
-        diff: false,
-      },
-    );
+    map.setStyle(style, {
+      diff: false,
+    });
     // `setStyle` rebuilds the style without the in-process sprite images, so the pack is
     // re-registered for the new palette (the palette fingerprint skips an unchanged one).
     void applyChartSymbolImages(map, palette, { refresh: true });
@@ -220,17 +230,30 @@ export function applyDisplayPlan(
           logInfo(`[chart] auto-switched to archive ${current.archive_id} (view kept)`);
         } else {
           // Explicit activation (Use / install / app start): frame the archive.  Mark the move as
-          // ours so its `moveend` is not read back as an operator pan.
+          // ours so its `moveend` is not read back as an operator pan.  The opening zoom is the
+          // active coverage row's EFFECTIVE band floor, never the header's `min_zoom` / `center_zoom`:
+          // a pre-baked MLT archive states 0 for both, and opening at z0 drew the whole cell's
+          // ~16k marks and linework inside a few hundred pixels.
+          const activeRow = data.coverage.find((row) => row.archive_id === current.archive_id);
+          const openingFloor =
+            activeRow && Number.isFinite(activeRow.min_zoom)
+              ? activeRow.min_zoom
+              : current.min_zoom;
           hooks.beforeProgrammaticMove();
           map.jumpTo({
             center: [current.center_longitude, current.center_latitude],
-            zoom: Math.max(current.min_zoom, current.center_zoom),
+            zoom: Math.max(openingFloor, current.center_zoom),
           });
           jumpedToArchiveId = current.archive_id;
-          logInfo(`[chart] view centred on archive ${current.archive_id}`);
+          logInfo(
+            `[chart] view centred on archive ${current.archive_id} at z${Math.max(openingFloor, current.center_zoom)} (band floor z${openingFloor})`,
+          );
         }
       }
-      logInfo(`[chart] style built for archive ${current.archive_id} (${plan.display.scheme})`);
+      const sourceOrder = Object.keys(style.sources ?? {}).join(",") || "none";
+      logInfo(
+        `[chart] style built for archive ${current.archive_id} (${plan.display.scheme}) — sources ${sourceOrder}, layers ${style.layers.length}, underlay ${plan.mltBackdropArchiveId ?? "none"}`,
+      );
     }
     return {
       applied: appliedFromPlan(plan),

@@ -228,6 +228,18 @@ impl OpenReaderLru {
     }
 }
 
+/// What a tile lookup against an installed, non-active archive answered — the source of the
+/// 2-tier MLT underlay (`chartMltBackdrop.ts`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum InstalledLookup {
+    /// Uncompressed tile bytes of an installed archive.
+    Found(Vec<u8>),
+    /// An installed archive with no tile here, or a zoom outside the archive's own range.
+    Empty,
+    /// No installed inventory row names this id — the caller decides (a retired/unknown id).
+    NotInstalled,
+}
+
 /// The open-reader state under one lock: which archive is active and the bounded LRU of open
 /// readers (the active archive is one of the cached entries).
 struct ReaderState {
@@ -246,6 +258,9 @@ pub struct ChartStore {
     /// One line the first time an archive answers a tile over IPC — proof the protocol reached
     /// Rust.  Reset on every activation.
     tile_served_logged: AtomicBool,
+    /// One line the first time any installed underlay archive answers a tile over IPC (once per
+    /// session — a later underlay selection is not logged again).
+    underlay_logged: AtomicBool,
     /// One install/activation/import at a time — a second concurrent request is refused with a
     /// reason instead of racing the first over the staging directory and the inventory.
     install_in_progress: AtomicBool,
@@ -372,6 +387,7 @@ impl ChartStore {
             }),
             stale_logged: AtomicBool::new(false),
             tile_served_logged: AtomicBool::new(false),
+            underlay_logged: AtomicBool::new(false),
             install_in_progress: AtomicBool::new(false),
         };
         store.migrate_legacy_pointer();
@@ -419,6 +435,103 @@ impl ChartStore {
                 evicted.archive_id
             );
         }
+    }
+
+    /// Inserts a reader as most-recently-used without touching the active pointer, promoting the
+    /// active handle first so an underlay read can never evict the foreground archive.
+    fn cache_reader(&self, archive: Arc<ChartArchive>) {
+        drop(self.snapshot());
+        let mut state = self.lock_readers();
+        let evicted = state.readers.insert(archive);
+        if let Some(evicted) = evicted {
+            log::info!(
+                "chart: evicted open reader {} from the {OPEN_READER_CAPACITY}-reader LRU",
+                evicted.archive_id
+            );
+        }
+    }
+
+    /// The open handle for one INSTALLED archive whose inventory row is already resolved — the
+    /// 2-tier MLT underlay's own source.  A row whose file vanished answers `Ok(None)` (the caller
+    /// answers `Empty`); an unopenable file is a recorded `Err` (Rule 8).  The reader is cached
+    /// behind the active handle, so an underlay read never evicts the foreground archive.
+    fn installed_archive(&self, row: &ArchiveRow) -> Result<Option<Arc<ChartArchive>>, String> {
+        let archive_id = row.archive_id.as_str();
+        let path = self.root.join(&row.file_name);
+        if !path.is_file() {
+            // `status()` already warns about an installed file missing from the charts folder; a
+            // per-tile warn would repeat it for every request of the selection.
+            log::debug!(
+                "chart: installed archive {} ({}) is missing from the charts folder",
+                row.archive_id,
+                row.file_name
+            );
+            return Ok(None);
+        }
+        if let Some(cached) = self.cached_reader(archive_id, &path) {
+            return Ok(Some(cached));
+        }
+        match ChartArchive::open(&path) {
+            Ok(archive) => {
+                let archive = Arc::new(archive);
+                self.cache_reader(Arc::clone(&archive));
+                Ok(Some(archive))
+            }
+            Err(err) => Err(format!("installed archive {archive_id} could not be opened ({err})")),
+        }
+    }
+
+    /// One tile of an installed archive addressed by id (not the active one — the 2-tier MLT
+    /// underlay's source).  The three outcomes are exact: no inventory row is `NotInstalled` (the
+    /// caller's stale-swap answer), a row whose file vanished or a zoom outside the archive's own
+    /// range is `Empty` (nothing to draw, never an error banner — `ChartArchive::tile` would
+    /// refuse the zoom as `Err`), and otherwise the tile bytes, or `Empty` for a coordinate the
+    /// archive does not hold.
+    pub fn installed_tile(
+        &self,
+        archive_id: &str,
+        z: u8,
+        x: u32,
+        y: u32,
+    ) -> Result<InstalledLookup, String> {
+        let Some(row) = chart_inventory::read_archive(&self.db, archive_id)? else {
+            return Ok(InstalledLookup::NotInstalled);
+        };
+        let Some(archive) = self.installed_archive(&row)? else {
+            return Ok(InstalledLookup::Empty);
+        };
+        let info = archive.info();
+        if z < info.min_zoom || z > info.max_zoom {
+            log::debug!(
+                "chart: underlay archive {archive_id} z{z} is outside its range {}-{} — answering empty",
+                info.min_zoom,
+                info.max_zoom
+            );
+            return Ok(InstalledLookup::Empty);
+        }
+        match archive.tile(z, x, y)? {
+            crate::chart::TileLookup::Found(bytes) => Ok(InstalledLookup::Found(bytes)),
+            crate::chart::TileLookup::Missing => Ok(InstalledLookup::Empty),
+        }
+    }
+
+    /// Records the first tile an installed underlay archive serves over IPC and returns `true` for
+    /// it — one line per session, whichever underlay archive answers first.
+    pub fn note_underlay_tile_served(
+        &self,
+        archive_id: &str,
+        z: u8,
+        x: u32,
+        y: u32,
+        bytes: usize,
+    ) -> bool {
+        let first = !self.underlay_logged.swap(true, Ordering::SeqCst);
+        if first {
+            log::info!(
+                "chart: underlay archive {archive_id} served its first tile over IPC — z{z}/{x}/{y}, {bytes} byte(s)"
+            );
+        }
+        first
     }
 
     /// The cached handle for `archive_id` when its file on disk still matches the recorded size; a

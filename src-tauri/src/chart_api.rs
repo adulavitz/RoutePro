@@ -11,8 +11,9 @@
 //     the amber banner and the log keeps the reason.
 //
 //   * **The archive is named by `archive_id`, never by a path.**  The front end gets that id from
-//     `get_chart_status`, and a tile request naming a different id is a tile that was in flight
-//     during a swap — answered with an empty payload and logged once, not treated as a fault.
+//     `get_chart_status`, and a tile request naming an id that is neither the active archive, the
+//     app-owned backdrop, nor an installed archive (a retired id in flight during a swap) is
+//     answered with an empty payload and logged once, not treated as a fault.
 //
 //   * **`activate_chart_archive` takes an absolute path** — the one place a path crosses the
 //     bridge, and it is the path the file picker (`file_ops::pick_file`) handed the caller.
@@ -22,11 +23,14 @@
 //     work is `spawn_blocking`, so a 60 MB copy cannot stall a pan and a tile read never runs on
 //     the UI thread (Rule 6's window/IPC rule).
 
-//   * **A tile request names EITHER the active chart archive OR the app-owned backdrop.**  Both
-//     are addressed as `routepro-tile://{archive_id}/{z}/{x}/{y}` — the active archive's
-//     content-derived id, or the backdrop's — so `src/chartProtocol.ts` knows nothing about the
-//     backdrop.  The backdrop is checked only after the active archive, and BEFORE the no-archive
-//     refusal, because MapLibre requests backdrop tiles even when no chart archive is installed.
+//   * **A tile request names the active archive, the app-owned backdrop, or an INSTALLED archive.**
+//     All are addressed as `routepro-tile://{archive_id}/{z}/{x}/{y}` — the active archive's
+//     content-derived id, the backdrop's, or the 2-tier MLT underlay's coarser cell (an inventory
+//     row) — so `src/chartProtocol.ts` knows nothing about any of them.  The backdrop is checked
+//     after the active archive and BEFORE the no-archive refusal, because MapLibre requests
+//     backdrop tiles even when no chart archive is installed; an installed archive answers only
+//     for an id an inventory row names (the webview can never request an id the backend did not
+//     publish).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -36,7 +40,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::chart::{ChartArchiveInfo, TileLookup};
 use crate::chart_backdrop::ChartBackdrop;
-use crate::chart_store::{ChartStatus, ChartStore};
+use crate::chart_store::{ChartStatus, ChartStore, InstalledLookup};
 use crate::db::Db;
 use crate::{chart_store, file_ops};
 
@@ -99,6 +103,8 @@ pub(crate) enum RoutedTile {
     Chart(Vec<u8>),
     /// Bytes from the app-owned low-zoom backdrop.
     Backdrop(Vec<u8>),
+    /// Bytes from an installed (non-active) archive — the 2-tier MLT underlay's own source.
+    Underlay { archive_id: String, bytes: Vec<u8> },
     /// No tile: a coordinate the archive does not hold, a stale swap id, or a zoom outside the
     /// backdrop's range.  An empty body, not an error (MapLibre renders nothing).
     Empty,
@@ -110,8 +116,15 @@ pub(crate) enum RoutedTile {
 ///   1. the active chart archive, when the id matches;
 ///   2. the app-owned backdrop, when the id matches — checked BEFORE the no-archive refusal,
 ///      because MapLibre requests backdrop tiles even with no chart archive installed;
-///   3. an unmatched id: a stale swap answers empty (logged once); with no active archive at all
-///      the request is a real failure (`Err`), exactly as before the backdrop existed.
+///   3. an INSTALLED archive by id — the 2-tier MLT underlay's own source (`mlt-backdrop`), which
+///      addresses the coarser cell's tiles through the same `routepro-tile://{archive_id}/…` URL.
+///      Only an inventory row with a file on disk answers here; an id that is not installed falls
+///      through;
+///   4. an unmatched id: a retired/unknown archive answers empty (logged once); with no active
+///      archive at all the request is a real failure (`Err`), exactly as before the backdrop.
+///
+/// A read failure of an installed archive propagates as `Err` (Rule 8): an underlay that cannot be
+/// served is reported rather than silently left blank.
 pub(crate) fn routed_tile(
     store: &ChartStore,
     backdrop: &ChartBackdrop,
@@ -147,6 +160,16 @@ pub(crate) fn routed_tile(
                 TileLookup::Missing => Ok(RoutedTile::Empty),
             };
         }
+    }
+    match store.installed_tile(archive_id, z, x, y)? {
+        InstalledLookup::Found(bytes) => {
+            return Ok(RoutedTile::Underlay {
+                archive_id: archive_id.to_string(),
+                bytes,
+            });
+        }
+        InstalledLookup::Empty => return Ok(RoutedTile::Empty),
+        InstalledLookup::NotInstalled => {}
     }
     match store.snapshot() {
         Some(active) => {
@@ -205,6 +228,10 @@ pub async fn read_chart_tile(
         }
         RoutedTile::Backdrop(bytes) => {
             backdrop_handle.note_tile_served(z, x, y, bytes.len());
+            Ok(Response::new(bytes))
+        }
+        RoutedTile::Underlay { archive_id, bytes } => {
+            store.note_underlay_tile_served(&archive_id, z, x, y, bytes.len());
             Ok(Response::new(bytes))
         }
         RoutedTile::Empty => Ok(Response::new(Vec::new())),
@@ -355,9 +382,16 @@ mod tests {
         let b = store.activate_external(&source_b).expect("activated B");
         assert_ne!(a.archive_id, b.archive_id);
 
-        // The previous archive's id is a tile that was in flight during the swap: empty, not error.
-        let stale = routed_tile(&store, &backdrop, &a.archive_id, 1, 1, 1).expect("routed");
-        assert!(matches!(stale, RoutedTile::Empty));
+        // The previous archive stays INSTALLED (multi-install retention), so its own id now answers
+        // as the 2-tier MLT underlay's source rather than an empty stale tile — the URL is
+        // archive-addressed and the content hash keeps the two apart.
+        match routed_tile(&store, &backdrop, &a.archive_id, 1, 1, 1).expect("routed") {
+            RoutedTile::Underlay { archive_id, bytes } => {
+                assert_eq!(archive_id, a.archive_id);
+                assert_eq!(bytes, CHART_A_TILE);
+            }
+            _ => panic!("an installed (now inactive) archive answers by its own id"),
+        }
 
         // The backdrop is addressed by its own id and is untouched by the chart swap.
         match routed_tile(&store, &backdrop, &backdrop_id, 1, 1, 1).expect("routed") {
@@ -367,6 +401,59 @@ mod tests {
         match routed_tile(&store, &backdrop, &b.archive_id, 1, 1, 1).expect("routed") {
             RoutedTile::Chart(bytes) => assert_eq!(bytes, CHART_B_TILE),
             _ => panic!("the new archive must answer by its own id"),
+        }
+
+        // An id no inventory row names is still a stale swap request: empty, not an error.
+        let stale = routed_tile(&store, &backdrop, "0000000000000000", 1, 1, 1).expect("routed");
+        assert!(matches!(stale, RoutedTile::Empty));
+    }
+
+    #[test]
+    fn an_installed_archive_tile_outside_its_zoom_range_answers_empty_not_an_error() {
+        let scratch = Scratch::new("underlay-range");
+        let (backdrop, _backdrop_id, store) = backdrop_and_store(&scratch);
+        let source_a = chart_fixture(&scratch, "chart-a.pmtiles", "Chart A", CHART_A_TILE);
+        let source_b = chart_fixture(&scratch, "chart-b.pmtiles", "Chart B", CHART_B_TILE);
+        let a = store.activate_external(&source_a).expect("activated A");
+        store.activate_external(&source_b).expect("activated B");
+        // The fixture archive spans z0-2; a request past its ceiling must answer empty (a stray
+        // request past the style's source range never raises the chart error banner).
+        let routed = routed_tile(&store, &backdrop, &a.archive_id, 5, 1, 1).expect("routed");
+        assert!(matches!(routed, RoutedTile::Empty));
+    }
+
+    #[test]
+    fn a_vanished_installed_archive_answers_empty_while_an_unknown_id_is_not_installed() {
+        let scratch = Scratch::new("underlay-vanished");
+        let (backdrop, _backdrop_id, store) = backdrop_and_store(&scratch);
+        let source_a = chart_fixture(&scratch, "chart-a.pmtiles", "Chart A", CHART_A_TILE);
+        let source_b = chart_fixture(&scratch, "chart-b.pmtiles", "Chart B", CHART_B_TILE);
+        let a = store.activate_external(&source_a).expect("activated A");
+        let b = store.activate_external(&source_b).expect("activated B");
+        let row = crate::chart_inventory::read_archive(store.db(), &a.archive_id)
+            .expect("inventory read")
+            .expect("the installed archive has an inventory row");
+        fs::remove_file(store.root().join(&row.file_name)).expect("remove the installed file");
+
+        // The inventory row still names the archive, so this is an installed archive with nothing
+        // to draw — `Empty` (and never the stale-swap answer or the chart error banner).
+        assert!(matches!(
+            store.installed_tile(&a.archive_id, 1, 1, 1).expect("lookup"),
+            InstalledLookup::Empty
+        ));
+        assert!(matches!(
+            routed_tile(&store, &backdrop, &a.archive_id, 1, 1, 1).expect("routed"),
+            RoutedTile::Empty
+        ));
+        // An id no inventory row names is the NotInstalled outcome the stale-swap branch handles.
+        assert!(matches!(
+            store.installed_tile("0000000000000000", 1, 1, 1).expect("lookup"),
+            InstalledLookup::NotInstalled
+        ));
+        // The active archive is untouched and keeps answering.
+        match routed_tile(&store, &backdrop, &b.archive_id, 1, 1, 1).expect("routed") {
+            RoutedTile::Chart(bytes) => assert_eq!(bytes, CHART_B_TILE),
+            _ => panic!("the active archive must keep answering"),
         }
     }
 

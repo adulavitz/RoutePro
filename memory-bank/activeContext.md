@@ -1,7 +1,25 @@
 # Active Context
 
 ## Current Focus
-- **HEAD — 2-tier MLT backdrop underlay + live batch progress (2026-12-22).**  Part 1: traced the
+- **HEAD — sector-ring opening fix, MLT underlay tile routing, bottom-right zoom buttons
+  (2026-12-22).**  Two measured root causes: (1) the pre-baked Gulf MLT cell states header
+  `min_zoom 0 / center_zoom 0` and serves its whole cell in the z0 tile, so the opening jump to z0
+  drew ~16k marks and every line/sector at constant pixel size (fix: detail floor `minzoom` on
+  every MLT layer, opening zoom = the coverage row's effective band floor, `renderWorldCopies:
+  false`); (2) `routed_tile` served only the active archive + app backdrop, so the `mlt-backdrop`
+  source's tiles were answered empty as "in flight during the swap" (fix: an INSTALLED archive now
+  answers by its id — `installed_tile` / `InstalledLookup` / `RoutedTile::Underlay`, LRU-backed).
+  Added `decideMltBackdrop` / `describeMltBackdrop` trace (candidate verdicts incl. `floor z9 >
+  view z7.5`), Debug per-settle + Info on-change logs, and the bottom-right circular `+` / `−`
+  zoom buttons (`Button` `radius="full"`, `chart-zoom` chrome tokens, transparent modifier,
+  persisted `chart_zoom_controls` + Appearance toggle).  Gates: `cargo test --lib` **241 passed /
+  0 failed / 2 ignored** (243 tests); `cargo check --all-targets` 0 warnings; `tsc` 0; `check:view`
+  234; `check:display` 259; `check:catalog`/`check:telemetry`/`check:palette`/`check:symbols`/
+  `check:settings` OK; `check:tokens` 145/4; `npm run build` OK (158 modules, CSS 113.43 kB, JS
+  1,540.88 kB).  Review fix: `installed_tile` splits `NotInstalled` (no row) from `Empty` (row with
+  a vanished file) so a missing installed underlay never reads as a stale swap.  Owed: restart
+  `npm run tauri:dev` for the visual pass + `npm run tauri build`.
+- **Prior HEAD `786db1c` — 2-tier MLT backdrop underlay + live batch progress (2026-12-22).**  Part 1: traced the
   frozen `0 of 331` batch meter to `syncBatch()` only running at stage settle; `chart_store.rs` now
   emits a terminal `chart:download-progress` phase per chart (`downloaded`/`skipped`/
   `pending_conversion`/`cancelled`/`failed`), `ChartPipelineModal` settles the meter live through
@@ -788,4 +806,3 @@
   exit 0 · `tauri:dev` controlled smoke 26 new lines (1,893 → 1,919), 0 ERROR/WARN. Committed as
   one change (Phase 11 + fix; Phase 11 was never committed separately).
 - **Next:** title bar / Setup modal chrome work can start; `npm run tauri build` still owed.
-

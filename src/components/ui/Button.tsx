@@ -11,13 +11,14 @@ import { cx } from "./cx";
  *               `current` (a navigation location).
  *   `icon`      square glyph button; always pass an `aria-label`.
  *
- * Radii are limited to `md` (8px) and `lg` (12px) — the token sheet's
- * `--radius-md` / `--radius-lg` — so no control can drift off the grid.
+ * Radii are limited to `md` (8px), `lg` (12px) and `full` (`--radius-full`: pill/circle — a round
+ * glyph button is an `icon` size with `radius="full"`), so no control can drift off the grid.
  */
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "icon";
 export type ButtonSize = "sm" | "md" | "lg";
-export type ButtonRadius = "md" | "lg";
+/** `full` is the `--radius-full` pill/circle — pairs with the `icon` size for a round glyph button. */
+export type ButtonRadius = "md" | "lg" | "full";
 /** Content alignment; `start` is for rail/list entries. */
 export type ButtonAlign = "center" | "start";
 

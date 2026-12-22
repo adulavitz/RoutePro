@@ -2960,3 +2960,79 @@
   `npm run tauri:dev` visual pass (owed — underlay appearance/legibility, the extra rebuild after
   the activation jump, `npm run tauri build`).
 
+
+## [2026-12-22] Sector-Ring Opening Fix, MLT Underlay Tile Routing, Bottom-Right Zoom Buttons
+
+- **Root cause (opening "sector ring" explosion, seen around z0.6 — measured):** the active Gulf of
+  America MLT cell (US2GOACC) states `min_zoom 0`, `max_zoom 9`, `center_zoom 0` in its header and
+  serves a **z0 tile holding the whole cell** (20 KB of features); `applyDisplayPlan` framed an
+  explicit activation at `max(header min_zoom, center_zoom)` = z0 and only the two LABEL layers
+  carried a zoom floor, so `mlt-areas` / `mlt-lines` / `mlt-point-symbols` / `mlt-soundings` drew
+  ~16k marks and every line/sector at constant pixel size in a few hundred pixels, repeated across
+  world copies (MapLibre's default `renderWorldCopies: true`).
+- **Root cause (2-tier underlay not filling edges at z7.5 — measured):** the plan / style were
+  right (`[chart] MLT backdrop underlay 04438b57ad0bcfe2 beneath 294b7ac8e0b71578`), but
+  `chart_api::routed_tile` served only the ACTIVE archive and the app-owned land backdrop — the
+  underlay's archive id hit the "tile in flight during the swap" branch and was answered EMPTY
+  (`a tile request named archive 04438b57ad0bcfe2 while 294b7ac8e0b71578 is active`).
+- **Decision (tile routing):** `routed_tile` now answers an INSTALLED archive by its id —
+  `ChartStore::installed_tile` → `InstalledLookup::{Found,Empty,NotInstalled}`, `RoutedTile::
+  Underlay { archive_id, bytes }`, served through the bounded reader LRU with the active handle
+  promoted first (an underlay read never evicts the foreground reader); only an inventory row with
+  a file on disk answers (the webview can never name an id the backend did not publish), a zoom
+  outside the archive's own range answers `Empty` (never an error banner), a read failure is `Err`
+  (Rule 8), and a non-installed id keeps the empty stale-swap answer.  `note_underlay_tile_served`
+  logs the first underlay tile once per session.
+- **Decision (low-zoom guards):** `mltChartLayers` applies the detail floor (`mltDetailMinZoom`,
+  renamed from `mltLabelMinZoom`; `MLT_DETAIL_MIN_ZOOM_DEFAULT` renamed from
+  `MLT_LABEL_MIN_ZOOM_DEFAULT`) as `minzoom` on EVERY layer (fills, patterns, both line layers,
+  point-symbol dots + icons, soundings dots) and the soundings floor on the soundings pair —
+  below the archive's effective band floor the MLT chart draws nothing (the coarser tier or the
+  shipped land backdrop shows instead, the same gate MVT charts get from their source `min_zoom
+  9`).  `ChartView` creates the map with `renderWorldCopies: false`.
+- **Decision (opening zoom):** an explicit activation frames the archive at
+  `max(active coverage row min_zoom, center_zoom)` — the EFFECTIVE band floor (general 7, coastal
+  9, approach 11, harbour 13), never the pre-baked header's 0; the log line names the band floor.
+- **Decision (decision trace):** `chartMltBackdrop.decideMltBackdrop` is the single derivation
+  (`pickMltBackdrop` wraps it): it returns the chosen archive, a sentence reason, a bounded
+  (`MLT_BACKDROP_TRACE_LIMIT = 8`, eligible first) per-candidate verdict list (`eligible`,
+  `floor z9 > view z7.5`, `not coarser (band …, max z…)`, `outside the view`, `bounds/zoom not
+  finite`) and the non-MLT row count; `describeMltBackdrop` renders one trace line.  `ChartView`
+  logs it at Debug per camera settle and logs `on/off (was …) — <reason>` at Info on change;
+  `applyDisplayPlan` logs the underlay row's band/range and the built style's source order +
+  layer count + underlay id, so `planDisplay` / `diffDisplayPlan` / `mlt-backdrop` ordering is
+  verifiable from the log file.
+- **Decision (zoom buttons):** bottom-right circular `+` / `−` buttons in `ChartView`: two
+  approved `Button`s (`variant="secondary" size="lg" radius="full"` — `ButtonRadius` gained
+  `full` → `.ui-btn--radius-full`) inside a `chart-zoom` cluster (App.css, `--chart-*` chrome
+  tokens: `--chart-hud-surface` plate, `--chart-rim` hairline, `--chart-text` ink, `--shadow-raised`;
+  `.chart-zoom--transparent` drops the plate for bare glyphs), glyphs centred via `.ui-btn__glyph`,
+  inset `--space-3` clear of the status bar / HUD / ruler and stepping aside by the shared
+  `--chart-inspect-width` while the inspector is open; `zoomBy(±1)` → `map.zoomTo(z ± 1, { duration:
+  180 })` as an operator gesture (not a programmatic move, so auto-switch + underlay re-plan
+  evaluate normally).  Visibility is the new persisted `chart_zoom_controls` (Rust `AppSettings`
+  default `true` + `src/types.ts` mirror + Appearance → "Map controls" toggle + `zoomControls`
+  prop on `ChartView`), ready for a future menu.
+- **Rule surfaces:** `MASTER_GUARDRAILS.md` Rule 7, `.cline/rules/ui-standards.md` (§1, §4, §7 incl.
+  §7.4 scheme-safe chrome) and `.cline/rules/tauri-standards.md` Rule 7 record `radius="full"`,
+  `ui-btn__glyph` and `chart-zoom*`.
+- **Review fix (self-review of the diff):** `installed_tile` now makes the three outcomes exact —
+  no inventory row → `NotInstalled` (the stale-swap branch); a row whose file vanished → `Empty`
+  (previously it fell through to the stale-swap line with a misleading "tile in flight during the
+  swap" log and a per-tile `warn`); the missing-file record in `installed_archive` is
+  `log::debug` (the `status()` path keeps the one `warn` per status read).  Test
+  `a_vanished_installed_archive_answers_empty_while_an_unknown_id_is_not_installed` pins the split.
+  Also: `underlay_logged` / `note_underlay_tile_served` docs say once-per-session; `mltChartLayers`
+  doc states the per-layer detail floor.  Verified for MVT: `effective_min_zoom` never lowers a
+  declared header floor (converted NOAA keeps coverage min 9 = header min → the opening zoom is
+  unchanged), `chartSourceAndLayers`' MVT branch ignores `detailMinZoom`, and `renderWorldCopies:
+  false` is a deliberate map-wide change (a cell is bounded; ±360° copies were noise).
+- **Verification:** `cargo test --lib` **241 passed / 0 failed / 2 ignored** (243 tests; +3:
+  installed underlay tile outside its range, vanished installed archive vs unknown id, legacy
+  settings show the zoom buttons); `cargo check --all-targets` 0 warnings; `npx tsc --noEmit` 0;
+  `check:view` **234** checks; `check:display` **259**; `check:catalog` OK; `check:telemetry` OK;
+  `check:palette` OK; `check:tokens` 145/4; `check:symbols` OK; `check:settings` 6;
+  `npm run build` exit 0 (158 modules, CSS 113.43 kB, JS 1,540.88 kB); `git diff --check` clean.
+  The operator's running `tauri dev` session was stopped for the Cargo gates (mistake §24) and
+  must be restarted for the visual pass.  Not run: `npm run tauri:dev` visual pass (opening at the
+  band floor, underlay edges at z7.5, zoom-button styling in Day/Dusk/Night), `npm run tauri build`.

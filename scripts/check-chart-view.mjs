@@ -55,14 +55,14 @@ import {
   MLT_BACKDROP_SOURCE_ID,
   MLT_DRAWN_SOURCE_LAYERS,
   MLT_EXCLUDED_SOURCE_LAYERS,
-  MLT_LABEL_MIN_ZOOM_DEFAULT,
+  MLT_DETAIL_MIN_ZOOM_DEFAULT,
   MLT_LABEL_OFFSET_BOUND,
   MLT_LABEL_OFFSETS,
   MLT_SOUNDINGS_LABEL_MIN_ZOOM,
   MLT_SOURCE_LAYERS,
   MLT_UNDERLAY_OPACITY,
   mltChartLayers,
-  mltLabelMinZoom,
+  mltDetailMinZoom,
   parseLabelOffset,
   textAnchorExpression,
   textAnchorFor,
@@ -350,10 +350,20 @@ for (const needle of [
   "readAppliedDisplay(map, appliedRef.current)",
   "applyDisplayPlan(map,",
   // 2-tier MLT underlay wiring: the view-derived selection bumps a trigger for the style effect,
-  // which re-plans from the live view and tears its timer/listeners down.
+  // which re-plans from the live view and tears its timer/listeners down; the decision is traced
+  // (`decideMltBackdrop` + `describeMltBackdrop`) so a rejected candidate names its reason.
   "setUnderlayTrigger(",
-  "planFor(map, displayRef.current).mltBackdropArchiveId",
+  "decideMltBackdrop(input)",
+  "describeMltBackdrop(input, decision)",
   "}, [status, display.scheme, underlayTrigger]);",
+  // Low-zoom / world-copy guards and the bottom-right zoom buttons.
+  "renderWorldCopies: false",
+  "map.zoomTo(",
+  'aria-label="Zoom in"',
+  'aria-label="Zoom out"',
+  'className="chart-zoom"',
+  'radius="full"',
+  "zoomControls &&",
 ]) {
   if (!chartView.includes(needle)) fail(`ChartView.tsx must provide ${needle}`);
 }
@@ -369,13 +379,18 @@ for (const needle of ["switchDecision", "blockedBy", "inFlightTarget", "programm
 // Decide exposes the one "chart" source, Apply builds the style from the one active archive plus
 // the optional coarser MLT underlay the plan names (`mlt-backdrop`).
 if (
-  !applyModule.includes(
-    "buildChartStyle(current, data.backdrop, data.coverage, palette, plan.mltBackdropArchiveId)",
+  !/buildChartStyle\(\s*current,\s*data\.backdrop,\s*data\.coverage,\s*palette,\s*plan\.mltBackdropArchiveId,?\s*\)/.test(
+    applyModule,
   )
 ) {
   fail(
     "chartDisplayApply.ts must build the style from the one active archive and the plan's optional MLT underlay",
   );
+}
+// The opening zoom is the active coverage row's effective band floor (never the pre-baked header's
+// min_zoom / center_zoom of 0 — the z0 opening the sector-ring explosion was seen at).
+if (!applyModule.includes("const openingFloor =")) {
+  fail("chartDisplayApply.ts must frame an explicit activation at the active coverage band floor");
 }
 if (!planModule.includes('sources.push("chart")')) {
   fail("chartDisplayPlan.ts must expose exactly one chart source in the plan");
@@ -788,31 +803,48 @@ expect(
 // (US5FOCCA bakes one "Devils Island" text feature into every tile z0–z11), so an unguarded
 // `mlt-text` draws that label at every zoom.  Every MLT symbol layer must carry an explicit floor.
 expect(
-  MLT_LABEL_MIN_ZOOM_DEFAULT > 0 && MLT_SOUNDINGS_LABEL_MIN_ZOOM > 0,
-  "the MLT label zoom floors must be positive (a 0 floor is the bug)",
+  MLT_DETAIL_MIN_ZOOM_DEFAULT > 0 && MLT_SOUNDINGS_LABEL_MIN_ZOOM > 0,
+  "the MLT detail zoom floors must be positive (a 0 floor is the bug)",
 );
-const guardedSymbols = mltLayers.filter(
-  (layer) => layer.id === "mlt-soundings-label" || layer.id === "mlt-text",
+// The opening "sector ring" explosion (z0.6): a pre-baked MLT archive serves its whole cell's
+// detail in the z0 tile with a header min_zoom of 0, so EVERY layer of the group — fills,
+// linework, marks and labels — must carry the detail floor as its minzoom.
+const unguarded = mltLayers.filter(
+  (layer) =>
+    !(typeof layer.minzoom === "number" && Number.isFinite(layer.minzoom) && layer.minzoom >= 1),
 );
-expect(guardedSymbols.length === 2, "the MLT group must carry the soundings-label and text layers");
 expect(
-  guardedSymbols.every(
-    (layer) => typeof layer.minzoom === "number" && Number.isFinite(layer.minzoom) && layer.minzoom >= 1,
-  ),
-  `every MLT label layer must carry an explicit minzoom >= 1 (got ${guardedSymbols
-    .map((layer) => `${layer.id}:${layer.minzoom}`)
+  unguarded.length === 0,
+  `every MLT layer must carry an explicit minzoom >= 1 (unguarded: ${unguarded
+    .map((layer) => layer.id)
     .join(",")})`,
 );
 expect(
-  textLayer.minzoom === MLT_LABEL_MIN_ZOOM_DEFAULT,
-  `with no coverage floor mlt-text falls back to the default ${MLT_LABEL_MIN_ZOOM_DEFAULT} (got ${textLayer.minzoom})`,
+  mltLayers
+    .filter((layer) => layer.id !== "mlt-soundings" && layer.id !== "mlt-soundings-label")
+    .every((layer) => layer.minzoom === MLT_DETAIL_MIN_ZOOM_DEFAULT),
+  `with no coverage floor every MLT layer but the soundings pair carries the default ${MLT_DETAIL_MIN_ZOOM_DEFAULT}`,
+);
+expect(
+  mltLayers
+    .filter((layer) => layer.id === "mlt-soundings" || layer.id === "mlt-soundings-label")
+    .every((layer) => layer.minzoom === MLT_SOUNDINGS_LABEL_MIN_ZOOM),
+  "the soundings dots and label share the soundings floor",
+);
+expect(
+  textLayer.minzoom === MLT_DETAIL_MIN_ZOOM_DEFAULT,
+  `with no coverage floor mlt-text falls back to the default ${MLT_DETAIL_MIN_ZOOM_DEFAULT} (got ${textLayer.minzoom})`,
 );
 expect(
   soundingsLabel.minzoom === MLT_SOUNDINGS_LABEL_MIN_ZOOM,
   `with no coverage floor the soundings label keeps its ${MLT_SOUNDINGS_LABEL_MIN_ZOOM} floor`,
 );
 const z16Archive = { tile_type: "mlt", vector_layers: [...fullMltArchive.vector_layers], min_zoom: 0, max_zoom: 16 };
-const harbourFloors = mltChartLayers(z16Archive, palette, { labelMinZoom: 13 });
+const harbourFloors = mltChartLayers(z16Archive, palette, { detailMinZoom: 13 });
+expect(
+  harbourFloors.every((layer) => layer.minzoom === 13),
+  "every MLT layer must follow the coverage floor (harbour 13)",
+);
 expect(
   harbourFloors.find((layer) => layer.id === "mlt-text").minzoom === 13,
   "mlt-text must follow the coverage floor (harbour 13)",
@@ -821,10 +853,21 @@ expect(
   harbourFloors.find((layer) => layer.id === "mlt-soundings-label").minzoom === 13,
   "the soundings label must never sit below the coverage floor",
 );
-const coastalFloors = mltChartLayers(z16Archive, palette, { labelMinZoom: 9 });
+const coastalFloors = mltChartLayers(z16Archive, palette, { detailMinZoom: 9 });
 expect(
   coastalFloors.find((layer) => layer.id === "mlt-text").minzoom === 9,
   "mlt-text must follow a lower coverage floor (coastal 9)",
+);
+expect(
+  coastalFloors
+    .filter((layer) => layer.id !== "mlt-soundings" && layer.id !== "mlt-soundings-label")
+    .every((layer) => layer.minzoom === 9),
+  "every layer but the soundings pair follows the lower coverage floor (coastal 9)",
+);
+expect(
+  coastalFloors.find((layer) => layer.id === "mlt-soundings").minzoom ===
+    MLT_SOUNDINGS_LABEL_MIN_ZOOM,
+  "the soundings dots share the soundings floor (12) when the band floor is lower",
 );
 expect(
   coastalFloors.find((layer) => layer.id === "mlt-soundings-label").minzoom ===
@@ -833,19 +876,19 @@ expect(
 );
 const shortArchive = { tile_type: "mlt", vector_layers: [...fullMltArchive.vector_layers], min_zoom: 0, max_zoom: 9 };
 expect(
-  mltChartLayers(shortArchive, palette, { labelMinZoom: 13 }).find((layer) => layer.id === "mlt-text")
+  mltChartLayers(shortArchive, palette, { detailMinZoom: 13 }).find((layer) => layer.id === "mlt-text")
     .minzoom === 9,
   "a floor above the archive's ceiling is clamped to that ceiling — the label still shows",
 );
 expect(
-  mltLabelMinZoom({ min_zoom: 0, max_zoom: 16 }, null) === MLT_LABEL_MIN_ZOOM_DEFAULT &&
-    mltLabelMinZoom({ min_zoom: 0, max_zoom: 16 }, Number.NaN) === MLT_LABEL_MIN_ZOOM_DEFAULT &&
-    mltLabelMinZoom({ min_zoom: 0, max_zoom: 16 }, 0) === MLT_LABEL_MIN_ZOOM_DEFAULT &&
-    mltLabelMinZoom({ min_zoom: 0, max_zoom: 16 }, -3) === MLT_LABEL_MIN_ZOOM_DEFAULT,
+  mltDetailMinZoom({ min_zoom: 0, max_zoom: 16 }, null) === MLT_DETAIL_MIN_ZOOM_DEFAULT &&
+    mltDetailMinZoom({ min_zoom: 0, max_zoom: 16 }, Number.NaN) === MLT_DETAIL_MIN_ZOOM_DEFAULT &&
+    mltDetailMinZoom({ min_zoom: 0, max_zoom: 16 }, 0) === MLT_DETAIL_MIN_ZOOM_DEFAULT &&
+    mltDetailMinZoom({ min_zoom: 0, max_zoom: 16 }, -3) === MLT_DETAIL_MIN_ZOOM_DEFAULT,
   "a missing, zero or negative floor falls back to the default",
 );
 expect(
-  mltLabelMinZoom({}, 12) === 12 && mltLabelMinZoom({ min_zoom: 9, max_zoom: 15 }, 12) === 12,
+  mltDetailMinZoom({}, 12) === 12 && mltDetailMinZoom({ min_zoom: 9, max_zoom: 15 }, 12) === 12,
   "a fixture without zoom fields still produces a usable floor",
 );
 
@@ -855,7 +898,7 @@ const underlayLayers = mltChartLayers(
   { vector_layers: [...MLT_DRAWN_SOURCE_LAYERS], min_zoom: 9, max_zoom: 12 },
   palette,
   {
-    labelMinZoom: 9,
+    detailMinZoom: 9,
     sourceId: MLT_BACKDROP_SOURCE_ID,
     idPrefix: MLT_BACKDROP_LAYER_PREFIX,
     underlay: true,
@@ -894,6 +937,16 @@ const underlaySoundingsLabel = underlayLayers.find(
 expect(
   underlayText.minzoom === 9 && underlaySoundingsLabel.minzoom === MLT_SOUNDINGS_LABEL_MIN_ZOOM,
   `the underlay label zoom guards stay active (text ${underlayText.minzoom}, soundings ${underlaySoundingsLabel.minzoom})`,
+);
+expect(
+  underlayLayers
+    .filter(
+      (layer) =>
+        layer.id !== "mlt-backdrop-soundings" &&
+        layer.id !== "mlt-backdrop-soundings-label",
+    )
+    .every((layer) => layer.minzoom === 9),
+  "every underlay layer but the soundings pair carries the backdrop's detail floor (9)",
 );
 expect(
   underlayText.minzoom >= 1 && underlaySoundingsLabel.minzoom >= 1,
@@ -1085,8 +1138,9 @@ expect(
   "point_symbols.scale (a measured constant) must never drive icon-size or circle-radius",
 );
 expect(
-  iconLayer.minzoom === undefined,
-  "the sprite layer keeps the source zoom range — it is a mark, not a label",
+  iconLayer.minzoom === MLT_DETAIL_MIN_ZOOM_DEFAULT &&
+    dotLayer.minzoom === MLT_DETAIL_MIN_ZOOM_DEFAULT,
+  "the sprite + dot layers carry the detail floor — an unguarded mark drew ~16k icons at the opening zoom",
 );
 
 /* 8 — brightness paint coalescing (one requestAnimationFrame per burst) ---------------- */
@@ -1113,8 +1167,8 @@ for (const needle of ['if (event.code !== "KeyB") return;', "withScheme(current.
 // global `encoding: "mlt"` cannot appear by accident.
 const styleModule = read("src/chartStyle.ts");
 expect(
-  styleModule.includes("mltChartLayers(archive, palette, { labelMinZoom })"),
-  "chartStyle.ts must build the MLT layer group through mltChartLayers (with the label floor)",
+  styleModule.includes("mltChartLayers(archive, palette, { detailMinZoom })"),
+  "chartStyle.ts must build the MLT layer group through mltChartLayers (with the detail floor)",
 );
 expect(
   styleModule.includes("vectorSourceEncoding(archive)"),
@@ -1280,9 +1334,11 @@ if (problems.length > 0) {
 console.log(
   `Chart view-switch OK — ${checks} unit checks (single match, out-of-bounds, zoom mismatch, ` +
     "overlap tie-break, band priority, viewport fallback, MLT encoding + layer group + measured " +
-    "color_token/dash/width/text + point_symbols sprite mapping + 2-tier mlt-backdrop underlay " +
-    "group (namespaced ids, zoom guards, muted opacities), click-to-inspect " +
-    "filter/dedupe/s57/cap); ChartView debounced moveend/zoomend auto-switch with " +
-    "programmatic-move + pending-target guards; debounced MLT underlay re-plan (trigger counter, " +
-    "timer/listener teardown); single active archive preserved.",
+    "color_token/dash/width/text + point_symbols sprite mapping + detail zoom floor on EVERY MLT " +
+    "layer + 2-tier mlt-backdrop underlay group (namespaced ids, zoom guards, muted opacities), " +
+    "click-to-inspect filter/dedupe/s57/cap); ChartView debounced moveend/zoomend auto-switch " +
+    "with programmatic-move + pending-target guards; debounced MLT underlay re-plan with decision " +
+    "trace (trigger counter, timer/listener teardown); renderWorldCopies off + bottom-right zoom " +
+    "buttons (zoomBy → map.zoomTo, chart_zoom_controls); opening zoom = band floor; single active " +
+    "archive preserved.",
 );

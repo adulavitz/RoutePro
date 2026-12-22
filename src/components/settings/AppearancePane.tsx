@@ -24,6 +24,7 @@ export function AppearancePane({
   chartScheme,
   staleAfterDays,
   conversionAuto,
+  zoomControls,
   onChange,
   saving,
 }: {
@@ -33,6 +34,8 @@ export function AppearancePane({
   staleAfterDays: number;
   /** The persisted `chart_conversion_auto` preference (false = manual, visible log). */
   conversionAuto: boolean;
+  /** The persisted `chart_zoom_controls` preference (show the bottom-right `+` / `−` buttons). */
+  zoomControls: boolean;
   onChange: PaneProps["onChange"];
   saving: boolean;
 }) {
@@ -99,6 +102,18 @@ export function AppearancePane({
           }}
           hint="Days before a catalog entry is flagged stale in the chart catalog. 0 turns the flag off; nothing checks it unless the catalog is opened."
         />
+      </div>
+      <div className="ui-field">
+        <span className="ui-label">Map controls</span>
+        <ToggleList label="Map controls">
+          <Toggle
+            title="Show zoom buttons"
+            description="Show the circular + and − buttons in the bottom-right corner of the chart. Off hides them; the wheel, keyboard +/− and the HUD zoom readout stay available."
+            checked={zoomControls}
+            disabled={saving}
+            onChange={(next) => onChange({ chart_zoom_controls: next })}
+          />
+        </ToggleList>
       </div>
       <div className="ui-field">
         <span className="ui-label">ENC conversion</span>

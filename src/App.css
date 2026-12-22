@@ -857,6 +857,9 @@
 }
 
 .chart-view__map-frame {
+  /* One layout measure shared by the inspector width and the zoom cluster's offset while the
+     inspector is open — no second copy of the 360px figure. */
+  --chart-inspect-width: min(360px, calc(100% - 2 * var(--space-3)));
   position: relative;
   flex: 1 1 auto;
   min-block-size: 0;
@@ -970,7 +973,7 @@
   z-index: 120;
   display: flex;
   flex-direction: column;
-  inline-size: min(360px, calc(100% - 2 * var(--space-3)));
+  inline-size: var(--chart-inspect-width);
 }
 
 /* The rows scroll inside the card; the card never grows past half the frame. */
@@ -1005,6 +1008,51 @@
   cursor: pointer;
   color: var(--text-dim);
   font-size: var(--text-xs);
+}
+
+/* The bottom-right `+` / `−` zoom buttons (`ChartView.tsx`): a sibling of the MapLibre container,
+   inset by `--space-3` — above the status bar (which lives outside the frame), clear of the HUD
+   (bottom-centre) and the ruler (bottom-left).  The plate, ink and hairline read the scheme-switched
+   `--chart-*` chrome tokens exactly as the HUD does, so Day, Dusk and Night keep their measured
+   contrast floors; `chart-zoom--transparent` drops the plate for bare glyphs.  While the inspector is
+   open the cluster steps aside by the inspector's own width so the two never overlap.  Layout and
+   chrome only; the buttons are the approved `Button` (radius `full`). */
+.chart-zoom {
+  position: absolute;
+  inset-block-end: var(--space-3);
+  inset-inline-end: var(--space-3);
+  z-index: 110;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.chart-view__map-frame:has(.chart-inspect) .chart-zoom {
+  inset-inline-end: calc(var(--chart-inspect-width) + 2 * var(--space-3));
+}
+
+.chart-zoom .chart-zoom__btn {
+  background: var(--chart-hud-surface);
+  border-color: var(--chart-rim);
+  color: var(--chart-text);
+  box-shadow: var(--shadow-raised);
+}
+
+.chart-zoom .chart-zoom__btn:hover:not(:disabled) {
+  background: var(--chart-hud-surface);
+  border-color: var(--chart-text);
+  color: var(--chart-text);
+}
+
+.chart-zoom--transparent .chart-zoom__btn {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.chart-zoom--transparent .chart-zoom__btn:hover:not(:disabled) {
+  background: var(--chart-hud-surface);
+  border-color: var(--chart-rim);
 }
 
 /* The adaptive nautical ruler (`ChartView.tsx`): a sibling of the MapLibre container at the

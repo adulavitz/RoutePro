@@ -41,7 +41,7 @@ import type { ViewSnapshot } from "./chartViewState";
 /** The active-archive fields the underlay decision reads. */
 export type MltBackdropActive = Pick<
   ChartArchiveInfo,
-  "archive_id" | "tile_type" | "bounds" | "min_zoom" | "max_zoom"
+  "archive_id" | "tile_type" | "bounds" | "min_zoom" | "max_zoom" | "band"
 >;
 
 /** Everything the decision needs: the active archive, the installed coverage and the sensed view. */
@@ -121,41 +121,171 @@ function coarserThan(
   return candidate.max_zoom < active.max_zoom;
 }
 
+/** How many candidate rows the diagnostic trace carries (eligible rows first). */
+export const MLT_BACKDROP_TRACE_LIMIT = 8;
+
+/** One installed MLT row's measured verdict in the underlay decision. */
+export interface MltBackdropCandidateTrace {
+  archive_id: string;
+  band: string;
+  band_priority: number | null;
+  min_zoom: number;
+  max_zoom: number;
+  /** `"eligible"`, or the measured reason the row was rejected. */
+  verdict: string;
+}
+
+/** The full decision: the chosen archive (or `null`), why, and the bounded candidate verdicts. */
+export interface MltBackdropDecision {
+  archive: ChartCoverage | null;
+  /** One sentence: why this archive was chosen, or why there is none. */
+  reason: string;
+  /** Installed MLT rows examined — eligible rows first, bounded to the trace limit. */
+  candidates: MltBackdropCandidateTrace[];
+  /** Installed rows that are not MLT at all (counted, not listed individually). */
+  nonMltRows: number;
+}
+
+function zoomText(zoom: number): string {
+  return Number.isFinite(zoom) ? String(Math.round(zoom * 10) / 10) : "NaN";
+}
+
+/** Eligible rows first, then the rejects — bounded so a 341-cell install cannot flood the log. */
+function boundTrace(
+  traces: readonly MltBackdropCandidateTrace[],
+  eligible: ReadonlySet<string>,
+): MltBackdropCandidateTrace[] {
+  const accepted = traces.filter((trace) => eligible.has(trace.archive_id));
+  const rejected = traces.filter((trace) => !eligible.has(trace.archive_id));
+  return [...accepted, ...rejected].slice(0, MLT_BACKDROP_TRACE_LIMIT);
+}
+
+/**
+ * The full MLT underlay decision with its measured trace — the one implementation
+ * `pickMltBackdrop` and the view's diagnostic log both read, so the logged reason can never drift
+ * from the chosen archive.  Pure: identical inputs answer an identical decision.
+ */
+export function decideMltBackdrop(input: MltBackdropInput): MltBackdropDecision {
+  const { active, archives, view } = input;
+  const nonMltRows = archives.filter((row) => row.tile_type !== "mlt").length;
+  const none = (reason: string): MltBackdropDecision => ({
+    archive: null,
+    reason,
+    candidates: [],
+    nonMltRows,
+  });
+  if (active === null) return none("no active archive — the underlay needs a foreground MLT chart");
+  if (active.tile_type !== "mlt") {
+    return none(`active ${active.archive_id} is ${active.tile_type || "untiered"} (not MLT) — no MLT underlay`);
+  }
+  if (!boundsFinite(active.bounds)) {
+    return none(`active ${active.archive_id} has non-finite bounds — the fill cannot be measured`);
+  }
+  const viewport = view.bounds;
+  if (viewport === null || !boundsFinite(viewport)) {
+    return none("the viewport bounds are not readable — no evidence of a gap");
+  }
+  if (!Number.isFinite(view.zoom)) return none("the view zoom is not finite");
+  const activeRow = archives.find((row) => row.archive_id === active.archive_id);
+  const activeFloor =
+    activeRow && Number.isFinite(activeRow.min_zoom) ? activeRow.min_zoom : active.min_zoom;
+  if (activeFillsViewport(active, activeRow, view)) {
+    return none(
+      `the active cell fills the viewport at z${zoomText(view.zoom)} (active floor z${activeFloor})`,
+    );
+  }
+  const activePriority = activeRow?.band_priority ?? null;
+  const traces: MltBackdropCandidateTrace[] = [];
+  const eligible = new Set<string>();
+  for (const row of archives) {
+    if (row.archive_id === active.archive_id || row.tile_type !== "mlt") continue;
+    let verdict: string | null = null;
+    if (!usableMltCoverageRow(row)) {
+      verdict = "bounds/zoom not finite";
+    } else if (!coarserThan(row, active, activePriority)) {
+      verdict = `not coarser (band ${row.band || "none"}, priority ${row.band_priority ?? "none"}, max z${row.max_zoom})`;
+    } else if (row.min_zoom > view.zoom) {
+      verdict = `floor z${row.min_zoom} > view z${zoomText(view.zoom)}`;
+    } else if (!boundsIntersect(row.bounds, viewport)) {
+      verdict = "outside the view";
+    }
+    traces.push({
+      archive_id: row.archive_id,
+      band: row.band,
+      band_priority: row.band_priority,
+      min_zoom: row.min_zoom,
+      max_zoom: row.max_zoom,
+      verdict: verdict ?? "eligible",
+    });
+    if (verdict === null) eligible.add(row.archive_id);
+  }
+  if (eligible.size === 0) {
+    return {
+      archive: null,
+      reason:
+        `no installed MLT archive is coarser and drawable at z${zoomText(view.zoom)} ` +
+        `(${traces.length} MLT candidate row(s) rejected, ${nonMltRows} non-MLT row(s))`,
+      candidates: boundTrace(traces, eligible),
+      nonMltRows,
+    };
+  }
+  const ranked = archives
+    .filter((row) => eligible.has(row.archive_id))
+    .sort((a, b) => {
+      const coversA = boundsContainBounds(a.bounds, viewport) ? 1 : 0;
+      const coversB = boundsContainBounds(b.bounds, viewport) ? 1 : 0;
+      if (coversA !== coversB) return coversB - coversA;
+      const overlap = boundsOverlapArea(b.bounds, viewport) - boundsOverlapArea(a.bounds, viewport);
+      if (Math.abs(overlap) > AREA_EPSILON) return overlap;
+      const priorityA = a.band_priority ?? -1;
+      const priorityB = b.band_priority ?? -1;
+      if (priorityA !== priorityB) return priorityB - priorityA;
+      const area = boundsArea(a.bounds) - boundsArea(b.bounds);
+      if (Math.abs(area) > AREA_EPSILON) return area;
+      return compareArchiveId(a.archive_id, b.archive_id);
+    });
+  const archive = ranked[0] ?? null;
+  return {
+    archive,
+    reason: archive
+      ? `coarser ${archive.band || "MLT"} archive ${archive.archive_id} (z${archive.min_zoom}-${archive.max_zoom}) covers the viewport's missing edges at z${zoomText(view.zoom)}`
+      : "no candidate row",
+    candidates: boundTrace(traces, eligible),
+    nonMltRows,
+  };
+}
+
 /**
  * The deterministic MLT underlay archive for one view, or `null` when none qualifies (rules 1–5).
- * Pure and idempotent: identical inputs answer the same coverage row (or `null`).
+ * Pure and idempotent: identical inputs answer the same coverage row (or `null`).  Thin wrapper over
+ * `decideMltBackdrop`, so the plan and the diagnostic log share one derivation.
  */
 export function pickMltBackdrop(input: MltBackdropInput): ChartCoverage | null {
-  const { active, archives, view } = input;
-  if (active === null || active.tile_type !== "mlt" || !boundsFinite(active.bounds)) return null;
-  const viewport = view.bounds;
-  if (viewport === null || !boundsFinite(viewport)) return null;
-  if (!Number.isFinite(view.zoom)) return null;
-  const activeRow = archives.find((row) => row.archive_id === active.archive_id);
-  if (activeFillsViewport(active, activeRow, view)) return null;
-  const activePriority = activeRow?.band_priority ?? null;
-  const candidates = archives.filter(
-    (row) =>
-      row.archive_id !== active.archive_id &&
-      usableMltCoverageRow(row) &&
-      row.min_zoom <= view.zoom &&
-      coarserThan(row, active, activePriority) &&
-      boundsIntersect(row.bounds, viewport),
+  return decideMltBackdrop(input).archive;
+}
+
+/**
+ * One diagnostic line for the decision — the inputs it read, the outcome, and each candidate's
+ * measured verdict (so a rejected row names its reason, e.g. `floor z9 > view z7.5`).
+ */
+export function describeMltBackdrop(
+  input: MltBackdropInput,
+  decision: MltBackdropDecision = decideMltBackdrop(input),
+): string {
+  const active = input.active;
+  const activeText = active
+    ? `${active.archive_id}(${active.band || "no band"}, z${active.min_zoom}-${active.max_zoom})`
+    : "none";
+  const viewText = `z${zoomText(input.view.zoom)}${input.view.bounds === null ? " (no bounds)" : ""}`;
+  const candidates =
+    decision.candidates.length === 0
+      ? "none"
+      : decision.candidates
+          .map((candidate) => `${candidate.archive_id}[${candidate.verdict}]`)
+          .join(", ");
+  return (
+    `active ${activeText} view ${viewText} → ${decision.archive?.archive_id ?? "none"} ` +
+    `(${decision.reason}); candidates: ${candidates}; non-MLT rows ${decision.nonMltRows}`
   );
-  if (candidates.length === 0) return null;
-  const ranked = [...candidates].sort((a, b) => {
-    const coversA = boundsContainBounds(a.bounds, viewport) ? 1 : 0;
-    const coversB = boundsContainBounds(b.bounds, viewport) ? 1 : 0;
-    if (coversA !== coversB) return coversB - coversA;
-    const overlap = boundsOverlapArea(b.bounds, viewport) - boundsOverlapArea(a.bounds, viewport);
-    if (Math.abs(overlap) > AREA_EPSILON) return overlap;
-    const priorityA = a.band_priority ?? -1;
-    const priorityB = b.band_priority ?? -1;
-    if (priorityA !== priorityB) return priorityB - priorityA;
-    const area = boundsArea(a.bounds) - boundsArea(b.bounds);
-    if (Math.abs(area) > AREA_EPSILON) return area;
-    return compareArchiveId(a.archive_id, b.archive_id);
-  });
-  return ranked[0] ?? null;
 }
 

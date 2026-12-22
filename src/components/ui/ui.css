@@ -159,13 +159,18 @@
   cursor: default;
 }
 
-/* Radii — the only two a control may use (Rule 7 clause 1). */
+/* Radii — the only three a control may use (Rule 7 clause 1). */
 .ui-btn--radius-md {
   border-radius: var(--radius-md);
 }
 
 .ui-btn--radius-lg {
   border-radius: var(--radius-lg);
+}
+
+/* `--radius-full`: a pill, or a circle on a square (`icon` size) button. */
+.ui-btn--radius-full {
+  border-radius: var(--radius-full);
 }
 
 .ui-btn--sm {
@@ -960,8 +965,10 @@
 
 /* ------------------------------------------------------------ refinements -- */
 
-/* Leading glyph slot (Button) and decorative header glyph (CardHeader). */
+/* Leading glyph slot (Button), centred glyph (Button) and decorative header glyph (CardHeader).
+   `line-height: 1` + flex centring is what keeps a `+` / `−` optically centred in a round button. */
 .ui-btn__icon,
+.ui-btn__glyph,
 .ui-card__icon {
   display: inline-flex;
   flex: 0 0 auto;

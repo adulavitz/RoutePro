@@ -673,14 +673,14 @@ function effectiveFloorFor(archive: ChartArchiveInfo, coverage: ChartCoverage[])
  * `archive.archive_id` appears in the tile URL on purpose: MapLibre caches by URL, so a swap to a
  * different archive must produce a different URL or the old tiles would survive the swap.
  *
- * `labelMinZoom` is the archive's effective floor (`effectiveFloorFor`); the MLT branch hands it
- * to `mltChartLayers` so its label layers carry the zoom guard.  It plays no part in the S-57
- * (MVT) branch, whose layer zoom bands come from the archive metadata.
+ * `detailMinZoom` is the archive's effective band floor (`effectiveFloorFor`); the MLT branch hands
+ * it to `mltChartLayers` so every layer of the group carries the detail zoom guard.  It plays no
+ * part in the S-57 (MVT) branch, whose layer zoom bands come from the archive metadata.
  */
 function chartSourceAndLayers(
   archive: ChartArchiveInfo,
   palette: ChartPalette,
-  labelMinZoom: number | null = null,
+  detailMinZoom: number | null = null,
 ): {
   source: ChartStyle["sources"];
   layers: ChartStyle["layers"];
@@ -840,7 +840,7 @@ function chartSourceAndLayers(
   // layer references is never fetched.  So the MLT group replaces the S-57 group instead.
   const filtered =
     archive.tile_type === "mlt"
-      ? mltChartLayers(archive, palette, { labelMinZoom })
+      ? mltChartLayers(archive, palette, { detailMinZoom })
       : layers.filter((layer) => {
           const sourceLayer = "source-layer" in layer ? layer["source-layer"] : undefined;
           return present.has(String(sourceLayer ?? ""));
@@ -915,9 +915,9 @@ function mltBackdropSourceAndLayers(
       },
       palette,
       {
-        // The backdrop's band floor is its label guard, exactly as the active archive's coverage
-        // floor guards `mlt-text` / `mlt-soundings-label`.
-        labelMinZoom: row.min_zoom,
+        // The backdrop's band floor is its detail floor, exactly as the active archive's coverage
+        // floor gates every layer of its group (`mlt-areas` … `mlt-text`).
+        detailMinZoom: row.min_zoom,
         sourceId: MLT_BACKDROP_SOURCE_ID,
         idPrefix: MLT_BACKDROP_LAYER_PREFIX,
         underlay: true,

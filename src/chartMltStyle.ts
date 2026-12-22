@@ -35,7 +35,7 @@
  *     constant `point_symbols.scale` is never a size.
  *   • **Two tiers, one builder.**  `sourceId` / `idPrefix` / `underlay` let the same group be the
  *     active chart (`"chart"`, `mlt-*`) or the coarser 2-tier backdrop beneath it
- *     (`"mlt-backdrop"`, `mlt-backdrop-*`, slightly muted opacities, the same label zoom guards).
+ *     (`"mlt-backdrop"`, `mlt-backdrop-*`, slightly muted opacities, the same detail zoom guards).
  *     The two tiers never share a layer id or source id.
  *
  * Colour comes from the same `ChartPalette` roles as the MVT layers (`--chart-*` tokens, resolved
@@ -80,15 +80,21 @@ export const MLT_SOURCE_LAYERS = {
 export const MLT_EXCLUDED_SOURCE_LAYERS: ReadonlyArray<string> = [MLT_SOURCE_LAYERS.pickAreas];
 
 /**
- * Zoom floor for the MLT label layers when no coverage row names the archive.
+ * Zoom floor for the MLT detail group (fills, linework, marks and labels) when no coverage row
+ * names the archive.
  *
- * A pre-baked archive's own header says `min_zoom = 0` and its low-zoom tiles carry generalised
- * labels — measured: the harbour cell US5FOCCA bakes ONE text feature ("Devils Island", font 10)
- * into every tile from z0 to z11, so an unguarded `mlt-text` draws that label at every zoom.  The
- * real floor is the band floor the backend publishes on `ChartCoverage.min_zoom`; this constant is
- * only the fallback when the caller has no coverage row (the approach band's floor).
+ * A pre-baked archive's own header says `min_zoom = 0` and every low-zoom tile carries the same
+ * detail — measured: the harbour cell US5FOCCA bakes ONE text feature ("Devils Island", font 10)
+ * into every tile from z0 to z11, and the Gulf of America cell (US2GOACC, general band, header
+ * z0–9) serves a z0 tile holding the whole cell's marks and linework.  Every MLT layer therefore
+ * carries this floor as its `minzoom`: without it the opening view at z0 drew one cell's ~16k
+ * point symbols and every line/sector at constant pixel size inside a few hundred pixels — the
+ * "sector ring" mass.  The real floor is the band floor the backend publishes on
+ * `ChartCoverage.min_zoom`; this constant is the fallback when the caller has no coverage row (the
+ * approach band's floor).  The MVT (converted NOAA) charts get the same gate from their source's
+ * own `min_zoom = 9`.
  */
-export const MLT_LABEL_MIN_ZOOM_DEFAULT = 11;
+export const MLT_DETAIL_MIN_ZOOM_DEFAULT = 11;
 
 /** Zoom floor for the sounding numerals — never below this, never below the band floor. */
 export const MLT_SOUNDINGS_LABEL_MIN_ZOOM = 12;
@@ -125,10 +131,10 @@ export const MLT_UNDERLAY_OPACITY = {
   text: 0.72,
 } as const;
 
-/** Options for `mltChartLayers`: the zoom guard the label layers carry and the tier they belong to. */
+/** Options for `mltChartLayers`: the detail zoom floor the group carries and the tier it belongs to. */
 export interface MltLayerOptions {
-  /** The archive's effective zoom floor (`ChartCoverage.min_zoom`); `null`/absent → the default. */
-  labelMinZoom?: number | null;
+  /** The archive's effective band floor (`ChartCoverage.min_zoom`) — the detail floor; absent → the default. */
+  detailMinZoom?: number | null;
   /** The MapLibre source id every layer references (default `CHART_SOURCE_ID`, `"chart"`). */
   sourceId?: string;
   /** The layer-id prefix (default `"mlt-"`; the backdrop tier uses `MLT_BACKDROP_LAYER_PREFIX`). */
@@ -137,20 +143,20 @@ export interface MltLayerOptions {
   underlay?: boolean;
 }
 
-/** The archive fields the label zoom guard reads (both optional — a fixture may omit them). */
+/** The archive fields the detail zoom floor reads (both optional — a fixture may omit them). */
 export type MltZoomLike = Partial<Pick<ChartArchiveInfo, "min_zoom" | "max_zoom">>;
 
 /**
- * The zoom floor a label layer uses, bounded to the archive's own range: never below the archive's
- * declared floor, never above its ceiling (a floor above the ceiling would hide the label inside
- * the source's whole range).  A missing or unusable request falls back to
- * [`MLT_LABEL_MIN_ZOOM_DEFAULT`].
+ * The zoom floor the MLT detail group uses, bounded to the archive's own range: never below the
+ * archive's declared floor, never above its ceiling (a floor above the ceiling would hide the
+ * whole group inside the source's range).  A missing or unusable request falls back to
+ * [`MLT_DETAIL_MIN_ZOOM_DEFAULT`].
  */
-export function mltLabelMinZoom(archive: MltZoomLike, requested?: number | null): number {
+export function mltDetailMinZoom(archive: MltZoomLike, requested?: number | null): number {
   const wanted =
     typeof requested === "number" && Number.isFinite(requested) && requested > 0
       ? requested
-      : MLT_LABEL_MIN_ZOOM_DEFAULT;
+      : MLT_DETAIL_MIN_ZOOM_DEFAULT;
   const floor = Number.isFinite(archive.min_zoom) ? (archive.min_zoom as number) : 0;
   const ceiling = Number.isFinite(archive.max_zoom) ? (archive.max_zoom as number) : wanted;
   return Math.min(ceiling, Math.max(floor, wanted));
@@ -323,7 +329,9 @@ export function textOffsetExpression(): unknown {
  * Only the source-layers present in `archive.vector_layers` produce a layer.  Colour comes from
  * the measured `color_token` table (`chartColorTokens`) with the layer-type role as the default;
  * `point_symbols`, `soundings` and `area_patterns` carry no `color_token` in the measured corpus
- * and keep their layer-type role.
+ * and keep their layer-type role.  Every layer carries the detail zoom floor as its `minzoom`
+ * (the archive's effective band floor, never the pre-baked header's 0), so below the floor the
+ * group draws nothing.
  */
 export function mltChartLayers(
   archive: Pick<ChartArchiveInfo, "vector_layers"> & MltZoomLike,
@@ -338,11 +346,15 @@ export function mltChartLayers(
   const sourceId = options.sourceId ?? CHART_SOURCE_ID;
   const prefix = options.idPrefix ?? "mlt-";
   const underlay = options.underlay === true;
-  // The label zoom guard: the archive's effective floor (band floor) — never the header's 0.
-  const labelFloor = mltLabelMinZoom(archive, options.labelMinZoom);
-  const soundingsFloor = mltLabelMinZoom(
+  // The detail floor: the archive's effective band floor (never the header's 0 — a pre-baked
+  // archive carries its whole cell's detail in every low-zoom tile).  Every layer below carries it
+  // as `minzoom`, so below the band floor the chart draws nothing and the coarser tier (or the
+  // shipped land backdrop) shows instead — the same gate the MVT charts get from their source's
+  // `min_zoom`.
+  const detailFloor = mltDetailMinZoom(archive, options.detailMinZoom);
+  const soundingsFloor = mltDetailMinZoom(
     archive,
-    Math.max(MLT_SOUNDINGS_LABEL_MIN_ZOOM, labelFloor),
+    Math.max(MLT_SOUNDINGS_LABEL_MIN_ZOOM, detailFloor),
   );
   const colourByToken = (fallback: ChartColorRole) =>
     tokenMatch("color_token", CHART_COLOR_TOKEN_ROLES, palette, fallback);
@@ -354,6 +366,7 @@ export function mltChartLayers(
       type: "fill",
       source: sourceId,
       "source-layer": MLT_SOURCE_LAYERS.areas,
+      minzoom: detailFloor,
       // Opaque on the active chart: S-52 fills are specified values and an alpha would blend them
       // into colours the table does not name (the palette module's own rule).  The token decides
       // land vs water.  The backdrop tier alone carries a de-emphasis fill-opacity so the coarser
@@ -372,6 +385,7 @@ export function mltChartLayers(
       type: "fill",
       source: sourceId,
       "source-layer": MLT_SOURCE_LAYERS.areaPatterns,
+      minzoom: detailFloor,
       paint: {
         "fill-color": palette.waterMid,
         "fill-opacity": underlay ? MLT_UNDERLAY_OPACITY.patternFill : 0.25,
@@ -387,13 +401,16 @@ export function mltChartLayers(
       ...(dashed ? { "line-dasharray": [...MLT_DASHED_PATTERN] } : {}),
     });
     // `line-dasharray` is a data-CONSTANT paint property, so the measured `dash` string
-    // ("solid" | "dashed") is expressed as two layers over the same source-layer.
+    // ("solid" | "dashed") is expressed as two layers over the same source-layer.  Both carry the
+    // detail floor: light-sector arcs and every other line draw at a constant pixel width, so
+    // below the band floor they collapse into an ink mass rather than linework.
     layers.push(
       {
         id: `${prefix}lines-solid`,
         type: "line",
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.lines,
+        minzoom: detailFloor,
         filter: ["!=", ["get", "dash"], "dashed"],
         paint: linePaint(false),
       },
@@ -402,6 +419,7 @@ export function mltChartLayers(
         type: "line",
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.lines,
+        minzoom: detailFloor,
         filter: ["==", ["get", "dash"], "dashed"],
         paint: linePaint(true),
       },
@@ -422,6 +440,7 @@ export function mltChartLayers(
         type: "circle",
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.pointSymbols,
+        minzoom: detailFloor,
         filter: pointSymbolCircleFilter() as FilterSpecification,
         paint: {
           // A NEUTRAL fallback mark, never a symbol colour: `--chart-navaid` is CHYLW (the yellow
@@ -440,6 +459,10 @@ export function mltChartLayers(
         type: "symbol",
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.pointSymbols,
+        // A mark is gated at the same detail floor as the labels: the archive bakes all ~16k point
+        // features into its z0 tile, and an unguarded icon layer drew them at 0.7 size across a few
+        // hundred pixels at the opening zoom.
+        minzoom: detailFloor,
         filter: pointSymbolIconFilter() as FilterSpecification,
         layout: {
           "icon-image": pointSymbolIconExpression() as SymbolLayout["icon-image"],
@@ -464,6 +487,7 @@ export function mltChartLayers(
         type: "circle",
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.soundings,
+        minzoom: soundingsFloor,
         paint: {
           "circle-color": palette.text,
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 1.2, 16, 2],
@@ -511,10 +535,10 @@ export function mltChartLayers(
       type: "symbol",
       source: sourceId,
       "source-layer": MLT_SOURCE_LAYERS.text,
-      // The zoom guard: the archive's effective floor.  A pre-baked archive bakes generalised
-      // labels into its low-zoom tiles (one "Devils Island" at z0–z11 in US5FOCCA) while its
-      // header still says `min_zoom = 0`, so without this the label draws at every zoom.
-      minzoom: labelFloor,
+      // The zoom guard: the archive's effective band floor.  A pre-baked archive bakes generalised
+      // labels into its low-zoom tiles (one "Devils Island" at z0–z11 in US5FOCCA) while its header
+      // still says `min_zoom = 0`, so without this the label draws at every zoom.
+      minzoom: detailFloor,
       layout: {
         "text-field": ["get", "text"],
         "text-font": [CHART_FONT_STACK],

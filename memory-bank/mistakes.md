@@ -410,3 +410,42 @@ Two silent surprises while building the Natural Earth backdrop (`scripts/chart-p
 - **Pitfall:** the depth-2 skip rule covered only `.txt` files; the next real bundle (`US4LA1GK`) failed on `ENC_ROOT/CATALOG.031` (the S-57 exchange-set catalog at the bundle root, distinct from the cell's own `ENC_ROOT/<CELL>/CATALOG.031`).
 - **Fix:** `extract_bundle` skips regular depth-2 `ENC_ROOT/` files that are either `.txt` (case-insensitive) or `CATALOG.031` (case-insensitive), without extracting; cell `ENC_ROOT/<CELL>/CATALOG.031` is still extracted, and traversal, backslashes, symlinks, directories, depth-1 files and nested foreign roots stay refused.
 - **Detected:** 2026-12-19, live NOAA bundle download for `US4LA1GK`.
+
+## 31. A Second MapLibre Source Is Not Served Just Because It Is in the Style (and a Pre-Baked z0 Tile Is the Whole Cell)
+
+Two measured root causes behind the 2026-12-22 report ("opening sector-ring explosion around
+z0.6" + "2-tier MLT underlay not filling the viewport edges at z7.5"):
+
+- **Pitfall (underlay invisible):** the plan, the `mlt-backdrop` source and its `mlt-backdrop-*`
+  layers were all built correctly (the log even printed `MLT backdrop underlay 04438b57ad0bcfe2
+  beneath 294b7ac8e0b71578`), yet no underlay tile ever rendered — `chart_api::routed_tile`
+  served only the ACTIVE archive and the app-owned land backdrop, so every request naming the
+  underlay's archive id was answered as a "tile in flight during the swap" (empty) and logged once
+  as stale. **Fix:** the router now answers an INSTALLED archive by its id
+  (`ChartStore::installed_tile` → `InstalledLookup::{Found,Empty,NotInstalled}`, `RoutedTile::
+  Underlay`), reading through the bounded reader LRU (active promoted first, so an underlay read
+  never evicts the foreground reader); an inventory row is the only thing that answers
+  (`NotInstalled` = no row → the stale-swap branch; `Empty` = row present but the file vanished or
+  the zoom is out of range, recorded at `debug` — never a per-tile `warn`, and `status()` keeps the
+  one missing-file warning), and a zoom outside the archive's own range still answers empty rather
+  than an error.
+  The pre-existing "stale id" test was updated: an installed-but-inactive archive now answers its
+  own tiles; a non-installed id is still the empty stale answer.
+- **Pitfall (opening explosion):** the Gulf of America MLT cell (US2GOACC) has header
+  `min_zoom 0`, `max_zoom 9`, `center_zoom 0` and a **z0 tile containing the whole cell** (20 KB of
+  uncompressed features); `applyDisplayPlan` framed an explicit activation at
+  `max(header min_zoom, center_zoom)` = z0, and only the two LABEL layers carried a zoom floor —
+  `mlt-areas` / `mlt-lines` / `mlt-point-symbols` / `mlt-soundings` drew all ~16k point symbols and
+  every line/sector at constant pixel size inside a few hundred pixels, repeated across world
+  copies. **Fix:** an explicit activation now opens at the active coverage row's EFFECTIVE band
+  floor (`ChartCoverage.min_zoom` — general 7, coastal 9, approach 11, harbour 13), the MLT detail
+  floor (`mltDetailMinZoom`) is carried as `minzoom` on EVERY MLT layer, and the map is created
+  with `renderWorldCopies: false`. The MVT (converted NOAA) charts already had this gate from
+  their source `min_zoom = 9`.
+- **Why it hid:** the underlay log line reported the SELECTION, not the tile delivery, and a
+  single-line `a tile request named archive … while … is active` was easy to read as the swap
+  noise it always was. The new trace (`[chart] MLT backdrop trace — active … view … → …;
+  candidates: <id>[floor z9 > view z7.5], …`) plus `[chart] underlay archive <id> served its first
+  tile over IPC` make both halves observable.
+- **Detected:** 2026-12-22, operator report + `tauri-master-template.log` tail (the stale-id line
+  named the underlay archive id) + `pmtiles show` on the installed cell.

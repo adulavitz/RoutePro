@@ -21,6 +21,8 @@ export interface AppSettings {
   chart_stale_after_days: number;
   /** Auto-start ENC conversion after a bundle download (false = manual, visible log). */
   chart_conversion_auto: boolean;
+  /** Show the bottom-right `+` / `−` zoom buttons on the chart surface (default: visible). */
+  chart_zoom_controls: boolean;
   alerts_enabled: boolean;
   alert_provider_switch: boolean;
   alert_link_loss: boolean;
@@ -40,6 +42,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   chart_brightness: 1,
   chart_stale_after_days: 180,
   chart_conversion_auto: false,
+  chart_zoom_controls: true,
   alerts_enabled: true,
   alert_provider_switch: true,
   alert_link_loss: true,

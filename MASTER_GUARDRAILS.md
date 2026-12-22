@@ -82,7 +82,11 @@
   tile), `Card` (+ `CardHeader` / `CardBody` / `CardFooter`), `Badge` (+ its `glow` halo), `Modal`
   (+ `inert` for stacked dialogs and `sm`/`md`/`lg` sizes), `Popover` (the anchored disclosure),
   `Progress` (the native `<progress>` meter), `Spinner` (the indeterminate mark), `Toast` (+
-  `ToastRegion` / `useToasts`), plus the `ui-*` layout and typography primitives in `ui.css`
+  `ToastRegion` / `useToasts`), plus the `ui-*` layout and typography primitives in `ui.css`.
+  `Button` radii are `md`, `lg` and `full` (`--radius-full` — a round glyph button is an `icon`
+  size with `radius="full"` and a `ui-btn__glyph` centred glyph); the chart's bottom-right `+` /
+  `−` zoom buttons are that `Button` in a `chart-zoom` cluster styled from the `--chart-*` chrome
+  tokens (visibility = the persisted `chart_zoom_controls` preference).
   (`ui-stack`, `ui-cluster`, `ui-field`, `ui-label`, `ui-hint`, `ui-defrow`, `ui-scroll`).
   `FieldHeader` is the internal label/help row `Input`, `Textarea`, `Slider` and `Combobox`
   compose — it is deliberately **not** in the barrel, because the inventory is what views build

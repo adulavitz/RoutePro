@@ -66,6 +66,9 @@ pub struct AppSettings {
     /// Automatically start ENC conversion after a bundle download.  Defaults to `false` — manual,
     /// visible-log conversion during bring-up; `true` opens the conversion run automatically.
     pub chart_conversion_auto: bool,
+    /// Show the bottom-right `+` / `−` zoom buttons on the chart surface.  Defaults to `true`
+    /// (visible) — the map-chrome visibility switch the future menu reads as well.
+    pub chart_zoom_controls: bool,
     /// Master switch for every audible cue.
     pub alerts_enabled: bool,
     /// Cue on a provider swap.
@@ -95,6 +98,7 @@ impl Default for AppSettings {
             chart_brightness: BRIGHTNESS_MAX,
             chart_stale_after_days: STALE_DAYS_DEFAULT,
             chart_conversion_auto: false,
+            chart_zoom_controls: true,
             alerts_enabled: true,
             alert_provider_switch: true,
             alert_link_loss: true,
@@ -287,6 +291,19 @@ mod tests {
     fn legacy_settings_get_the_default_staleness_threshold() {
         let parsed: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy JSON");
         assert_eq!(parsed.chart_stale_after_days, STALE_DAYS_DEFAULT);
+    }
+
+    #[test]
+    fn legacy_settings_show_the_zoom_buttons_by_default() {
+        let parsed: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy JSON");
+        assert!(parsed.chart_zoom_controls, "a legacy settings.json shows the zoom buttons");
+        assert!(AppSettings::default().chart_zoom_controls);
+        let hidden = AppSettings {
+            chart_zoom_controls: false,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert!(!hidden.chart_zoom_controls, "an explicit off stays off");
     }
 
     #[test]

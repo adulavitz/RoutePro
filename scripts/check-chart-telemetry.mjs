@@ -54,6 +54,7 @@ import {
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APP_CSS = path.join(REPO_ROOT, "src", "App.css");
+const UI_CSS = path.join(REPO_ROOT, "src", "components", "ui", "ui.css");
 const CHART_VIEW = path.join(REPO_ROOT, "src", "components", "ChartView.tsx");
 const DISPLAY_SECTION = path.join(
   REPO_ROOT,
@@ -402,6 +403,7 @@ if (coverageNotice(SAMPLE_ARCHIVE, "in") !== "Chart detail is in view.") {
 /* 2 — zero-reflow and scheme-safe chrome in App.css --------------------------- */
 
 const css = stripComments(read(APP_CSS));
+const uiCss = stripComments(read(UI_CSS));
 
 /** The body of one flat top-level rule, or null when the selector is absent. */
 function ruleBody(selector) {
@@ -500,6 +502,31 @@ if (scaleNightHalo === null || !scaleNightHalo.includes("var(--chart-halo-dark)"
 expectDecl(".chart-scale__seg", "border-inline-end: 1px solid var(--chart-rim);");
 expectDecl(".chart-scale__seg", "background: var(--chart-hud-surface);");
 expectDecl(".chart-scale__seg:nth-child(even)", "background: var(--chart-rim);");
+// The bottom-right zoom buttons: a token-styled map-chrome cluster (the Button primitive, radius
+// full).  Opaque plate by default on the scheme-switched `--chart-*` chrome tokens; the
+// `chart-zoom--transparent` modifier drops the plate for bare glyphs.  Inset clear of the HUD
+// centre and the status bar, and it steps aside while the inspector is open.
+expectDecl(".chart-zoom", "position: absolute;");
+expectDecl(".chart-zoom", "inset-block-end: var(--space-3);");
+expectDecl(".chart-zoom", "inset-inline-end: var(--space-3);");
+expectDecl(".chart-zoom .chart-zoom__btn", "background: var(--chart-hud-surface);");
+expectDecl(".chart-zoom .chart-zoom__btn", "border-color: var(--chart-rim);");
+expectDecl(".chart-zoom .chart-zoom__btn", "color: var(--chart-text);");
+expectDecl(".chart-zoom--transparent .chart-zoom__btn", "background: transparent;");
+expectDecl(".chart-view__map-frame:has(.chart-inspect) .chart-zoom", "inset-inline-end: calc(var(--chart-inspect-width) + 2 * var(--space-3));");
+for (const selector of [
+  ".chart-zoom",
+  ".chart-zoom .chart-zoom__btn",
+  ".chart-zoom--transparent .chart-zoom__btn",
+]) {
+  const body = ruleBody(selector);
+  if (body !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(body)) {
+    fail(`${selector} must read --chart-* tokens only`);
+  }
+}
+if (!/\.ui-btn--radius-full\s*\{\s*border-radius:\s*var\(--radius-full\);/.test(uiCss)) {
+  fail("ui.css must provide .ui-btn--radius-full (border-radius: var(--radius-full)) for the round zoom buttons");
+}
 for (const selector of [".chart-scale__seg", ".chart-scale__seg:nth-child(even)"]) {
   const segBody = ruleBody(selector);
   if (segBody !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(segBody)) {
@@ -644,6 +671,24 @@ if (/chart-view__controls/.test(chartView)) {
 if (!/altKey/.test(chartView) || !/shiftKey/.test(chartView) || !/KeyB/.test(chartView)) {
   fail("ChartView.tsx must wire the Alt+Shift+B full-brightness bailout");
 }
+// The bottom-right zoom buttons: a `role="group"` labelled "Map zoom" holding two circular
+// `Button`s (radius `full`, `ui-btn__glyph` centred glyphs) with aria-labels, gated on the
+// persisted `zoomControls` prop and zooming through the map (`zoomBy` → `map.zoomTo`).
+for (const needle of [
+  'className="chart-zoom"',
+  'role="group" aria-label="Map zoom"',
+  'aria-label="Zoom in"',
+  'aria-label="Zoom out"',
+  'radius="full"',
+  "ui-btn__glyph",
+  "zoomControls &&",
+  "map.zoomTo(",
+]) {
+  if (!chartView.includes(needle)) fail(`ChartView.tsx must provide the zoom buttons (${needle})`);
+}
+if ((chartView.match(/chart-zoom__btn/g) ?? []).length < 2) {
+  fail("ChartView.tsx must render two chart-zoom__btn buttons (plus and minus)");
+}
 
 const displaySection = read(DISPLAY_SECTION);
 for (const label of ['"Day"', '"Dusk"', '"Night"']) {
@@ -695,12 +740,12 @@ if (!appTsx.includes("themeForScheme(")) {
   fail("App.tsx must derive the UI theme from the chart scheme (themeForScheme)");
 }
 if (
-  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
+  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+zoomControls=\{settings\.chart_zoom_controls\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
     appTsx,
   )
 ) {
   fail(
-    "App.tsx must pass the persisted display state, catalog staleness threshold, conversion preference and workspace callbacks to ChartView",
+    "App.tsx must pass the persisted display state, catalog staleness threshold, conversion preference, zoom-controls visibility and workspace callbacks to ChartView",
   );
 }
 
@@ -773,6 +818,8 @@ console.log(
     `ruler ${nauticalScaleBar(33.3, 9, 120)?.label ?? PLACEHOLDER}; ` +
     "HUD centered + pointer-events:none + tabular-nums + ch slots + --chart-hud-surface; " +
     "frameless adaptive ResizeObserver ruler (bold label, scheme halo); full-bleed map; " +
+    "bottom-right +/− zoom buttons (radius full, --chart-* chrome tokens, transparent modifier, " +
+    "inspector-aware offset); " +
     "status strip chart telemetry (flags as Badges, stats as plain text + dividers); " +
     'retired header (app__topbar) gone; persisted display + derived UI theme; ' +
     "SetupDrawer Workspace section wired; " +

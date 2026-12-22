@@ -145,6 +145,7 @@ export default function SettingsWindow() {
             chartScheme={settings.chart_scheme}
             staleAfterDays={settings.chart_stale_after_days}
             conversionAuto={settings.chart_conversion_auto}
+            zoomControls={settings.chart_zoom_controls}
             onChange={(patch) => void applySettings(patch)}
             saving={saving}
           />

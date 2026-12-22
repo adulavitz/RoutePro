@@ -883,8 +883,30 @@ for (const needle of ["chart_conversion_auto", "Convert downloaded bundles autom
 if (!appTsx.includes("autoConvert={settings.chart_conversion_auto}")) {
   fail("App.tsx must pass the persisted conversion preference to ChartView");
 }
+if (!appTsx.includes("zoomControls={settings.chart_zoom_controls}")) {
+  fail("App.tsx must pass the persisted zoom-controls visibility to ChartView");
+}
 if (!chartView.includes("autoConvert={autoConvert}")) {
   fail("ChartView.tsx must pass autoConvert to ChartCatalogModal");
+}
+// `chart_zoom_controls`: the persisted visibility switch for the bottom-right `+` / `−` buttons —
+// Rust field + default, the `src/types.ts` mirror, the Appearance toggle and the ChartView prop.
+for (const needle of ["chart_zoom_controls", "Show zoom buttons"]) {
+  if (!appearance.includes(needle)) fail(`AppearancePane.tsx must provide ${needle}`);
+}
+for (const needle of ["pub chart_zoom_controls: bool", "chart_zoom_controls: true"]) {
+  if (!read("src-tauri/src/settings.rs").includes(needle)) {
+    fail(`settings.rs is missing ${needle} (zoom-controls preference)`);
+  }
+}
+for (const needle of ["chart_zoom_controls: boolean;", "chart_zoom_controls: true,"]) {
+  if (!typesTs.includes(needle)) fail(`src/types.ts is missing ${needle} (zoom-controls mirror)`);
+}
+if (!read("src/SettingsWindow.tsx").includes("zoomControls={settings.chart_zoom_controls}")) {
+  fail("SettingsWindow.tsx must pass the persisted zoom-controls visibility to AppearancePane");
+}
+if (!chartView.includes("zoomControls &&") || !chartView.includes("zoomBy(")) {
+  fail("ChartView.tsx must gate the zoom buttons on the persisted visibility and zoom through the map");
 }
 // `chart_conversion_auto` must reach the pipeline it claims to drive: the catalog has to
 // destructure the prop and forward it, and ChartPipelineModal has to read it — a bare interface
@@ -914,9 +936,25 @@ if (pipelineAutoConvertRefs < 3) {
 for (const needle of [
   "pub chart_conversion_auto: bool",
   "chart_conversion_auto: false",
+  "pub chart_zoom_controls: bool",
+  "chart_zoom_controls: true",
 ]) {
   if (!read("src-tauri/src/settings.rs").includes(needle)) {
-    fail(`settings.rs is missing ${needle} (conversion preference)`);
+    fail(`settings.rs is missing ${needle} (conversion / zoom-controls preference)`);
+  }
+}
+// The 2-tier MLT underlay's tiles: the backend answers an INSTALLED archive's tile by its id
+// (`RoutedTile::Underlay`), so the `mlt-backdrop` source is served instead of being treated as a
+// stale swap request.  The store answers `InstalledLookup::{Found,Empty,NotInstalled}`.
+for (const needle of [
+  "pub enum InstalledLookup",
+  "pub fn installed_tile(",
+  "pub fn note_underlay_tile_served(",
+  "Underlay { archive_id: String, bytes: Vec<u8> }",
+  "InstalledLookup::NotInstalled => {}",
+]) {
+  if (!read("src-tauri/src/chart_api.rs").includes(needle) && !storeRs.includes(needle)) {
+    fail(`the chart API must serve an installed archive's tile for the MLT underlay (${needle})`);
   }
 }
 for (const needle of [
