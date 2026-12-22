@@ -33,6 +33,10 @@
  *     existing 52 core sprites.  `LNDARE01` / `INFORM01` anchors and the duplicate `BCNSTK02`
  *     record are suppressed, the five remaining mixed names keep the dot, and the measured
  *     constant `point_symbols.scale` is never a size.
+ *   • **Two tiers, one builder.**  `sourceId` / `idPrefix` / `underlay` let the same group be the
+ *     active chart (`"chart"`, `mlt-*`) or the coarser 2-tier backdrop beneath it
+ *     (`"mlt-backdrop"`, `mlt-backdrop-*`, slightly muted opacities, the same label zoom guards).
+ *     The two tiers never share a layer id or source id.
  *
  * Colour comes from the same `ChartPalette` roles as the MVT layers (`--chart-*` tokens, resolved
  * by scheme) — this module owns no colour of its own (Rule 7).
@@ -89,10 +93,48 @@ export const MLT_LABEL_MIN_ZOOM_DEFAULT = 11;
 /** Zoom floor for the sounding numerals — never below this, never below the band floor. */
 export const MLT_SOUNDINGS_LABEL_MIN_ZOOM = 12;
 
-/** Options for `mltChartLayers`: the zoom guard the label layers carry. */
+/**
+ * The 2-tier underlay's own source id and layer-id prefix.  Distinct from the foreground group
+ * (`CHART_SOURCE_ID = "chart"`, prefix `"mlt-"`) so `setStyle`, `applyDisplayPlan`'s
+ * `applyStylePaint` and the sprite registration can never collide the two tiers: the backdrop is
+ * `mlt-backdrop-areas` … on source `mlt-backdrop`, the active chart stays `mlt-areas` … on `chart`.
+ */
+export const MLT_BACKDROP_SOURCE_ID = "mlt-backdrop";
+export const MLT_BACKDROP_LAYER_PREFIX = "mlt-backdrop-";
+
+/** The source-layer vocabulary every MLT archive this build reads is styled from (no `pick_areas`). */
+export const MLT_DRAWN_SOURCE_LAYERS: ReadonlyArray<string> = [
+  MLT_SOURCE_LAYERS.areas,
+  MLT_SOURCE_LAYERS.areaPatterns,
+  MLT_SOURCE_LAYERS.lines,
+  MLT_SOURCE_LAYERS.pointSymbols,
+  MLT_SOURCE_LAYERS.soundings,
+  MLT_SOURCE_LAYERS.text,
+];
+
+/**
+ * De-emphasis for the backdrop tier: fills, linework, marks and labels are slightly muted so the
+ * coarser underlay reads as context beneath the active chart instead of a double-exposed chart.
+ * Opacities only — every colour is still the scheme's own palette role (no second palette).
+ */
+export const MLT_UNDERLAY_OPACITY = {
+  fill: 0.55,
+  patternFill: 0.15,
+  line: 0.55,
+  point: 0.6,
+  text: 0.72,
+} as const;
+
+/** Options for `mltChartLayers`: the zoom guard the label layers carry and the tier they belong to. */
 export interface MltLayerOptions {
   /** The archive's effective zoom floor (`ChartCoverage.min_zoom`); `null`/absent → the default. */
   labelMinZoom?: number | null;
+  /** The MapLibre source id every layer references (default `CHART_SOURCE_ID`, `"chart"`). */
+  sourceId?: string;
+  /** The layer-id prefix (default `"mlt-"`; the backdrop tier uses `MLT_BACKDROP_LAYER_PREFIX`). */
+  idPrefix?: string;
+  /** De-emphasise the group as an underlay beneath the active chart (opacities only). */
+  underlay?: boolean;
 }
 
 /** The archive fields the label zoom guard reads (both optional — a fixture may omit them). */
@@ -291,6 +333,11 @@ export function mltChartLayers(
   const present = new Set(archive.vector_layers);
   const layers: ChartStyle["layers"] = [];
   const halo = haloFor(palette);
+  // The tier this group belongs to: the foreground chart (`"chart"`, prefix `"mlt-"`) or the
+  // coarser backdrop underlay (`"mlt-backdrop"`, prefix `"mlt-backdrop-"`) — ids never collide.
+  const sourceId = options.sourceId ?? CHART_SOURCE_ID;
+  const prefix = options.idPrefix ?? "mlt-";
+  const underlay = options.underlay === true;
   // The label zoom guard: the archive's effective floor (band floor) — never the header's 0.
   const labelFloor = mltLabelMinZoom(archive, options.labelMinZoom);
   const soundingsFloor = mltLabelMinZoom(
@@ -303,23 +350,32 @@ export function mltChartLayers(
   if (present.has(MLT_SOURCE_LAYERS.areas)) {
     const fill = colourByToken(layerFallbackRole(MLT_SOURCE_LAYERS.areas)) as FillPaint["fill-color"];
     layers.push({
-      id: "mlt-areas",
+      id: `${prefix}areas`,
       type: "fill",
-      source: CHART_SOURCE_ID,
+      source: sourceId,
       "source-layer": MLT_SOURCE_LAYERS.areas,
-      // Opaque: S-52 fills are specified values and an alpha would blend them into colours the
-      // table does not name (the palette module's own rule).  The token decides land vs water.
-      paint: { "fill-color": fill, "fill-outline-color": fill },
+      // Opaque on the active chart: S-52 fills are specified values and an alpha would blend them
+      // into colours the table does not name (the palette module's own rule).  The token decides
+      // land vs water.  The backdrop tier alone carries a de-emphasis fill-opacity so the coarser
+      // chart beneath reads as context.
+      paint: {
+        "fill-color": fill,
+        "fill-outline-color": fill,
+        ...(underlay ? { "fill-opacity": MLT_UNDERLAY_OPACITY.fill } : {}),
+      },
     });
   }
 
   if (present.has(MLT_SOURCE_LAYERS.areaPatterns)) {
     layers.push({
-      id: "mlt-area-patterns",
+      id: `${prefix}area-patterns`,
       type: "fill",
-      source: CHART_SOURCE_ID,
+      source: sourceId,
       "source-layer": MLT_SOURCE_LAYERS.areaPatterns,
-      paint: { "fill-color": palette.waterMid, "fill-opacity": 0.25 },
+      paint: {
+        "fill-color": palette.waterMid,
+        "fill-opacity": underlay ? MLT_UNDERLAY_OPACITY.patternFill : 0.25,
+      },
     });
   }
 
@@ -327,24 +383,24 @@ export function mltChartLayers(
     const linePaint = (dashed: boolean): LinePaint => ({
       "line-color": colourByToken(layerFallbackRole(MLT_SOURCE_LAYERS.lines)) as LinePaint["line-color"],
       "line-width": lineWidthValue() as LinePaint["line-width"],
-      "line-opacity": 0.9,
+      "line-opacity": underlay ? MLT_UNDERLAY_OPACITY.line : 0.9,
       ...(dashed ? { "line-dasharray": [...MLT_DASHED_PATTERN] } : {}),
     });
     // `line-dasharray` is a data-CONSTANT paint property, so the measured `dash` string
     // ("solid" | "dashed") is expressed as two layers over the same source-layer.
     layers.push(
       {
-        id: "mlt-lines-solid",
+        id: `${prefix}lines-solid`,
         type: "line",
-        source: CHART_SOURCE_ID,
+        source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.lines,
         filter: ["!=", ["get", "dash"], "dashed"],
         paint: linePaint(false),
       },
       {
-        id: "mlt-lines-dashed",
+        id: `${prefix}lines-dashed`,
         type: "line",
-        source: CHART_SOURCE_ID,
+        source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.lines,
         filter: ["==", ["get", "dash"], "dashed"],
         paint: linePaint(true),
@@ -362,9 +418,9 @@ export function mltChartLayers(
     // NOT a size here; the icon-size ramp matches the MVT sprite layers.
     layers.push(
       {
-        id: "mlt-point-symbols",
+        id: `${prefix}point-symbols`,
         type: "circle",
-        source: CHART_SOURCE_ID,
+        source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.pointSymbols,
         filter: pointSymbolCircleFilter() as FilterSpecification,
         paint: {
@@ -376,12 +432,13 @@ export function mltChartLayers(
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 1.4, 15, 2.4],
           "circle-stroke-color": palette.rim,
           "circle-stroke-width": 0.8,
+          ...(underlay ? { "circle-opacity": MLT_UNDERLAY_OPACITY.point } : {}),
         },
       },
       {
-        id: "mlt-point-symbols-icons",
+        id: `${prefix}point-symbols-icons`,
         type: "symbol",
-        source: CHART_SOURCE_ID,
+        source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.pointSymbols,
         filter: pointSymbolIconFilter() as FilterSpecification,
         layout: {
@@ -394,6 +451,8 @@ export function mltChartLayers(
           "icon-ignore-placement": true,
           "icon-size": ["interpolate", ["linear"], ["zoom"], 11, 0.7, 15, 1],
         },
+        // Paint only on the underlay tier: the foreground layer keeps the style it always had.
+        ...(underlay ? { paint: { "icon-opacity": MLT_UNDERLAY_OPACITY.point } } : {}),
       },
     );
   }
@@ -401,22 +460,23 @@ export function mltChartLayers(
   if (present.has(MLT_SOURCE_LAYERS.soundings)) {
     layers.push(
       {
-        id: "mlt-soundings",
+        id: `${prefix}soundings`,
         type: "circle",
-        source: CHART_SOURCE_ID,
+        source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.soundings,
         paint: {
           "circle-color": palette.text,
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 1.2, 16, 2],
-          "circle-opacity": 0.9,
+          "circle-opacity": underlay ? MLT_UNDERLAY_OPACITY.point : 0.9,
         },
       },
       {
         // The depth IS the label.  Only a numeric depth renders text: a feature whose `depth` is
-        // missing or null is skipped by the filter instead of printing "null" on the chart.
-        id: "mlt-soundings-label",
+        // missing or null is skipped by the filter instead of printing "null" on the chart.  The
+        // zoom guard stays on the backdrop tier too — an unguarded label draws at every zoom.
+        id: `${prefix}soundings-label`,
         type: "symbol",
-        source: CHART_SOURCE_ID,
+        source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.soundings,
         minzoom: soundingsFloor,
         filter: ["==", ["typeof", ["get", "depth"]], "number"],
@@ -431,6 +491,7 @@ export function mltChartLayers(
           "text-color": palette.text,
           "text-halo-color": halo,
           "text-halo-width": 1.5,
+          ...(underlay ? { "text-opacity": MLT_UNDERLAY_OPACITY.text } : {}),
         },
       },
     );
@@ -446,9 +507,9 @@ export function mltChartLayers(
       // the soundings.  Collision detection now owns placement, and the `mlt-soundings-label`
       // layer sits EARLIER in the stack, so a SOUNDG numeral is placed before any text label —
       // the numeral wins the collision.
-      id: "mlt-text",
+      id: `${prefix}text`,
       type: "symbol",
-      source: CHART_SOURCE_ID,
+      source: sourceId,
       "source-layer": MLT_SOURCE_LAYERS.text,
       // The zoom guard: the archive's effective floor.  A pre-baked archive bakes generalised
       // labels into its low-zoom tiles (one "Devils Island" at z0–z11 in US5FOCCA) while its
@@ -480,6 +541,7 @@ export function mltChartLayers(
           0.5,
           ["min", 2, ["to-number", ["get", "halo_width"], 1]],
         ] as SymbolPaint["text-halo-width"],
+        ...(underlay ? { "text-opacity": MLT_UNDERLAY_OPACITY.text } : {}),
       },
     });
   }

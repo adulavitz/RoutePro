@@ -15,8 +15,10 @@
  *
  * Five rules:
  *
- *   1. **Chart source only.**  A hit on the backdrop or the coverage outline is not a chart
- *      feature; only the active archive's `chart` source is inspected.
+ *   1. **Chart source only.**  A hit on the shipped `backdrop`, the 2-tier `mlt-backdrop` underlay
+ *      or the coverage outline is not the active chart's content; only the active archive's
+ *      `chart` source is inspected.  The underlay is display-only — the foreground archive stays
+ *      the one archive the inspector describes.
  *   2. **`pick_areas` is dropped.**  It re-uses the `areas` geometry, so keeping it would show
  *      every area twice.
  *   3. **Dedupe** on (source-layer, class, geometry) — one row per thing under the cursor.

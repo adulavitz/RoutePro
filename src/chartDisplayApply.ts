@@ -104,6 +104,7 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
 const UNTRACKED: AppliedDisplay = {
   planKey: "",
   archiveId: null,
+  mltBackdropArchiveId: null,
   backdropArchiveId: null,
   coverageArchiveIds: [],
   display: { scheme: "day", brightness: 1 },
@@ -122,6 +123,7 @@ export function readAppliedDisplay(
 ): AppliedDisplay {
   let sourceIds: string[] = [];
   let archiveId: string | null = null;
+  let mltBackdropArchiveId: string | null = null;
   let backdropArchiveId: string | null = null;
   let coverageArchiveIds: string[] = [];
   let readable = false;
@@ -130,6 +132,9 @@ export function readAppliedDisplay(
     const sources = (style?.sources ?? {}) as Record<string, unknown>;
     sourceIds = Object.keys(sources).sort();
     archiveId = archiveIdFromTiles((sources.chart as { tiles?: unknown } | undefined)?.tiles);
+    mltBackdropArchiveId = archiveIdFromTiles(
+      (sources["mlt-backdrop"] as { tiles?: unknown } | undefined)?.tiles,
+    );
     backdropArchiveId = archiveIdFromTiles(
       (sources.backdrop as { tiles?: unknown } | undefined)?.tiles,
     );
@@ -144,12 +149,14 @@ export function readAppliedDisplay(
   const consistent =
     tracked !== null &&
     tracked.archiveId === archiveId &&
+    tracked.mltBackdropArchiveId === mltBackdropArchiveId &&
     tracked.backdropArchiveId === backdropArchiveId &&
     sameIds(tracked.coverageArchiveIds, coverageArchiveIds) &&
     sameIds(tracked.sourceIds, sourceIds);
   return {
     planKey: consistent && tracked ? tracked.planKey : "",
     archiveId,
+    mltBackdropArchiveId,
     backdropArchiveId,
     coverageArchiveIds,
     display: tracked?.display ?? UNTRACKED.display,
@@ -162,6 +169,7 @@ export function appliedFromPlan(plan: DisplayPlan): AppliedDisplay {
   return {
     planKey: plan.planKey,
     archiveId: plan.activeArchiveId,
+    mltBackdropArchiveId: plan.mltBackdropArchiveId,
     backdropArchiveId: plan.backdropArchiveId,
     coverageArchiveIds: [...plan.coverageArchiveIds],
     display: { scheme: plan.display.scheme, brightness: plan.display.brightness },
@@ -182,12 +190,23 @@ export function applyDisplayPlan(
   if (diff.needsStyleRebuild) {
     const archiveChanged = applied.archiveId !== plan.activeArchiveId;
     const current = data.active;
+    // The 2-tier MLT underlay is part of the style's structural identity: the rebuild carries the
+    // plan's backdrop archive id (null when the active cell fills the viewport), so a view that
+    // crosses the fill boundary rebuilds with or without it.
+    if (plan.mltBackdropArchiveId !== null && applied.mltBackdropArchiveId !== plan.mltBackdropArchiveId) {
+      logInfo(
+        `[chart] MLT backdrop underlay ${plan.mltBackdropArchiveId} beneath ${plan.activeArchiveId ?? "(no active archive)"}`,
+      );
+    }
     // `diff: false` forces the full `_updateStyle` path: an inline diff succeeds when the old
     // style is loaded but MapLibre does not emit `style.load` for it, and the symbol pack waits
     // for `style.load` (the caller already defers until the current style is loaded).
-    map.setStyle(buildChartStyle(current, data.backdrop, data.coverage, palette), {
-      diff: false,
-    });
+    map.setStyle(
+      buildChartStyle(current, data.backdrop, data.coverage, palette, plan.mltBackdropArchiveId),
+      {
+        diff: false,
+      },
+    );
     // `setStyle` rebuilds the style without the in-process sprite images, so the pack is
     // re-registered for the new palette (the palette fingerprint skips an unchanged one).
     void applyChartSymbolImages(map, palette, { refresh: true });
@@ -222,7 +241,16 @@ export function applyDisplayPlan(
     };
   }
   if (diff.paintOnly) {
-    applyStylePaint(map, buildChartStyle(data.active, data.backdrop, data.coverage, palette));
+    applyStylePaint(
+      map,
+      buildChartStyle(
+        data.active,
+        data.backdrop,
+        data.coverage,
+        palette,
+        plan.mltBackdropArchiveId,
+      ),
+    );
     // The dimmer multiplies the sprite colours too: the pack is re-rasterized from the resolved
     // palette when the fingerprint moves, and a no-op palette returns before touching the map.
     void applyChartSymbolImages(map, palette);

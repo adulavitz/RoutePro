@@ -51,12 +51,16 @@ import {
 } from "../src/chartMltSymbols.ts";
 import {
   CHART_SOURCE_ID,
+  MLT_BACKDROP_LAYER_PREFIX,
+  MLT_BACKDROP_SOURCE_ID,
+  MLT_DRAWN_SOURCE_LAYERS,
   MLT_EXCLUDED_SOURCE_LAYERS,
   MLT_LABEL_MIN_ZOOM_DEFAULT,
   MLT_LABEL_OFFSET_BOUND,
   MLT_LABEL_OFFSETS,
   MLT_SOUNDINGS_LABEL_MIN_ZOOM,
   MLT_SOURCE_LAYERS,
+  MLT_UNDERLAY_OPACITY,
   mltChartLayers,
   mltLabelMinZoom,
   parseLabelOffset,
@@ -345,6 +349,11 @@ for (const needle of [
   "planFor(map, displayRef.current",
   "readAppliedDisplay(map, appliedRef.current)",
   "applyDisplayPlan(map,",
+  // 2-tier MLT underlay wiring: the view-derived selection bumps a trigger for the style effect,
+  // which re-plans from the live view and tears its timer/listeners down.
+  "setUnderlayTrigger(",
+  "planFor(map, displayRef.current).mltBackdropArchiveId",
+  "}, [status, display.scheme, underlayTrigger]);",
 ]) {
   if (!chartView.includes(needle)) fail(`ChartView.tsx must provide ${needle}`);
 }
@@ -357,12 +366,22 @@ for (const needle of ["switchDecision", "blockedBy", "inFlightTarget", "programm
   }
 }
 // Step 1 keeps the single active archive: one MapLibre chart source, one archive in the style —
-// Decide exposes the one "chart" source, Apply builds the style from the one active archive.
-if (!applyModule.includes("buildChartStyle(current, data.backdrop, data.coverage, palette)")) {
-  fail("chartDisplayApply.ts must keep the single-active-archive style (buildChartStyle with one archive)");
+// Decide exposes the one "chart" source, Apply builds the style from the one active archive plus
+// the optional coarser MLT underlay the plan names (`mlt-backdrop`).
+if (
+  !applyModule.includes(
+    "buildChartStyle(current, data.backdrop, data.coverage, palette, plan.mltBackdropArchiveId)",
+  )
+) {
+  fail(
+    "chartDisplayApply.ts must build the style from the one active archive and the plan's optional MLT underlay",
+  );
 }
 if (!planModule.includes('sources.push("chart")')) {
   fail("chartDisplayPlan.ts must expose exactly one chart source in the plan");
+}
+if (!planModule.includes('sources.push("mlt-backdrop")')) {
+  fail("chartDisplayPlan.ts must expose the optional mlt-backdrop underlay source in the plan");
 }
 for (const needle of [
   "auto-switched to archive ${current.archive_id} (view kept)",
@@ -830,6 +849,90 @@ expect(
   "a fixture without zoom fields still produces a usable floor",
 );
 
+/* 7d — the 2-tier MLT underlay layer group (mlt-backdrop-*, source mlt-backdrop) ------ */
+
+const underlayLayers = mltChartLayers(
+  { vector_layers: [...MLT_DRAWN_SOURCE_LAYERS], min_zoom: 9, max_zoom: 12 },
+  palette,
+  {
+    labelMinZoom: 9,
+    sourceId: MLT_BACKDROP_SOURCE_ID,
+    idPrefix: MLT_BACKDROP_LAYER_PREFIX,
+    underlay: true,
+  },
+);
+const underlayIds = underlayLayers.map((layer) => layer.id);
+expect(
+  MLT_BACKDROP_SOURCE_ID === "mlt-backdrop" && MLT_BACKDROP_LAYER_PREFIX === "mlt-backdrop-",
+  'the underlay source/layer ids are namespaced "mlt-backdrop"',
+);
+expect(
+  underlayLayers.length === 9 && underlayLayers.every((layer) => layer.source === MLT_BACKDROP_SOURCE_ID),
+  "the underlay group references its own source — never the foreground `chart` source",
+);
+expect(
+  underlayIds.every((id) => id.startsWith(MLT_BACKDROP_LAYER_PREFIX)),
+  "every underlay layer id carries the mlt-backdrop- prefix",
+);
+expect(
+  underlayIds.every((id) => !mltLayerIds.includes(id)) &&
+    JSON.stringify(underlayIds) === JSON.stringify(mltLayerIds.map((id) => `mlt-backdrop-${id.slice(4)}`)),
+  "the underlay layer ids mirror the foreground ids with the prefix and never collide with them",
+);
+expect(
+  new Set([...mltLayerIds, ...underlayIds]).size === mltLayerIds.length + underlayIds.length,
+  "one layer id set across both tiers — no duplicates",
+);
+expect(
+  underlayLayers.every((layer) => !MLT_EXCLUDED_SOURCE_LAYERS.includes(layer["source-layer"])),
+  "the underlay group never draws `pick_areas` either",
+);
+const underlayText = underlayLayers.find((layer) => layer.id === "mlt-backdrop-text");
+const underlaySoundingsLabel = underlayLayers.find(
+  (layer) => layer.id === "mlt-backdrop-soundings-label",
+);
+expect(
+  underlayText.minzoom === 9 && underlaySoundingsLabel.minzoom === MLT_SOUNDINGS_LABEL_MIN_ZOOM,
+  `the underlay label zoom guards stay active (text ${underlayText.minzoom}, soundings ${underlaySoundingsLabel.minzoom})`,
+);
+expect(
+  underlayText.minzoom >= 1 && underlaySoundingsLabel.minzoom >= 1,
+  "an underlay label layer must never carry a zero zoom floor",
+);
+const underlayAreas = underlayLayers.find((layer) => layer.id === "mlt-backdrop-areas");
+expect(
+  underlayAreas.paint["fill-opacity"] === MLT_UNDERLAY_OPACITY.fill &&
+    !("fill-opacity" in areasLayer.paint),
+  "the underlay fills are muted while the active chart's fills stay opaque",
+);
+const underlayLines = underlayLayers.find((layer) => layer.id === "mlt-backdrop-lines-solid");
+expect(
+  underlayLines.paint["line-opacity"] === MLT_UNDERLAY_OPACITY.line &&
+    underlayLines.paint["line-opacity"] < solidLines.paint["line-opacity"],
+  "the underlay linework is muted below the active linework",
+);
+expect(
+  underlayText.paint["text-opacity"] === MLT_UNDERLAY_OPACITY.text &&
+    underlayText.paint["text-opacity"] < 1,
+  "the underlay labels are muted but still drawn",
+);
+const underlayPaints = underlayLayers.flatMap((layer) => Object.values(layer.paint ?? {}));
+expect(
+  underlayPaints.every((value) => !(typeof value === "string" && value.startsWith("#"))),
+  "no underlay layer may carry a raw colour literal (Rule 7)",
+);
+expect(
+  underlayPaints
+    .filter((value) => typeof value === "string")
+    .every((value) => Object.values(palette).includes(value)),
+  "every underlay colour is a ChartPalette role value — no second palette",
+);
+expect(
+  MLT_DRAWN_SOURCE_LAYERS.length === 6 &&
+    MLT_DRAWN_SOURCE_LAYERS.every((layer) => layer !== MLT_SOURCE_LAYERS.pickAreas),
+  "the underlay vocabulary is the six drawn tile57 source-layers",
+);
+
 /* 7c — MLT point_symbols → the existing sprite atlas (Slice 4) ------------------------- */
 
 const spriteManifest = JSON.parse(read("src/assets/symbols/sprite-manifest.json"));
@@ -1075,6 +1178,7 @@ const hits = [
   hit("areas", { class: "DEPARE", drval1: "0", color_token: "DEPVS", s57: "{}" }),
   hit("lines", { class: "COALNE", width_px: 2 }, "LineString"),
   hit("areas", { class: "LNDARE" }, "Polygon", "backdrop"),
+  hit("areas", { class: "LNDARE" }, "Polygon", "mlt-backdrop"),
   hit("areas", { class: "LNDARE" }, "Polygon", "chart-coverage"),
   hit("soundings", { class: "SOUNDG", depth: 19.3 }, "Point"),
 ];
@@ -1121,8 +1225,8 @@ expect(
 );
 const clickResult = inspectAt(hits, { longitude: -89.45, latitude: 29.35 }, 12.5);
 expect(
-  clickResult.rows.length === 3 && clickResult.dropped === 4,
-  "one click reports its rows and the hits the filters dropped",
+  clickResult.rows.length === 3 && clickResult.dropped === 5,
+  "one click reports its rows and the hits the filters dropped (incl. the mlt-backdrop underlay)",
 );
 expect(
   clickResult.point.longitude === -89.45 && clickResult.zoom === 12.5,
@@ -1176,7 +1280,9 @@ if (problems.length > 0) {
 console.log(
   `Chart view-switch OK — ${checks} unit checks (single match, out-of-bounds, zoom mismatch, ` +
     "overlap tie-break, band priority, viewport fallback, MLT encoding + layer group + measured " +
-    "color_token/dash/width/text + point_symbols sprite mapping, click-to-inspect " +
+    "color_token/dash/width/text + point_symbols sprite mapping + 2-tier mlt-backdrop underlay " +
+    "group (namespaced ids, zoom guards, muted opacities), click-to-inspect " +
     "filter/dedupe/s57/cap); ChartView debounced moveend/zoomend auto-switch with " +
-    "programmatic-move + pending-target guards; single active archive preserved.",
+    "programmatic-move + pending-target guards; debounced MLT underlay re-plan (trigger counter, " +
+    "timer/listener teardown); single active archive preserved.",
 );

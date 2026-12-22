@@ -2901,3 +2901,62 @@
   `check:tokens` 145/4, `check:symbols`, `check:telemetry`, `check:catalog` OK; `npm run build` exit
   0 (157 modules); `git diff --check` clean.  Review pass fixed three stale comments (the six→five
   mixed names and the BCNSTK02 suppression) so the docs match the code.
+
+## [2026-12-22] 2-Tier MLT Backdrop Underlay + Live Batch Progress
+
+- **Decision (Part 1 — traced root cause):** the batch meter stayed at `0 of 331` until completion
+  because `syncBatch()` ran only after `installChartCatalogEntries` / `convertChartBundles`
+  resolved: the progress listeners logged every `downloading` / `install` / `done` line and updated
+  the Active-chart card, but never touched the outcome sets the meter reads.
+- **Decision (emitter):** `chart_store.rs` now emits one terminal `chart:download-progress` phase
+  per chart (`downloaded` once the bundle has landed, `skipped`, `pending_conversion`, `cancelled`,
+  `failed` — `done` already existed after commit), so a live meter can settle each chart the moment
+  it finishes; `chart:conversion-progress` already carried `done`/`failed`/`timed_out`/`cancelled`.
+  The phase strings are mirrored in `chartPipeline.pipelinePhaseLabel` and gate-pinned on both sides.
+- **Decision (state):** `ChartPipelineModal` folds those phases into `progressCompletedRef` (the
+  CURRENT stage's completed set, seeded at each stage start — `alreadyDownloadedIds`,
+  `verifiedConvertedRef`, `completedRef`) kept apart from `completedRef`, which stays the INSTALLED
+  set the install-target and purge logic read (a converted-but-not-installed chart must never be
+  treated as installed).  `PipelineBatchProgress` keeps its fields; new
+  `pipelineBatchSummary(batch, stage)` renders the concise line
+  `X of Y installed (Z failed[, W timed out, V cancelled])` with the stage's own verb.
+- **Decision (frame discipline):** converter stdout/stderr lines and active-chart samples are
+  buffered and committed by ONE `requestAnimationFrame` latch (`flushPending`; `dropPendingCommit`
+  cancels it on session start/close), so `Elapsed` still ticks every heartbeat without a render per
+  line (and a 500-line log re-map) starving paint frames.  `setTimeout`/`setInterval` stay absent
+  from the modal (gate-enforced).
+- **Decision (Part 2 — tier measurement):** `ChartCoverage` gained `tile_type`
+  (`"mlt"` | `"mvt"` | reserved content type, empty when unreadable), read from each archive's
+  PMTiles header via `chart::read_tile_type` / `tile_type_label` (shared with `ChartArchive::open`)
+  — measured, never derived from the catalog or the file name; no migration (V001–V009 untouched).
+- **Decision (selection):** new pure `src/chartMltBackdrop.ts` (`pickMltBackdrop`): only beneath an
+  MLT active archive, only when the active cell does not fill the viewport (viewport not contained
+  in the active bounds, or zoom below the active `ChartCoverage.min_zoom` floor), candidates are
+  measured MLT rows that are coarser (lower `band_priority`, or lower `max_zoom` when either band is
+  unrecorded), draw at the current zoom (`min_zoom <= zoom` — MapLibre requests no tile below a
+  source `minzoom`), and intersect the view; ranking: covers the viewport → overlap → finest coarser
+  tier → smallest extent → archive id.  NaN/inverted bounds or zoom ranges and an unreadable
+  viewport answer `null`.
+- **Decision (style/render):** `mltChartLayers` takes `sourceId` / `idPrefix` / `underlay`; the
+  backdrop is source `mlt-backdrop` with layers `mlt-backdrop-*` (mirror of the 9-id foreground
+  group), `minzoom`/`maxzoom`/`bounds` from the coverage row, `encoding` via `vectorSourceEncoding`,
+  label zoom guards active (text = row floor; soundings clamped to `max(12, floor) ≤ max_zoom`),
+  opacities muted (`MLT_UNDERLAY_OPACITY`).  The underlay paints in the chart-base slot BEFORE the
+  active layers; `planDisplay` lists it (`chart → mlt-backdrop → backdrop → chart-coverage`), the
+  planKey and `diffDisplayPlan` carry it (archive rebuild), `readAppliedDisplay` measures it, and
+  `applyDisplayPlan` logs the selection on change.  The view-derived selection reaches the style
+  effect through a debounced `moveend`/`zoomend` trigger counter in `ChartView` (own timer, torn
+  down; a counter so a flipped-back id cannot stall a later rebuild).  MVT rendering
+  (`tile_type !== "mlt"`), click-to-inspect (`source === "chart"` only) and `point_symbols.scale`
+  are untouched.
+- **Rationale:** the live 331-cell run needed progress while the job streams, and a nested cell
+  needed edge-to-edge coverage beneath it without giving up the single active archive (status,
+  inspector, auto-switch).
+- **Verification:** `cargo test --lib` **238 passed / 0 failed / 2 ignored** (240 tests; +1
+  `read_tile_type`); `cargo check --all-targets` **0 warnings**; `npx tsc --noEmit` 0; `check:view`
+  **229** checks; `check:display` **253**; `check:catalog` (41 planner/copy checks); `check:palette`,
+  `check:tokens` 145/4, `check:symbols`, `check:telemetry`, `check:settings` OK; `npm run build`
+  exit 0 (158 modules, CSS 112.09 kB, JS 1,536.69 kB); `git diff --check` clean.  Not run:
+  `npm run tauri:dev` visual pass (owed — underlay appearance/legibility, the extra rebuild after
+  the activation jump, `npm run tauri build`).
+

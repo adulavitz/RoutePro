@@ -33,6 +33,8 @@ import {
   currentCellProgress,
   pipelineBatchIds,
   pipelineBatchProgress,
+  pipelineBatchSummary,
+  pipelineBatchVerb,
   pipelineDownloadDone,
   pipelineFlushErrorLines,
   pipelineFlushSummary,
@@ -606,9 +608,44 @@ for (const needle of [
   "timed_out",
   "<Spinner",
   "value.purge_eligible",
+  "progressCompletedRef.current.add(entryId)",
+  "progress.phase === \"done\"",
+  "progress.phase === \"timed_out\"",
+  "setActiveChartNow(",
+  "queueActiveChart(",
+  "requestAnimationFrame(flushPending)",
+  "cancelAnimationFrame(lineFrameRef.current)",
+  "pipelineBatchSummary(batch, stage)",
 ]) {
   if (!pipelineModalTsx.includes(needle)) {
     fail(`ChartPipelineModal.tsx must provide ${needle}`);
+  }
+}
+// The live batch meter: `download` and `install` progress phases settle charts in the meter while
+// the job streams — `downloaded` (bundle on disk), `done` (installed) and the failure phases.
+for (const needle of [
+  'progress.phase === "downloaded"',
+  'progress.phase === "failed" || progress.phase === "skipped"',
+  'progress.phase === "cancelled"',
+  "progressCompletedRef.current = new Set(plan.alreadyDownloadedIds)",
+  "progressCompletedRef.current = new Set(verifiedConvertedRef.current)",
+  "progressCompletedRef.current = new Set(completedRef.current)",
+]) {
+  if (!pipelineModalTsx.includes(needle)) {
+    fail(`ChartPipelineModal.tsx must settle the batch meter live (${needle})`);
+  }
+}
+// The emitter side of the live meter: the install runner names each entry's terminal phase and
+// emits `downloaded` once the bundle has landed.
+for (const needle of [
+  'job.emit_phase(Some(&entry.entry_id), "skipped", index, count, 0, None);',
+  'job.emit_phase(Some(&entry.entry_id), "pending_conversion", index, count, 0, None);',
+  'job.emit_phase(Some(entry_id), "failed", index, count, 0, None);',
+  '"downloaded",',
+  'job.emit_phase(Some(&entry.entry_id), "done", index, count, committed.info.bytes, Some(committed.info.bytes));',
+]) {
+  if (!read("src-tauri/src/chart_store.rs").includes(needle)) {
+    fail(`chart_store.rs must emit per-chart terminal phases for the live meter (${needle})`);
   }
 }
 const conversionSubscribeAt = pipelineModalTsx.indexOf("await onChartConversionProgress(");
@@ -1035,6 +1072,41 @@ expectPipeline(
     batchTimedOut.total === 5,
   "a timed-out cell settles the batch meter exactly once, like any other outcome",
 );
+// The live batch meter: the concise count line uses the stage's own verb and only the non-zero
+// failure qualifiers; a clean stage reads `X of Y <verb>` with no parentheses.
+expectPipeline(
+  pipelineBatchSummary(
+    { total: 331, completed: 12, failed: 2, cancelled: 0, timed_out: 0, done: 14 },
+    "install",
+  ) === "12 of 331 installed (2 failed)",
+  "the concise batch line must read `X of Y installed (Z failed)` at the install stage",
+);
+expectPipeline(
+  pipelineBatchVerb("download") === "downloaded" &&
+    pipelineBatchVerb("convert") === "converted" &&
+    pipelineBatchVerb("install") === "installed",
+  "each stage must own its batch verb",
+);
+expectPipeline(
+  pipelineBatchSummary(
+    { total: 10, completed: 10, failed: 0, cancelled: 0, timed_out: 0, done: 10 },
+    "convert",
+  ) === "10 of 10 converted",
+  "a clean stage must print no failure qualifiers",
+);
+expectPipeline(
+  pipelineBatchSummary(
+    { total: 9, completed: 5, failed: 1, cancelled: 2, timed_out: 1, done: 9 },
+    "download",
+  ) === "5 of 9 downloaded (1 failed, 1 timed out, 2 cancelled)",
+  "every non-zero failure qualifier must appear, in failed → timed out → cancelled order",
+);
+expectPipeline(
+  pipelinePhaseLabel("downloaded") === "Downloaded" &&
+    pipelinePhaseLabel("pending_conversion") === "Pending conversion" &&
+    pipelinePhaseLabel("skipped") === "Skipped",
+  "the terminal download/install phases must carry operator labels",
+);
 // The Plan B holding pen gates the planner: a held cell is not retried; a bad update is not held.
 const blockedPlan = planPipelineStages([
   pipelineEntry("hung", {
@@ -1233,11 +1305,25 @@ for (const needle of [
     fail(`chart_store.rs ChartCoverage must provide ${needle}`);
   }
 }
+// The 2-tier MLT underlay's tier: `ChartCoverage.tile_type` is read from each archive's header
+// (measured — never assumed from the catalog or the file name), mirrored in `src/types.ts`.
+for (const needle of [
+  "pub tile_type: String,",
+  "crate::chart::read_tile_type(&path)",
+  "pub fn read_tile_type(path: &Path) -> Result<String, String>",
+]) {
+  const source = needle.startsWith("pub fn read_tile_type")
+    ? read("src-tauri/src/chart.rs")
+    : storeRs;
+  if (!source.includes(needle)) {
+    fail(`the coverage tier must be measured from the archive header (${needle})`);
+  }
+}
 const coverageTs = /export interface ChartCoverage \{([\s\S]*?)\n\}/.exec(typesTs);
 if (!coverageTs) {
   fail("src/types.ts must declare the ChartCoverage mirror");
 } else {
-  for (const needle of ["catalog_entry_id: string;", "source_revision: string;"]) {
+  for (const needle of ["catalog_entry_id: string;", "source_revision: string;", "tile_type: string;"]) {
     if (!coverageTs[1].includes(needle)) {
       fail(`src/types.ts ChartCoverage is missing the ${needle} mirror`);
     }

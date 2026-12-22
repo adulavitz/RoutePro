@@ -1,7 +1,30 @@
 # Active Context
 
 ## Current Focus
-- **HEAD `3f470ad` — conversion watchdog + dual progress, 4-reader LRU, MapLibre tile budget
+- **HEAD — 2-tier MLT backdrop underlay + live batch progress (2026-12-22).**  Part 1: traced the
+  frozen `0 of 331` batch meter to `syncBatch()` only running at stage settle; `chart_store.rs` now
+  emits a terminal `chart:download-progress` phase per chart (`downloaded`/`skipped`/
+  `pending_conversion`/`cancelled`/`failed`), `ChartPipelineModal` settles the meter live through
+  `progressCompletedRef` (current stage) while `completedRef` stays the installed set, a concise
+  `pipelineBatchSummary(batch, stage)` line reads e.g. `12 of 331 installed (2 failed)`, and log
+  lines + active-chart samples commit once per `requestAnimationFrame` so `Elapsed` keeps ticking
+  without starving paint frames.  Part 2: `ChartCoverage.tile_type` measured from the archive
+  header; new pure `src/chartMltBackdrop.ts` (`pickMltBackdrop`) selects the coarser installed MLT
+  cell when the active cell does not fill the viewport; `mltChartLayers` gained
+  `sourceId`/`idPrefix`/`underlay` and `buildChartStyle` paints the muted `mlt-backdrop-*` group on
+  source `mlt-backdrop` beneath the active MLT layers (label zoom guards active, ids namespaced,
+  plan/sources/planKey/diff/read-back carry it, `ChartView` re-plans on a debounced trigger
+  counter).  Gates: `cargo test --lib` **238 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings; `tsc` 0; `check:view` 229; `check:display` 253; `check:catalog` OK;
+  `check:palette`/`check:tokens` 145/4/`check:symbols`/`check:telemetry`/`check:settings` OK;
+  `npm run build` OK (158 modules).  Owed: `npm run tauri:dev` visual pass (underlay legibility,
+  the extra rebuild after the activation jump) and `npm run tauri build`.
+- **Prior HEAD `e39454a` — MLT Slice 4 (point_symbols → sprite atlas) (2026-12-21).**  `chartMltSymbols.ts`
+  maps 22 measured `symbol_name` values onto the existing core sprites, suppresses `LNDARE01` /
+  `INFORM01` / `BCNSTK02`, `mlt-point-symbols` became the neutral dot plus `mlt-point-symbols-icons`;
+  `daymark.svg` recoloured to chart ink.  The Louisiana coastal batch visual pass and the remaining
+  symbol-audit follow-ups (daymark shapes, topmark/pilot/racon/mooring yellows) are still owed.
+- **Prior HEAD `3f470ad` — conversion watchdog + dual progress, 4-reader LRU, MapLibre tile budget
   (2026-12-20).**  Pipeline hardening landed in `f1775f4`: `chart_convert.rs` emits a 1s
   heartbeat with per-cell `elapsed_secs` / `idle_secs`, one non-fatal stall warning after 60s
   without output, an optional `TMT_CONVERT_TIMEOUT_SECS` safety timeout (disabled by default),

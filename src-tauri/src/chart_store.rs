@@ -102,6 +102,10 @@ pub struct ChartCoverage {
     pub title: String,
     /// The catalog/inventory discriminator — `s57-pmtiles` today (mirrors `KNOWN_KINDS`).
     pub kind: String,
+    /// The tier the archive stores its tiles as, read from its own header: `"mlt"` | `"mvt"`
+    /// (a reserved type's content type), empty when the header could not be read.  The 2-tier
+    /// MLT underlay selects a coarser MLT backdrop from these rows.
+    pub tile_type: String,
     pub bounds: ChartBounds,
     /// The EFFECTIVE zoom floor: the archive's own floor, raised by the band policy when the
     /// archive stated none (`min_zoom == 0`).  An archive that declared a floor keeps it exactly,
@@ -483,7 +487,8 @@ impl ChartStore {
         };
         let mut coverage = Vec::with_capacity(rows.len());
         for row in &rows {
-            if !self.root.join(&row.file_name).is_file() {
+            let path = self.root.join(&row.file_name);
+            if !path.is_file() {
                 log::warn!(
                     "chart: installed archive {} ({}) is missing from the charts folder",
                     row.archive_id,
@@ -491,6 +496,21 @@ impl ChartStore {
                 );
                 continue;
             }
+            // The tier the archive stores its tiles as, read from the archive's own header (never
+            // from the catalog or the file name): the 2-tier MLT underlay picks its coarser
+            // backdrop from these rows.  An unreadable header is named and leaves the tier empty —
+            // the row stays listed, and no tier is guessed.
+            let tile_type = match crate::chart::read_tile_type(&path) {
+                Ok(tile_type) => tile_type,
+                Err(err) => {
+                    log::warn!(
+                        "chart: the tile type of {} ({}) could not be read ({err})",
+                        row.archive_id,
+                        row.file_name
+                    );
+                    String::new()
+                }
+            };
             // The inventory's band is the durable copy (the catalog is replaced on every refresh).
             // A row installed before V009 has none: the active archive's own metadata band is the
             // only other honest source, and it costs nothing — the snapshot is already open.
@@ -507,6 +527,7 @@ impl ChartStore {
                 archive_id: row.archive_id.clone(),
                 title: row.title.clone(),
                 kind: row.kind.clone(),
+                tile_type,
                 bounds: row.bounds.clone(),
                 min_zoom: chart_band::effective_min_zoom(&band, row.min_zoom, row.max_zoom),
                 max_zoom: row.max_zoom,
@@ -1305,6 +1326,10 @@ impl ChartStore {
                 continue; // the plan counted a duplicate once
             }
             if plan.blocked.iter().any(|block| &block.entry_id == entry_id) {
+                // A blocked cell was already refused by the plan (it is in `failed`): emit its
+                // terminal phase too, so a live batch meter counts it with the other outcomes
+                // instead of leaving it pending until the job settles.
+                job.emit_phase(Some(entry_id), "failed", index, count, 0, None);
                 continue;
             }
             let Some(entry) = snapshot.entries.iter().find(|entry| &entry.entry_id == entry_id)
@@ -1313,6 +1338,7 @@ impl ChartStore {
             };
             if job.cancel.is_cancelled() {
                 outcome.cancelled.push(cancelled_skip(entry));
+                job.emit_phase(Some(&entry.entry_id), "cancelled", index, count, 0, None);
                 continue;
             }
             let Some(source) = snapshot
@@ -1328,18 +1354,33 @@ impl ChartStore {
                         entry.entry_id, entry.source_id
                     ),
                 });
+                job.emit_phase(Some(&entry.entry_id), "failed", index, count, 0, None);
                 continue;
             };
             match self.install_one_entry(source, entry, index, count, &staging_dir, job) {
                 Ok(EntryResult::Installed(installed)) => outcome.installed.push(installed),
-                Ok(EntryResult::Skipped(skip)) => outcome.skipped.push(skip),
-                Ok(EntryResult::Pending(refusal)) => outcome.pending_conversion.push(refusal),
-                Ok(EntryResult::Cancelled(skip)) => outcome.cancelled.push(skip),
+                Ok(EntryResult::Skipped(skip)) => {
+                    // A skipped entry is a refusal (same disposition as `failed` in the outcome):
+                    // name its terminal phase so a live meter does not count it as pending.
+                    job.emit_phase(Some(&entry.entry_id), "skipped", index, count, 0, None);
+                    outcome.skipped.push(skip);
+                }
+                Ok(EntryResult::Pending(refusal)) => {
+                    // Downloaded (or current) but not converted yet: the download step is done and
+                    // the conversion stage takes over — an unsettled, non-failed outcome.
+                    job.emit_phase(Some(&entry.entry_id), "pending_conversion", index, count, 0, None);
+                    outcome.pending_conversion.push(refusal);
+                }
+                Ok(EntryResult::Cancelled(skip)) => {
+                    job.emit_phase(Some(&entry.entry_id), "cancelled", index, count, 0, None);
+                    outcome.cancelled.push(skip);
+                }
                 Err(reason) => {
                     if job.cancel.is_cancelled() {
                         outcome.cancelled.push(cancelled_skip(entry));
                         job.emit_phase(Some(&entry.entry_id), "cancelled", index, count, 0, None);
                     } else {
+                        job.emit_phase(Some(&entry.entry_id), "failed", index, count, 0, None);
                         outcome.failed.push(ChartInstallRefusal {
                             entry_id: entry.entry_id.clone(),
                             title: entry.title.clone(),
@@ -1402,6 +1443,17 @@ impl ChartStore {
                 };
                 if let Some(bundle) = adapter.acquire_payload(source, entry, &ctx)? {
                     chart_inventory::upsert_bundle(&self.db, &bundle)?;
+                    // The source bundle is on disk — the download step for this entry is done
+                    // (the install/convert steps may still follow).  Emitted so a live batch meter
+                    // can count the download without waiting for the whole job to settle.
+                    job.emit_phase(
+                        Some(&entry.entry_id),
+                        "downloaded",
+                        index,
+                        count,
+                        bundle.bundle_bytes,
+                        Some(bundle.bundle_bytes),
+                    );
                     log::info!(
                         "chart: acquired source bundle for {} ({} bytes, rev {})",
                         entry.entry_id,
@@ -2170,6 +2222,10 @@ mod tests {
             "the band the catalog offered the chart as is stored on the archive row"
         );
         assert_eq!(status.coverage[0].band_priority, Some(4), "harbour is priority 4");
+        assert_eq!(
+            status.coverage[0].tile_type, "mvt",
+            "the coverage row carries the tier the archive header states — measured, never assumed"
+        );
         assert_eq!(
             status.coverage[0].min_zoom, 2,
             "the band floor is clamped to the archive's own ceiling (2), never above it"

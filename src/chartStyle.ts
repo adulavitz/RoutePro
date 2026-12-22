@@ -43,7 +43,14 @@ import {
   type ColorScheme,
 } from "./chartPalette";
 import { CHART_FONT_STACK } from "./chartFonts";
-import { mltChartLayers, vectorSourceEncoding } from "./chartMltStyle";
+import {
+  MLT_BACKDROP_LAYER_PREFIX,
+  MLT_BACKDROP_SOURCE_ID,
+  MLT_DRAWN_SOURCE_LAYERS,
+  mltChartLayers,
+  vectorSourceEncoding,
+} from "./chartMltStyle";
+import { usableMltCoverageRow } from "./chartMltBackdrop";
 import { logWarn } from "./logging";
 import type { ChartArchiveInfo, ChartBounds, ChartCoverage } from "./types";
 
@@ -125,15 +132,25 @@ export function readChartPalette(): ChartPalette {
 }
 
 
+/** The protocol URL for one archive id (the tile URL template the protocol serves). */
+function tilesFor(archiveId: string): string[] {
+  return [`routepro-tile://${archiveId}/{z}/{x}/{y}`];
+}
+
 /** The protocol URL for one archive id — chart archive and backdrop share the shape. */
 function archiveTiles(archive: ChartArchiveInfo): string[] {
-  return [`routepro-tile://${archive.archive_id}/{z}/{x}/{y}`];
+  return tilesFor(archive.archive_id);
+}
+
+/** `[west, south, east, north]` from a bounds box. */
+function boundsArray(bounds: ChartBounds): [number, number, number, number] {
+  const { min_longitude, min_latitude, max_longitude, max_latitude } = bounds;
+  return [min_longitude, min_latitude, max_longitude, max_latitude];
 }
 
 /** `[west, south, east, north]` from an archive info record. */
 function archiveBounds(archive: ChartArchiveInfo): [number, number, number, number] {
-  const { min_longitude, min_latitude, max_longitude, max_latitude } = archive.bounds;
-  return [min_longitude, min_latitude, max_longitude, max_latitude];
+  return boundsArray(archive.bounds);
 }
 
 /** A closed rectangle ring for one coverage box. */
@@ -850,18 +867,82 @@ function chartSourceAndLayers(
 }
 
 /**
- * The full style for the chart view: sea background → low-zoom land backdrop → the active chart
- * archive's layers → the installed archives' coverage outlines.
+ * The coarser MLT tier beneath the active chart (2-tier underlay).
+ *
+ * The plan (`chartMltBackdrop.pickMltBackdrop`) names the coverage row; this builds a second vector
+ * source (`mlt-backdrop`) and its own layer group (`mlt-backdrop-*`) from that row — never from
+ * the active archive, and only when the active archive is MLT itself (the MVT path is untouched).
+ * The source carries the row's own range: `minzoom` is the effective band floor (MapLibre requests
+ * no tile below a source's `minzoom`), `maxzoom` is the archive's ceiling (overzoomed above it).
+ * Every layer id is namespaced so the foreground group, `setStyle` and the sprite registration can
+ * never collide with it; the label layers keep their zoom guards; opacities are de-emphasised so
+ * the tier reads as an underlay.  A row that is missing or unusable is skipped with a recorded
+ * reason (Rule 8) — never a guessed source.
+ */
+function mltBackdropSourceAndLayers(
+  active: ChartArchiveInfo,
+  coverage: ChartCoverage[],
+  mltBackdropArchiveId: string,
+  palette: ChartPalette,
+): { source: ChartStyle["sources"]; layers: ChartStyle["layers"] } | null {
+  if (active.tile_type !== "mlt") return null;
+  const row = coverage.find((entry) => entry.archive_id === mltBackdropArchiveId);
+  if (!row || !usableMltCoverageRow(row)) {
+    logWarn(
+      `[chartStyle] MLT backdrop ${mltBackdropArchiveId} is not a usable installed MLT archive — skipped`,
+    );
+    return null;
+  }
+  return {
+    source: {
+      [MLT_BACKDROP_SOURCE_ID]: {
+        type: "vector",
+        tiles: tilesFor(row.archive_id),
+        minzoom: row.min_zoom,
+        maxzoom: row.max_zoom,
+        bounds: boundsArray(row.bounds),
+        attribution: `OpenWaters NOAA ENC (MLT) — ${row.title}`,
+        // The row's own measured tier (`"mlt"`) — the encoding comes from the helper, never a
+        // literal spread over every source.
+        ...vectorSourceEncoding({ tile_type: row.tile_type }),
+      },
+    },
+    layers: mltChartLayers(
+      {
+        vector_layers: [...MLT_DRAWN_SOURCE_LAYERS],
+        min_zoom: row.min_zoom,
+        max_zoom: row.max_zoom,
+      },
+      palette,
+      {
+        // The backdrop's band floor is its label guard, exactly as the active archive's coverage
+        // floor guards `mlt-text` / `mlt-soundings-label`.
+        labelMinZoom: row.min_zoom,
+        sourceId: MLT_BACKDROP_SOURCE_ID,
+        idPrefix: MLT_BACKDROP_LAYER_PREFIX,
+        underlay: true,
+      },
+    ),
+  };
+}
+
+/**
+ * The full style for the chart view: sea background → low-zoom land backdrop → the 2-tier MLT
+ * underlay (when the plan names one) → the active chart archive's layers → the installed archives'
+ * coverage outlines.
  *
  * `chart` is `null` when no archive is installed (the backdrop and outlines still render), and
  * `backdrop` is `null` when the shipped resource failed to load (the chart still renders).
- * `palette` is the scheme's resolved colours (`resolvePalette(readChartPalette(), display)`).
+ * `mltBackdropArchiveId` is the coarser MLT coverage row the plan chose for the current view (or
+ * `null`); the underlay is built only beneath an MLT active archive.  `palette` is the scheme's
+ * resolved colours (`resolvePalette(readChartPalette(), display)`).
  */
 export function buildChartStyle(
   chart: ChartArchiveInfo | null,
   backdrop: ChartArchiveInfo | null,
   coverage: ChartCoverage[],
   palette: ChartPalette,
+  mltBackdropArchiveId: string | null = null,
 ): ChartStyle {
   const sources: ChartStyle["sources"] = {};
   const layers: ChartStyle["layers"] = [
@@ -905,6 +986,17 @@ export function buildChartStyle(
   }
 
   if (chart) {
+    // The 2-tier MLT underlay paints BEFORE the active archive's own layers (same slot), so it
+    // sits beneath them and above the shipped land backdrop in `contextLayers`.  The foreground
+    // group keeps its own ids (`mlt-*` on `chart`); the backdrop group is `mlt-backdrop-*` on
+    // `mlt-backdrop`, so the two tiers can never collide.
+    if (mltBackdropArchiveId !== null) {
+      const underlay = mltBackdropSourceAndLayers(chart, coverage, mltBackdropArchiveId, palette);
+      if (underlay) {
+        Object.assign(sources, underlay.source);
+        slotLayers[CHART_STYLE_SLOTS.chartBase].push(...underlay.layers);
+      }
+    }
     const built = chartSourceAndLayers(chart, palette, effectiveFloorFor(chart, coverage));
     Object.assign(sources, built.source);
     slotLayers[CHART_STYLE_SLOTS.chartBase].push(...built.layers);

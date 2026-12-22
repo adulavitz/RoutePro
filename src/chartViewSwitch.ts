@@ -81,7 +81,8 @@ export function boundsOverlapArea(a: ChartBounds, b: ChartBounds): number {
   });
 }
 
-const AREA_EPSILON = 1e-9;
+/** Smallest extent-area difference that counts as a real ordering difference (not float noise). */
+export const AREA_EPSILON = 1e-9;
 
 /** Code-unit ordering — deterministic across hosts, unlike `localeCompare`. */
 export function compareArchiveId(a: string, b: string): number {

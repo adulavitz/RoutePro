@@ -2239,3 +2239,48 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Next (operator):** restart `npm run tauri:dev` and run the **Louisiana coastal batch install**
   to check multi-chart seam / scale stitching (adjacent + nested cells across bands, the band
   priority resolver and the label zoom guards together).
+
+## Verified Gates (2026-12-22, 2-tier MLT backdrop underlay + live batch progress)
+
+- **Part 1 — root cause of the frozen meter:** `syncBatch()` ran only at stage settle (after
+  `installChartCatalogEntries` / `convertChartBundles` resolved).  The listeners logged every
+  `downloading` / `install` / `done` line and updated the Active-chart card, but the outcome sets
+  the meter reads were untouched until the job's summary arrived.
+- **Part 1 — emitter:** `chart_store.rs` emits one terminal `chart:download-progress` phase per
+  chart — `downloaded` (bundle on disk, after `upsert_bundle`), `skipped`, `pending_conversion`,
+  `cancelled`, `failed` (blocked plan entries, missing source row, `install_one_entry` refusal) —
+  `done` already existed after commit; `chart:conversion-progress` already emitted
+  `done`/`failed`/`timed_out`/`cancelled` per entry.
+- **Part 1 — modal:** `ChartPipelineModal` settles `progressCompletedRef` (the current stage's
+  completed set, seeded at each stage start from `alreadyDownloadedIds` / `verifiedConvertedRef` /
+  `completedRef`) and the session `completedRef`/`failedRef`/`timedOutRef`/`cancelledRef` live from
+  those phases; the outcome still re-applies the same ids authoritatively.  `completedRef` remains
+  the INSTALLED set (install targets + purge), never polluted by conversion `done`.
+  `pipelineBatchSummary(batch, stage)` renders the concise line (e.g. `12 of 331 installed (2
+  failed)`); the `Progress` label keeps the four-field summary.  Log lines + active-chart samples
+  are committed once per `requestAnimationFrame` (`flushPending`, `dropPendingCommit` on teardown)
+  so `Elapsed` ticks every heartbeat without a render per stdout line.
+- **Part 2 — tier + selection:** `ChartCoverage.tile_type` measured from each archive header
+  (`chart::read_tile_type`, `tile_type_label` shared with `ChartArchive::open`; mirrored in
+  `src/types.ts`); new pure `src/chartMltBackdrop.ts` (`pickMltBackdrop`, `usableMltCoverageRow`,
+  `boundsFinite`, `boundsContainBounds`, `activeFillsViewport`) — MLT active only, only when the
+  active cell does not fill the viewport, coarser candidates (lower `band_priority` or lower
+  `max_zoom`), `min_zoom <= zoom`, intersecting the view, deterministic ranking.
+- **Part 2 — style/render:** `mltChartLayers` gained `sourceId` / `idPrefix` / `underlay` +
+  `MLT_BACKDROP_SOURCE_ID` (`mlt-backdrop`), `MLT_BACKDROP_LAYER_PREFIX` (`mlt-backdrop-`),
+  `MLT_DRAWN_SOURCE_LAYERS`, `MLT_UNDERLAY_OPACITY`; `buildChartStyle` takes the plan's
+  `mltBackdropArchiveId` and paints the underlay in the chart-base slot before the active layers;
+  the plan/sources/planKey/diff/read-back carry it; `ChartView` re-plans it on a debounced
+  `moveend`/`zoomend` trigger counter (timer + listeners torn down).  Click-to-inspect keeps
+  `source === "chart"` only; MVT rendering and `point_symbols.scale` untouched.
+- **Gates:** `cargo test --lib` **238 passed, 0 failed, 2 ignored** (240 tests; +1
+  `read_tile_type`); `cargo check --all-targets` **0 warnings** (fresh `cargo clean -p` check);
+  `npx tsc --noEmit` 0; `check:palette` OK; `check:tokens` **145/4**; `check:symbols` 52/52 (57
+  symbol layers, 30 converter layers); `check:telemetry` OK; `check:view` **229** checks;
+  `check:display` **253**; `check:catalog` OK (41 planner/copy checks); `check:settings` 6;
+  `npm run build` exit 0 — 158 modules, CSS 112.09 kB, JS 1,536.69 kB, docs 40 files / 0.89 MB;
+  `git diff --check` clean.
+- **Not run:** `npm run tauri:dev` visual pass (owed: underlay legibility/muting in Day/Dusk/Night,
+  the extra style rebuild ~350 ms after an activation jump, nested-cell edge-to-edge coverage) and
+  `npm run tauri build`.
+

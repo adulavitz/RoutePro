@@ -157,6 +157,27 @@ export function pipelineBatchProgress(
   };
 }
 
+/** The stage's own verb for the concise batch count line. */
+export function pipelineBatchVerb(stage: PipelineStage): string {
+  if (stage === "download") return "downloaded";
+  if (stage === "convert") return "converted";
+  return "installed";
+}
+
+/**
+ * The concise live count line, e.g. `12 of 331 installed (2 failed)` — the stage's own verb, with
+ * only the non-zero failure qualifiers.  Every number is the measured batch field; nothing is
+ * derived or rounded.
+ */
+export function pipelineBatchSummary(progress: PipelineBatchProgress, stage: PipelineStage): string {
+  const qualifiers: string[] = [];
+  if (progress.failed > 0) qualifiers.push(`${progress.failed} failed`);
+  if (progress.timed_out > 0) qualifiers.push(`${progress.timed_out} timed out`);
+  if (progress.cancelled > 0) qualifiers.push(`${progress.cancelled} cancelled`);
+  const base = `${progress.completed} of ${progress.total} ${pipelineBatchVerb(stage)}`;
+  return qualifiers.length > 0 ? `${base} (${qualifiers.join(", ")})` : base;
+}
+
 function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
@@ -181,6 +202,8 @@ export function pipelinePhaseLabel(phase: string): string {
       return "Starting";
     case "download":
       return "Downloading";
+    case "downloaded":
+      return "Downloaded";
     case "extract":
       return "Extracting";
     case "verify":
@@ -195,6 +218,10 @@ export function pipelinePhaseLabel(phase: string): string {
       return "Verifying receipt";
     case "install":
       return "Installing";
+    case "pending_conversion":
+      return "Pending conversion";
+    case "skipped":
+      return "Skipped";
     case "stall":
       return "Quiet — no output";
     case "timeout":

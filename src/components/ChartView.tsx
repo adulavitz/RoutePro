@@ -266,6 +266,14 @@ export function ChartView({
   const [catalogOpen, setCatalogOpen] = useState(false);
   /** The last click's chart features, or `null` when nothing is inspected. */
   const [inspect, setInspect] = useState<ChartInspectResult | null>(null);
+  /**
+   * Bumped when a camera settle finds the view-derived MLT underlay selection (`chartMltBackdrop`)
+   * differs from what the live map carries (`appliedRef`).  It is only a trigger for the style
+   * effect, which re-plans from the live view — no geometry is stored in state.  A counter rather
+   * than the id itself, so a selection that flips back before the effect runs can never leave a
+   * stale value suppressing the next needed rebuild.
+   */
+  const [underlayTrigger, setUnderlayTrigger] = useState(0);
   const { postChart } = useStatusActions();
 
   useLayoutEffect(() => {
@@ -585,7 +593,7 @@ export function ChartView({
       cancelled = true;
       map.off("style.load", apply);
     };
-  }, [status, display.scheme]);
+  }, [status, display.scheme, underlayTrigger]);
 
   // The dimmer arrives here as a paint-only update: Apply pushes the colours onto the layers that
   // already exist (`setPaintProperty`), so the tiles, the glyph atlas and the camera stay put.
@@ -786,6 +794,41 @@ export function ChartView({
     };
     map.on("moveend", schedule);
     map.on("zoomend", schedule);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      map.off("moveend", schedule);
+      map.off("zoomend", schedule);
+    };
+  }, [status]);
+
+  /**
+   * 2-tier MLT underlay: the coarser backdrop is view-derived — it is only needed while the active
+   * cell does not fill the viewport (`chartMltBackdrop.pickMltBackdrop`) — so a camera settle
+   * re-plans it.  This is its own debounced listener rather than a branch of the auto-switch
+   * evaluator: the backdrop must also follow the programmatic moves the auto-switch evaluator
+   * deliberately ignores (`Return to chart` frames the archive with padding, which leaves the
+   * viewport wider than the cell).  The bump is the style effect's trigger; the effect re-plans
+   * from the live view, and `diffDisplayPlan` compares the measured `mlt-backdrop` source with the
+   * plan, so an unchanged selection costs nothing.  The timer and listeners are torn down on
+   * unmount or a status change (one timer, cleared).
+   */
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    let timer: number | null = null;
+    const evaluate = () => {
+      timer = null;
+      const next = planFor(map, displayRef.current).mltBackdropArchiveId;
+      if (next === (appliedRef.current?.mltBackdropArchiveId ?? null)) return;
+      setUnderlayTrigger((count) => count + 1);
+    };
+    const schedule = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(evaluate, AUTO_SWITCH_DEBOUNCE_MS);
+    };
+    map.on("moveend", schedule);
+    map.on("zoomend", schedule);
+    evaluate();
     return () => {
       if (timer !== null) window.clearTimeout(timer);
       map.off("moveend", schedule);

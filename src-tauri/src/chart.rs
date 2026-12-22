@@ -246,12 +246,7 @@ impl ChartArchive {
             center_longitude: header.center_longitude,
             center_latitude: header.center_latitude,
             center_zoom: header.center_zoom,
-            tile_type: if header.tile_type == TileType::Mlt {
-                "mlt"
-            } else {
-                "mvt"
-            }
-            .to_string(),
+            tile_type: tile_type_label(header.tile_type),
             archive_tile_compression: match header.tile_compression {
                 Compression::Gzip => "gzip",
                 Compression::None => "none",
@@ -345,6 +340,27 @@ impl ChartArchive {
                 .to_string(),
         })
     }
+}
+
+/// The tile-type label of a header's tile type: `"mlt"` or `"mvt"` (the two this build serves),
+/// else the type's own content type so a reserved type is named honestly rather than mislabelled.
+fn tile_type_label(tile_type: TileType) -> String {
+    match tile_type {
+        TileType::Mlt => "mlt".to_string(),
+        TileType::Mvt => "mvt".to_string(),
+        other => other.content_type().to_string(),
+    }
+}
+
+/// The tier an archive stores its tiles as (`"mlt"` | `"mvt"`), read from its header alone.
+///
+/// The store's coverage rows carry this so the front end can select a coarser MLT backdrop
+/// underlay from the installed set without opening every archive; `ChartArchive::open` stays the
+/// one place an archive is validated for serving.  An unreadable or malformed file answers `Err`
+/// with the reason (Rule 8) — never a guessed tier.
+pub fn read_tile_type(path: &Path) -> Result<String, String> {
+    let reader = PmTilesReader::new_with_path(path).map_err(describe_open_error)?;
+    Ok(tile_type_label(reader.get_header().tile_type))
 }
 
 /// Turns an open failure into a sentence that says what is wrong with the file.
@@ -729,6 +745,23 @@ pub(crate) mod tests {
             TileLookup::Found(bytes) => assert_eq!(bytes, CENTRE_TILE),
             TileLookup::Missing => panic!("the fixture tile must be found"),
         }
+    }
+
+    #[test]
+    fn the_tile_type_is_read_from_the_header_alone() {
+        let scratch = Scratch::new("tile-type");
+        let mlt_path = scratch.join("tier-mlt.pmtiles");
+        write_fixture(&mlt_path, TileType::Mlt, METADATA_MLT, &[(1, 1, 1, CENTRE_TILE)], None);
+        let mvt_path = scratch.join("tier-mvt.pmtiles");
+        write_fixture(&mvt_path, TileType::Mvt, METADATA, &[(1, 1, 1, CENTRE_TILE)], None);
+
+        assert_eq!(read_tile_type(&mlt_path).expect("MLT header"), "mlt");
+        assert_eq!(read_tile_type(&mvt_path).expect("MVT header"), "mvt");
+        let missing = read_tile_type(&scratch.join("missing.pmtiles"));
+        assert!(
+            missing.is_err(),
+            "a missing file is an Err with a reason, never a guessed tier"
+        );
     }
 
     #[test]

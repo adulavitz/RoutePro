@@ -253,6 +253,12 @@ export interface ChartCoverage {
   title: string;
   /** The catalog/inventory discriminator — `s57-pmtiles` today. */
   kind: ChartKind;
+  /**
+   * The tier the archive stores its tiles as, read from its own header: `"mlt"`, `"mvt"`, or
+   * empty when the header could not be read.  The 2-tier MLT underlay selects its coarser
+   * backdrop from these rows.
+   */
+  tile_type: string;
   bounds: ChartBounds;
   /**
    * The EFFECTIVE zoom floor: the archive's own floor, raised by the band policy when the archive

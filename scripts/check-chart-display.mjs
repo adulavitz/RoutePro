@@ -32,6 +32,12 @@ import {
   zoomBandFor,
 } from "../src/chartDisplayPlan.ts";
 import { zoomFitsArchive } from "../src/chartViewSwitch.ts";
+import {
+  boundsFinite,
+  boundsContainBounds,
+  pickMltBackdrop,
+  usableMltCoverageRow,
+} from "../src/chartMltBackdrop.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative) => fs.readFileSync(path.join(REPO_ROOT, relative), "utf8");
@@ -98,6 +104,7 @@ const coverage = (id, overrides = {}) => ({
   archive_id: id,
   title: `Chart ${id}`,
   kind: "s57-pmtiles",
+  tile_type: "mvt",
   bounds: bounds(-93.6, 29.4, -93.3, 29.7),
   min_zoom: 9,
   max_zoom: 15,
@@ -140,6 +147,7 @@ const baseInput = (overrides = {}) => ({
 const appliedOf = (plan) => ({
   planKey: plan.planKey,
   archiveId: plan.activeArchiveId,
+  mltBackdropArchiveId: plan.mltBackdropArchiveId,
   backdropArchiveId: plan.backdropArchiveId,
   coverageArchiveIds: plan.coverageArchiveIds,
   display: plan.display,
@@ -248,6 +256,214 @@ expect(sourceDrift.needsStyleRebuild && sourceDrift.rebuildReason === "reconcile
 const backdropPlan = planDisplay(baseInput({ backdrop: archiveInfo("land", { vector_layers: ["land"], vector_layer_zoom: [] }) }));
 const backdropDiff = diffDisplayPlan(appliedOf(planA), backdropPlan);
 expect(backdropDiff.rebuildReason === "archive", "an appearing backdrop is part of the archive rebuild");
+
+/* 3b — Decide: the 2-tier MLT underlay ---------------------------------------- */
+
+// Fixtures: an MLT harbour cell in the view, inside a coarser MLT coastal/approach cell, plus a
+// non-overlapping MLT overview cell far away.
+const mltActive = archiveInfo("harbour-mlt", {
+  tile_type: "mlt",
+  min_zoom: 0,
+  max_zoom: 16,
+  bounds: bounds(-93.5, 29.5, -93.35, 29.6),
+});
+const coastalRow = coverage("coastal-mlt", {
+  tile_type: "mlt",
+  band: "coastal",
+  band_priority: 2,
+  min_zoom: 9,
+  max_zoom: 12,
+  bounds: bounds(-94.5, 28.5, -92.5, 30.5),
+});
+const approachRow = coverage("approach-mlt", {
+  tile_type: "mlt",
+  band: "approach",
+  band_priority: 3,
+  min_zoom: 11,
+  max_zoom: 14,
+  bounds: bounds(-94.0, 29.0, -93.0, 30.0),
+});
+const overviewRow = coverage("overview-mlt", {
+  tile_type: "mlt",
+  band: "overview",
+  band_priority: 0,
+  min_zoom: 5,
+  max_zoom: 8,
+  bounds: bounds(-100, 25, -85, 35),
+});
+const farRow = coverage("far-mlt", {
+  tile_type: "mlt",
+  band: "general",
+  band_priority: 1,
+  min_zoom: 8,
+  max_zoom: 10,
+  bounds: bounds(10, 10, 12, 12),
+});
+const harbourRow = coverage("harbour-mlt", {
+  tile_type: "mlt",
+  band: "harbour",
+  band_priority: 4,
+  min_zoom: 13,
+  max_zoom: 16,
+  bounds: mltActive.bounds,
+  is_active: true,
+});
+const mltArchives = [harbourRow, coastalRow, approachRow, overviewRow, farRow];
+// The default view() spans -93.8…-93.2 (wider than the harbour cell), so the cell does not fill it.
+const mltPlan = planDisplay(
+  baseInput({ active: mltActive, archives: mltArchives, view: view({ zoom: 11 }) }),
+);
+expect(
+  mltPlan.mltBackdropArchiveId === "approach-mlt",
+  `the finest coarser tier that covers the view wins (got ${mltPlan.mltBackdropArchiveId})`,
+);
+expect(
+  mltPlan.sources.join(",") === "chart,mlt-backdrop,chart-coverage",
+  "the underlay source sits between the chart source and the coverage source",
+);
+expect(
+  planDisplay(baseInput({ active: mltActive, archives: mltArchives, view: view({ zoom: 11 }) }))
+    .mltBackdropArchiveId === mltPlan.mltBackdropArchiveId,
+  "the underlay decision must be deterministic",
+);
+// A view inside the harbour cell at its band floor needs no underlay.
+expect(
+  planDisplay(
+    baseInput({
+      active: mltActive,
+      archives: mltArchives,
+      view: view({ zoom: 14, west: -93.45, south: 29.52, east: -93.4, north: 29.58 }),
+    }),
+  ).mltBackdropArchiveId === null,
+  "a viewport the active cell fills gets no underlay",
+);
+// Below the active archive's effective band floor the cell does not fill the view either.
+expect(
+  planDisplay(
+    baseInput({
+      active: mltActive,
+      archives: mltArchives,
+      view: view({ zoom: 12, west: -93.45, south: 29.52, east: -93.4, north: 29.58 }),
+    }),
+  ).mltBackdropArchiveId !== null,
+  "a zoom below the active band floor still asks for the coarser underlay",
+);
+// An MVT active archive never gets an MLT underlay (the MVT path is untouched).
+expect(
+  planDisplay(
+    baseInput({
+      active: archiveInfo("a"),
+      archives: [coverage("a", { is_active: true }), coastalRow],
+      view: view({ zoom: 11 }),
+    }),
+  ).mltBackdropArchiveId === null,
+  "an MVT active archive never gets an MLT underlay",
+);
+// A finer sibling is not a backdrop.
+expect(
+  pickMltBackdrop({
+    active: mltActive,
+    archives: [
+      harbourRow,
+      coverage("berthing-mlt", {
+        tile_type: "mlt",
+        band: "berthing",
+        band_priority: 5,
+        min_zoom: 15,
+        max_zoom: 18,
+        bounds: bounds(-94, 29, -93, 30),
+      }),
+    ],
+    view: { zoom: 16, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+  }) === null,
+  "a finer MLT archive is never the underlay",
+);
+// No candidate overlaps the view → no underlay.
+expect(
+  pickMltBackdrop({
+    active: mltActive,
+    archives: [harbourRow, farRow],
+    view: { zoom: 9, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+  }) === null,
+  "a coarser archive that does not overlap the view is never the underlay",
+);
+// A candidate whose band floor sits above the current zoom would draw no tile — skipped.
+expect(
+  pickMltBackdrop({
+    active: mltActive,
+    archives: [harbourRow, coastalRow, overviewRow],
+    view: { zoom: 6, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+  })?.archive_id === "overview-mlt",
+  "a coarser tier whose min_zoom is above the view zoom is skipped in favour of one that draws",
+);
+// NaN / null / inverted bounds and zoom ranges are excluded, never guessed.
+expect(
+  pickMltBackdrop({
+    active: mltActive,
+    archives: [
+      harbourRow,
+      coverage("nan-mlt", {
+        tile_type: "mlt",
+        band: "coastal",
+        band_priority: 2,
+        min_zoom: 9,
+        max_zoom: 12,
+        bounds: bounds(Number.NaN, 28.5, -92.5, 30.5),
+      }),
+      coverage("inverted-zoom-mlt", {
+        tile_type: "mlt",
+        band: "coastal",
+        band_priority: 2,
+        min_zoom: 12,
+        max_zoom: 9,
+        bounds: bounds(-94.5, 28.5, -92.5, 30.5),
+      }),
+    ],
+    view: { zoom: 11, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+  }) === null,
+  "a non-finite bounds or an inverted zoom range disqualifies a candidate",
+);
+expect(
+  !boundsFinite(bounds(Number.NaN, 0, 1, 1)) &&
+    !boundsFinite(bounds(5, 0, 1, 1)) &&
+    boundsFinite(bounds(0, 0, 1, 1)),
+  "boundsFinite rejects NaN and inverted boxes and accepts a real box",
+);
+expect(
+  boundsContainBounds(bounds(0, 0, 10, 10), bounds(1, 1, 9, 9)) &&
+    !boundsContainBounds(bounds(0, 0, 10, 10), bounds(1, 1, 11, 9)) &&
+    !boundsContainBounds(bounds(Number.NaN, 0, 10, 10), bounds(1, 1, 9, 9)),
+  "boundsContainBounds needs both boxes finite and the inner box inside the outer",
+);
+expect(
+  usableMltCoverageRow(coastalRow) &&
+    !usableMltCoverageRow(coverage("mvt-row")) &&
+    !usableMltCoverageRow(coverage("empty-tier", { tile_type: "" })),
+  "only a measured MLT coverage row can be an underlay source",
+);
+// An unreadable viewport is no evidence of a gap — never an underlay.
+expect(
+  pickMltBackdrop({ active: mltActive, archives: mltArchives, view: { zoom: 11, bounds: null } }) === null,
+  "an unreadable viewport answers no underlay",
+);
+// The underlay is structural: appearing/disappearing/rerouting it asks for an archive rebuild.
+const mltPlanApplied = appliedOf(mltPlan);
+const mltOffPlan = planDisplay(
+  baseInput({
+    active: mltActive,
+    archives: mltArchives,
+    view: view({ zoom: 14, west: -93.45, south: 29.52, east: -93.4, north: 29.58 }),
+  }),
+);
+expect(
+  diffDisplayPlan(mltPlanApplied, mltOffPlan).rebuildReason === "archive",
+  "dropping the underlay rebuilds with reason `archive`",
+);
+expect(
+  mltPlan.planKey !== mltOffPlan.planKey,
+  "the underlay archive id is part of the structural plan key",
+);
+
 
 /* 4 — Decide: switch decision precedence, guards and tie-break ---------------- */
 
@@ -391,15 +607,20 @@ for (const [label, input] of variants) {
     `${label}/I6: brightness never enters planKey`,
   );
   // I7 — fixed source order
-  const expectedSources = ["chart", "backdrop", "chart-coverage"].filter(
+  const expectedSources = ["chart", "mlt-backdrop", "backdrop", "chart-coverage"].filter(
     (id) =>
       (id === "chart" && activeId !== null) ||
+      (id === "mlt-backdrop" && plan.mltBackdropArchiveId !== null) ||
       (id === "backdrop" && input.backdrop !== null) ||
       (id === "chart-coverage" && input.archives.length > 0),
   );
   expect(
     JSON.stringify(plan.sources) === JSON.stringify(expectedSources),
-    `${label}/I7: sources follow chart → backdrop → chart-coverage`,
+    `${label}/I7: sources follow chart → mlt-backdrop → backdrop → chart-coverage`,
+  );
+  expect(
+    plan.sources.includes("mlt-backdrop") === (plan.mltBackdropArchiveId !== null),
+    `${label}/I7: the mlt-backdrop source appears iff an underlay was chosen`,
   );
   // I8 — notices unique, ordered and levelled
   const noticeIds = plan.notices.map((notice) => notice.id);
@@ -595,7 +816,7 @@ expect(
 
 /* 6 — Static purity and wiring ------------------------------------------------ */
 
-const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts"];
+const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts", "src/chartMltBackdrop.ts"];
 const forbiddenPure = [
   /from "maplibre-gl"/,
   /\bdocument\./,
@@ -669,9 +890,10 @@ if (!chartsSection.includes("stay free")) {
   fail("SetupChartsSection.tsx must state that pan and zoom stay free under the scale lock");
 }
 for (const needle of [
-  "map.setStyle(buildChartStyle(current, data.backdrop, data.coverage, palette)",
+  "buildChartStyle(current, data.backdrop, data.coverage, palette, plan.mltBackdropArchiveId)",
   "diff: false",
-  "applyStylePaint(map, buildChartStyle(data.active, data.backdrop, data.coverage, palette))",
+  "applyStylePaint(",
+  "plan.mltBackdropArchiveId",
   "applyChartSymbolImages(map, palette",
   "map.jumpTo(",
   "readAppliedDisplay(",
@@ -687,7 +909,7 @@ for (const forbidden of ["chartStyle", "chartSymbols", "maplibre"]) {
   if (planCode.includes(forbidden)) fail(`chartDisplayPlan.ts must not reach the map/style layer (${forbidden})`);
 }
 const pushCount = (planTs.match(/sources\.push\(/g) ?? []).length;
-expect(pushCount === 3, `chartDisplayPlan.ts must push exactly the three fixed source ids (found ${pushCount}) — multi-source is not enabled in Phase 2`);
+expect(pushCount === 4, `chartDisplayPlan.ts must push exactly the four fixed source ids (chart, mlt-backdrop, backdrop, chart-coverage — found ${pushCount})`);
 
 /* Report --------------------------------------------------------------------- */
 
@@ -700,7 +922,8 @@ if (problems.length > 0) {
 console.log(
   `Chart display OK — ${checks} checks: senseView clamping/antimeridian + coverage; planDisplay determinism/idempotency; ` +
     "diff minimal-op (paintOnly brightness, scheme/archive/reconcile rebuilds); switch precedence/guards/keep-view; " +
-    "I1–I10 invariants; Sense/Decide purity; Apply owns setStyle/jumpTo; single chart source preserved.",
+    "I1–I10 invariants; Sense/Decide purity; Apply owns setStyle/jumpTo; single chart source preserved " +
+    "(+ optional mlt-backdrop 2-tier MLT underlay: coarser-only, fills-viewport gate, NaN/inverted guards, deterministic pick).",
 );
 
 

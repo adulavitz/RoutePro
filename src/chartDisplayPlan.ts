@@ -14,22 +14,24 @@
  *
  * The invariants the gate asserts over this module's output:
  *   I1  activeArchiveId is null or the archive the map should draw; `sources` lists the expected
- *       style source ids ("chart" iff an active archive exists — one active vector source).
+ *       style source ids ("chart" iff an active archive exists — one active vector source, plus an
+ *       optional `mlt-backdrop` underlay beneath it).
  *   I2  layerBands carries one band per `vector_layers` entry, from `vector_layer_zoom` with the
  *       archive range as fallback.
  *   I3  every band stays inside the archive range: min_zoom <= minZoom <= maxZoom <= max_zoom.
  *   I4  a `switch` decision has no blocker, targets an installed archive that is not already
  *       active, and its zoom band fits the sensed zoom (via pickChartForView).
  *   I5  coverageState matches the Sense rule for (active, view).
- *   I6  planKey is structural only — archive / backdrop / sorted coverage ids / scheme / layer
- *       bands — never brightness (paint-only), timestamps or reason strings.
- *   I7  `sources` order is fixed: chart → backdrop → chart-coverage.
+ *   I6  planKey is structural only — archive / MLT underlay / backdrop / sorted coverage ids /
+ *       scheme / layer bands — never brightness (paint-only), timestamps or reason strings.
+ *   I7  `sources` order is fixed: chart → mlt-backdrop → backdrop → chart-coverage.
  *   I8  notices are unique by id, in the fixed chart-none → chart-backdrop → chart-coverage
  *       order, with the levels ChartView renders.
  *   I9  no duplicate ids inside coverageArchiveIds / sources / layerBands.
  *   I10 an unstated value stays null / absent — never a fabricated 0 (a missing layer band falls
  *       back to the archive range; an absent reason produces no notice).
  */
+import { pickMltBackdrop } from "./chartMltBackdrop.ts";
 import { pickChartForView } from "./chartViewSwitch.ts";
 import { coverageNotice } from "./chartTelemetry.ts";
 import { coverageStateForView } from "./chartViewState.ts";
@@ -118,12 +120,18 @@ export interface DisplayInput {
 }
 
 export interface DisplayPlan {
-  /** Structural identity — archive / backdrop / coverage ids / scheme / layer bands only. */
+  /** Structural identity — archive / MLT underlay / backdrop / coverage ids / scheme / layer bands. */
   planKey: string;
   activeArchiveId: string | null;
+  /**
+   * The coarser MLT archive drawn beneath the active chart for this view (`chartMltBackdrop`), or
+   * `null`.  Strictly an underlay: the active archive stays the only active one for status,
+   * inspection and auto-switch.
+   */
+  mltBackdropArchiveId: string | null;
   backdropArchiveId: string | null;
   coverageArchiveIds: string[];
-  /** Expected style source ids in fixed order: chart → backdrop → chart-coverage. */
+  /** Expected style source ids in fixed order: chart → mlt-backdrop → backdrop → chart-coverage. */
   sources: string[];
   display: ChartDisplay;
   coverageState: ChartCoverageState;
@@ -139,6 +147,7 @@ export interface DisplayPlan {
 export interface AppliedDisplay {
   planKey: string;
   archiveId: string | null;
+  mltBackdropArchiveId: string | null;
   backdropArchiveId: string | null;
   coverageArchiveIds: string[];
   display: ChartDisplay;
@@ -292,6 +301,7 @@ export function scaleLockViolationFor(
 /** Canonical structural key — equal structure ⇒ equal key; brightness/timestamps/reasons excluded (I6). */
 function planKeyFor(
   activeArchiveId: string | null,
+  mltBackdropArchiveId: string | null,
   backdropArchiveId: string | null,
   coverageArchiveIds: readonly string[],
   scheme: ChartDisplay["scheme"],
@@ -300,6 +310,7 @@ function planKeyFor(
   return [
     "plan-v1",
     activeArchiveId ?? "-",
+    mltBackdropArchiveId ?? "-",
     backdropArchiveId ?? "-",
     coverageArchiveIds.join(","),
     scheme,
@@ -410,6 +421,14 @@ function decideSwitch(
 /** Builds the plan for one view/settings/guard state — deterministic and idempotent. */
 export function planDisplay(input: DisplayInput): DisplayPlan {
   const activeArchiveId = input.active?.archive_id ?? null;
+  // The 2-tier MLT underlay is view-derived (it is only needed when the active cell does not fill
+  // the viewport), so the same Decide stage that reads the view chooses it.
+  const mltBackdropArchiveId =
+    pickMltBackdrop({
+      active: input.active,
+      archives: input.archives,
+      view: input.view,
+    })?.archive_id ?? null;
   const backdropArchiveId = input.backdrop?.archive_id ?? null;
   const coverageArchiveIds = uniqueSorted(input.archives.map((archive) => archive.archive_id));
   const scheme = input.display.scheme;
@@ -417,6 +436,7 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
   const layerBands = layerBandsFor(input.active);
   const sources: string[] = [];
   if (activeArchiveId !== null) sources.push("chart");
+  if (mltBackdropArchiveId !== null) sources.push("mlt-backdrop");
   if (backdropArchiveId !== null) sources.push("backdrop");
   if (coverageArchiveIds.length > 0) sources.push("chart-coverage");
   const keepView =
@@ -432,8 +452,16 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
     scaleLockViolation,
   });
   return {
-    planKey: planKeyFor(activeArchiveId, backdropArchiveId, coverageArchiveIds, scheme, layerBands),
+    planKey: planKeyFor(
+      activeArchiveId,
+      mltBackdropArchiveId,
+      backdropArchiveId,
+      coverageArchiveIds,
+      scheme,
+      layerBands,
+    ),
     activeArchiveId,
+    mltBackdropArchiveId,
     backdropArchiveId,
     coverageArchiveIds,
     sources,
@@ -468,6 +496,7 @@ export function diffDisplayPlan(applied: AppliedDisplay, next: DisplayPlan): Dis
   const planKeyChanged = applied.planKey !== next.planKey;
   const archiveChanged =
     applied.archiveId !== next.activeArchiveId ||
+    applied.mltBackdropArchiveId !== next.mltBackdropArchiveId ||
     applied.backdropArchiveId !== next.backdropArchiveId ||
     !sameIds(applied.coverageArchiveIds, next.coverageArchiveIds);
   const schemeChanged = applied.display.scheme !== next.display.scheme;

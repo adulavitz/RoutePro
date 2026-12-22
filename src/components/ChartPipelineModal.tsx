@@ -13,6 +13,15 @@
  * dismissible (backdrop / Escape / ✕) only once the run is `done`: while a stage runs or waits
  * for `Next`, a stray click or Escape cannot cancel or reset it — closing is explicit (Cancel
  * while a stage runs, Close between stages).
+ *
+ * The batch meter is live: each chart's terminal phase (`downloaded` / `done` / `failed` /
+ * `skipped` / `cancelled` for a download or install, `done` / `failed` / `timed_out` / `cancelled`
+ * for a conversion) settles that chart in the meter the moment the backend emits it, and the stage
+ * outcome re-applies the same ids authoritatively at the end.  The meter counts the CURRENT stage's
+ * step (`progressCompletedRef`, seeded with what that stage has nothing to do for), while
+ * `completedRef` stays the installed set the install-target and purge logic read.  Converter lines
+ * and active-chart samples are committed once per animation frame (`requestAnimationFrame`), so
+ * `Elapsed` keeps ticking every heartbeat without a render per event starving paint frames.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -33,6 +42,7 @@ import {
   formatElapsedSeconds,
   pipelineBatchIds,
   pipelineBatchProgress,
+  pipelineBatchSummary,
   pipelineDownloadDone,
   pipelineFlushErrorLines,
   pipelineFlushSummary,
@@ -141,6 +151,12 @@ type Phase = "working" | "ready" | "retry" | "done";
 
 const MAX_LOG_LINES = 500;
 
+/** The pipeline-log wording for a download/install phase (`pending_conversion` reads as words). */
+function downloadPhaseText(phase: string): string {
+  if (phase === "pending_conversion") return "pending conversion";
+  return phase;
+}
+
 function lineClass(stream: string): string {
   if (stream === "stderr") return " ui-text--danger";
   if (stream === "runner") return " ui-hint";
@@ -206,6 +222,23 @@ export function ChartPipelineModal({
   const failedRef = useRef<Set<string>>(new Set());
   const timedOutRef = useRef<Set<string>>(new Set());
   const cancelledRef = useRef<Set<string>>(new Set());
+  /**
+   * The batch meter's `completed` set — charts that finished the CURRENT stage's step (downloaded,
+   * converted or installed), seeded at each stage start with the charts that stage has nothing to
+   * do for.  Kept apart from `completedRef`, which stays the INSTALLED set the install-target and
+   * purge logic read: a converted-but-not-installed chart must never be treated as installed.
+   */
+  const progressCompletedRef = useRef<Set<string>>(new Set());
+  /**
+   * The frame-coalesced commit: converter stdout/stderr lines arrive far faster than display rate,
+   * so events buffer here and latch ONE `requestAnimationFrame` that commits the buffered lines and
+   * the latest active-chart sample — `Elapsed` and the phase still update every heartbeat, without
+   * a full re-render (and a 500-line log re-map) per event starving paint frames.
+   */
+  const pendingLinesRef = useRef<PipelineLine[]>([]);
+  const lineFrameRef = useRef(0);
+  const activeChartRef = useRef<ActiveChart | null>(null);
+  const activeDirtyRef = useRef(false);
   /** Backend-computed `purge_eligible` from every outcome this session received. */
   const eligibleRef = useRef<string[]>([]);
   const batchIdsRef = useRef<string[]>([]);
@@ -227,9 +260,52 @@ export function ChartPipelineModal({
 
   const append = useCallback((text: string, stream: PipelineLine["stream"] = "runner") => {
     lineIdRef.current += 1;
-    const line: PipelineLine = { id: lineIdRef.current, stream, text };
-    setLines((previous) => [...previous, line].slice(-MAX_LOG_LINES));
+    pendingLinesRef.current.push({ id: lineIdRef.current, stream, text });
+    scheduleFlush();
   }, []);
+
+  /** One frame commit for the buffered log lines and the latest active-chart sample. */
+  function flushPending(): void {
+    lineFrameRef.current = 0;
+    const buffered = pendingLinesRef.current;
+    pendingLinesRef.current = [];
+    if (buffered.length > 0) {
+      setLines((previous) => [...previous, ...buffered].slice(-MAX_LOG_LINES));
+    }
+    if (activeDirtyRef.current) {
+      activeDirtyRef.current = false;
+      setActiveChart(activeChartRef.current);
+    }
+  }
+
+  /** Latches the single pending frame commit (many events in one frame collapse into one render). */
+  function scheduleFlush(): void {
+    if (lineFrameRef.current === 0) lineFrameRef.current = requestAnimationFrame(flushPending);
+  }
+
+  /** Drops a queued commit (stage boundary, modal closed, session restarted) — no stale frame. */
+  function dropPendingCommit(): void {
+    if (lineFrameRef.current !== 0) {
+      cancelAnimationFrame(lineFrameRef.current);
+      lineFrameRef.current = 0;
+    }
+    pendingLinesRef.current = [];
+    activeDirtyRef.current = false;
+  }
+
+  /** Commits the active-chart card now (stage boundary) and cancels any queued sample. */
+  function setActiveChartNow(next: ActiveChart | null): void {
+    activeChartRef.current = next;
+    activeDirtyRef.current = false;
+    setActiveChart(next);
+  }
+
+  /** Queues one active-chart sample for the frame commit — never a render per event. */
+  function queueActiveChart(next: ActiveChart | null): void {
+    activeChartRef.current = next;
+    activeDirtyRef.current = true;
+    scheduleFlush();
+  }
 
   function titleFor(entryId: string): string {
     return titlesRef.current[entryId] || entryId;
@@ -274,12 +350,16 @@ export function ChartPipelineModal({
     ]).filter((entryId) => !completedRef.current.has(entryId));
   }
 
-  /** Recomputes the measured batch meter and the purge candidates from the outcome sets. */
+  /**
+   * Recomputes the measured batch meter and the purge candidates from the outcome sets.  Called
+   * live from the progress listeners the moment a chart's terminal phase arrives, and again when a
+   * stage settles (the outcome remains authoritative) — the meter never waits for the whole job.
+   */
   function syncBatch(): void {
     setBatch(
       pipelineBatchProgress(
         batchIdsRef.current,
-        completedRef.current,
+        progressCompletedRef.current,
         failedRef.current,
         cancelledRef.current,
         timedOutRef.current,
@@ -305,12 +385,33 @@ export function ChartPipelineModal({
     const off = await onChartDownloadProgress((progress: ChartDownloadProgress) => {
       if (activeSessionRef.current !== session) return;
       if (installJobRef.current === null || progress.job_id !== installJobRef.current) return;
-      const key = `${progress.job_id}|${progress.entry_id ?? ""}|${progress.phase}`;
+      const entryId = progress.entry_id ?? "";
+      // Live batch accounting first: the backend emits one terminal phase per chart (`downloaded`
+      // when its bundle landed, `done` once installed, `failed`/`skipped`/`cancelled` otherwise), so
+      // the meter advances chart by chart instead of staying at zero until the job resolves.  The
+      // sets are idempotent — the stage outcome re-applies the same ids authoritatively at the end.
+      if (entryId !== "") {
+        if (progress.phase === "downloaded") {
+          progressCompletedRef.current.add(entryId);
+          syncBatch();
+        } else if (progress.phase === "done") {
+          completedRef.current.add(entryId);
+          progressCompletedRef.current.add(entryId);
+          syncBatch();
+        } else if (progress.phase === "failed" || progress.phase === "skipped") {
+          failedRef.current.add(entryId);
+          syncBatch();
+        } else if (progress.phase === "cancelled") {
+          cancelledRef.current.add(entryId);
+          syncBatch();
+        }
+      }
+      const key = `${progress.job_id}|${entryId}|${progress.phase}`;
       if (downloadProgressKeyRef.current === key) return;
       downloadProgressKeyRef.current = key;
-      const title = progress.entry_id ? titleFor(progress.entry_id) : "Catalog";
-      setActiveChart({
-        entryId: progress.entry_id ?? "",
+      const title = entryId ? titleFor(entryId) : "Catalog";
+      queueActiveChart({
+        entryId,
         title,
         phase: progress.phase,
         elapsedSecs: null,
@@ -331,7 +432,7 @@ export function ChartPipelineModal({
             : formatBytes(progress.bytes_downloaded);
         append(`${title}: downloading ${size}`, "runner");
       } else {
-        append(`${title}: ${progress.phase}`, "runner");
+        append(`${title}: ${downloadPhaseText(progress.phase)}`, "runner");
       }
     });
     if (activeSessionRef.current !== session) {
@@ -347,9 +448,31 @@ export function ChartPipelineModal({
     const off = await onChartConversionProgress((progress: ChartConversionProgress) => {
       if (activeSessionRef.current !== session) return;
       if (progress.job_id !== convertJobRef.current) return;
+      // Live batch accounting: the runner's terminal phases settle this chart in the meter the
+      // moment they arrive (`done` only after the published receipt + archive verified; `timed_out`
+      // is the watchdog's terminal event).  The stage outcome re-applies the same ids at the end.
+      if (progress.entry_id) {
+        if (progress.phase === "done") {
+          progressCompletedRef.current.add(progress.entry_id);
+          verifiedConvertedRef.current = uniqueEntryIds([
+            ...verifiedConvertedRef.current,
+            progress.entry_id,
+          ]);
+          syncBatch();
+        } else if (progress.phase === "failed") {
+          failedRef.current.add(progress.entry_id);
+          syncBatch();
+        } else if (progress.phase === "timed_out") {
+          timedOutRef.current.add(progress.entry_id);
+          syncBatch();
+        } else if (progress.phase === "cancelled") {
+          cancelledRef.current.add(progress.entry_id);
+          syncBatch();
+        }
+      }
       if (progress.entry_id) {
         const title = titleFor(progress.entry_id);
-        setActiveChart((previous) => nextActiveChart(previous, progress, title));
+        queueActiveChart(nextActiveChart(activeChartRef.current, progress, title));
         if (progress.phase === "stall") {
           setStallNotice(
             progress.line ?? "no converter output — still running (Cancel stays available)",
@@ -395,8 +518,12 @@ export function ChartPipelineModal({
     setPhase("working");
     setCancelling(false);
     setNotice(null);
-    setActiveChart(null);
+    setActiveChartNow(null);
     setStallNotice(null);
+    // The download meter counts charts whose source bundle is on disk: the ones that are already
+    // current seed it, and each `downloaded` / `done` event adds its chart as the job streams.
+    progressCompletedRef.current = new Set(plan.alreadyDownloadedIds);
+    syncBatch();
 
     const targets = withoutEntryIds(uniqueEntryIds(plan.downloadIds), [
       ...failedRef.current,
@@ -433,7 +560,7 @@ export function ChartPipelineModal({
     if (activeSessionRef.current !== session) return;
     if (installJobRef.current === jobId) installJobRef.current = null;
     stopDownloadListener();
-    setActiveChart(null);
+    setActiveChartNow(null);
     setStallNotice(null);
 
     if (error || !value) {
@@ -450,6 +577,7 @@ export function ChartPipelineModal({
     const pendingIds = new Set(value.pending_conversion.map((item) => item.entry_id));
     for (const item of value.installed) {
       completedRef.current.add(item.entry_id);
+      progressCompletedRef.current.add(item.entry_id);
       append(`${item.title || titleFor(item.entry_id)}: installed`, "runner");
     }
     for (const item of value.skipped) {
@@ -468,6 +596,9 @@ export function ChartPipelineModal({
       );
     }
     for (const item of value.pending_conversion) {
+      // The bundle is on disk (or was already current): the download step is done for this chart,
+      // and the conversion stage takes it from here.
+      progressCompletedRef.current.add(item.entry_id);
       append(
         `${item.title || titleFor(item.entry_id)}: pending conversion — ${item.reason}`,
         "runner",
@@ -517,8 +648,11 @@ export function ChartPipelineModal({
     setPhase("working");
     setCancelling(false);
     setNotice(null);
-    setActiveChart(null);
+    setActiveChartNow(null);
     setStallNotice(null);
+    // The convert meter counts charts converted so far; a retry keeps the ones already verified.
+    progressCompletedRef.current = new Set(verifiedConvertedRef.current);
+    syncBatch();
 
     const targets = withoutEntryIds(uniqueEntryIds(convertTargetsRef.current), [
       ...failedRef.current,
@@ -551,7 +685,7 @@ export function ChartPipelineModal({
     if (activeSessionRef.current !== session) return;
     if (convertJobRef.current === jobId) convertJobRef.current = null;
     stopConversionListener();
-    setActiveChart(null);
+    setActiveChartNow(null);
     setStallNotice(null);
 
     if (error || !value) {
@@ -568,6 +702,7 @@ export function ChartPipelineModal({
     for (const item of value.converted) {
       if (item.verified) {
         verified.push(item.entry_id);
+        progressCompletedRef.current.add(item.entry_id);
         append(`${item.title || titleFor(item.entry_id)}: converted (receipt verified)`, "runner");
       } else {
         failedRef.current.add(item.entry_id);
@@ -636,8 +771,12 @@ export function ChartPipelineModal({
     setPhase("working");
     setCancelling(false);
     setNotice(null);
-    setActiveChart(null);
+    setActiveChartNow(null);
     setStallNotice(null);
+    // The install meter counts charts installed so far: the ones an earlier stage already installed
+    // (or a retry finished) seed it, and each `done` event adds its chart as the job streams.
+    progressCompletedRef.current = new Set(completedRef.current);
+    syncBatch();
 
     const targets = refreshInstallTargets();
     if (targets.length === 0) {
@@ -674,7 +813,7 @@ export function ChartPipelineModal({
     if (activeSessionRef.current !== session) return;
     if (installJobRef.current === jobId) installJobRef.current = null;
     stopDownloadListener();
-    setActiveChart(null);
+    setActiveChartNow(null);
     setStallNotice(null);
 
     if (error || !value) {
@@ -691,6 +830,7 @@ export function ChartPipelineModal({
     for (const item of value.installed) {
       accounted.add(item.entry_id);
       completedRef.current.add(item.entry_id);
+      progressCompletedRef.current.add(item.entry_id);
       append(`${item.title || titleFor(item.entry_id)}: installed`, "runner");
     }
     for (const item of value.failed) {
@@ -832,6 +972,7 @@ export function ChartPipelineModal({
     failedRef.current = new Set();
     timedOutRef.current = new Set();
     cancelledRef.current = new Set();
+    progressCompletedRef.current = new Set();
     eligibleRef.current = [];
     batchIdsRef.current = pipelineBatchIds(plan);
     verifiedConvertedRef.current = [];
@@ -840,6 +981,8 @@ export function ChartPipelineModal({
     cancelRequestedRef.current = false;
     downloadReadySessionRef.current = 0;
     autoAdvancedSessionRef.current = 0;
+    dropPendingCommit();
+    activeChartRef.current = null;
     setStage("download");
     setPhase("working");
     setLines([]);
@@ -861,6 +1004,7 @@ export function ChartPipelineModal({
       if (activeSessionRef.current === session) activeSessionRef.current = 0;
       stopDownloadListener();
       stopConversionListener();
+      dropPendingCommit();
       const installJob = installJobRef.current;
       const convertJob = convertJobRef.current;
       installJobRef.current = null;
@@ -1000,10 +1144,7 @@ export function ChartPipelineModal({
                   : "accent"
               }
             />
-            <span className="ui-hint">
-              {batch.done} of {batch.total} chart(s) — {batch.completed} completed · {batch.failed}{" "}
-              failed · {batch.timed_out} timed out · {batch.cancelled} cancelled
-            </span>
+            <span className="ui-hint">{pipelineBatchSummary(batch, stage)}</span>
           </div>
         </Card>
         {activeChart ? (
