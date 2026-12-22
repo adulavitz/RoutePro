@@ -63,6 +63,45 @@ export const MLT_SOURCE_LAYERS = {
 /** Never drawn: the hit-target duplicate of `areas`. */
 export const MLT_EXCLUDED_SOURCE_LAYERS: ReadonlyArray<string> = [MLT_SOURCE_LAYERS.pickAreas];
 
+/**
+ * Zoom floor for the MLT label layers when no coverage row names the archive.
+ *
+ * A pre-baked archive's own header says `min_zoom = 0` and its low-zoom tiles carry generalised
+ * labels — measured: the harbour cell US5FOCCA bakes ONE text feature ("Devils Island", font 10)
+ * into every tile from z0 to z11, so an unguarded `mlt-text` draws that label at every zoom.  The
+ * real floor is the band floor the backend publishes on `ChartCoverage.min_zoom`; this constant is
+ * only the fallback when the caller has no coverage row (the approach band's floor).
+ */
+export const MLT_LABEL_MIN_ZOOM_DEFAULT = 11;
+
+/** Zoom floor for the sounding numerals — never below this, never below the band floor. */
+export const MLT_SOUNDINGS_LABEL_MIN_ZOOM = 12;
+
+/** Options for `mltChartLayers`: the zoom guard the label layers carry. */
+export interface MltLayerOptions {
+  /** The archive's effective zoom floor (`ChartCoverage.min_zoom`); `null`/absent → the default. */
+  labelMinZoom?: number | null;
+}
+
+/** The archive fields the label zoom guard reads (both optional — a fixture may omit them). */
+export type MltZoomLike = Partial<Pick<ChartArchiveInfo, "min_zoom" | "max_zoom">>;
+
+/**
+ * The zoom floor a label layer uses, bounded to the archive's own range: never below the archive's
+ * declared floor, never above its ceiling (a floor above the ceiling would hide the label inside
+ * the source's whole range).  A missing or unusable request falls back to
+ * [`MLT_LABEL_MIN_ZOOM_DEFAULT`].
+ */
+export function mltLabelMinZoom(archive: MltZoomLike, requested?: number | null): number {
+  const wanted =
+    typeof requested === "number" && Number.isFinite(requested) && requested > 0
+      ? requested
+      : MLT_LABEL_MIN_ZOOM_DEFAULT;
+  const floor = Number.isFinite(archive.min_zoom) ? (archive.min_zoom as number) : 0;
+  const ceiling = Number.isFinite(archive.max_zoom) ? (archive.max_zoom as number) : wanted;
+  return Math.min(ceiling, Math.max(floor, wanted));
+}
+
 /** What a vector source must declare for this archive's tiles: `encoding: "mlt"` or nothing. */
 export type VectorSourceEncoding = { encoding: "mlt" } | Record<string, never>;
 
@@ -233,12 +272,19 @@ export function textOffsetExpression(): unknown {
  * and keep their layer-type role.
  */
 export function mltChartLayers(
-  archive: Pick<ChartArchiveInfo, "vector_layers">,
+  archive: Pick<ChartArchiveInfo, "vector_layers"> & MltZoomLike,
   palette: ChartPalette,
+  options: MltLayerOptions = {},
 ): ChartStyle["layers"] {
   const present = new Set(archive.vector_layers);
   const layers: ChartStyle["layers"] = [];
   const halo = haloFor(palette);
+  // The label zoom guard: the archive's effective floor (band floor) — never the header's 0.
+  const labelFloor = mltLabelMinZoom(archive, options.labelMinZoom);
+  const soundingsFloor = mltLabelMinZoom(
+    archive,
+    Math.max(MLT_SOUNDINGS_LABEL_MIN_ZOOM, labelFloor),
+  );
   const colourByToken = (fallback: ChartColorRole) =>
     tokenMatch("color_token", CHART_COLOR_TOKEN_ROLES, palette, fallback);
 
@@ -329,7 +375,7 @@ export function mltChartLayers(
         type: "symbol",
         source: CHART_SOURCE_ID,
         "source-layer": MLT_SOURCE_LAYERS.soundings,
-        minzoom: 12,
+        minzoom: soundingsFloor,
         filter: ["==", ["typeof", ["get", "depth"]], "number"],
         layout: {
           "text-field": ["to-string", ["get", "depth"]],
@@ -361,6 +407,10 @@ export function mltChartLayers(
       type: "symbol",
       source: CHART_SOURCE_ID,
       "source-layer": MLT_SOURCE_LAYERS.text,
+      // The zoom guard: the archive's effective floor.  A pre-baked archive bakes generalised
+      // labels into its low-zoom tiles (one "Devils Island" at z0–z11 in US5FOCCA) while its
+      // header still says `min_zoom = 0`, so without this the label draws at every zoom.
+      minzoom: labelFloor,
       layout: {
         "text-field": ["get", "text"],
         "text-font": [CHART_FONT_STACK],

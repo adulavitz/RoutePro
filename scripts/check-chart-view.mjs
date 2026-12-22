@@ -39,10 +39,13 @@ import {
 import {
   CHART_SOURCE_ID,
   MLT_EXCLUDED_SOURCE_LAYERS,
+  MLT_LABEL_MIN_ZOOM_DEFAULT,
   MLT_LABEL_OFFSET_BOUND,
   MLT_LABEL_OFFSETS,
+  MLT_SOUNDINGS_LABEL_MIN_ZOOM,
   MLT_SOURCE_LAYERS,
   mltChartLayers,
+  mltLabelMinZoom,
   parseLabelOffset,
   textAnchorExpression,
   textAnchorFor,
@@ -740,6 +743,71 @@ expect(
   "the soundings label layer must be placed before the text layer so numerals win collisions",
 );
 
+/* 7b — the MLT label zoom guard (the "Devils Island at low zoom" regression) ----------- */
+
+// A pre-baked archive's header says min_zoom 0 and its low-zoom tiles carry generalised labels
+// (US5FOCCA bakes one "Devils Island" text feature into every tile z0–z11), so an unguarded
+// `mlt-text` draws that label at every zoom.  Every MLT symbol layer must carry an explicit floor.
+expect(
+  MLT_LABEL_MIN_ZOOM_DEFAULT > 0 && MLT_SOUNDINGS_LABEL_MIN_ZOOM > 0,
+  "the MLT label zoom floors must be positive (a 0 floor is the bug)",
+);
+const guardedSymbols = mltLayers.filter((layer) => layer.type === "symbol");
+expect(guardedSymbols.length >= 2, "the MLT group must carry the soundings-label and text layers");
+expect(
+  guardedSymbols.every(
+    (layer) => typeof layer.minzoom === "number" && Number.isFinite(layer.minzoom) && layer.minzoom >= 1,
+  ),
+  `every MLT symbol layer must carry an explicit minzoom >= 1 (got ${guardedSymbols
+    .map((layer) => `${layer.id}:${layer.minzoom}`)
+    .join(",")})`,
+);
+expect(
+  textLayer.minzoom === MLT_LABEL_MIN_ZOOM_DEFAULT,
+  `with no coverage floor mlt-text falls back to the default ${MLT_LABEL_MIN_ZOOM_DEFAULT} (got ${textLayer.minzoom})`,
+);
+expect(
+  soundingsLabel.minzoom === MLT_SOUNDINGS_LABEL_MIN_ZOOM,
+  `with no coverage floor the soundings label keeps its ${MLT_SOUNDINGS_LABEL_MIN_ZOOM} floor`,
+);
+const z16Archive = { tile_type: "mlt", vector_layers: [...fullMltArchive.vector_layers], min_zoom: 0, max_zoom: 16 };
+const harbourFloors = mltChartLayers(z16Archive, palette, { labelMinZoom: 13 });
+expect(
+  harbourFloors.find((layer) => layer.id === "mlt-text").minzoom === 13,
+  "mlt-text must follow the coverage floor (harbour 13)",
+);
+expect(
+  harbourFloors.find((layer) => layer.id === "mlt-soundings-label").minzoom === 13,
+  "the soundings label must never sit below the coverage floor",
+);
+const coastalFloors = mltChartLayers(z16Archive, palette, { labelMinZoom: 9 });
+expect(
+  coastalFloors.find((layer) => layer.id === "mlt-text").minzoom === 9,
+  "mlt-text must follow a lower coverage floor (coastal 9)",
+);
+expect(
+  coastalFloors.find((layer) => layer.id === "mlt-soundings-label").minzoom ===
+    MLT_SOUNDINGS_LABEL_MIN_ZOOM,
+  "the soundings label keeps its own floor when the band floor is lower",
+);
+const shortArchive = { tile_type: "mlt", vector_layers: [...fullMltArchive.vector_layers], min_zoom: 0, max_zoom: 9 };
+expect(
+  mltChartLayers(shortArchive, palette, { labelMinZoom: 13 }).find((layer) => layer.id === "mlt-text")
+    .minzoom === 9,
+  "a floor above the archive's ceiling is clamped to that ceiling — the label still shows",
+);
+expect(
+  mltLabelMinZoom({ min_zoom: 0, max_zoom: 16 }, null) === MLT_LABEL_MIN_ZOOM_DEFAULT &&
+    mltLabelMinZoom({ min_zoom: 0, max_zoom: 16 }, Number.NaN) === MLT_LABEL_MIN_ZOOM_DEFAULT &&
+    mltLabelMinZoom({ min_zoom: 0, max_zoom: 16 }, 0) === MLT_LABEL_MIN_ZOOM_DEFAULT &&
+    mltLabelMinZoom({ min_zoom: 0, max_zoom: 16 }, -3) === MLT_LABEL_MIN_ZOOM_DEFAULT,
+  "a missing, zero or negative floor falls back to the default",
+);
+expect(
+  mltLabelMinZoom({}, 12) === 12 && mltLabelMinZoom({ min_zoom: 9, max_zoom: 15 }, 12) === 12,
+  "a fixture without zoom fields still produces a usable floor",
+);
+
 /* 8 — brightness paint coalescing (one requestAnimationFrame per burst) ---------------- */
 
 for (const needle of [
@@ -764,8 +832,8 @@ for (const needle of ['if (event.code !== "KeyB") return;', "withScheme(current.
 // global `encoding: "mlt"` cannot appear by accident.
 const styleModule = read("src/chartStyle.ts");
 expect(
-  styleModule.includes("mltChartLayers(archive, palette)"),
-  "chartStyle.ts must build the MLT layer group through mltChartLayers",
+  styleModule.includes("mltChartLayers(archive, palette, { labelMinZoom })"),
+  "chartStyle.ts must build the MLT layer group through mltChartLayers (with the label floor)",
 );
 expect(
   styleModule.includes("vectorSourceEncoding(archive)"),
@@ -778,6 +846,16 @@ expect(
 expect(
   !styleModule.includes('encoding: "mlt"'),
   'chartStyle.ts must not hardcode `encoding: "mlt"` — it comes from vectorSourceEncoding only',
+);
+// The MLT label zoom guard: the style passes the band floor from the coverage rows (never the
+// header's 0), so a low-zoom label baked into a pre-baked archive cannot draw at every zoom.
+expect(
+  styleModule.includes("effectiveFloorFor(chart, coverage)"),
+  "chartStyle.ts must derive the label floor from the active archive's coverage row",
+);
+expect(
+  styleModule.includes("row.min_zoom"),
+  "the label floor must be ChartCoverage.min_zoom (the effective band floor)",
 );
 
 /* 6 — click-to-inspect: filter, dedupe, s57 parse, cap, and the view wiring ----------- */

@@ -637,14 +637,33 @@ export function coverageFeatureCollection(coverage: ChartCoverage[]): GeoJsonSou
 }
 
 /**
+ * The archive's EFFECTIVE zoom floor — the band floor the backend publishes on its coverage row
+ * (`ChartCoverage.min_zoom`, `chart_band::effective_min_zoom`).  The MLT label layers are
+ * zoom-guarded with it: a pre-baked archive's header says `min_zoom = 0` and its low-zoom tiles
+ * carry generalised labels, so the header cannot supply a floor.  `null` when no coverage row
+ * names the archive — the MLT builder then uses its own default.
+ */
+function effectiveFloorFor(archive: ChartArchiveInfo, coverage: ChartCoverage[]): number | null {
+  const row =
+    coverage.find((entry) => entry.archive_id === archive.archive_id && entry.is_active) ??
+    coverage.find((entry) => entry.archive_id === archive.archive_id);
+  return row ? row.min_zoom : null;
+}
+
+/**
  * The chart archive source plus its layers, filtered to the source layers the archive carries.
  *
  * `archive.archive_id` appears in the tile URL on purpose: MapLibre caches by URL, so a swap to a
  * different archive must produce a different URL or the old tiles would survive the swap.
+ *
+ * `labelMinZoom` is the archive's effective floor (`effectiveFloorFor`); the MLT branch hands it
+ * to `mltChartLayers` so its label layers carry the zoom guard.  It plays no part in the S-57
+ * (MVT) branch, whose layer zoom bands come from the archive metadata.
  */
 function chartSourceAndLayers(
   archive: ChartArchiveInfo,
   palette: ChartPalette,
+  labelMinZoom: number | null = null,
 ): {
   source: ChartStyle["sources"];
   layers: ChartStyle["layers"];
@@ -804,7 +823,7 @@ function chartSourceAndLayers(
   // layer references is never fetched.  So the MLT group replaces the S-57 group instead.
   const filtered =
     archive.tile_type === "mlt"
-      ? mltChartLayers(archive, palette)
+      ? mltChartLayers(archive, palette, { labelMinZoom })
       : layers.filter((layer) => {
           const sourceLayer = "source-layer" in layer ? layer["source-layer"] : undefined;
           return present.has(String(sourceLayer ?? ""));
@@ -886,7 +905,7 @@ export function buildChartStyle(
   }
 
   if (chart) {
-    const built = chartSourceAndLayers(chart, palette);
+    const built = chartSourceAndLayers(chart, palette, effectiveFloorFor(chart, coverage));
     Object.assign(sources, built.source);
     slotLayers[CHART_STYLE_SLOTS.chartBase].push(...built.layers);
   }
