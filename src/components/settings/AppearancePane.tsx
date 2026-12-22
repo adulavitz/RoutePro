@@ -184,10 +184,9 @@ export function AppearancePane({
           onChange={(next) => onChange({ units_speed: next })}
         />
         <p className="ui-hint">
-          The depth unit sets what the sounding readouts speak: the status bar states it and the
-          chart feature inspector converts each depth (S-57 encodes chart depths in metres). The
-          chart&apos;s own sounding labels stay in the archive&apos;s unit; distance and speed are
-          persisted for the readouts that use them.
+          The depth unit converts the chart&apos;s own sounding and contour labels, the status
+          bar&apos;s unit and the chart feature inspector&apos;s depths (S-57 encodes chart depths in
+          metres). Distance and speed are persisted for the readouts that use them.
         </p>
       </div>
       <div className="ui-field">

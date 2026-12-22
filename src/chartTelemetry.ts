@@ -178,9 +178,10 @@ export function formatScale(latitude: number, zoom: number): string {
 }
 
 /* Sounding readouts — the operator's depth unit and rounding (`units_depth` + `round_soundings` in
-   `AppSettings`).  S-57 encodes every chart depth in metres, so the conversion is one exact factor
-   (the international foot, 0.3048 m) and the chart's own tile labels are left as the archive
-   encoded them: only the readouts speak the operator's unit. */
+   `AppSettings`, carried in the S-52 preset).  S-57 encodes every chart depth in metres, so the
+   conversion is one exact factor (the international foot, 0.3048 m): `formatSoundingDepth` prints
+   a readout and `depthLabelExpression` (in `chartPreset.ts`) prints the chart's own sounding and
+   contour labels, so the canvas and the readouts always speak the same unit. */
 
 /** International foot — the exact definition (0.3048 m). */
 export const METRES_PER_FOOT = 0.3048;
@@ -192,6 +193,9 @@ export interface SoundingDisplay {
   /** Round the value to whole display units. */
   round: boolean;
 }
+
+/** What a chart speaks before the operator chooses anything: chart metres, unrounded. */
+export const DEFAULT_SOUNDING_DISPLAY: SoundingDisplay = { unit: "m", round: false };
 
 /**
  * One chart depth in metres → the readout string: `12.3 m`, `12 m` (rounded), `40.4 ft`,

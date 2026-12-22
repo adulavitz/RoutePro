@@ -72,7 +72,6 @@ import {
   formatZoom,
   nauticalScaleBar,
   type ChartCoverageState,
-  type SoundingDisplay,
 } from "../chartTelemetry";
 import { applyChartScheme, buildChartStyle, readChartPalette } from "../chartStyle";
 import {
@@ -206,11 +205,12 @@ export interface ChartViewProps {
   unitsDepth: DepthUnit;
   /** Persists the next sounding unit (`m` | `ft`) — the Depths section's quick toggle. */
   onDepthUnitChange: (next: DepthUnit) => void;
-  /** Persisted `round_soundings`: round sounding readouts to whole display units. */
-  roundSoundings: boolean;
-  /** The persisted S-52 preset (display category, depth shading, contour thresholds). */
+  /**
+   * The persisted S-52 preset (display category, depth shading, contour thresholds, sounding unit
+   * and rounding).  A preset change rebuilds the style (`reconcile`).
+   */
   stylePreset: ChartPreset;
-  /** Persists the next S-52 preset — a preset change rebuilds the style (`reconcile`). */
+  /** Persists the next S-52 preset. */
   onStylePresetChange: (next: ChartPreset) => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onOpenDocs: () => void;
@@ -224,7 +224,6 @@ export function ChartView({
   zoomControls,
   unitsDepth,
   onDepthUnitChange,
-  roundSoundings,
   stylePreset,
   onStylePresetChange,
   onOpenSettings,
@@ -308,14 +307,11 @@ export function ChartView({
   const { postChart } = useStatusActions();
 
   /**
-   * The operator's sounding readout unit and rounding, derived once from the persisted settings.
-   * A memo rather than an inline object, so the telemetry effect re-posts only when the
-   * preference actually changes (not on every render).
+   * The operator's sounding readout unit and rounding — the preset's own sounding part, derived
+   * once in `App.tsx` and shared by the style labels, this strip and the inspector, so the chart
+   * numerals and the readouts can never speak different units.
    */
-  const sounding = useMemo<SoundingDisplay>(
-    () => ({ unit: unitsDepth, round: roundSoundings }),
-    [unitsDepth, roundSoundings],
-  );
+  const sounding = stylePreset.sounding;
 
   useLayoutEffect(() => {
     scaleLockRef.current = scaleLock;

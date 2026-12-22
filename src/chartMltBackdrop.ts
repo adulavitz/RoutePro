@@ -16,7 +16,10 @@
  *  2. **Only when the active cell does not fill the viewport.**  The sensed viewport (the clamped
  *     `ViewSnapshot.bounds`) must extend beyond the active archive's bounds, or the view sits below
  *     the active archive's effective band floor (`ChartCoverage.min_zoom`).  An unreadable viewport
- *     is "no evidence of a gap" → no underlay (never a fabricated one).
+ *     is "no evidence of a gap" → no underlay (never a fabricated one).  The decision is scored on
+ *     the **viewport, never on the centre**: after a LOOP-seam switch the active cell is the finer
+ *     neighbour that does not contain the view centre, and this underlay is what keeps the rest of
+ *     the viewport charted.
  *  3. **Coarser only.**  A candidate is coarser than the active cell when its recorded band
  *     priority is lower (a lower usage band), or — when either side records no band — its ceiling
  *     (`max_zoom`) is lower.  Same-band siblings rank by the lower ceiling.

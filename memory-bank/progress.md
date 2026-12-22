@@ -2403,3 +2403,36 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `text` source-layers each mix every class in one style layer (Phase D follow-up).
 - **Not run:** `npm run tauri:dev` visual pass (depth shading Day/Dusk/Night on MLT + MVT, the
   safety-contour highlight, the category switch, the Depths controls) and `npm run tauri build`.
+
+## What Works & Verified Gates — Phase D Slice 1: canvas sounding units + overlap-aware chart scaling (2026-12-22)
+
+- [x] **Canvas sounding and contour numerals follow the operator's unit.** `units_depth` +
+  `round_soundings` now live in the S-52 preset (`ChartPreset.sounding`, default `{ m, false }`),
+  `stylePresetKey` carries them (a change → `reconcile` rebuild) and `depthLabelExpression`
+  converts `mlt-soundings-label`, MVT `soundg-label` and `depcnt-label`: metres as encoded or
+  rounded; feet through the exact `METRES_PER_FOOT` 0.3048 with one decimal via
+  `round(x × 10) / 10` (the style-spec `round` has no decimal argument).  `usableDepthFilter`
+  admits a numeric attribute or numeric string and skips a missing/null/non-numeric depth (the
+  `-1` sentinel) — never prints `null` or a fabricated 0.  `ChartView` reads `stylePreset.sounding`
+  for the strip and inspector (one unit everywhere); the `roundSoundings` prop is gone.
+- [x] **LOOP seam (rule 2b).** `pickChartForView` admits an MLT neighbour whose own bounds cover
+  `>= SUBSTANTIAL_VIEWPORT_SHARE` (1/3) of the viewport into the centre-containing pool; band
+  priority → smallest extent → active decides.  MVT neighbours never take over (no underlay for
+  the gap).  `pickMltBackdrop` inspected — viewport-scored, no centre input; the post-switch plan
+  puts the coarse cell under the finer one (`chart` + `mlt-backdrop`, two MLT sources) and stays.
+- [x] **Deferred to later Phase D commits:** class-level Base/Standard MLT filters and `SEGMENT *`
+  suppression; the mariner toggles (boundary symbolization, simplified/paper-chart point symbols,
+  `show_full_sector_lines`, `text_names`/`show_light_descriptions`/`text_other`, `show_overscale`,
+  Pipelines & Cables); the Oil & Gas lease-block overlay + Weather view mode.
+- **Gates:** `cargo test --lib` **247 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (dev tree stopped first — mistake §24); `npx tsc --noEmit` 0; `check:view`
+  **284**; `check:display` **294**; `check:telemetry` OK; `check:palette` OK; `check:tokens`
+  **145/4**; `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 —
+  160 modules, CSS 113.43 kB, JS 1,553.59 kB, docs 40 files / 0.89 MB; `git diff --check` clean.
+- **Review:** `ocr review` unavailable (OpenRouter provider not configured) → `ocr delegate
+  preview` (10 files, +441 / −37) + `ocr delegate rule` + self-review; 4 fixes (MapLibre type import
+  out of the pure preset module, six stale "labels stay in the archive's unit" claims, two module
+  headers + rule surfaces, four MVT wiring needles); report
+  `tile-sandbox-eval/23-phase-d-slice1-review.md`.
+- **Not run:** `npm run tauri:dev` visual pass (feet soundings on MLT + MVT, the unit-toggle
+  rebuild, a LOOP-seam pan) and `npm run tauri build`.

@@ -24,9 +24,12 @@
  *     measured yet still paints, and the click-to-inspect path logs it once.  `lines` also carries
  *     `width_px` (data-driven, clamped) and `dash` (`"solid"` / `"dashed"` — a data-CONSTANT paint
  *     property, so the linework is split into two layers).
- *   • **Text and soundings are labels (Slice 3).**  `text` renders `["get","text"]`, `soundings`
- *     renders `["to-string",["get","depth"]]` behind a numeric filter, both in the embedded
- *     `Noto Sans Regular` stack (U+0000–U+00FF — every one of the 1,614 measured labels is in it).
+ *   • **Text and soundings are labels (Slice 3).**  `text` renders `["get","text"]`; `soundings`
+ *     renders the depth in the operator's unit and rounding (`depthLabelExpression` — chart metres
+ *     by default, feet through the exact 0.3048 factor) behind `usableDepthFilter` (a numeric
+ *     attribute or numeric string; a missing or non-numeric depth is skipped).  Both use the
+ *     embedded `Noto Sans Regular` stack (U+0000–U+00FF — every one of the 1,614 measured labels
+ *     is in it).
  *   • **Point symbols use the registered sprite atlas where the variant is 1:1 (Slice 4).**
  *     `point_symbols` is drawn twice: a neutral dot for every mark without a sprite, and a symbol
  *     layer whose `icon-image` matches the 22 `symbol_name` values `chartMltSymbols` maps onto the
@@ -61,9 +64,11 @@ import {
 import { CHART_FONT_STACK } from "./chartFonts.ts";
 import {
   DEFAULT_CHART_PRESET,
+  depthLabelExpression,
   depthShadeStep,
   normalizeChartPreset,
   safetyContourRange,
+  usableDepthFilter,
   type ChartPreset,
 } from "./chartPreset.ts";
 import type { ChartStyle } from "./chartStyle";
@@ -563,17 +568,20 @@ export function mltChartLayers(
         },
       },
       {
-        // The depth IS the label.  Only a numeric depth renders text: a feature whose `depth` is
-        // missing or null is skipped by the filter instead of printing "null" on the chart.  The
-        // zoom guard stays on the backdrop tier too — an unguarded label draws at every zoom.
+        // The depth IS the label — the operator's unit and rounding (`units_depth` +
+        // `round_soundings`): Chart metres as encoded, or feet through the exact 0.3048 factor,
+        // rounded whole when `round` is on.  Only a usable numeric depth renders text (a number or
+        // a numeric string — `usableDepthFilter`), so a missing, null or non-numeric `depth` is
+        // skipped instead of printing "null" or a fabricated zero.  The zoom guard stays on the
+        // backdrop tier too — an unguarded label draws at every zoom.
         id: `${prefix}soundings-label`,
         type: "symbol",
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.soundings,
         minzoom: soundingsFloor,
-        filter: ["==", ["typeof", ["get", "depth"]], "number"],
+        filter: usableDepthFilter(["get", "depth"]) as FilterSpecification,
         layout: {
-          "text-field": ["to-string", ["get", "depth"]],
+          "text-field": depthLabelExpression(preset, ["to-number", ["get", "depth"], 0]) as SymbolLayout["text-field"],
           "text-font": [CHART_FONT_STACK],
           "text-size": 11,
           "text-anchor": "top",

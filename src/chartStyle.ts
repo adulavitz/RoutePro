@@ -53,10 +53,12 @@ import {
 import { usableMltCoverageRow } from "./chartMltBackdrop";
 import {
   DEFAULT_CHART_PRESET,
+  depthLabelExpression,
   depthShadeStep,
   layerVisibleInCategory,
   normalizeChartPreset,
   safetyContourRange,
+  usableDepthFilter,
   type ChartPreset,
 } from "./chartPreset";
 import { logWarn } from "./logging";
@@ -189,6 +191,8 @@ interface ChartSymbolLayerSpec {
 
 type ChartLayer = ChartStyle["layers"][number];
 type ChartFillPaint = NonNullable<Extract<ChartLayer, { type: "fill" }>["paint"]>;
+type ChartSymbolLayout = NonNullable<Extract<ChartLayer, { type: "symbol" }>["layout"]>;
+type ChartTextField = NonNullable<ChartSymbolLayout["text-field"]>;
 type ChartSymbolLayer = Extract<ChartLayer, { type: "symbol" }>;
 
 /**
@@ -830,26 +834,32 @@ function chartSourceAndLayers(
     ...routeAreaLayers(palette),
     ...symbolMarkLayers(),
     {
+      // The contour value in the operator's unit and rounding (a depth layer like the soundings);
+      // `usableDepthFilter` skips a contour whose `VALDCO` is missing or not numeric.
       id: "depcnt-label",
       type: "symbol",
       source: "chart",
       "source-layer": "depcnt",
       minzoom: 11,
+      filter: usableDepthFilter(["get", "VALDCO"]) as FilterSpecification,
       layout: {
-        "text-field": ["to-string", ["get", "VALDCO"]],
+        "text-field": depthLabelExpression(preset, ["to-number", ["get", "VALDCO"], 0]) as ChartTextField,
         "text-font": [CHART_FONT_STACK],
         "text-size": 11,
       },
       paint: { "text-color": palette.text, "text-halo-color": halo, "text-halo-width": 1.5 },
     },
     {
+      // The sounding in the operator's unit and rounding — the same conversion as the MLT
+      // `mlt-soundings-label`, so both chart tiers speak one unit.
       id: "soundg-label",
       type: "symbol",
       source: "chart",
       "source-layer": "soundg",
       minzoom: 14,
+      filter: usableDepthFilter(["get", "DEPTH"]) as FilterSpecification,
       layout: {
-        "text-field": ["to-string", ["get", "DEPTH"]],
+        "text-field": depthLabelExpression(preset, ["to-number", ["get", "DEPTH"], 0]) as ChartTextField,
         "text-font": [CHART_FONT_STACK],
         "text-size": 11,
         "text-anchor": "top",

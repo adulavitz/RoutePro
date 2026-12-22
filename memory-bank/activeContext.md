@@ -1,7 +1,31 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (uncommitted) — Phase C: S-52 display presets (category / depth shading / contour
+- **HEAD (uncommitted) — Phase D Slice 1: canvas sounding units + overlap-aware chart scaling
+  (2026-12-22).**  `units_depth` + `round_soundings` now live in the S-52 preset
+  (`ChartPreset.sounding`, default `{ m, false }`); `depthLabelExpression` converts
+  `mlt-soundings-label`, MVT `soundg-label` and `depcnt-label` (metres as encoded or rounded; feet
+  through the exact 0.3048 factor with one decimal by `round(x × 10) / 10` — the style-spec `round`
+  takes no decimal argument), `usableDepthFilter` admits a numeric attribute or numeric string and
+  skips a missing/null/non-numeric depth (the `-1` sentinel), and `stylePresetKey` carries the unit
+  so a change is a `reconcile` rebuild.  `ChartView` reads `stylePreset.sounding` (the
+  `roundSoundings` prop is gone).  `pickChartForView` rule 2b admits an MLT neighbour covering
+  ≥ `SUBSTANTIAL_VIEWPORT_SHARE` (1/3) of the viewport into the centre-containing pool (band →
+  extent → active), so the finer cell at the LOOP seam wins and the coarse cell underlays it
+  (`pickMltBackdrop` inspected: viewport-scored, no centre input); MVT neighbours never take over.
+  Gates: `cargo test --lib` **247 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  0 warnings; `tsc` 0; `check:view` **284**; `check:display` **294**; `check:telemetry` OK;
+  `check:palette` OK; `check:tokens` 145/4; `check:symbols` OK; `check:catalog` OK;
+  `check:settings` 6; `npm run build` OK (160 modules, CSS 113.43 kB, JS 1,553.59 kB);
+  `git diff --check` clean.  Review: `ocr review` unavailable → `ocr delegate` + self-review, 4
+  fixes, report `tile-sandbox-eval/23-phase-d-slice1-review.md`.  Deferred to later Phase D
+  commits: class-level Base/Standard MLT filters + `SEGMENT *` suppression, the mariner toggles
+  (boundary symbolization, simplified/paper-chart point symbols, `show_full_sector_lines`,
+  `text_names`/`show_light_descriptions`/`text_other`, `show_overscale`, Pipelines & Cables) and the
+  Oil & Gas lease-block overlay + Weather view mode.  Owed: restart `npm run tauri:dev` for the
+  visual pass (the operator's session was stopped for the Cargo gates — mistake §24) +
+  `npm run tauri build`.
+- **Prior HEAD `2e3b61d` — Phase C: S-52 display presets (category / depth shading / contour
   thresholds) + Phase B units UI audit (2026-12-22).**  New pure `src/chartPreset.ts` owns the
   preset: `display_base` | `display_standard` | `display_other` (Base always drawn),
   `depth_shades` 2 | 4, contour thresholds shallow / safety / deep (0–500 m, ordered), the

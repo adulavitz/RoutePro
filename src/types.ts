@@ -47,7 +47,7 @@ export interface AppSettings {
   units_depth: DepthUnit;
   /** Speed display unit (`kt` | `kmh`) — persisted now, read by the speed readouts. */
   units_speed: SpeedUnit;
-  /** Round sounding depths to whole display units (the chart's own tile labels stay as encoded). */
+  /** Round sounding depths to whole display units (the chart's own labels follow the same rounding). */
   round_soundings: boolean;
   /** Reserved placeholder for meteorological units — no vocabulary yet, nothing reads it. */
   meteorology_units: string;

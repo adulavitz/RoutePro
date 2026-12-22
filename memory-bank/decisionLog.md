@@ -3204,3 +3204,56 @@
   `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 (160 modules, CSS 113.43 kB, JS
   1,552.83 kB); `git diff --check` clean.  Not run: `npm run tauri:dev` visual pass (restart the
   stopped session) and `npm run tauri build`.
+
+## [2026-12-22] Phase D Slice 1 — canvas sounding unit conversion + overlap-aware chart scaling (LOOP seam)
+
+- **Decision (sounding in the preset):** `units_depth` + `round_soundings` now travel inside the
+  S-52 preset (`ChartPreset.sounding: SoundingDisplay`, default `{ m, false }` from
+  `DEFAULT_SOUNDING_DISPLAY`; `normalizeSoundingDisplay` validates the unit, a non-boolean round
+  answers false).  `stylePresetFromSettings` reads both fields, `stylePresetKey` appends
+  `m|ft[-rounded]` so a unit/rounding change is a `reconcile` style rebuild (never paint-only), and
+  `ChartView` reads `stylePreset.sounding` for the strip + inspector — `roundSoundings` prop and its
+  `useMemo<SoundingDisplay>` are gone (one source for canvas, strip and inspector).
+- **Decision (canvas numerals):** `depthLabelExpression(preset, valueExpr)` in `chartPreset.ts`
+  builds the `text-field`: metres as encoded (`["to-string", v]`) or rounded (`["round", v]`); feet
+  through the exact `METRES_PER_FOOT` (0.3048) with one decimal trimmed by
+  `["/", ["round", ["*", ["/", v, 0.3048], 10]], 10]` — the installed style-spec's `round` takes no
+  decimal-places argument (`round: [NumberType, [NumberType]]` in
+  `@maplibre/maplibre-gl-style-spec`), so the decimal is arithmetic.  `usableDepthFilter(expr)` is
+  `[">=", ["to-number", expr, -1], 0]`: a numeric attribute **or** a numeric string passes, a
+  missing / null / non-numeric one answers the `-1` sentinel and is skipped (never prints `null`
+  or a fabricated 0).  Wired into `mlt-soundings-label` (replacing the `typeof == number` filter),
+  MVT `soundg-label` and `depcnt-label` (the contour label converts too); the MLT underlay tier
+  inherits it through the shared builder.
+- **Decision (LOOP seam, rule 2b):** `pickChartForView` adds an MLT candidate whose own bounds cover
+  at least `SUBSTANTIAL_VIEWPORT_SHARE` (1/3) of the viewport to the centre-containing pool — the
+  band-priority → smallest-extent → active tie-break then decides (a finer band wins; a same-band
+  tie keeps the active archive).  `viewportCoverageShare` (0..1, capped) is the measure.  **MLT
+  only**: an MVT switch has no underlay for the gap a finer cell leaves, so an MVT neighbour never
+  takes over.  No ping-pong: after the switch the centre cell is still in the pool and still loses
+  on band.  `pickMltBackdrop` was inspected — it takes no centre input (viewport containment /
+  overlap / priority / extent / id) and already picks the coarse cell with the finer neighbour as
+  `coarserThan(active)`; the post-switch plan fills the viewport as the 2-tier underlay and stays at
+  `chart` + `mlt-backdrop` (two MLT sources, sources list ≤ 4).
+- **Decision (deferred, as instructed):** class-level Base/Standard MLT filters + `SEGMENT *`
+  suppression, the mariner toggles (boundary symbolization, simplified/paper-chart point symbols,
+  `show_full_sector_lines`, `text_names` / `show_light_descriptions` / `text_other`,
+  `show_overscale`, Pipelines & Cables) and the Oil & Gas lease-block overlay stay for later Phase D
+  commits; nothing of them is half-wired here.
+- **Review (ocr review unavailable — OpenRouter not configured; delegate preview 10 files, +441 /
+  −37 + delegate rule + self-review):** fixed `chartPreset.ts` importing `type { FilterSpecification }
+  from "maplibre-gl"` (check:display forbids even a type import; `usableDepthFilter` returns
+  `unknown`, call sites cast), six stale "labels stay in the archive's unit" claims (ui-standards
+  §7.1, chartTelemetry module note, types.ts doc, SetupDepthsSection header + toggle description,
+  AppearancePane hint), two module headers (`chartPreset` four rules, `chartMltStyle` sounding
+  label) and the rule surfaces (MASTER_GUARDRAILS Rule 7, tauri-standards Rule 7, AGENTS.md row);
+  four MVT wiring needles added to `check:view`.  Report
+  `tile-sandbox-eval/23-phase-d-slice1-review.md`.
+- **Verification:** `cargo test --lib` **247 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings (operator's `tauri dev` tree stopped first — mistake §24);
+  `npx tsc --noEmit` 0; `check:view` **284**; `check:display` **294**; `check:telemetry` OK;
+  `check:palette` OK; `check:tokens` 145/4; `check:symbols` OK; `check:catalog` OK;
+  `check:settings` 6; `npm run build` exit 0 (160 modules, CSS 113.43 kB, JS 1,553.59 kB);
+  `git diff --check` clean.  Not run: `npm run tauri:dev` visual pass (restart the stopped session:
+  feet soundings/contours on MLT + MVT, the unit toggle rebuild, a LOOP-seam pan) and
+  `npm run tauri build`.

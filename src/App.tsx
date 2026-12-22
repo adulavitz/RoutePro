@@ -47,8 +47,9 @@ function Dashboard() {
   const [display, setDisplay] = useState<ChartDisplay>(DEFAULT_CHART_DISPLAY);
   /**
    * The S-52 mariner preset, derived from the persisted settings record (display category, depth
-   * shading, contour thresholds).  A memo, so `ChartView` sees the same object identity until one
-   * of the five fields actually moves — the style effect keys on it.
+   * shading, contour thresholds, sounding unit and rounding).  A memo, so `ChartView` sees the same
+   * object identity until one of the seven fields actually moves — the style effect keys on it, and
+   * the sounding unit/rounding is part of the preset because it converts the chart's own numerals.
    */
   const stylePreset = useMemo<ChartPreset>(
     () =>
@@ -58,6 +59,8 @@ function Dashboard() {
         shallow_contour: settings.shallow_contour,
         safety_contour: settings.safety_contour,
         deep_contour: settings.deep_contour,
+        units_depth: settings.units_depth,
+        round_soundings: settings.round_soundings,
       }),
     [
       settings.display_category,
@@ -65,6 +68,8 @@ function Dashboard() {
       settings.shallow_contour,
       settings.safety_contour,
       settings.deep_contour,
+      settings.units_depth,
+      settings.round_soundings,
     ],
   );
   const [error, setError] = useState<string | null>(null);
@@ -319,7 +324,6 @@ function Dashboard() {
             zoomControls={settings.chart_zoom_controls}
             unitsDepth={settings.units_depth}
             onDepthUnitChange={changeDepthUnit}
-            roundSoundings={settings.round_soundings}
             stylePreset={stylePreset}
             onStylePresetChange={changeStylePreset}
             onOpenSettings={openSettings}

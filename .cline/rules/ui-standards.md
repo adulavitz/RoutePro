@@ -253,9 +253,10 @@ alerts. Four rules apply to every one of them:
    live cursor/camera readouts stay on the HUD capsule. Sounding readouts speak the operator's
    depth unit and rounding (`units_depth` / `round_soundings` in `AppSettings`, both validated in
    Rust): one shared formatter (`formatSoundingDepth`) converts chart metres to the chosen unit,
-   the strip states the unit and the click-to-inspect panel renders each depth fact through it —
-   the chart's own tile labels stay in the archive's encoded unit, because the MVT/MLT layer
-   expressions are pinned by `check:view`.
+   the strip states the unit, the click-to-inspect panel renders each depth fact through it and
+   the chart's own sounding and contour labels (`mlt-soundings-label`, `soundg-label`,
+   `depcnt-label`) print the same unit and rounding through `depthLabelExpression` — one preset
+   field converts the canvas numerals and the readouts together.
 2. **Zero-reflow readouts.** Every live numeric readout — cursor lat/lon, zoom, scale, a
    status-bar counter or stat — sets `font-variant-numeric: tabular-nums` and lives in a fixed
    slot width (`ch`) and a fixed line height, so a changing value never jitters or pushes its

@@ -833,12 +833,12 @@ if (!appTsx.includes("themeForScheme(")) {
   fail("App.tsx must derive the UI theme from the chart scheme (themeForScheme)");
 }
 if (
-  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+zoomControls=\{settings\.chart_zoom_controls\}\s+unitsDepth=\{settings\.units_depth\}\s+onDepthUnitChange=\{changeDepthUnit\}\s+roundSoundings=\{settings\.round_soundings\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{changeStylePreset\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
+  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+zoomControls=\{settings\.chart_zoom_controls\}\s+unitsDepth=\{settings\.units_depth\}\s+onDepthUnitChange=\{changeDepthUnit\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{changeStylePreset\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
     appTsx,
   )
 ) {
   fail(
-    "App.tsx must pass the persisted display state, catalog staleness threshold, conversion preference, zoom-controls visibility, sounding unit + rounding, S-52 preset and workspace callbacks to ChartView",
+    "App.tsx must pass the persisted display state, catalog staleness threshold, conversion preference, zoom-controls visibility, sounding unit, S-52 preset (sounding unit + rounding included) and workspace callbacks to ChartView",
   );
 }
 
@@ -851,8 +851,17 @@ if (!inspector.includes("formatInspectFact(")) {
 if (!/sounding=\{sounding\}/.test(chartView)) {
   fail("ChartView.tsx must hand the sounding readout to ChartFeatureInspector");
 }
-if (!chartView.includes("useMemo<SoundingDisplay>(")) {
-  fail("ChartView.tsx must derive the SoundingDisplay once from unitsDepth + roundSoundings (a memo, not an inline object)");
+if (!chartView.includes("const sounding = stylePreset.sounding;")) {
+  fail(
+    "ChartView.tsx must read the sounding unit/rounding from the preset (one source for the strip, the inspector and the canvas labels)",
+  );
+}
+// The canvas labels take the same preset — the chart numerals and the readouts speak one unit.
+const presetSource = read(path.join(REPO_ROOT, "src", "chartPreset.ts"));
+for (const needle of ["depthLabelExpression", "usableDepthFilter", "DEPTH_VALUE_MISSING"]) {
+  if (!presetSource.includes(`export function ${needle}(`) && !presetSource.includes(`export const ${needle} `)) {
+    fail(`chartPreset.ts must export ${needle} (the canvas depth label conversion and its guard)`);
+  }
 }
 
 const setupDrawer = read(SETUP_DRAWER);

@@ -271,6 +271,27 @@ expect(
   planDisplay(baseInput({ stylePreset: { ...basePreset, shadows: 1 } })).planKey === planA.planKey,
   "an unknown preset field is ignored — the plan key stays structural",
 );
+// The sounding unit and rounding are part of the preset: the chart's own numerals change with
+// them, so a unit or rounding change must rebuild the style (reconcile), never paint-only.
+expect(
+  basePreset.sounding.unit === "m" &&
+    basePreset.sounding.round === false &&
+    planDisplay(baseInput({ stylePreset: { ...basePreset, sounding: { unit: "ft", round: false } } }))
+      .planKey !== planA.planKey &&
+    planDisplay(baseInput({ stylePreset: { ...basePreset, sounding: { unit: "m", round: true } } }))
+      .planKey !== planA.planKey,
+  "the sounding unit and the rounding flag enter the plan key (a change rebuilds the canvas labels)",
+);
+const soundingDiff = diffDisplayPlan(
+  appliedOf(planA),
+  planDisplay(baseInput({ stylePreset: { ...basePreset, sounding: { unit: "ft", round: false } } })),
+);
+expect(
+  soundingDiff.needsStyleRebuild &&
+    soundingDiff.rebuildReason === "reconcile" &&
+    !soundingDiff.paintOnly,
+  "a sounding-unit change must ask for a reconcile style rebuild, never a paint-only pass",
+);
 expect(
   planDisplay(baseInput({ archives: [coverage("a", { is_active: true }), coverage("b")] })).planKey !== planA.planKey,
   "planKey must change when the installed coverage set changes",
@@ -638,10 +659,94 @@ expect(
   "keepView is false for any other archive",
 );
 
+/* 4b — the LOOP seam through the plan: a finer MLT neighbour wins, the coarse cell underlays it */
+
+// The active cell is the coarse one that contains the centre; the finer MLT neighbour covers ~42 %
+// of the viewport without containing the centre.  The switch targets the finer cell and the coarse
+// cell stays beneath it as the 2-tier underlay — two MLT sources, never more.
+const seamView = view({ center: { longitude: -93.25, latitude: 29.55 } });
+const seamCoarseRow = coverage("seam-coastal", {
+  tile_type: "mlt",
+  band: "coastal",
+  band_priority: 2,
+  min_zoom: 9,
+  max_zoom: 12,
+  bounds: bounds(-93.9, 29.2, -93.0, 29.9),
+  is_active: true,
+});
+const seamFinerRow = coverage("seam-harbour", {
+  tile_type: "mlt",
+  band: "harbour",
+  band_priority: 4,
+  min_zoom: 9,
+  max_zoom: 16,
+  bounds: bounds(-93.8, 29.3, -93.55, 29.8),
+});
+const seamActive = archiveInfo("seam-coastal", {
+  tile_type: "mlt",
+  band: "general",
+  min_zoom: 0,
+  max_zoom: 16,
+  bounds: seamCoarseRow.bounds,
+});
+const seamInput = baseInput({
+  active: seamActive,
+  archives: [seamCoarseRow, seamFinerRow],
+  view: seamView,
+});
+const seamPlan = planDisplay(seamInput);
+expect(
+  seamPlan.switchDecision.action === "switch" &&
+    seamPlan.switchDecision.targetArchiveId === "seam-harbour",
+  `the finer MLT neighbour covering a substantial share of the view wins the switch (got ${seamPlan.switchDecision.targetArchiveId})`,
+);
+// The switch itself is applied by the activation broadcast: the plan for the state after the
+// switch is what carries the underlay.  The coarse cell (now the finer cell's coarser tier) fills
+// the rest of the viewport — two MLT sources, never more.
+const seamFinerActive = archiveInfo("seam-harbour", {
+  tile_type: "mlt",
+  band: "harbour",
+  min_zoom: 0,
+  max_zoom: 16,
+  bounds: seamFinerRow.bounds,
+});
+const seamAfterSwitch = planDisplay(
+  baseInput({
+    active: seamFinerActive,
+    archives: [{ ...seamCoarseRow, is_active: false }, { ...seamFinerRow, is_active: true }],
+    view: seamView,
+  }),
+);
+expect(
+  seamAfterSwitch.mltBackdropArchiveId === "seam-coastal",
+  `the coarse cell stays beneath the finer one as the underlay (got ${seamAfterSwitch.mltBackdropArchiveId})`,
+);
+expect(
+  seamAfterSwitch.sources.join(",") === "chart,mlt-backdrop,chart-coverage",
+  "the seam keeps at most two MLT sources — the chart and the one underlay",
+);
+expect(
+  seamAfterSwitch.switchDecision.action === "keep",
+  "the finer cell keeps its place after the switch — no ping-pong across the seam",
+);
+// The same fixture with an MVT neighbour keeps the coarse cell: an MVT switch has no underlay.
+const seamMvtPlan = planDisplay(
+  baseInput({
+    active: seamActive,
+    archives: [seamCoarseRow, { ...seamFinerRow, tile_type: "mvt" }],
+    view: seamView,
+  }),
+);
+expect(
+  seamMvtPlan.switchDecision.action === "keep",
+  "an MVT neighbour never wins the seam — there is no underlay to cover the gap",
+);
+
 /* 5 — Invariants I1–I10 over a fixture matrix ---------------------------------- */
 
 const variants = [
   ["base", baseInput()],
+  ["LOOP seam", seamInput],
   ["with backdrop", baseInput({ backdrop: archiveInfo("land", { vector_layers: ["land"], vector_layer_zoom: [] }) })],
   ["no active", baseInput({ active: null, archives: [], noArchiveReason: "no chart archive has been installed yet" })],
   ["two archives", baseInput({ archives: [coverage("a", { is_active: true }), coverage("b"), harbour] })],

@@ -23,8 +23,8 @@ import { Input, RadioGroup, Toggle, ToggleList, type RadioOption } from "./ui";
  * keeps the shallow ≤ safety ≤ deep order, and Rust clamps the authoritative value on save — the
  * save reply is adopted by the shell, so the fields show what really persisted.
  *
- * The sounding unit affects the operator readouts only (the status strip's unit and the
- * click-to-inspect depths); the chart's own sounding labels stay in the archive's unit.
+ * The sounding unit affects the chart's own sounding and contour labels as well as the operator
+ * readouts (the status strip's unit and the click-to-inspect depths) — one preset field, one unit.
  */
 
 /** Radio values are strings; the setting is the number 2 or 4 (`DepthShades`). */
@@ -137,7 +137,7 @@ export function SetupDepthsSection({
       <ToggleList label="Sounding readouts">
         <Toggle
           title="Soundings in feet"
-          description="On: the sounding readouts convert chart metres to feet. Off: they stay in metres. The chart's own sounding labels stay in the archive's unit."
+          description="On: the chart's soundings and contours — and the readouts — convert chart metres to feet. Off: they stay in metres."
           checked={depthUnit === "ft"}
           onChange={(next) => onDepthUnitChange(next ? "ft" : "m")}
         />

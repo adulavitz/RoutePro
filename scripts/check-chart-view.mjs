@@ -14,14 +14,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  SUBSTANTIAL_VIEWPORT_SHARE,
   boundsArea,
   boundsContainCenter,
   boundsIntersect,
   boundsOverlapArea,
   pickChartForView,
+  viewportCoverageShare,
   zoomFitsArchive,
 } from "../src/chartViewSwitch.ts";
 import { CHART_TOKEN_ROLES } from "../src/chartPalette.ts";
+import { METRES_PER_FOOT } from "../src/chartTelemetry.ts";
 import {
   CHART_COLOR_TOKEN_ROLES,
   CHART_HALO_TOKEN_ROLES,
@@ -83,13 +86,16 @@ import {
 import {
   CHART_LAYER_DISPLAY_CATEGORIES,
   DEFAULT_CHART_PRESET,
+  DEPTH_VALUE_MISSING,
   DEPTH_SHADE_MODES,
   DISPLAY_CATEGORIES,
   SAFETY_CONTOUR_TOLERANCE_M,
+  depthLabelExpression,
   layerVisibleInCategory,
   normalizeChartPreset,
   stylePresetFromSettings,
   stylePresetKey,
+  usableDepthFilter,
 } from "../src/chartPreset.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -118,10 +124,12 @@ const archive = (id, extent, {
   active = false,
   band = "",
   bandPriority = null,
+  tileType = "mvt",
 } = {}) => ({
   archive_id: id,
   title: id,
   kind: "s57-pmtiles",
+  tile_type: tileType,
   bounds: extent,
   min_zoom: minZoom,
   max_zoom: maxZoom,
@@ -252,6 +260,98 @@ const nothingIntersects = pickChartForView(
 expect(nothingIntersects === null, "a viewport with no intersecting chart answers null");
 const noArchives = pickChartForView([], { longitude: 0, latitude: 0 }, 11);
 expect(noArchives === null, "no installed archives answers null");
+
+/* 3c — the LOOP seam: a finer MLT neighbour covering a substantial share of the viewport ------ */
+
+// The centre sits in the coarser cell; the finer adjacent cell straddles the view without holding
+// the centre.  Centre-point scoring alone would keep the coarser cell forever.
+const seamViewport = bounds(-90.8, 28.9, -90.2, 29.5);
+const seamCentre = { longitude: -90.25, latitude: 29.2 };
+const seamCoarse = archive("seam-coastal", bounds(-90.9, 28.8, -90.0, 29.8), {
+  tileType: "mlt",
+  band: "coastal",
+  bandPriority: 2,
+  minZoom: 9,
+  maxZoom: 12,
+  active: true,
+});
+const seamFiner = archive("seam-harbour", bounds(-90.8, 28.9, -90.45, 29.5), {
+  tileType: "mlt",
+  band: "harbour",
+  bandPriority: 4,
+  minZoom: 9,
+  maxZoom: 16,
+});
+expect(
+  viewportCoverageShare(seamFiner.bounds, seamViewport) > 0.5 &&
+    viewportCoverageShare(seamCoarse.bounds, seamViewport) === 1,
+  "the seam fixture: the finer cell covers over half the view, the coarse cell all of it",
+);
+expect(
+  viewportCoverageShare(seamFiner.bounds, null) === 0 &&
+    viewportCoverageShare(seamFiner.bounds, bounds(10, 10, 11, 11)) === 0 &&
+    viewportCoverageShare(bounds(-95, 25, -85, 35), seamViewport) === 1,
+  "a coverage share is 0 without a viewport or overlap, and caps at 1",
+);
+expect(
+  pickChartForView([seamCoarse, seamFiner], seamCentre, 11, seamViewport)?.archive_id ===
+    "seam-harbour",
+  "a finer MLT cell covering a substantial share of the viewport wins over the centre-containing cell",
+);
+expect(
+  pickChartForView([seamCoarse, seamFiner], seamCentre, 11, null)?.archive_id === "seam-coastal",
+  "without a viewport the centre-point rule is unchanged — the coarse cell stays",
+);
+const seamMvtFiner = archive("seam-mvt", seamFiner.bounds, {
+  minZoom: 9,
+  maxZoom: 16,
+  band: "harbour",
+  bandPriority: 4,
+});
+expect(
+  pickChartForView([seamCoarse, seamMvtFiner], seamCentre, 11, seamViewport)?.archive_id ===
+    "seam-coastal",
+  "an MVT neighbour never takes over — an MVT switch has no underlay to cover the gap it leaves",
+);
+const seamCorner = archive("seam-corner", bounds(-90.8, 28.9, -90.62, 29.5), {
+  tileType: "mlt",
+  band: "harbour",
+  bandPriority: 4,
+  minZoom: 9,
+  maxZoom: 16,
+});
+expect(
+  viewportCoverageShare(seamCorner.bounds, seamViewport) < SUBSTANTIAL_VIEWPORT_SHARE,
+  "the corner fixture: the small cell covers less than a third of the view",
+);
+expect(
+  pickChartForView([seamCoarse, seamCorner], seamCentre, 11, seamViewport)?.archive_id ===
+    "seam-coastal",
+  "a finer MLT cell clipping a corner stays below the share and never takes over",
+);
+const seamOutOfBand = archive("seam-out-of-band", seamFiner.bounds, {
+  tileType: "mlt",
+  band: "berthing",
+  bandPriority: 6,
+  minZoom: 14,
+  maxZoom: 18,
+});
+expect(
+  pickChartForView([seamCoarse, seamOutOfBand], seamCentre, 11, seamViewport)?.archive_id ===
+    "seam-coastal",
+  "a finer MLT cell whose zoom band does not fit the view is never a candidate",
+);
+// The seam is stable: once the finer cell is active it keeps its place on the next evaluation.
+const seamAfter = pickChartForView(
+  [{ ...seamCoarse, is_active: false }, { ...seamFiner, is_active: true }],
+  seamCentre,
+  11,
+  seamViewport,
+);
+expect(
+  seamAfter?.archive_id === "seam-harbour",
+  "after the switch the finer cell keeps its place — no ping-pong across the seam",
+);
 
 /* 3b — band priority: the Rust band policy outranks extent when bands overlap --------------- */
 
@@ -680,19 +780,75 @@ expect(
   "the text halo width must come from the measured halo_width",
 );
 const soundingsLabel = mltLayers.find((layer) => layer.id === "mlt-soundings-label");
+// The sounding numeral is the chart's own depth in the operator's unit and rounding; the default
+// preset is chart metres, unrounded — `to-number` also parses a numeric string.
 expect(
   JSON.stringify(soundingsLabel.layout["text-field"]) ===
-    JSON.stringify(["to-string", ["get", "depth"]]),
-  "the sounding label renders the numeric depth",
+    JSON.stringify(["to-string", ["to-number", ["get", "depth"], 0]]),
+  "the default sounding label renders the chart depth in metres",
 );
 expect(
   JSON.stringify(soundingsLabel.filter) ===
-    JSON.stringify(["==", ["typeof", ["get", "depth"]], "number"]),
-  "the sounding label must skip a missing or null depth (numeric filter)",
+    JSON.stringify([">=", ["to-number", ["get", "depth"], -1], 0]),
+  "the sounding label admits a numeric depth (number or numeric string) and skips a missing one",
 );
 expect(
   JSON.stringify(soundingsLabel.layout["text-font"]) === JSON.stringify(["Noto Sans Regular"]),
   "the sounding label uses the embedded font stack",
+);
+// The four unit/rounding combinations — one expression builder, never a per-layer conversion.
+const depthValue = ["to-number", ["get", "depth"], 0];
+const metresPreset = DEFAULT_CHART_PRESET;
+const feetPreset = { ...DEFAULT_CHART_PRESET, sounding: { unit: "ft", round: false } };
+const feetRoundedPreset = { ...DEFAULT_CHART_PRESET, sounding: { unit: "ft", round: true } };
+const metresRoundedPreset = { ...DEFAULT_CHART_PRESET, sounding: { unit: "m", round: true } };
+expect(
+  JSON.stringify(depthLabelExpression(metresPreset, depthValue)) ===
+    JSON.stringify(["to-string", depthValue]) &&
+    JSON.stringify(depthLabelExpression(metresRoundedPreset, depthValue)) ===
+      JSON.stringify(["to-string", ["round", depthValue]]),
+  "metres print as encoded, or rounded to whole metres when rounding is on",
+);
+expect(
+  JSON.stringify(depthLabelExpression(feetPreset, depthValue)) ===
+    JSON.stringify([
+      "to-string",
+      ["/", ["round", ["*", ["/", depthValue, METRES_PER_FOOT], 10]], 10],
+    ]),
+  "feet convert through the exact 0.3048 factor and trim to one decimal (round takes no decimals arg)",
+);
+expect(
+  JSON.stringify(depthLabelExpression(feetRoundedPreset, depthValue)) ===
+    JSON.stringify(["to-string", ["round", ["/", depthValue, METRES_PER_FOOT]]]),
+  "feet with rounding print a whole number of feet",
+);
+const feetLayers = mltChartLayers(fullMltArchive, palette, { preset: feetPreset });
+const feetLabel = feetLayers.find((layer) => layer.id === "mlt-soundings-label");
+expect(
+  JSON.stringify(feetLabel.layout["text-field"]).includes("0.3048"),
+  "an ft preset converts the MLT sounding label on the canvas (0.3048 m per foot)",
+);
+expect(
+  JSON.stringify(depthLabelExpression(metresPreset, depthValue)) !==
+    JSON.stringify(depthLabelExpression(feetPreset, depthValue)),
+  "a unit change alters the label expression — it must rebuild the style",
+);
+expect(
+  JSON.stringify(usableDepthFilter(["get", "depth"])) ===
+    JSON.stringify([">=", ["to-number", ["get", "depth"], DEPTH_VALUE_MISSING], 0]),
+  "the depth filter excludes a missing, null or non-numeric attribute (sentinel -1)",
+);
+expect(
+  JSON.stringify(soundingsLabel.layout["text-field"]) ===
+    JSON.stringify(depthLabelExpression(DEFAULT_CHART_PRESET, depthValue)),
+  "the MLT sounding label is built by depthLabelExpression from the preset",
+);
+// A unit or rounding change reaches the plan key, so the style rebuilds the labels.
+expect(
+  stylePresetKey(feetPreset) !== stylePresetKey(metresPreset) &&
+    stylePresetKey(feetRoundedPreset) !== stylePresetKey(feetPreset) &&
+    stylePresetKey(metresRoundedPreset) !== stylePresetKey(metresPreset),
+  "the preset key carries the sounding unit and the rounding flag",
 );
 expect(
   mltChartLayers({ tile_type: "mlt", vector_layers: ["soundings"] }, palette).every(
@@ -1523,6 +1679,10 @@ for (const needle of [
   "depthShadeStep(palette, preset,",
   "safetyContourRange(preset)",
   "normalizeChartPreset(preset)",
+  'depthLabelExpression(preset, ["to-number", ["get", "VALDCO"], 0])',
+  'depthLabelExpression(preset, ["to-number", ["get", "DEPTH"], 0])',
+  'usableDepthFilter(["get", "VALDCO"])',
+  'usableDepthFilter(["get", "DEPTH"])',
 ]) {
   expect(styleModule.includes(needle), `chartStyle.ts must apply the S-52 preset (${needle})`);
 }

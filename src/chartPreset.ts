@@ -1,14 +1,15 @@
 /**
  * chartPreset.ts — the S-52 mariner display preset: **display category** (Base / Standard /
- * Other), **depth shading** (2 or 4 shades of water) and the **contour thresholds** (shallow,
- * safety, deep — metres).
+ * Other), **depth shading** (2 or 4 shades of water), the **contour thresholds** (shallow,
+ * safety, deep — metres) and the **sounding unit + rounding** (`m` | `ft`, whole-unit rounding).
  *
  * Naming parity with tile57's `tile57_mariner` struct (beetlebug.org/tile57/c-api/style/):
- * `display_base` / `display_standard` / `display_other`, the four-shade water option and
- * `shallow_contour` / `safety_contour` / `deep_contour`.  Reference for parity only — no schema,
- * no dependency: this module names the settings and derives the style expressions they imply.
+ * `display_base` / `display_standard` / `display_other`, the four-shade water option,
+ * `shallow_contour` / `safety_contour` / `deep_contour` and `depth_unit`.  Reference for parity
+ * only — no schema, no dependency: this module names the settings and derives the style
+ * expressions they imply.
  *
- * Three rules:
+ * Four rules:
  *
  *   • **Base is always active.**  `display_base` draws the chart essentials (land, depth areas and
  *     contours, soundings, aids to navigation, hazards); `display_standard` adds routeing, fairway
@@ -22,12 +23,21 @@
  *     threshold clamps into `DEPTH_CONTOUR_LIMITS`, and the order shallow ≤ safety ≤ deep is
  *     enforced (a deeper shallow contour raises the safety contour with it) so a step expression
  *     can never be built with inverted stops.
+ *   • **One unit, canvas and readouts.**  `depthLabelExpression` prints the chart's own sounding
+ *     and contour numerals in the operator's unit (chart metres, or feet through the exact 0.3048
+ *     factor, rounded when asked) and `usableDepthFilter` skips a depth that is missing or not
+ *     numeric — the same `sounding` field drives `formatSoundingDepth` for the readouts, and the
+ *     sounding unit is part of `stylePresetKey`, so a unit change rebuilds the style.
  *
- * Pure: no DOM, no MapLibre value import, no logging — the style maths is asserted by
- * `npm run check:view`.
+ * Pure: no DOM, no MapLibre import (not even a type — `check:display` forbids it), no logging — the
+ * style maths is asserted by `npm run check:view` and the plan-key rule by `npm run check:display`.
  */
 import type { ChartPalette } from "./chartPalette.ts";
-import type { DepthShades, DisplayCategory } from "./types.ts";
+import { DEFAULT_SOUNDING_DISPLAY, METRES_PER_FOOT, type SoundingDisplay } from "./chartTelemetry.ts";
+import type { DepthShades, DepthUnit, DisplayCategory } from "./types.ts";
+
+/** The depth/sounding unit vocabulary — mirrors `DEPTH_UNITS` in `src-tauri/src/settings.rs`. */
+export const DEPTH_UNITS: ReadonlyArray<DepthUnit> = ["m", "ft"];
 
 /** The S-52 display categories, least to most detail — mirrors `DISPLAY_CATEGORIES` in Rust. */
 export const DISPLAY_CATEGORIES: ReadonlyArray<DisplayCategory> = [
@@ -66,12 +76,19 @@ export interface ChartPreset {
   category: DisplayCategory;
   shades: DepthShades;
   contours: DepthContours;
+  /**
+   * The sounding unit and rounding (`units_depth` + `round_soundings`) — the mariner's `depth_unit`
+   * in tile57's terms.  It converts the chart's own sounding and contour numerals, so it is part
+   * of the style identity (a unit change rebuilds the labels).
+   */
+  sounding: SoundingDisplay;
 }
 
 export const DEFAULT_CHART_PRESET: ChartPreset = {
   category: DEFAULT_DISPLAY_CATEGORY,
   shades: DEFAULT_DEPTH_SHADES,
   contours: DEFAULT_DEPTH_CONTOURS,
+  sounding: DEFAULT_SOUNDING_DISPLAY,
 };
 
 /** The `settings.json` fields the preset is derived from (structural, so `AppSettings` fits). */
@@ -81,6 +98,8 @@ export interface StylePresetSettings {
   shallow_contour?: number | null;
   safety_contour?: number | null;
   deep_contour?: number | null;
+  units_depth?: string | null;
+  round_soundings?: boolean | null;
 }
 
 /** The depth tolerance the safety-contour highlight matches with (±0.05 m). */
@@ -117,7 +136,17 @@ export function normalizeDepthContours(
   return { shallow, safety, deep };
 }
 
-/** Normalises a whole preset — an unknown category or shade count falls back to the default. */
+/** Normalises the sounding unit/rounding — an unknown unit falls back to chart metres. */
+export function normalizeSoundingDisplay(
+  raw: Partial<SoundingDisplay> | null | undefined,
+): SoundingDisplay {
+  const unit = DEPTH_UNITS.includes(raw?.unit as DepthUnit)
+    ? (raw?.unit as DepthUnit)
+    : DEFAULT_SOUNDING_DISPLAY.unit;
+  return { unit, round: raw?.round === true };
+}
+
+/** Normalises a whole preset — an unknown category, shade count or unit falls back to the default. */
 export function normalizeChartPreset(
   raw: Partial<ChartPreset> | null | undefined,
 ): ChartPreset {
@@ -127,7 +156,12 @@ export function normalizeChartPreset(
   const shades = DEPTH_SHADE_MODES.includes(raw?.shades as DepthShades)
     ? (raw?.shades as DepthShades)
     : DEFAULT_DEPTH_SHADES;
-  return { category, shades, contours: normalizeDepthContours(raw?.contours) };
+  return {
+    category,
+    shades,
+    contours: normalizeDepthContours(raw?.contours),
+    sounding: normalizeSoundingDisplay(raw?.sounding),
+  };
 }
 
 /** The preset a persisted settings record describes (a missing or stale field takes its default). */
@@ -140,13 +174,18 @@ export function stylePresetFromSettings(settings: StylePresetSettings): ChartPre
       safety: settings.safety_contour as number,
       deep: settings.deep_contour as number,
     },
+    sounding: {
+      unit: settings.units_depth as DepthUnit,
+      round: settings.round_soundings === true,
+    },
   });
 }
 
 /** The structural identity of a preset — the part of the plan key a preset change moves. */
 export function stylePresetKey(preset: ChartPreset): string {
   const { shallow, safety, deep } = preset.contours;
-  return `${preset.category}/${preset.shades}/${shallow}/${safety}/${deep}`;
+  const { unit, round } = preset.sounding;
+  return `${preset.category}/${preset.shades}/${shallow}/${safety}/${deep}/${unit}${round ? "-rounded" : ""}`;
 }
 
 /* ---------------------------------------------------------------- display category -- */
@@ -327,4 +366,45 @@ export function safetyContourRange(preset: ChartPreset): { min: number; max: num
     min: safety - SAFETY_CONTOUR_TOLERANCE_M,
     max: safety + SAFETY_CONTOUR_TOLERANCE_M,
   };
+}
+
+/* ------------------------------------------------------------------ depth labels -- */
+
+/**
+ * The sentinel a depth attribute is read with when it is missing, null or not numeric: a
+ * sounding/contour depth is never negative, so `-1` cannot collide with a real chart value.
+ */
+export const DEPTH_VALUE_MISSING = -1;
+
+/**
+ * The filter that admits a feature whose depth attribute is a usable number — a numeric attribute
+ * or a numeric string (`to-number` parses both).  A missing, null or non-numeric attribute answers
+ * the sentinel and is excluded, so the layer never prints a fabricated depth for it.
+ */
+export function usableDepthFilter(valueExpression: unknown): unknown {
+  return [">=", ["to-number", valueExpression, DEPTH_VALUE_MISSING], 0];
+}
+
+/**
+ * The `text-field` expression for one chart depth (metres) in the operator's unit and rounding:
+ *
+ *   m, unrounded   → `19.3`      m, rounded   → `19`
+ *   ft, unrounded  → `63.3`      ft, rounded  → `63`
+ *
+ * The feet conversion divides by the exact international foot (`METRES_PER_FOOT`, 0.3048 m) and
+ * trims to one decimal through `round(x × 10) / 10` — this MapLibre style-spec's `round` takes no
+ * decimal-places argument (verified in `@maplibre/maplibre-gl-style-spec`: `round: [NumberType,
+ * [NumberType]]`), so one decimal is arithmetic rather than a second argument.  `valueExpression`
+ * must already be numeric (`["to-number", …]`); pair it with `usableDepthFilter` so the fallback
+ * is never reached for a feature that has no usable depth.
+ */
+export function depthLabelExpression(preset: ChartPreset, valueExpression: unknown): unknown {
+  const { unit, round } = normalizeSoundingDisplay(preset.sounding);
+  if (unit === "ft") {
+    const feet = ["/", valueExpression, METRES_PER_FOOT];
+    return round
+      ? ["to-string", ["round", feet]]
+      : ["to-string", ["/", ["round", ["*", feet, 10]], 10]];
+  }
+  return round ? ["to-string", ["round", valueExpression]] : ["to-string", valueExpression];
 }

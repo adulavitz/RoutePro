@@ -16,6 +16,13 @@
  *     Rust band policy — every pre-baked archive declares `min_zoom 0`, so its header cannot say
  *     which band it is); with no band recorded, or the same band, the **smallest extent wins** —
  *     the largest-scale chart over a coarser one, which is what a plotter does.
+ *  2b. **A neighbour that covers a substantial share of the viewport competes on its band**
+ *     (the LOOP seam).  A finer MLT cell straddling the view whose own extent covers at least
+ *     `SUBSTANTIAL_VIEWPORT_SHARE` of the viewport joins the centre-containing candidates, so the
+ *     centre-point rule alone can never ignore it; the coarser installed tier stays beneath it as
+ *     the 2-tier MLT underlay, which is what keeps the rest of the viewport charted.  Only MLT
+ *     neighbours take part — an MVT switch has no underlay to cover the gap a finer cell leaves.
+ *     A chart clipping a corner stays below the share and is ignored, as before.
  *  3. Only when no archive contains the centre does the viewport fall back to archives that merely
  *     intersect it, and then the one covering the largest share of the viewport wins — a small
  *     chart clipping a corner must not take over the screen from the chart filling it.
@@ -84,6 +91,25 @@ export function boundsOverlapArea(a: ChartBounds, b: ChartBounds): number {
 /** Smallest extent-area difference that counts as a real ordering difference (not float noise). */
 export const AREA_EPSILON = 1e-9;
 
+/**
+ * The share of the viewport a neighbouring chart's own cell must cover for its detail band to
+ * compete with a chart that merely contains the view centre (rule 2b — the LOOP seam).  A third of
+ * the screen is where a finer cell is clearly what the operator is looking at; a small chart
+ * clipping a corner stays below it.
+ */
+export const SUBSTANTIAL_VIEWPORT_SHARE = 1 / 3;
+
+/**
+ * The share of the viewport an extent covers, `0..1`: `0` when the viewport is unreadable or has no
+ * area, and never above 1 (a cell larger than the viewport covers all of it).
+ */
+export function viewportCoverageShare(bounds: ChartBounds, viewport: ChartBounds | null): number {
+  if (!viewport) return 0;
+  const viewArea = boundsArea(viewport);
+  if (!(viewArea > 0)) return 0;
+  return Math.min(1, boundsOverlapArea(bounds, viewport) / viewArea);
+}
+
 /** Code-unit ordering — deterministic across hosts, unlike `localeCompare`. */
 export function compareArchiveId(a: string, b: string): number {
   if (a < b) return -1;
@@ -102,7 +128,9 @@ function activeFirst(a: ChartCoverage, b: ChartCoverage): number {
  * @param archives every installed archive (`ChartStatus.coverage`)
  * @param center   the map centre
  * @param zoom     the map zoom
- * @param viewport the visible extent, used only as the fallback when no archive contains `center`
+ * @param viewport the visible extent: it admits a finer MLT neighbour covering a substantial share
+ *                 of the view (rule 2b) and is the fallback ranking when no archive contains
+ *                 `center` (rule 3)
  */
 export function pickChartForView(
   archives: ChartCoverage[],
@@ -114,7 +142,21 @@ export function pickChartForView(
   if (fitted.length === 0) return null;
   const containing = fitted.filter((archive) => boundsContainCenter(archive.bounds, center));
   if (containing.length > 0) {
-    const ranked = [...containing].sort((a, b) => {
+    // Rule 2b: a neighbouring MLT cell whose own extent covers a substantial share of the viewport
+    // competes on its band.  The centre-point rule alone never sees a finer cell straddling the
+    // view (the LOOP seam); once it is active, the coarser installed tier stays beneath it as the
+    // 2-tier MLT underlay, so the rest of the viewport stays charted.  MVT neighbours stay out —
+    // an MVT switch has no underlay to cover the gap.
+    const substantial = viewport
+      ? fitted.filter(
+          (archive) =>
+            archive.tile_type === "mlt" &&
+            !boundsContainCenter(archive.bounds, center) &&
+            viewportCoverageShare(archive.bounds, viewport) >= SUBSTANTIAL_VIEWPORT_SHARE,
+        )
+      : [];
+    const pool = [...containing, ...substantial];
+    const ranked = [...pool].sort((a, b) => {
       // Band priority first: the finest band covering the centre wins over a coarser one, even
       // when the coarser chart's extent happens to be smaller.  `null` ranks below every band, so
       // archives with no recorded band keep the extent-only ordering they always had.
