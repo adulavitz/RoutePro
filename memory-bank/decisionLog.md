@@ -3257,3 +3257,57 @@
   `git diff --check` clean.  Not run: `npm run tauri:dev` visual pass (restart the stopped session:
   feet soundings/contours on MLT + MVT, the unit toggle rebuild, a LOOP-seam pan) and
   `npm run tauri build`.
+
+## [2026-12-22] Phase D Slice 2 — MLT class-level display categories + SEGMENT legend suppression
+
+- **Measured first (not recalled):** 331 installed MLT archives (DB `chart_archives` + the PMTiles
+  header `tile_type`); a throwaway gitignored script decoded **24 archives across every band**
+  (overview 1, general 2, coastal 6, approach 6, harbour 9) at two centre tiles each with
+  `@maplibre/mlt` `decodeTile` over `pmtiles tile` output — **5,637 features**, plus an earlier
+  9-archive pass.  `lines` 33 classes (PIPSOL 242, COALNE 416, M_QUAL 94, DEPCNT 91, CTNARE 49,
+  FAIRWY 42, ADMARE 36, CBLOHD 8, CBLSUB 5, …), `point_symbols` 41 (LNDARE 282, OBSTRN 136,
+  M_NPUB 84, DEPCNT 64, WRECKS 60, CTNARE 44, DAYMAR 40, M_QUAL 38, BCNLAT 36, LIGHTS 28,
+  MAGVAR 23, …), `text` 26 (PIPSOL 171, SBDARE 63, BCNLAT 36, LIGHTS 28, …), `areas` 9,
+  `soundings` 3, `area_patterns` 4 — full histograms in
+  `tile-sandbox-eval/24-phase-d-slice2-review.md`.
+- **Correction to the Phase C note:** the `SEGMENT …` noise is **not** light-sector text — all
+  171 `SEGMENT <digits>` labels are `text` features of class **PIPSOL** (pipeline-segment
+  legends), `^SEGMENT \d+$` 171/171, no other text contains "SEGMENT"; the light descriptions
+  (`Fl W 4s5.8m5M` …) are class LIGHTS and unaffected.
+- **Decision (class filter, hide-list):** `MLT_BASE_HIDDEN_CLASSES` in `chartPreset.ts` — the
+  measured non-essential classes: utilities (PIPSOL, PIPARE, CBLSUB, CBLOHD), routeing / area
+  boundaries (FAIRWY, ACHARE, TSSBND, TSSLPT, PILBOP, MIPARE, CTNARE, TESARE, COSARE, EXEZNE,
+  CONZNE, ADMARE, DMPGRD, UNSARE, MORFAC) and metadata / non-essential marks (M_NPUB, M_QUAL,
+  M_NSYS, MAGVAR, MARCUL, RDOSTA, RDOCAL, SILTNK, CURENT, LNDRGN, BUISGL).  `classHiddenFilter`
+  is `["!", ["in", ["get","class"], ["literal", […]]]]` → **fail-open**: a missing or unmeasured
+  class stays visible.  `mltChartLayers` wraps the `mlt-lines-solid/dashed` dash filters and the
+  `mlt-point-symbols(-icons)` symbol filters with `["all", filter, classHidden]` **only in
+  `display_base`**; Standard and Other pass through untouched, so pipelines, TSS and area marks
+  come back exactly where the MVT layers put them.  The `mlt-backdrop-*` tier is the same builder
+  and mirrors it.  `areas` / `soundings` / `depare-depth` / `lines-safety` are untouched (Base
+  essentials; the safety layer is already DEPCNT-only).
+- **Decision (SEGMENT suppression):** `MLT_SEGMENT_LABEL_PREFIX = "SEGMENT "` and
+  `segmentLegendFilter()` (`["!", ["==", ["index-of", prefix, ["to-string", ["get","text"]]], 0]]`)
+  on `mlt-text` — `index-of` returns 0 only for a prefix match (verified string semantics in the
+  installed style-spec; no `upcase` exists, the match is case-sensitive as measured), `to-string`
+  keeps a missing `text` from throwing.  Applied in every preset the text layer is drawn in;
+  navaid descriptions, place names and pipeline names keep their labels.
+- **No planKey / reconcile change:** the display category was already in `stylePresetKey`, so a
+  Base ⇄ Standard switch is a `reconcile` rebuild; `check:display` 294 unchanged.  MVT isolation
+  untouched (`CHART_INSPECT_SOURCE = "chart"`, the inspect tests still reject the `mlt-backdrop`
+  hits).
+- **Review (ocr review unavailable — OpenRouter not configured; delegate preview 3 files +197/−4
+  + delegate rule + self-review):** removed `TSEZNE` (in the list but never measured); rewrote two
+  sloppy gate assertions (bracket suffix / `Array.includes` reference equality) to structural
+  comparisons; fixed the stale docs (`chartPreset` category-table note, `chartMltStyle`
+  `mltChartLayers` doc, MASTER_GUARDRAILS Rule 7, tauri-standards Rule 7, AGENTS.md row).  Report
+  `tile-sandbox-eval/24-phase-d-slice2-review.md`.
+- **Verification:** `cargo test --lib` **247 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings (operator's `tauri dev` tree stopped first — mistake §24);
+  `npx tsc --noEmit` 0; `check:view` **338** (+54: hide-list integrity, filter shapes, Base vs
+  Standard, text filter, backdrop mirror); `check:display` 294; `check:telemetry` OK;
+  `check:palette` OK; `check:tokens` 145/4; `check:symbols` OK; `check:catalog` OK;
+  `check:settings` 6; `npm run build` exit 0 (160 modules, CSS 113.43 kB, JS 1,554.06 kB);
+  `git diff --check` clean.  Not run: `npm run tauri:dev` visual pass (Base vs Standard on an MLT
+  cell — pipelines/marks gone in Base, back in Standard; no `SEGMENT *` labels; MVT unchanged) and
+  `npm run tauri build`.

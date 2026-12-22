@@ -1,7 +1,30 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (uncommitted) — Phase D Slice 1: canvas sounding units + overlap-aware chart scaling
+- **HEAD (uncommitted) — Phase D Slice 2: MLT class-level display categories + `SEGMENT` legend
+  suppression (2026-12-22).**  Measured the installed MLT corpus first (331 archives; 24 decoded
+  across every band, 5,637 features via `@maplibre/mlt` + `pmtiles tile`): `lines` 33 classes,
+  `point_symbols` 41, `text` 26.  **Correction:** the `SEGMENT <digits>` noise is class `PIPSOL`
+  (pipeline-segment legends, 171/171), not light-sector text.  `src/chartPreset.ts` gains
+  `MLT_BASE_HIDDEN_CLASSES` (measured utilities / routeing-area / metadata classes),
+  `classHiddenFilter` (`["!", ["in", ["get","class"], ["literal", […]]]]` — fail-open hide-list),
+  `MLT_SEGMENT_LABEL_PREFIX` and `segmentLegendFilter` (`index-of` prefix).  `mltChartLayers` wraps
+  the `mlt-lines-solid/dashed` dash filters and the `mlt-point-symbols(-icons)` symbol filters with
+  the hide-list **in `display_base` only** (Standard/Other draw every class); `mlt-text` drops
+  `SEGMENT <n>` in every preset; the `mlt-backdrop-*` tier mirrors through the shared builder.
+  planKey / reconcile untouched (category already in `stylePresetKey`); MVT isolation and
+  `CHART_INSPECT_SOURCE = "chart"` untouched.  Gates: `cargo test --lib` **247 passed / 0 failed /
+  2 ignored**; `cargo check --all-targets` 0 warnings; `tsc` 0; `check:view` **338**;
+  `check:display` **294**; `check:telemetry`/`check:palette`/`check:symbols`/`check:catalog` OK;
+  `check:tokens` 145/4; `check:settings` 6; `npm run build` OK (160 modules, CSS 113.43 kB, JS
+  1,554.06 kB); `git diff --check` clean.  Review: `ocr review` unavailable → `ocr delegate` +
+  self-review, 3 fixes, report `tile-sandbox-eval/24-phase-d-slice2-review.md`.  Still deferred
+  (later Phase D commits): the mariner toggles (boundary symbolization, simplified/paper-chart
+  point symbols, `show_full_sector_lines`, `text_names`/`show_light_descriptions`/`text_other`,
+  `show_overscale`, Pipelines & Cables) and the Oil & Gas lease-block overlay + Weather view mode.
+  Owed: restart `npm run tauri:dev` for the visual pass (the operator's session was stopped for the
+  Cargo gates — mistake §24) + `npm run tauri build`.
+- **Prior HEAD `6da3e06` — Phase D Slice 1: canvas sounding units + overlap-aware chart scaling
   (2026-12-22).**  `units_depth` + `round_soundings` now live in the S-52 preset
   (`ChartPreset.sounding`, default `{ m, false }`); `depthLabelExpression` converts
   `mlt-soundings-label`, MVT `soundg-label` and `depcnt-label` (metres as encoded or rounded; feet

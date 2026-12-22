@@ -64,10 +64,13 @@ import {
 import { CHART_FONT_STACK } from "./chartFonts.ts";
 import {
   DEFAULT_CHART_PRESET,
+  MLT_BASE_HIDDEN_CLASSES,
+  classHiddenFilter,
   depthLabelExpression,
   depthShadeStep,
   normalizeChartPreset,
   safetyContourRange,
+  segmentLegendFilter,
   usableDepthFilter,
   type ChartPreset,
 } from "./chartPreset.ts";
@@ -355,6 +358,13 @@ export function textOffsetExpression(): unknown {
  * `drval1` (metres), directly above `areas` so the token fill of land and the rest is untouched;
  * `lines-safety` draws the DEPCNT contour(s) at the safety threshold solid and heavier over the
  * dashed contour linework.
+ *
+ * The same preset also carries the **display category** down to the class level: in `display_base`
+ * the `lines` and `point_symbols` layers add `classHiddenFilter(MLT_BASE_HIDDEN_CLASSES)` (the
+ * measured pipeline / cable / routeing / area / quality classes) to their filters — a hide-list,
+ * so an unmeasured class or a feature with no `class` still draws — and `mlt-text` always drops
+ * the measured `SEGMENT <digits>` pipeline-segment legends (`segmentLegendFilter`).  Standard and
+ * Other draw every class.  The `mlt-backdrop-*` tier is the same builder, so it mirrors all of it.
  */
 export function mltChartLayers(
   archive: Pick<ChartArchiveInfo, "vector_layers"> & MltZoomLike,
@@ -383,6 +393,15 @@ export function mltChartLayers(
   // highlight.  Normalised once so an unvalidated caller cannot reach the step expression.
   const preset = normalizeChartPreset(options.preset ?? DEFAULT_CHART_PRESET);
   const safetyContour = safetyContourRange(preset);
+  // Display category: Base hides the measured non-essential MLT classes (pipeline / cable linework,
+  // routeing and area boundaries, quality marks) through a hide-list, so a class the table does
+  // not name — or a feature with no class — stays visible (fail-open).  Standard and Other add the
+  // full linework and marks back, so the filter is Base-only.  Applies to the `mlt-*` group and the
+  // `mlt-backdrop-*` tier alike (one builder).
+  const baseClassFiltered = (filter: unknown): FilterSpecification =>
+    (preset.category === "display_base"
+      ? ["all", filter, classHiddenFilter(MLT_BASE_HIDDEN_CLASSES)]
+      : filter) as FilterSpecification;
   const colourByToken = (fallback: ChartColorRole) =>
     tokenMatch("color_token", CHART_COLOR_TOKEN_ROLES, palette, fallback);
 
@@ -462,7 +481,7 @@ export function mltChartLayers(
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.lines,
         minzoom: detailFloor,
-        filter: ["!=", ["get", "dash"], "dashed"],
+        filter: baseClassFiltered(["!=", ["get", "dash"], "dashed"]),
         paint: linePaint(false),
       },
       {
@@ -471,7 +490,7 @@ export function mltChartLayers(
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.lines,
         minzoom: detailFloor,
-        filter: ["==", ["get", "dash"], "dashed"],
+        filter: baseClassFiltered(["==", ["get", "dash"], "dashed"]),
         paint: linePaint(true),
       },
       {
@@ -514,7 +533,7 @@ export function mltChartLayers(
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.pointSymbols,
         minzoom: detailFloor,
-        filter: pointSymbolCircleFilter() as FilterSpecification,
+        filter: baseClassFiltered(pointSymbolCircleFilter()),
         paint: {
           // A NEUTRAL fallback mark, never a symbol colour: `--chart-navaid` is CHYLW (the yellow
           // special-mark colour), so a co-located placeholder read as a yellow chart symbol over
@@ -536,7 +555,7 @@ export function mltChartLayers(
         // features into its z0 tile, and an unguarded icon layer drew them at 0.7 size across a few
         // hundred pixels at the opening zoom.
         minzoom: detailFloor,
-        filter: pointSymbolIconFilter() as FilterSpecification,
+        filter: baseClassFiltered(pointSymbolIconFilter()),
         layout: {
           "icon-image": pointSymbolIconExpression() as SymbolLayout["icon-image"],
           // The MVT sprite conventions (`chartSymbolLayer` in chartStyle): centred on the pivot,
@@ -615,6 +634,10 @@ export function mltChartLayers(
       // labels into its low-zoom tiles (one "Devils Island" at z0–z11 in US5FOCCA) while its header
       // still says `min_zoom = 0`, so without this the label draws at every zoom.
       minzoom: detailFloor,
+      // The measured `SEGMENT <digits>` pipeline-segment legends (171 of 171 text features of
+      // class PIPSOL in the 24-archive sample) are dropped so Standard stays legible; every navaid
+      // description, place name and pipeline name keeps its label (`segmentLegendFilter`).
+      filter: segmentLegendFilter() as FilterSpecification,
       layout: {
         "text-field": ["get", "text"],
         "text-font": [CHART_FONT_STACK],

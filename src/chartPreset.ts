@@ -207,17 +207,19 @@ const CATEGORY_RANK: Readonly<Record<DisplayCategory, number>> = {
  * the style builders can emit is registered here.  The background, the land backdrop and the
  * coverage outlines are map context, not chart layers, and are never filtered.
  *
- * **Category granularity is per style layer, and the two chart tiers differ (measured limit).**
- * A converted-NOAA (MVT) chart has one style layer per S-57 object class (`pipsol`, `fairwy`,
- * `tsslpt` …), so Base hides its routeing/pipeline/fairway layers and the filter is exact.  An MLT
- * chart carries tile57's coarse source-layers instead: `lines`, `point_symbols` and `text` each mix
- * every class inside ONE style layer.  So in Base an MLT chart still draws the pipeline/cable and
- * boundary linework in `mlt-lines-*` and the neutral dots of `mlt-point-symbols`, and in Standard
- * `mlt-text` includes light-sector legend text (`SEGMENT …`) — S-52 keeps those in separate
- * mariner groups (`text_names`, `show_light_descriptions`, `text_other`) this build has not split
- * yet.  Those three MLT layers are therefore classified by their dominant content (lines and marks
- * Base, text Standard) until Phase D adds class-level filters from the measured `class`
- * vocabulary — never by guessing class names here.
+ * **Granularity: per style layer, plus a measured class filter on the coarse MLT layers.**  A
+ * converted-NOAA (MVT) chart has one style layer per S-57 object class (`pipsol`, `fairwy`,
+ * `tsslpt` …), so Base hides its routeing/pipeline/fairway layers exactly.  An MLT chart carries
+ * tile57's coarse source-layers instead — `lines`, `point_symbols` and `text` each mix every class
+ * inside ONE style layer — so the layer category alone could not separate a pipeline from a
+ * coastline.  `mltChartLayers` therefore applies a second, class-level rule on top of the layer
+ * category: when `display_base` is selected, `mlt-lines-solid/dashed` and
+ * `mlt-point-symbols(-icons)` add `classHiddenFilter(MLT_BASE_HIDDEN_CLASSES)` — the measured
+ * pipeline / cable / routeing / area / quality classes — as a **hide-list** (an unmeasured class,
+ * or a feature with no `class`, stays visible).  Standard and Other draw every class, so the
+ * pipeline, TSS and area linework and marks come back exactly where the MVT layers put them.
+ * `mlt-text` (Standard) drops the measured `SEGMENT <digits>` pipeline-segment legends
+ * (`segmentLegendFilter`), keeping every navaid description, place name and pipeline name.
  */
 export const CHART_LAYER_DISPLAY_CATEGORIES: Readonly<Record<string, DisplayCategory>> = {
   // Converted NOAA (S-57) chart layers.
@@ -366,6 +368,92 @@ export function safetyContourRange(preset: ChartPreset): { min: number; max: num
     min: safety - SAFETY_CONTOUR_TOLERANCE_M,
     max: safety + SAFETY_CONTOUR_TOLERANCE_M,
   };
+}
+
+/* ------------------------------------------------------------ MLT class filters -- */
+
+/**
+ * Measured MLT `class` values (24 installed archives across every band — overview / general /
+ * coastal / approach / harbour — 5,637 decoded features, plus a 9-archive earlier pass) that are
+ * **not** Display Base content: utilities (pipelines, cables), routeing and area boundaries, and
+ * chart-metadata marks.  Every value here was observed on `lines` or `point_symbols`; nothing is
+ * guessed.
+ *
+ * Base stays on the chart essentials — coastline and land/water outlines, depth contours,
+ * soundings, aids to navigation and hazards — so a Base MLT chart no longer draws the pipeline /
+ * cable linework, the TSS/fairway/anchorage boundaries or the admin / caution / quality marks.
+ * The filter is a **hide-list** (`classHiddenFilter`), so a class this table does not name —
+ * including one a future cell introduces — stays visible: fail-open, never a silent drop.
+ *
+ * Classes the measurement keeps in Base and that must never be added here: `COALNE`, `DEPCNT`,
+ * `SLCONS`, `BRIDGE`, `DYKCON`, `DAMCON`, `LNDARE`, `RIVERS`, `LAKARE`, `CANALS`, `DRGARE`,
+ * `BUAARE`, `DISMAR`, `SOUNDG`, `BCNLAT`, `BCNSPP`, `BOYLAT`, `BOYSPP`, `DAYMAR`, `LIGHTS`,
+ * `OBSTRN`, `OFSPLF`, `WRECKS`, `UWTROC`, `PILPNT`, `FOGSIG`, `LNDMRK`, `RTPBCN`.
+ */
+export const MLT_BASE_HIDDEN_CLASSES: ReadonlyArray<string> = [
+  // Utilities (MVT: pipsol / pipohd / pipare are display_standard).
+  "PIPSOL",
+  "PIPARE",
+  "CBLSUB",
+  "CBLOHD",
+  // Routeing and area boundaries.
+  "FAIRWY",
+  "ACHARE",
+  "TSSBND",
+  "TSSLPT",
+  "PILBOP",
+  "MIPARE",
+  "CTNARE",
+  "TESARE",
+  "COSARE",
+  "EXEZNE",
+  "CONZNE",
+  "ADMARE",
+  "DMPGRD",
+  "UNSARE",
+  "MORFAC",
+  // Chart-metadata and non-essential marks (quality/system boundaries, variation, radio and
+  // culture marks, structures).
+  "M_NPUB",
+  "M_QUAL",
+  "M_NSYS",
+  "MAGVAR",
+  "MARCUL",
+  "RDOSTA",
+  "RDOCAL",
+  "SILTNK",
+  "CURENT",
+  "LNDRGN",
+  "BUISGL",
+];
+
+/**
+ * The measured prefix of tile57's pipeline-segment legend labels: `SEGMENT <digits>` — 171 of 171
+ * in the 24-archive sample, every one on a `text` feature of class `PIPSOL`, and the only text
+ * values containing the word (no navaid label does).  Suppressed from `mlt-text` so Standard stays
+ * legible; the light descriptions (`Fl W 4s5.8m5M`), place names and pipeline names stay.
+ */
+export const MLT_SEGMENT_LABEL_PREFIX = "SEGMENT ";
+
+/**
+ * The filter that hides every feature whose `class` is in `classes`:
+ * `["!", ["in", ["get", "class"], ["literal", [...]]]]`.  A feature with no `class`, or with a
+ * class the list does not name, passes — **fail-open** for anything unmeasured.
+ */
+export function classHiddenFilter(classes: ReadonlyArray<string>): unknown {
+  return ["!", ["in", ["get", "class"], ["literal", [...classes]]]];
+}
+
+/**
+ * The `mlt-text` filter that drops the `SEGMENT <n>` pipeline-segment legends: `index-of` returns
+ * `0` only for a text that STARTS with the prefix, and `to-string` keeps a missing `text` from
+ * raising an expression error (a null coerces to `""`).
+ */
+export function segmentLegendFilter(): unknown {
+  return [
+    "!",
+    ["==", ["index-of", MLT_SEGMENT_LABEL_PREFIX, ["to-string", ["get", "text"]]], 0],
+  ];
 }
 
 /* ------------------------------------------------------------------ depth labels -- */

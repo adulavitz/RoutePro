@@ -138,7 +138,12 @@
   `step` (four shades step all three contours, two step the shallow contour alone) and the
   safety-contour range, the plan key carries the preset so a change rebuilds the style
   (`reconcile`), and the sounding unit/rounding converts the chart's own sounding and contour
-  numerals (`depthLabelExpression`, `usableDepthFilter`) as well as the readouts.  The Display
+  numerals (`depthLabelExpression`, `usableDepthFilter`) as well as the readouts.  The display
+  category reaches the class level on the coarse MLT layers: in `display_base` the `lines` and
+  `point_symbols` layers add `classHiddenFilter(MLT_BASE_HIDDEN_CLASSES)` — the measured
+  pipeline / cable / routeing / area / quality classes as a hide-list (unknown or missing `class`
+  stays visible) — and `mlt-text` drops the measured `SEGMENT <digits>` pipeline-segment legends
+  (`segmentLegendFilter`); Standard and Other draw every class.  The Display
   section edits the category and the Depths section the shading, contours and sounding unit;
   `npm run check:view` asserts every layer id is registered in the category table.  The dashboard
   has **no top header bar**: the full-bleed chart runs to the window

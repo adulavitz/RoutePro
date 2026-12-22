@@ -2436,3 +2436,34 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `tile-sandbox-eval/23-phase-d-slice1-review.md`.
 - **Not run:** `npm run tauri:dev` visual pass (feet soundings on MLT + MVT, the unit-toggle
   rebuild, a LOOP-seam pan) and `npm run tauri build`.
+
+## What Works & Verified Gates — Phase D Slice 2: MLT class-level display categories + SEGMENT suppression (2026-12-22)
+
+- [x] **Measured class inventory** (331 installed MLT archives; 24 decoded across every band, 5,637
+  features via `@maplibre/mlt` + `pmtiles tile`): `lines` 33 classes, `point_symbols` 41, `text`
+  26, `areas` 9, `soundings` 3, `area_patterns` 4 — histograms in
+  `tile-sandbox-eval/24-phase-d-slice2-review.md`.  **Correction:** the `SEGMENT <digits>` noise is
+  class `PIPSOL` (pipeline-segment legends, 171/171, `^SEGMENT \d+$`), not light-sector text.
+- [x] **Class-level Base filter** (`src/chartPreset.ts` + `src/chartMltStyle.ts`):
+  `MLT_BASE_HIDDEN_CLASSES` (measured PIPSOL/PIPARE/CBLSUB/CBLOHD, FAIRWY/ACHARE/TSSBND/TSSLPT/
+  PILBOP/MIPARE/CTNARE/TESARE/COSARE/EXEZNE/CONZNE/ADMARE/DMPGRD/UNSARE/MORFAC, M_NPUB/M_QUAL/
+  M_NSYS/MAGVAR/MARCUL/RDOSTA/RDOCAL/SILTNK/CURENT/LNDRGN/BUISGL) + `classHiddenFilter` (negated
+  membership, **fail-open** for unknown/missing class).  Wrapped with `["all", filter, hidden]` on
+  `mlt-lines-solid/dashed` and `mlt-point-symbols(-icons)` in `display_base` only; Standard/Other
+  draw every class; the `mlt-backdrop-*` tier mirrors through the shared builder.
+- [x] **`SEGMENT <n>` suppression:** `segmentLegendFilter()` (`index-of` prefix, `to-string`
+  wrapper) on `mlt-text` in every preset — navaid descriptions, place names and pipeline names
+  keep their labels.
+- [x] **planKey / reconcile untouched** (category already in `stylePresetKey`), MVT isolation and
+  `CHART_INSPECT_SOURCE = "chart"` untouched, no Rust / migration / dependency / CSS change.
+- **Gates:** `cargo test --lib` **247 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (dev tree stopped first — mistake §24); `npx tsc --noEmit` 0; `check:view` **338**;
+  `check:display` **294**; `check:telemetry` OK; `check:palette` OK; `check:tokens` **145/4**;
+  `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 — 160 modules,
+  CSS 113.43 kB, JS 1,554.06 kB, docs 40 files / 0.89 MB; `git diff --check` clean.
+- **Review:** `ocr review` unavailable (OpenRouter provider not configured) → `ocr delegate
+  preview` (3 files, +197 / −4) + `ocr delegate rule` + self-review; 3 fixes (unmeasured `TSEZNE`
+  removed, two sloppy gate assertions rewritten, stale docs fixed); report
+  `tile-sandbox-eval/24-phase-d-slice2-review.md`.
+- **Not run:** `npm run tauri:dev` visual pass (Base vs Standard on an MLT cell, no `SEGMENT *`
+  labels) and `npm run tauri build`.

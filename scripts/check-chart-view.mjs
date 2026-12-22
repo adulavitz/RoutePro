@@ -89,10 +89,14 @@ import {
   DEPTH_VALUE_MISSING,
   DEPTH_SHADE_MODES,
   DISPLAY_CATEGORIES,
+  MLT_BASE_HIDDEN_CLASSES,
+  MLT_SEGMENT_LABEL_PREFIX,
   SAFETY_CONTOUR_TOLERANCE_M,
+  classHiddenFilter,
   depthLabelExpression,
   layerVisibleInCategory,
   normalizeChartPreset,
+  segmentLegendFilter,
   stylePresetFromSettings,
   stylePresetKey,
   usableDepthFilter,
@@ -1690,6 +1694,93 @@ expect(
   styleModule.includes("stylePreset.category") &&
     styleModule.includes("MLT_BACKDROP_LAYER_PREFIX.length"),
   "the display category filter strips the MLT backdrop tier prefix before asking the table",
+);
+
+/* 9 — MLT class-level display category + SEGMENT legend suppression ------------------ */
+
+// Hide-list integrity: measured classes only, uppercase, unique; essentials never listed.
+expect(
+  new Set(MLT_BASE_HIDDEN_CLASSES).size === MLT_BASE_HIDDEN_CLASSES.length &&
+    MLT_BASE_HIDDEN_CLASSES.every((name) => /^[A-Z_]+$/.test(name)),
+  "MLT_BASE_HIDDEN_CLASSES must be unique uppercase S-57 class codes",
+);
+for (const hidden of ["PIPSOL", "PIPARE", "CBLSUB", "CBLOHD", "FAIRWY", "TSSBND", "M_QUAL", "M_NPUB", "ADMARE", "CTNARE", "MAGVAR", "MORFAC"]) {
+  expect(
+    MLT_BASE_HIDDEN_CLASSES.includes(hidden),
+    `MLT_BASE_HIDDEN_CLASSES must hide ${hidden} in Base (measured non-essential class)`,
+  );
+}
+for (const essential of ["COALNE", "DEPCNT", "BRIDGE", "SLCONS", "LIGHTS", "BCNLAT", "BOYLAT", "OBSTRN", "WRECKS", "UWTROC", "DAYMAR", "OFSPLF", "PILPNT", "LNDARE", "RIVERS", "SOUNDG", "DYKCON", "DAMCON", "DRGARE", "LAKARE", "CANALS", "FOGSIG", "LNDMRK", "RTPBCN", "BUAARE", "DISMAR"]) {
+  expect(
+    !MLT_BASE_HIDDEN_CLASSES.includes(essential),
+    `MLT_BASE_HIDDEN_CLASSES must keep the Base essential ${essential}`,
+  );
+}
+expect(
+  JSON.stringify(classHiddenFilter(["X", "Y"])) ===
+    JSON.stringify(["!", ["in", ["get", "class"], ["literal", ["X", "Y"]]]]),
+  "classHiddenFilter is a negated membership test — an unmeasured or missing class stays visible",
+);
+expect(
+  JSON.stringify(segmentLegendFilter()) ===
+    JSON.stringify(["!", ["==", ["index-of", MLT_SEGMENT_LABEL_PREFIX, ["to-string", ["get", "text"]]], 0]]),
+  "segmentLegendFilter drops only a text that STARTS with the measured SEGMENT prefix",
+);
+
+const basePresetOpts = { preset: { ...DEFAULT_CHART_PRESET, category: "display_base" } };
+const standardPresetOpts = { preset: { ...DEFAULT_CHART_PRESET, category: "display_standard" } };
+const baseMltLayers = mltChartLayers(fullMltArchive, palette, basePresetOpts);
+const standardMltLayers = mltChartLayers(fullMltArchive, palette, standardPresetOpts);
+const classHide = JSON.stringify(classHiddenFilter(MLT_BASE_HIDDEN_CLASSES));
+const layerById = (layers, id) => layers.find((layer) => layer.id === id);
+for (const [id, dashFilter] of [
+  ["mlt-lines-solid", ["!=", ["get", "dash"], "dashed"]],
+  ["mlt-lines-dashed", ["==", ["get", "dash"], "dashed"]],
+]) {
+  const parsed = JSON.parse(JSON.stringify(layerById(baseMltLayers, id).filter));
+  expect(
+    parsed[0] === "all" &&
+      JSON.stringify(parsed[1]) === JSON.stringify(dashFilter) &&
+      JSON.stringify(parsed[2]) === classHide,
+    `${id} must carry the class hide-list in Base alongside its dash filter`,
+  );
+  expect(
+    JSON.stringify(layerById(standardMltLayers, id).filter) === JSON.stringify(dashFilter),
+    `${id} must draw every class in Standard — the hide-list is Base-only`,
+  );
+}
+for (const id of ["mlt-point-symbols", "mlt-point-symbols-icons"]) {
+  const baseFilter = JSON.stringify(layerById(baseMltLayers, id).filter);
+  expect(
+    baseFilter.startsWith('["all",') && baseFilter.includes(classHide),
+    `${id} must carry the class hide-list in Base`,
+  );
+  expect(
+    baseFilter !== JSON.stringify(layerById(standardMltLayers, id).filter) &&
+      !JSON.stringify(layerById(standardMltLayers, id).filter).includes('"class"'),
+    `${id} must not filter on class in Standard`,
+  );
+}
+expect(
+  !("filter" in layerById(baseMltLayers, "mlt-areas")) &&
+    JSON.stringify(layerById(baseMltLayers, "mlt-lines-safety").filter).includes('["==",["get","class"],"DEPCNT"]'),
+  "areas stay unfiltered and the safety-contour layer stays DEPCNT-only in Base",
+);
+for (const layers of [defaultPresetLayers, baseMltLayers, standardMltLayers]) {
+  expect(
+    JSON.stringify(layerById(layers, "mlt-text").filter) === JSON.stringify(segmentLegendFilter()),
+    "mlt-text must drop the SEGMENT <n> legends in every preset it is drawn in",
+  );
+}
+const baseUnderlay = mltChartLayers(fullMltArchive, palette, {
+  ...basePresetOpts,
+  sourceId: "mlt-backdrop",
+  idPrefix: "mlt-backdrop-",
+  underlay: true,
+});
+expect(
+  JSON.stringify(layerById(baseUnderlay, "mlt-backdrop-lines-solid").filter).includes(classHide),
+  "the mlt-backdrop-* tier mirrors the Base class hide-list (one builder)",
 );
 
 if (problems.length > 0) {
