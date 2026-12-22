@@ -34,7 +34,13 @@
  */
 import type { ChartPalette } from "./chartPalette.ts";
 import { DEFAULT_SOUNDING_DISPLAY, METRES_PER_FOOT, type SoundingDisplay } from "./chartTelemetry.ts";
-import type { DepthShades, DepthUnit, DisplayCategory } from "./types.ts";
+import type {
+  BoundaryStyle,
+  DepthShades,
+  DepthUnit,
+  DisplayCategory,
+  PointSymbolStyle,
+} from "./types.ts";
 
 /** The depth/sounding unit vocabulary — mirrors `DEPTH_UNITS` in `src-tauri/src/settings.rs`. */
 export const DEPTH_UNITS: ReadonlyArray<DepthUnit> = ["m", "ft"];
@@ -71,6 +77,47 @@ export const DEPTH_CONTOUR_LIMITS = { min: 0, max: 500 } as const;
 /** The defaults — the 5 / 10 / 30 m tiers the `depare` step carried before the preset existed. */
 export const DEFAULT_DEPTH_CONTOURS: DepthContours = { shallow: 5, safety: 10, deep: 30 };
 
+/** Boundary symbolisation vocabulary — mirrors `BOUNDARY_STYLES` in Rust. */
+export const BOUNDARY_STYLES: ReadonlyArray<BoundaryStyle> = ["plain", "symbolized"];
+
+/** Point-symbol presentation vocabulary — mirrors `POINT_SYMBOL_STYLES` in Rust. */
+export const POINT_SYMBOL_STYLES: ReadonlyArray<PointSymbolStyle> = ["simplified", "paper_chart"];
+
+/** Mariner display toggles — mirrors the `AppSettings` fields of the same names in Rust. */
+export interface ChartToggles {
+  /** MLT pipeline linework and fills (`PIPSOL` / `PIPARE`) — hidden by paint opacity, so the feature stays a click target. */
+  pipelines: boolean;
+  /** MLT cable linework (`CBLSUB` / `CBLOHD`) — hidden by paint opacity, same reason. */
+  cables: boolean;
+  /** Extend light-sector arcs to the light's nominal range — a documented no-op today (arcs are baked in the tiles). */
+  fullSectorLines: boolean;
+  /** Chart text group: feature and aid names. */
+  textNames: boolean;
+  /** Chart text group: light descriptions (`Fl G 2.5s`, …). */
+  lightDescriptions: boolean;
+  /** Chart text group: other text (seabed nature, dredged-area values, variation, …). */
+  textOther: boolean;
+  /** Show the overscale notice when the view is zoomed past the active chart's native `max_zoom`. */
+  overscale: boolean;
+  /** Boundary symbolisation: `plain` as charted, or `symbolized` (dash-dot on the measured `bnd` flag). */
+  boundaryStyle: BoundaryStyle;
+  /** Point-symbol presentation — persisted, a documented no-op until a second sprite set exists. */
+  pointSymbolStyle: PointSymbolStyle;
+}
+
+/** The defaults keep the chart exactly as it drew before the toggles existed. */
+export const DEFAULT_CHART_TOGGLES: ChartToggles = {
+  pipelines: true,
+  cables: true,
+  fullSectorLines: false,
+  textNames: true,
+  lightDescriptions: true,
+  textOther: true,
+  overscale: true,
+  boundaryStyle: "plain",
+  pointSymbolStyle: "simplified",
+};
+
 /** The whole preset: what the style builder needs to render one chart. */
 export interface ChartPreset {
   category: DisplayCategory;
@@ -82,6 +129,8 @@ export interface ChartPreset {
    * of the style identity (a unit change rebuilds the labels).
    */
   sounding: SoundingDisplay;
+  /** The mariner display toggles (pipelines / cables, text groups, boundary and symbol style, overscale). */
+  toggles: ChartToggles;
 }
 
 export const DEFAULT_CHART_PRESET: ChartPreset = {
@@ -89,6 +138,7 @@ export const DEFAULT_CHART_PRESET: ChartPreset = {
   shades: DEFAULT_DEPTH_SHADES,
   contours: DEFAULT_DEPTH_CONTOURS,
   sounding: DEFAULT_SOUNDING_DISPLAY,
+  toggles: DEFAULT_CHART_TOGGLES,
 };
 
 /** The `settings.json` fields the preset is derived from (structural, so `AppSettings` fits). */
@@ -100,6 +150,15 @@ export interface StylePresetSettings {
   deep_contour?: number | null;
   units_depth?: string | null;
   round_soundings?: boolean | null;
+  show_pipelines?: boolean | null;
+  show_cables?: boolean | null;
+  show_full_sector_lines?: boolean | null;
+  text_names?: boolean | null;
+  show_light_descriptions?: boolean | null;
+  text_other?: boolean | null;
+  show_overscale?: boolean | null;
+  boundary_style?: string | null;
+  point_symbol_style?: string | null;
 }
 
 /** The depth tolerance the safety-contour highlight matches with (±0.05 m). */
@@ -146,6 +205,34 @@ export function normalizeSoundingDisplay(
   return { unit, round: raw?.round === true };
 }
 
+/** A stored boolean, or its default when the value is missing or not a boolean. */
+function boolOr(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+/** Normalises the mariner toggles — a missing or non-boolean field takes its documented default. */
+export function normalizeChartToggles(
+  raw: Partial<ChartToggles> | null | undefined,
+): ChartToggles {
+  const boundaryStyle = BOUNDARY_STYLES.includes(raw?.boundaryStyle as BoundaryStyle)
+    ? (raw?.boundaryStyle as BoundaryStyle)
+    : DEFAULT_CHART_TOGGLES.boundaryStyle;
+  const pointSymbolStyle = POINT_SYMBOL_STYLES.includes(raw?.pointSymbolStyle as PointSymbolStyle)
+    ? (raw?.pointSymbolStyle as PointSymbolStyle)
+    : DEFAULT_CHART_TOGGLES.pointSymbolStyle;
+  return {
+    pipelines: boolOr(raw?.pipelines, DEFAULT_CHART_TOGGLES.pipelines),
+    cables: boolOr(raw?.cables, DEFAULT_CHART_TOGGLES.cables),
+    fullSectorLines: boolOr(raw?.fullSectorLines, DEFAULT_CHART_TOGGLES.fullSectorLines),
+    textNames: boolOr(raw?.textNames, DEFAULT_CHART_TOGGLES.textNames),
+    lightDescriptions: boolOr(raw?.lightDescriptions, DEFAULT_CHART_TOGGLES.lightDescriptions),
+    textOther: boolOr(raw?.textOther, DEFAULT_CHART_TOGGLES.textOther),
+    overscale: boolOr(raw?.overscale, DEFAULT_CHART_TOGGLES.overscale),
+    boundaryStyle,
+    pointSymbolStyle,
+  };
+}
+
 /** Normalises a whole preset — an unknown category, shade count or unit falls back to the default. */
 export function normalizeChartPreset(
   raw: Partial<ChartPreset> | null | undefined,
@@ -161,6 +248,7 @@ export function normalizeChartPreset(
     shades,
     contours: normalizeDepthContours(raw?.contours),
     sounding: normalizeSoundingDisplay(raw?.sounding),
+    toggles: normalizeChartToggles(raw?.toggles),
   };
 }
 
@@ -178,14 +266,76 @@ export function stylePresetFromSettings(settings: StylePresetSettings): ChartPre
       unit: settings.units_depth as DepthUnit,
       round: settings.round_soundings === true,
     },
+    toggles: {
+      pipelines: settings.show_pipelines as boolean,
+      cables: settings.show_cables as boolean,
+      fullSectorLines: settings.show_full_sector_lines as boolean,
+      textNames: settings.text_names as boolean,
+      lightDescriptions: settings.show_light_descriptions as boolean,
+      textOther: settings.text_other as boolean,
+      overscale: settings.show_overscale as boolean,
+      boundaryStyle: settings.boundary_style as BoundaryStyle,
+      pointSymbolStyle: settings.point_symbol_style as PointSymbolStyle,
+    },
   });
+}
+
+/** The persisted `AppSettings` fields one preset owns — everything a preset change rewrites. */
+export type ChartPresetSettingsPatch = {
+  display_category: DisplayCategory;
+  depth_shades: DepthShades;
+  shallow_contour: number;
+  safety_contour: number;
+  deep_contour: number;
+  units_depth: DepthUnit;
+  round_soundings: boolean;
+  show_pipelines: boolean;
+  show_cables: boolean;
+  show_full_sector_lines: boolean;
+  text_names: boolean;
+  show_light_descriptions: boolean;
+  text_other: boolean;
+  show_overscale: boolean;
+  boundary_style: BoundaryStyle;
+  point_symbol_style: PointSymbolStyle;
+};
+
+/** The `apply_settings` patch for a whole preset — one list, so a new preset field cannot be forgotten. */
+export function stylePresetSettingsPatch(preset: ChartPreset): ChartPresetSettingsPatch {
+  const { shallow, safety, deep } = preset.contours;
+  const { toggles } = preset;
+  return {
+    display_category: preset.category,
+    depth_shades: preset.shades,
+    shallow_contour: shallow,
+    safety_contour: safety,
+    deep_contour: deep,
+    units_depth: preset.sounding.unit,
+    round_soundings: preset.sounding.round,
+    show_pipelines: toggles.pipelines,
+    show_cables: toggles.cables,
+    show_full_sector_lines: toggles.fullSectorLines,
+    text_names: toggles.textNames,
+    show_light_descriptions: toggles.lightDescriptions,
+    text_other: toggles.textOther,
+    show_overscale: toggles.overscale,
+    boundary_style: toggles.boundaryStyle,
+    point_symbol_style: toggles.pointSymbolStyle,
+  };
 }
 
 /** The structural identity of a preset — the part of the plan key a preset change moves. */
 export function stylePresetKey(preset: ChartPreset): string {
   const { shallow, safety, deep } = preset.contours;
   const { unit, round } = preset.sounding;
-  return `${preset.category}/${preset.shades}/${shallow}/${safety}/${deep}/${unit}${round ? "-rounded" : ""}`;
+  const t = preset.toggles;
+  const bits = [t.pipelines, t.cables, t.fullSectorLines, t.textNames, t.lightDescriptions, t.textOther, t.overscale]
+    .map((on) => (on ? "1" : "0"))
+    .join("");
+  return (
+    `${preset.category}/${preset.shades}/${shallow}/${safety}/${deep}/${unit}${round ? "-rounded" : ""}` +
+    `/${bits}/${t.boundaryStyle}/${t.pointSymbolStyle}`
+  );
 }
 
 /* ---------------------------------------------------------------- display category -- */
@@ -307,6 +457,7 @@ export const CHART_LAYER_DISPLAY_CATEGORIES: Readonly<Record<string, DisplayCate
   "mlt-depare-depth": "display_base",
   "mlt-lines-solid": "display_base",
   "mlt-lines-dashed": "display_base",
+  "mlt-lines-boundary": "display_base",
   "mlt-lines-safety": "display_base",
   "mlt-point-symbols": "display_base",
   "mlt-point-symbols-icons": "display_base",
@@ -454,6 +605,106 @@ export function segmentLegendFilter(): unknown {
     "!",
     ["==", ["index-of", MLT_SEGMENT_LABEL_PREFIX, ["to-string", ["get", "text"]]], 0],
   ];
+}
+
+/* ------------------------------------------------------- mariner toggle classes -- */
+
+/**
+ * Measured MLT classes the **Pipelines** switch controls: `PIPSOL` (pipeline linework — 658 lines
+ * in a 90-archive pass) and `PIPARE` (pipeline area — 176 lines, 135 point marks).  Hidden by
+ * PAINT OPACITY, not a filter, so the feature stays rendered and the click-to-inspect panel can
+ * still read its `s57` bag (pipeline name / segment); the `SEGMENT <n>` legends stay suppressed by
+ * `segmentLegendFilter` in every state.
+ */
+export const MLT_PIPELINE_CLASSES: ReadonlyArray<string> = ["PIPSOL", "PIPARE"];
+
+/**
+ * Measured MLT classes the **Cables** switch controls: `CBLSUB` (submarine cable) and `CBLOHD`
+ * (overhead cable) — the two the switch names.  `CBLARE` (cable area, 40 lines / 32 marks in the
+ * same pass) is a separate class and stays under the display-category rules.
+ */
+export const MLT_CABLE_CLASSES: ReadonlyArray<string> = ["CBLSUB", "CBLOHD"];
+
+/** Measured MLT `text` classes whose label is a light description (`Fl G 2.5s`, `Fl R 6s`, …). */
+export const MLT_TEXT_LIGHT_CLASSES: ReadonlyArray<string> = ["LIGHTS"];
+
+/**
+ * Measured MLT `text` classes whose label is a **name** of a charted feature or aid — sea areas
+ * (`Atchafalaya Bay`), aids (`Atchafalaya Channel Light 51`, `Calcasieu Channel Lighted Buoy 23`),
+ * platforms, places, waterways, routes and areas.  Every value sampled for these classes is a
+ * name (90-archive pass).
+ */
+export const MLT_TEXT_NAME_CLASSES: ReadonlyArray<string> = [
+  "SEAARE",
+  "BCNLAT",
+  "BCNSPP",
+  "BOYLAT",
+  "OFSPLF",
+  "FAIRWY",
+  "RIVERS",
+  "LNDRGN",
+  "BERTHS",
+  "BUAARE",
+  "ACHARE",
+  "PILBOP",
+  "CANALS",
+  "LNDARE",
+  "RESARE",
+  "ADMARE",
+  "RDOCAL",
+  "OBSTRN",
+  "BRIDGE",
+  "LAKARE",
+];
+
+/**
+ * Measured MLT `text` classes whose label is descriptive rather than a name: seabed nature
+ * (`mud`, `sand`), dredged-area depth values (`11.8m`, `Bar Channel - MI. …`), magnetic variation
+ * numerals (`0.85`), overhead-cable clearance (`clr 41.4`) and the pipeline `SEGMENT <n>` legends
+ * (`PIPSOL`, suppressed on top of this by `segmentLegendFilter`).  A measured text class in none
+ * of the three groups (e.g. `RECTRC`, whose values are mixed `347 deg` / `GIWW`) stays visible in
+ * every mode — fail-open.
+ */
+export const MLT_TEXT_OTHER_CLASSES: ReadonlyArray<string> = [
+  "SBDARE",
+  "DRGARE",
+  "MAGVAR",
+  "CBLOHD",
+  "PIPSOL",
+];
+
+/**
+ * The dash-dot pattern a symbolized boundary is drawn with (`boundary_style: "symbolized"`):
+ * the measured `bnd` flag marks the boundary arc of a route/area class (FAIRWY, CTNARE, PIPARE,
+ * DMPGRD, CBLARE, RESARE, ACHARE, PILBOP, …), and this pattern draws those arcs distinctly from the
+ * plain `[3, 2]` dashed linework.
+ */
+export const MLT_BOUNDARY_DASH: ReadonlyArray<number> = [6, 2, 1, 2];
+
+/**
+ * The paint opacity that hides `classes` without removing them from the rendered layer:
+ * `["case", ["in", ["get","class"], ["literal", […]]], 0, visibleOpacity]` — and the plain
+ * `visibleOpacity` number when the list is empty, so the default preset keeps its literal paint.
+ */
+export function hiddenClassOpacity(
+  classes: ReadonlyArray<string>,
+  visibleOpacity: number,
+): number | unknown {
+  if (classes.length === 0) return visibleOpacity;
+  return [
+    "case",
+    ["in", ["get", "class"], ["literal", [...classes]]],
+    0,
+    visibleOpacity,
+  ];
+}
+
+/** The classes hidden by the pipeline / cable switches right now (empty when both are on). */
+export function toggledOffClasses(toggles: ChartToggles): string[] {
+  const off: string[] = [];
+  if (!toggles.pipelines) off.push(...MLT_PIPELINE_CLASSES);
+  if (!toggles.cables) off.push(...MLT_CABLE_CLASSES);
+  return off;
 }
 
 /* ------------------------------------------------------------------ depth labels -- */

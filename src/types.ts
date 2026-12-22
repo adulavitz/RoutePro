@@ -27,6 +27,12 @@ export type DisplayCategory = "display_base" | "display_standard" | "display_oth
 /** Shades of water — mirrors `DEPTH_SHADES` (`2` | `4`). */
 export type DepthShades = 2 | 4;
 
+/** Boundary symbolisation — mirrors `BOUNDARY_STYLES` (`plain` | `symbolized`). */
+export type BoundaryStyle = "plain" | "symbolized";
+
+/** Point-symbol presentation — mirrors `POINT_SYMBOL_STYLES` (`simplified` | `paper_chart`). */
+export type PointSymbolStyle = "simplified" | "paper_chart";
+
 /** Every field the Settings window can change; timestamps are i64 epoch seconds (Rule 3). */
 export interface AppSettings {
   /** Derived from `chart_scheme` by Rust `normalized()` — Day → light, Dusk/Night → dark. */
@@ -61,6 +67,24 @@ export interface AppSettings {
   safety_contour: number;
   /** Deep contour threshold in metres — at or below it the water is the sea background. */
   deep_contour: number;
+  /** Show the MLT pipeline linework and fills (`PIPSOL` / `PIPARE`; hidden by paint opacity so the inspector still reads them). */
+  show_pipelines: boolean;
+  /** Show the MLT cable linework (`CBLSUB` / `CBLOHD`). */
+  show_cables: boolean;
+  /** Extend light-sector arcs to the nominal range — a documented no-op today (arcs are baked). */
+  show_full_sector_lines: boolean;
+  /** Chart text group: feature and aid names. */
+  text_names: boolean;
+  /** Chart text group: light descriptions (`Fl G 2.5s`, …). */
+  show_light_descriptions: boolean;
+  /** Chart text group: other text (seabed nature, dredged-area values, variation, …). */
+  text_other: boolean;
+  /** Show the overscale notice when the view is zoomed past the active chart's native `max_zoom`. */
+  show_overscale: boolean;
+  /** Boundary symbolisation: `plain` (as charted) or `symbolized` (dash-dot on the measured `bnd` flag). */
+  boundary_style: BoundaryStyle;
+  /** Point-symbol presentation — persisted, a documented no-op until a second sprite set exists. */
+  point_symbol_style: PointSymbolStyle;
   alerts_enabled: boolean;
   alert_provider_switch: boolean;
   alert_link_loss: boolean;
@@ -91,6 +115,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   shallow_contour: 5,
   safety_contour: 10,
   deep_contour: 30,
+  show_pipelines: true,
+  show_cables: true,
+  show_full_sector_lines: false,
+  text_names: true,
+  show_light_descriptions: true,
+  text_other: true,
+  show_overscale: true,
+  boundary_style: "plain",
+  point_symbol_style: "simplified",
   alerts_enabled: true,
   alert_provider_switch: true,
   alert_link_loss: true,

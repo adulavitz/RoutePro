@@ -1,7 +1,33 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (uncommitted) — Phase D Slice 2: MLT class-level display categories + `SEGMENT` legend
+- **HEAD (uncommitted) — Phase D Slice 3: mariner display toggles, separate pipeline/cable
+  switches, boundary style, overscale notice (2026-12-22).**  Measured first (90 MLT archives,
+  9,164 features): `bnd` is a boolean boundary flag on the route/area boundary classes;
+  `ls_style` is a line-style id (not sectors); `display_category` 0/1/2 is unmappable (unused);
+  `text` values per class ground the three text groups.  Nine new persisted `AppSettings` fields
+  (no SQLite migration; 3 Rust tests → `cargo test --lib` 250) ride in `ChartPreset.toggles`
+  (`ChartToggles`) with a `stylePresetKey` suffix so every toggle is a `reconcile` rebuild;
+  `stylePresetSettingsPatch` is the one 16-field patch `App.changeStylePreset` writes.
+  Pipelines (`PIPSOL`/`PIPARE`) and cables (`CBLSUB`/`CBLOHD`) are separate switches hidden by
+  **paint opacity** (`hiddenClassOpacity`), so the feature stays click-to-inspect; `SEGMENT <n>`
+  stays suppressed; the three text groups filter the measured `text` classes; `boundary_style`
+  `symbolized` adds a dash-dot `lines-boundary` layer on `bnd == 1` (registered `display_base`);
+  `show_full_sector_lines` and `point_symbol_style` are persisted documented no-ops (baked arcs;
+  one sprite set).  The overscale notice (`chart-overscale`, warning, top-right `Toast`, gated on
+  `show_overscale`) fires past the archive's `max_zoom`.  Drawer: `SetupTextSymbolsSection` wired,
+  Charts gains Show pipelines / Show cables / Full light-sector lines, five wired sections, no
+  stubs.  Gates: `cargo test --lib` **250 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings; `tsc` 0; `check:view` **355**; `check:display` **306**;
+  `check:telemetry`/`check:palette`/`check:symbols`/`check:catalog` OK; `check:tokens` 145/4;
+  `check:settings` 6; `npm run build` OK (161 modules, CSS 113.43 kB, JS 1,560.93 kB);
+  `git diff --check` clean.  Review: `ocr review` unavailable → `ocr delegate` + self-review, 4
+  fixes, report `tile-sandbox-eval/25-phase-d-slice3-review.md`.  Remaining Phase D backlog: the
+  Oil & Gas lease-block transparent inspectable overlay + Weather view mode (and the measured
+  `display_category` code mapping if ever evidenced).  Owed: restart `npm run tauri:dev` for the
+  visual pass (the operator's session was stopped for the Cargo gates — mistake §24) +
+  `npm run tauri build`.
+- **Prior HEAD `34f5bfd` — Phase D Slice 2: MLT class-level display categories + `SEGMENT` legend
   suppression (2026-12-22).**  Measured the installed MLT corpus first (331 archives; 24 decoded
   across every band, 5,637 features via `@maplibre/mlt` + `pmtiles tile`): `lines` 33 classes,
   `point_symbols` 41, `text` 26.  **Correction:** the `SEGMENT <digits>` noise is class `PIPSOL`

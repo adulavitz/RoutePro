@@ -292,6 +292,70 @@ expect(
     !soundingDiff.paintOnly,
   "a sounding-unit change must ask for a reconcile style rebuild, never a paint-only pass",
 );
+// Every mariner toggle is part of the preset identity: flipping any one moves the plan key, so the
+// style rebuilds (reconcile) and the canvas changes with it.
+for (const [label, toggles] of [
+  ["pipelines", { pipelines: false }],
+  ["cables", { cables: false }],
+  ["sector lines", { fullSectorLines: true }],
+  ["text names", { textNames: false }],
+  ["light descriptions", { lightDescriptions: false }],
+  ["other text", { textOther: false }],
+  ["overscale", { overscale: false }],
+  ["boundary style", { boundaryStyle: "symbolized" }],
+  ["point symbol style", { pointSymbolStyle: "paper_chart" }],
+]) {
+  const flipped = planDisplay(
+    baseInput({
+      stylePreset: { ...basePreset, toggles: { ...basePreset.toggles, ...toggles } },
+    }),
+  );
+  expect(
+    flipped.planKey !== planA.planKey,
+    `the ${label} toggle must move the plan key (a reconcile rebuild)`,
+  );
+}
+expect(
+  basePreset.toggles.pipelines === true &&
+    basePreset.toggles.cables === true &&
+    basePreset.toggles.fullSectorLines === false &&
+    basePreset.toggles.textNames === true &&
+    basePreset.toggles.lightDescriptions === true &&
+    basePreset.toggles.textOther === true &&
+    basePreset.toggles.overscale === true &&
+    basePreset.toggles.boundaryStyle === "plain" &&
+    basePreset.toggles.pointSymbolStyle === "simplified",
+  "an input without toggles plans the documented defaults (today's chart)",
+);
+// The overscale notice: warning, id `chart-overscale`, the archive's native ceiling in the copy,
+// and absent when the upstream `show_overscale` gate is off or there is no chart.
+const overscaleNotices = chartPlanNotices({
+  active: archiveInfo("a"),
+  backdrop: null,
+  coverageState: "in",
+  overscale: true,
+});
+const overscaleNotice = overscaleNotices.find((notice) => notice.id === "chart-overscale");
+expect(
+  overscaleNotices.length === 1 &&
+    overscaleNotice?.level === "warning" &&
+    overscaleNotice.title === "Overscale" &&
+    overscaleNotice.message.includes("z15") &&
+    overscaleNotice.message.includes("interpolated"),
+  `an overscale view carries the chart-overscale warning naming the archive's max_zoom (got ${JSON.stringify(overscaleNotice)})`,
+);
+expect(
+  !chartPlanNotices({ active: archiveInfo("a"), backdrop: null, coverageState: "in", overscale: false }).some(
+    (notice) => notice.id === "chart-overscale",
+  ) &&
+    !chartPlanNotices({ active: null, backdrop: null, coverageState: "in", overscale: true }).some(
+      (notice) => notice.id === "chart-overscale",
+    ) &&
+    !chartPlanNotices({ active: archiveInfo("a"), backdrop: null, coverageState: "in" }).some(
+      (notice) => notice.id === "chart-overscale",
+    ),
+  "no overscale notice when the switch is off, when there is no chart, or when the input omits it",
+);
 expect(
   planDisplay(baseInput({ archives: [coverage("a", { is_active: true }), coverage("b")] })).planKey !== planA.planKey,
   "planKey must change when the installed coverage set changes",
@@ -843,7 +907,7 @@ for (const [label, input] of variants) {
   // I8 — notices unique, ordered and levelled
   const noticeIds = plan.notices.map((notice) => notice.id);
   expect(new Set(noticeIds).size === noticeIds.length, `${label}/I8: one notice per id`);
-  const noticeOrder = ["chart-none", "chart-backdrop", "chart-coverage", "chart-scale-lock"];
+  const noticeOrder = ["chart-none", "chart-backdrop", "chart-coverage", "chart-scale-lock", "chart-overscale"];
   expect(
     noticeIds.every(
       (id, index) => index === 0 || noticeOrder.indexOf(noticeIds[index - 1]) < noticeOrder.indexOf(id),

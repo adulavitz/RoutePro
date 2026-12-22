@@ -143,9 +143,20 @@
   `point_symbols` layers add `classHiddenFilter(MLT_BASE_HIDDEN_CLASSES)` — the measured
   pipeline / cable / routeing / area / quality classes as a hide-list (unknown or missing `class`
   stays visible) — and `mlt-text` drops the measured `SEGMENT <digits>` pipeline-segment legends
-  (`segmentLegendFilter`); Standard and Other draw every class.  The Display
-  section edits the category and the Depths section the shading, contours and sounding unit;
-  `npm run check:view` asserts every layer id is registered in the category table.  The dashboard
+  (`segmentLegendFilter`); Standard and Other draw every class.  The **mariner toggles** live in
+  the same preset (`ChartToggles`): `show_pipelines` / `show_cables` hide `PIPSOL`/`PIPARE` and
+  `CBLSUB`/`CBLOHD` by **paint opacity** (not a filter, so the feature stays a click target for the
+  inspector; Standard keeps `SEGMENT <digits>` suppressed), the three text groups (`text_names`,
+  `show_light_descriptions`, `text_other`) filter the measured MLT text classes, `boundary_style`
+  `symbolized` draws the measured `bnd` boundary arcs as a dash-dot `lines-boundary` layer, and
+  `show_overscale` gates the top-right `Overscale` notice past the archive's native `max_zoom`
+  (notices stack, token chrome, clear of the HUD/inspector).  `show_full_sector_lines` and
+  `point_symbol_style` are persisted but **documented no-ops** (sector arcs are baked; there is one
+  sprite set) — `check:view` asserts their layer group is byte-identical.  The Display
+  section edits the category, the Depths section the shading, contours and sounding unit, Text &
+  Symbols the text groups and boundary/symbol style, and Charts the pipeline / cable /
+  sector-line switches; `npm run check:view` asserts every layer id is registered in the category
+  table.  The dashboard
   has **no top header bar**: the full-bleed chart runs to the window
   edge and the slide-out `SetupDrawer` carries the workspace actions (Settings, Vessel settings,
   Support, About, Documentation) in its Workspace section. `npm run check:telemetry` and

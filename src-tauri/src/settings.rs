@@ -46,6 +46,23 @@ pub const DEPTH_SHADES_DEFAULT: i64 = 4;
 pub const CONTOUR_MIN_METRES: f64 = 0.0;
 pub const CONTOUR_MAX_METRES: f64 = 500.0;
 pub const CONTOUR_DEFAULTS: [f64; 3] = [5.0, 10.0, 30.0];
+/// Mariner display toggles — mirrors `ChartToggles` in `src/chartPreset.ts`.  The bool defaults
+/// keep the chart exactly as it drew before the toggles existed (pipelines and cables shown, every
+/// text group on, the overscale notice on); `show_full_sector_lines` is opt-in and a documented
+/// no-op until sector geometry can be lengthened to the light's nominal range.
+pub const SHOW_PIPELINES_DEFAULT: bool = true;
+pub const SHOW_CABLES_DEFAULT: bool = true;
+pub const SHOW_FULL_SECTOR_LINES_DEFAULT: bool = false;
+pub const TEXT_NAMES_DEFAULT: bool = true;
+pub const SHOW_LIGHT_DESCRIPTIONS_DEFAULT: bool = true;
+pub const TEXT_OTHER_DEFAULT: bool = true;
+pub const SHOW_OVERSCALE_DEFAULT: bool = true;
+/// Boundary symbolisation vocabulary — mirrors `BOUNDARY_STYLES` in `src/chartPreset.ts`.
+pub const BOUNDARY_STYLES: [&str; 2] = ["plain", "symbolized"];
+pub const BOUNDARY_STYLE_DEFAULT: &str = "plain";
+/// Point-symbol presentation vocabulary — mirrors `POINT_SYMBOL_STYLES`.
+pub const POINT_SYMBOL_STYLES: [&str; 2] = ["simplified", "paper_chart"];
+pub const POINT_SYMBOL_STYLE_DEFAULT: &str = "simplified";
 /// Settings file name inside the app data directory.
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
 
@@ -119,6 +136,27 @@ pub struct AppSettings {
     pub safety_contour: f64,
     /// Deep contour threshold in metres — at or below it the water is the sea background.
     pub deep_contour: f64,
+    /// Show the MLT pipeline linework and fills (`PIPSOL` / `PIPARE`).  Hidden by paint opacity,
+    /// so a pipeline stays a click target for the inspector.  `SEGMENT <n>` legends stay suppressed.
+    pub show_pipelines: bool,
+    /// Show the MLT submarine / overhead cable linework and marks (`CBLSUB` / `CBLOHD`).
+    pub show_cables: bool,
+    /// Extend light-sector arcs to the light's nominal range — a documented no-op today (the tiles
+    /// bake the arcs and a style expression cannot lengthen them).
+    pub show_full_sector_lines: bool,
+    /// Chart text group: feature and aid names.
+    pub text_names: bool,
+    /// Chart text group: light descriptions (`Fl G 2.5s`, …).
+    pub show_light_descriptions: bool,
+    /// Chart text group: other text (seabed nature, dredged-area values, variation, …).
+    pub text_other: bool,
+    /// Show the overscale notice when the view is zoomed past the active chart's native `max_zoom`.
+    pub show_overscale: bool,
+    /// Boundary symbolisation: "plain" | "symbolized" (dash-dot on the measured `bnd` flag).
+    pub boundary_style: String,
+    /// Point-symbol presentation: "simplified" | "paper_chart" — persisted, a documented no-op
+    /// until a second sprite set exists.
+    pub point_symbol_style: String,
     /// Master switch for every audible cue.
     pub alerts_enabled: bool,
     /// Cue on a provider swap.
@@ -159,6 +197,15 @@ impl Default for AppSettings {
             shallow_contour: CONTOUR_DEFAULTS[0],
             safety_contour: CONTOUR_DEFAULTS[1],
             deep_contour: CONTOUR_DEFAULTS[2],
+            show_pipelines: SHOW_PIPELINES_DEFAULT,
+            show_cables: SHOW_CABLES_DEFAULT,
+            show_full_sector_lines: SHOW_FULL_SECTOR_LINES_DEFAULT,
+            text_names: TEXT_NAMES_DEFAULT,
+            show_light_descriptions: SHOW_LIGHT_DESCRIPTIONS_DEFAULT,
+            text_other: TEXT_OTHER_DEFAULT,
+            show_overscale: SHOW_OVERSCALE_DEFAULT,
+            boundary_style: BOUNDARY_STYLE_DEFAULT.to_string(),
+            point_symbol_style: POINT_SYMBOL_STYLE_DEFAULT.to_string(),
             alerts_enabled: true,
             alert_provider_switch: true,
             alert_link_loss: true,
@@ -259,6 +306,14 @@ impl AppSettings {
         }
         if self.deep_contour < self.safety_contour {
             self.deep_contour = self.safety_contour;
+        }
+        // Mariner toggles: the bools need no validation (serde defaults them); the two vocabulary
+        // strings fall back to the default on an unknown identifier.
+        if !BOUNDARY_STYLES.contains(&self.boundary_style.as_str()) {
+            self.boundary_style = BOUNDARY_STYLE_DEFAULT.to_string();
+        }
+        if !POINT_SYMBOL_STYLES.contains(&self.point_symbol_style.as_str()) {
+            self.point_symbol_style = POINT_SYMBOL_STYLE_DEFAULT.to_string();
         }
         // The UI theme follows the chart scheme (Day → light, Dusk/Night → dark), so the two
         // persisted fields cannot disagree: dashboard, Settings window and native chrome follow
@@ -594,5 +649,85 @@ mod tests {
         assert_eq!(reparsed.shallow_contour, 2.0);
         assert_eq!(reparsed.safety_contour, 15.5);
         assert_eq!(reparsed.deep_contour, 50.0);
+    }
+
+    #[test]
+    fn legacy_settings_get_the_default_mariner_toggles() {
+        let parsed: AppSettings =
+            serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy settings.json parses");
+        assert!(parsed.show_pipelines, "pipelines are shown by default");
+        assert!(parsed.show_cables, "cables are shown by default");
+        assert!(
+            !parsed.show_full_sector_lines,
+            "full sector lines are opt-in (a documented no-op today)"
+        );
+        assert!(parsed.text_names);
+        assert!(parsed.show_light_descriptions);
+        assert!(parsed.text_other);
+        assert!(parsed.show_overscale, "the overscale notice is on by default");
+        assert_eq!(parsed.boundary_style, "plain");
+        assert_eq!(parsed.point_symbol_style, "simplified");
+        let defaults = AppSettings::default();
+        assert!(defaults.show_pipelines && defaults.show_cables && defaults.show_overscale);
+        assert!(!defaults.show_full_sector_lines);
+        assert_eq!(defaults.boundary_style, BOUNDARY_STYLE_DEFAULT);
+        assert_eq!(defaults.point_symbol_style, POINT_SYMBOL_STYLE_DEFAULT);
+    }
+
+    #[test]
+    fn unknown_boundary_or_point_symbol_styles_fall_back_to_the_default() {
+        let settings = AppSettings {
+            boundary_style: "ornate".to_string(),
+            point_symbol_style: "engraved".to_string(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(settings.boundary_style, "plain");
+        assert_eq!(settings.point_symbol_style, "simplified");
+        for style in BOUNDARY_STYLES {
+            let chosen = AppSettings {
+                boundary_style: style.to_string(),
+                ..AppSettings::default()
+            }
+            .normalized();
+            assert_eq!(chosen.boundary_style, style);
+        }
+        for style in POINT_SYMBOL_STYLES {
+            let chosen = AppSettings {
+                point_symbol_style: style.to_string(),
+                ..AppSettings::default()
+            }
+            .normalized();
+            assert_eq!(chosen.point_symbol_style, style);
+        }
+    }
+
+    #[test]
+    fn mariner_toggles_round_trip_and_keep_their_booleans() {
+        let chosen = AppSettings {
+            show_pipelines: false,
+            show_cables: false,
+            show_full_sector_lines: true,
+            text_names: false,
+            show_light_descriptions: false,
+            text_other: false,
+            show_overscale: false,
+            boundary_style: "symbolized".to_string(),
+            point_symbol_style: "paper_chart".to_string(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        let json = serde_json::to_string(&chosen).expect("settings serialize");
+        let reparsed: AppSettings = serde_json::from_str(&json).expect("settings reparse");
+        let reparsed = reparsed.normalized();
+        assert!(!reparsed.show_pipelines);
+        assert!(!reparsed.show_cables);
+        assert!(reparsed.show_full_sector_lines);
+        assert!(!reparsed.text_names);
+        assert!(!reparsed.show_light_descriptions);
+        assert!(!reparsed.text_other);
+        assert!(!reparsed.show_overscale);
+        assert_eq!(reparsed.boundary_style, "symbolized");
+        assert_eq!(reparsed.point_symbol_style, "paper_chart");
     }
 }

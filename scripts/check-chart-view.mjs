@@ -86,19 +86,30 @@ import {
 import {
   CHART_LAYER_DISPLAY_CATEGORIES,
   DEFAULT_CHART_PRESET,
+  DEFAULT_CHART_TOGGLES,
   DEPTH_VALUE_MISSING,
   DEPTH_SHADE_MODES,
   DISPLAY_CATEGORIES,
   MLT_BASE_HIDDEN_CLASSES,
+  MLT_BOUNDARY_DASH,
+  MLT_CABLE_CLASSES,
+  MLT_PIPELINE_CLASSES,
   MLT_SEGMENT_LABEL_PREFIX,
+  MLT_TEXT_LIGHT_CLASSES,
+  MLT_TEXT_NAME_CLASSES,
+  MLT_TEXT_OTHER_CLASSES,
   SAFETY_CONTOUR_TOLERANCE_M,
   classHiddenFilter,
   depthLabelExpression,
+  hiddenClassOpacity,
   layerVisibleInCategory,
   normalizeChartPreset,
+  normalizeChartToggles,
   segmentLegendFilter,
   stylePresetFromSettings,
   stylePresetKey,
+  stylePresetSettingsPatch,
+  toggledOffClasses,
   usableDepthFilter,
 } from "../src/chartPreset.ts";
 
@@ -1781,6 +1792,155 @@ const baseUnderlay = mltChartLayers(fullMltArchive, palette, {
 expect(
   JSON.stringify(layerById(baseUnderlay, "mlt-backdrop-lines-solid").filter).includes(classHide),
   "the mlt-backdrop-* tier mirrors the Base class hide-list (one builder)",
+);
+
+/* 10 — mariner toggles, boundary style, text groups ------------------------------------------ */
+
+expect(
+  JSON.stringify(MLT_PIPELINE_CLASSES) === JSON.stringify(["PIPSOL", "PIPARE"]) &&
+    JSON.stringify(MLT_CABLE_CLASSES) === JSON.stringify(["CBLSUB", "CBLOHD"]),
+  "the pipeline and cable switches own exactly the named measured classes",
+);
+expect(
+  JSON.stringify(MLT_TEXT_LIGHT_CLASSES) === JSON.stringify(["LIGHTS"]) &&
+    MLT_TEXT_NAME_CLASSES.includes("SEAARE") &&
+    MLT_TEXT_NAME_CLASSES.includes("BCNLAT") &&
+    MLT_TEXT_OTHER_CLASSES.includes("SBDARE") &&
+    MLT_TEXT_OTHER_CLASSES.includes("PIPSOL"),
+  "the three text groups carry their measured classes (light LIGHTS, names SEAARE/BCNLAT, other SBDARE/PIPSOL)",
+);
+const textGroupOverlap = MLT_TEXT_NAME_CLASSES.filter(
+  (name) => MLT_TEXT_LIGHT_CLASSES.includes(name) || MLT_TEXT_OTHER_CLASSES.includes(name),
+);
+expect(
+  textGroupOverlap.length === 0 &&
+    [MLT_TEXT_NAME_CLASSES, MLT_TEXT_LIGHT_CLASSES, MLT_TEXT_OTHER_CLASSES].every((group) =>
+      group.every((name) => /^[A-Z_]+$/.test(name)),
+    ),
+  "the text groups are disjoint uppercase S-57 class codes",
+);
+expect(
+  hiddenClassOpacity([], 0.9) === 0.9,
+  "with nothing toggled off the opacity stays a plain number (the default paint is unchanged)",
+);
+expect(
+  JSON.stringify(hiddenClassOpacity(["PIPSOL"], 0.9)) ===
+    JSON.stringify(["case", ["in", ["get", "class"], ["literal", ["PIPSOL"]]], 0, 0.9]),
+  "a toggled-off class is painted at opacity 0 by a data-driven case expression",
+);
+expect(
+  toggledOffClasses(DEFAULT_CHART_TOGGLES).length === 0 &&
+    JSON.stringify(toggledOffClasses({ ...DEFAULT_CHART_TOGGLES, pipelines: false })) ===
+      JSON.stringify(["PIPSOL", "PIPARE"]) &&
+    JSON.stringify(toggledOffClasses({ ...DEFAULT_CHART_TOGGLES, cables: false })) ===
+      JSON.stringify(["CBLSUB", "CBLOHD"]) &&
+    toggledOffClasses({ ...DEFAULT_CHART_TOGGLES, pipelines: false, cables: false }).length === 4,
+  "pipelines and cables are independent switches — each owns its own classes",
+);
+
+const toggledPreset = (toggles) => ({
+  ...DEFAULT_CHART_PRESET,
+  toggles: { ...DEFAULT_CHART_TOGGLES, ...toggles },
+});
+const noPipelines = mltChartLayers(fullMltArchive, palette, { preset: toggledPreset({ pipelines: false }) });
+const noCables = mltChartLayers(fullMltArchive, palette, { preset: toggledPreset({ cables: false }) });
+expect(
+  JSON.stringify(layerById(noPipelines, "mlt-lines-solid").paint["line-opacity"]) ===
+    JSON.stringify(["case", ["in", ["get", "class"], ["literal", ["PIPSOL", "PIPARE"]]], 0, 0.9]) &&
+    JSON.stringify(layerById(noCables, "mlt-lines-solid").paint["line-opacity"]) ===
+      JSON.stringify(["case", ["in", ["get", "class"], ["literal", ["CBLSUB", "CBLOHD"]]], 0, 0.9]) &&
+    layerById(defaultPresetLayers, "mlt-lines-solid").paint["line-opacity"] === 0.9,
+  "pipelines off paints PIPSOL/PIPARE at opacity 0, cables off paints CBLSUB/CBLOHD at opacity 0, the default keeps 0.9",
+);
+expect(
+  JSON.stringify(layerById(noPipelines, "mlt-point-symbols").paint["circle-opacity"]) ===
+    JSON.stringify(["case", ["in", ["get", "class"], ["literal", ["PIPSOL", "PIPARE"]]], 0, 1]) &&
+    JSON.stringify(layerById(noPipelines, "mlt-point-symbols-icons").paint["icon-opacity"]) ===
+      JSON.stringify(["case", ["in", ["get", "class"], ["literal", ["PIPSOL", "PIPARE"]]], 0, 1]) &&
+    !("circle-opacity" in layerById(defaultPresetLayers, "mlt-point-symbols").paint) &&
+    !("paint" in layerById(defaultPresetLayers, "mlt-point-symbols-icons")),
+  "the point marks follow the same switch, and the default preset keeps its plain paint",
+);
+expect(
+  JSON.stringify(layerById(noPipelines, "mlt-lines-solid").filter) ===
+    JSON.stringify(layerById(defaultPresetLayers, "mlt-lines-solid").filter),
+  "a toggled-off pipeline stays in the layer (opacity 0, not a filter) — still clickable for the inspector",
+);
+const noPipelinesUnderlay = mltChartLayers(fullMltArchive, palette, {
+  preset: toggledPreset({ pipelines: false }),
+  sourceId: "mlt-backdrop",
+  idPrefix: "mlt-backdrop-",
+  underlay: true,
+});
+expect(
+  JSON.stringify(layerById(noPipelinesUnderlay, "mlt-backdrop-lines-solid").paint["line-opacity"]) ===
+    JSON.stringify(["case", ["in", ["get", "class"], ["literal", ["PIPSOL", "PIPARE"]]], 0, 0.55]),
+  "the mlt-backdrop-* tier mirrors the toggle gating and keeps its muted opacity",
+);
+
+const symbolizedLayers = mltChartLayers(fullMltArchive, palette, {
+  preset: toggledPreset({ boundaryStyle: "symbolized" }),
+});
+const symbolIds = symbolizedLayers.map((layer) => layer.id);
+const boundaryLayer = layerById(symbolizedLayers, "mlt-lines-boundary");
+expect(
+  symbolIds.indexOf("mlt-lines-boundary") === symbolIds.indexOf("mlt-lines-dashed") + 1 &&
+    symbolIds.indexOf("mlt-lines-boundary") < symbolIds.indexOf("mlt-lines-safety") &&
+    !mltLayerIds.includes("mlt-lines-boundary"),
+  "a symbolized boundary adds mlt-lines-boundary after the dashed layer and before the safety contour; plain has none",
+);
+expect(
+  JSON.stringify(boundaryLayer.filter) === JSON.stringify(["==", ["get", "bnd"], 1]) &&
+    JSON.stringify(boundaryLayer.paint["line-dasharray"]) === JSON.stringify([...MLT_BOUNDARY_DASH]) &&
+    JSON.stringify(layerById(symbolizedLayers, "mlt-lines-solid").filter) ===
+      JSON.stringify(["all", ["!=", ["get", "dash"], "dashed"], ["!=", ["get", "bnd"], 1]]) &&
+    JSON.stringify(layerById(symbolizedLayers, "mlt-lines-dashed").filter) ===
+      JSON.stringify(["all", ["==", ["get", "dash"], "dashed"], ["!=", ["get", "bnd"], 1]]),
+  "symbolized boundaries draw the measured bnd arcs as a dash-dot layer and leave them out of the solid/dashed pair",
+);
+expect(
+  Object.hasOwn(CHART_LAYER_DISPLAY_CATEGORIES, "mlt-lines-boundary") &&
+    layerVisibleInCategory("mlt-lines-boundary", "display_base") &&
+    layerVisibleInCategory("mlt-lines-boundary", "display_other"),
+  "the boundary layer is registered with its Base siblings — the Base class hide-list still filters the boundary classes",
+);
+expect(
+  JSON.stringify(mltChartLayers(fullMltArchive, palette, { preset: toggledPreset({ fullSectorLines: true }) })) ===
+    JSON.stringify(defaultPresetLayers) &&
+    JSON.stringify(
+      mltChartLayers(fullMltArchive, palette, { preset: toggledPreset({ pointSymbolStyle: "paper_chart" }) }),
+    ) === JSON.stringify(defaultPresetLayers),
+  "full sector lines and the point-symbol style are documented no-ops — the layer group is byte-identical",
+);
+const namesOff = mltChartLayers(fullMltArchive, palette, { preset: toggledPreset({ textNames: false }) });
+const lightsOff = mltChartLayers(fullMltArchive, palette, { preset: toggledPreset({ lightDescriptions: false }) });
+const otherOff = mltChartLayers(fullMltArchive, palette, { preset: toggledPreset({ textOther: false }) });
+expect(
+  JSON.stringify(layerById(namesOff, "mlt-text").filter) ===
+    JSON.stringify(["all", segmentLegendFilter(), classHiddenFilter(MLT_TEXT_NAME_CLASSES)]) &&
+    JSON.stringify(layerById(lightsOff, "mlt-text").filter) ===
+      JSON.stringify(["all", segmentLegendFilter(), classHiddenFilter(["LIGHTS"])]) &&
+    JSON.stringify(layerById(otherOff, "mlt-text").filter) ===
+      JSON.stringify(["all", segmentLegendFilter(), classHiddenFilter(MLT_TEXT_OTHER_CLASSES)]),
+  "each text switch hides its measured classes beside the SEGMENT filter; the default carries the SEGMENT filter alone",
+);
+const allTextOff = mltChartLayers(fullMltArchive, palette, {
+  preset: toggledPreset({ textNames: false, lightDescriptions: false, textOther: false }),
+});
+expect(
+  JSON.parse(JSON.stringify(layerById(allTextOff, "mlt-text").filter)).length === 5 &&
+    JSON.parse(JSON.stringify(layerById(allTextOff, "mlt-text").filter))[0] === "all",
+  "all three text switches off yields one `all` over the SEGMENT filter and the three group hide-lists",
+);
+const presetPatch = stylePresetSettingsPatch(DEFAULT_CHART_PRESET);
+expect(
+  Object.keys(presetPatch).length === 16 &&
+    JSON.stringify(stylePresetFromSettings(presetPatch)) === JSON.stringify(DEFAULT_CHART_PRESET) &&
+    normalizeChartToggles({ pipelines: "no" }).pipelines === DEFAULT_CHART_TOGGLES.pipelines &&
+    JSON.stringify(
+      normalizeChartPreset({ toggles: { boundaryStyle: "ornate", pointSymbolStyle: "x" } }).toggles,
+    ) === JSON.stringify(DEFAULT_CHART_TOGGLES),
+  "stylePresetSettingsPatch covers every preset field and round-trips; a bad toggle falls back to its default",
 );
 
 if (problems.length > 0) {

@@ -2467,3 +2467,44 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `tile-sandbox-eval/24-phase-d-slice2-review.md`.
 - **Not run:** `npm run tauri:dev` visual pass (Base vs Standard on an MLT cell, no `SEGMENT *`
   labels) and `npm run tauri build`.
+
+## What Works & Verified Gates — Phase D Slice 3: mariner toggles, pipeline/cable switches, boundary style, overscale notice (2026-12-22)
+
+- [x] **Measured first** (90 MLT archives, 9,164 features): `bnd` is a boolean boundary flag on the
+  route/area boundary classes (FAIRWY, CTNARE, PIPARE, DMPGRD, CBLARE, RESARE, ACHARE, PILBOP,
+  SLCONS, ADMARE, WRECKS); `ls_style` is a line-style id (not sectors); `display_category` 0/1/2 is
+  unmappable (not used); `text` values per class ground the three text groups; `lines` LIGHTS = 2.
+- [x] **Settings** (no SQLite migration): nine persisted fields (`show_pipelines`, `show_cables`,
+  `show_full_sector_lines`, `text_names`, `show_light_descriptions`, `text_other`, `show_overscale`,
+  `boundary_style`, `point_symbol_style`) with `#[serde(default)]`, vocabularies validated, 3 new
+  Rust tests (`cargo test --lib` 250).
+- [x] **Preset**: `ChartPreset.toggles` (`ChartToggles` / `DEFAULT_CHART_TOGGLES` /
+  `normalizeChartToggles`), `stylePresetFromSettings` mapping, `stylePresetKey` suffix (every toggle
+  → `reconcile`), `stylePresetSettingsPatch` (one 16-field patch for `changeStylePreset`).
+- [x] **Pipelines / Cables**: separate switches over `PIPSOL`/`PIPARE` and `CBLSUB`/`CBLOHD`, hidden
+  by paint opacity (`hiddenClassOpacity` → `line-opacity` / `circle-opacity` / `icon-opacity`), so
+  the feature stays a click-to-inspect target; `SEGMENT <n>` stays suppressed; `mlt-backdrop-*`
+  mirrors.
+- [x] **Text groups**: `mlt-text` = `["all", segmentLegendFilter(), …hide-lists]` per off switch over
+  `MLT_TEXT_NAME_CLASSES` / `MLT_TEXT_LIGHT_CLASSES` / `MLT_TEXT_OTHER_CLASSES`; unmeasured classes
+  fail open.
+- [x] **Boundary style**: `symbolized` → `lines-boundary` (measured `bnd == 1`, dash-dot
+  `MLT_BOUNDARY_DASH`), out of the solid/dashed pair; registered `display_base`; `plain` default
+  leaves the layer group unchanged.  `show_full_sector_lines` / `point_symbol_style` are persisted
+  documented no-ops (gate asserts byte-identical layers).
+- [x] **Overscale notice**: `ChartView` `overscale = zoom > active.max_zoom`, `chartPlanNotices`
+  warning `chart-overscale` gated by `show_overscale`, rendered as the top-right warning `Toast`
+  (clear of inspector/HUD), auto-hides.
+- [x] **Drawer UI**: `SetupTextSymbolsSection` (new) wires Text & Symbols; `SetupChartsSection` adds
+  Show pipelines / Show cables / Full light-sector lines; five wired sections, no stubs; no new
+  top-level section, no inline style.
+- **Gates:** `cargo test --lib` **250 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (dev tree stopped first — mistake §24); `npx tsc --noEmit` 0; `check:view` **355**;
+  `check:display` **306**; `check:telemetry` OK; `check:palette` OK; `check:tokens` **145/4**;
+  `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 — 161 modules,
+  CSS 113.43 kB, JS 1,560.93 kB, docs 40 files / 0.89 MB; `git diff --check` clean.
+- **Review:** `ocr review` unavailable (OpenRouter not configured) → `ocr delegate preview`
+  (13 files, +1021 / −63) + `ocr delegate rule` + self-review; 4 fixes; report
+  `tile-sandbox-eval/25-phase-d-slice3-review.md`.
+- **Not run:** `npm run tauri:dev` visual pass (pipelines/cables off, text groups, boundary style,
+  overscale notice, the new drawer controls) and `npm run tauri build`.

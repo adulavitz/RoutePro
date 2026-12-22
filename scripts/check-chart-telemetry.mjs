@@ -67,6 +67,7 @@ const DISPLAY_SECTION = path.join(
 );
 const CHARTS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupChartsSection.tsx");
 const DEPTHS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupDepthsSection.tsx");
+const TEXT_SYMBOLS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupTextSymbolsSection.tsx");
 const WORKSPACE_SECTION = path.join(
   REPO_ROOT,
   "src",
@@ -933,6 +934,52 @@ if (depthsEntryStart === -1 || depthsEntryEnd === -1) {
   fail("SetupDrawer.tsx must keep the depths entry in SETUP_SECTIONS");
 } else if (setupDrawer.slice(depthsEntryStart, depthsEntryEnd).includes("stub:")) {
   fail("the depths section must be wired — no stub text on its entry");
+}
+
+// The mariner toggles: the Text & Symbols section is wired (text groups + boundary / symbol style)
+// and the Charts section carries the pipeline, cable and full-sector-line switches.  Pipelines and
+// cables are two separate, labelled switches; the no-op toggles say so in their copy.
+const textSymbolsSection = read(TEXT_SYMBOLS_SECTION);
+for (const needle of [
+  "Feature and aid names",
+  "Light descriptions",
+  "Other text",
+  "Boundary style",
+  "Point symbol style",
+  "paper_chart",
+  "no-op",
+  "ToggleList",
+]) {
+  if (!textSymbolsSection.includes(needle)) {
+    fail(`SetupTextSymbolsSection.tsx must provide the mariner text/symbol controls (${needle})`);
+  }
+}
+if (!setupDrawer.includes("SetupTextSymbolsSection")) {
+  fail("SetupDrawer.tsx must mount SetupTextSymbolsSection for the Text & Symbols section");
+}
+if (!/activeSection\.id === "text-symbols"/.test(setupDrawer)) {
+  fail("SetupDrawer.tsx must route the text-symbols section to SetupTextSymbolsSection");
+}
+const textSymbolsEntryStart = setupDrawer.indexOf('id: "text-symbols",');
+const textSymbolsEntryEnd =
+  textSymbolsEntryStart === -1 ? -1 : setupDrawer.indexOf("},", textSymbolsEntryStart);
+if (textSymbolsEntryStart === -1 || textSymbolsEntryEnd === -1) {
+  fail("SetupDrawer.tsx must keep the text-symbols entry in SETUP_SECTIONS");
+} else if (setupDrawer.slice(textSymbolsEntryStart, textSymbolsEntryEnd).includes("stub:")) {
+  fail("the text-symbols section must be wired — no stub text on its entry");
+}
+for (const needle of [
+  "Show pipelines",
+  "Show cables",
+  "Full light-sector lines",
+  "ToggleList",
+  "preset.toggles.pipelines",
+  "preset.toggles.cables",
+  "preset.toggles.fullSectorLines",
+]) {
+  if (!chartsSection.includes(needle)) {
+    fail(`SetupChartsSection.tsx must provide the chart-layer toggles (${needle})`);
+  }
 }
 
 if (problems.length > 0) {

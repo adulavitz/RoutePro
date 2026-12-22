@@ -1,8 +1,9 @@
 import type { ZoomBand } from "../chartDisplayPlan";
+import type { ChartPreset } from "../chartPreset";
 import type { ChartDisplay } from "../chartPalette";
 import { coverageNotice, type ChartCoverageState } from "../chartTelemetry";
 import type { ChartArchiveInfo } from "../types";
-import { Button, Toggle } from "./ui";
+import { Button, Toggle, ToggleList } from "./ui";
 
 /**
  * SetupChartsSection.tsx — the wired **Charts** section of `SetupDrawer`.
@@ -55,6 +56,9 @@ function scaleLockDescription(scaleLock: SetupChartArchive["scaleLock"]): string
 export interface SetupChartsSectionProps extends SetupChartArchive {
   /** The chart's display state — shown as the palette row; edited in the Display section. */
   display: ChartDisplay;
+  /** The persisted S-52 preset — this section edits the pipeline / cable / sector-line toggles. */
+  preset: ChartPreset;
+  onPresetChange: (next: ChartPreset) => void;
 }
 
 export function SetupChartsSection({
@@ -67,6 +71,8 @@ export function SetupChartsSection({
   onOpenCatalog,
   onReturnToChart,
   display,
+  preset,
+  onPresetChange,
   scaleLock,
   onScaleLockChange,
 }: SetupChartsSectionProps) {
@@ -159,6 +165,33 @@ export function SetupChartsSection({
         disabled={busy || scaleLock.zoomBand === null}
         onChange={onScaleLockChange}
       />
+
+      {/* Chart content switches: the measured MLT classes each one controls (pipeline linework and
+          fills, submarine / overhead cables, light-sector arcs).  Pipelines and cables are separate
+          switches; a hidden pipeline or cable is painted at opacity 0, so the click-to-inspect
+          panel still reads it. */}
+      <ToggleList label="Chart layers">
+        <Toggle
+          title="Show pipelines"
+          description="Pipeline linework and fills (PIPSOL / PIPARE). Off hides them by paint opacity — a pipeline stays clickable for the inspector; SEGMENT legends stay suppressed either way."
+          checked={preset.toggles.pipelines}
+          onChange={(next) => onPresetChange({ ...preset, toggles: { ...preset.toggles, pipelines: next } })}
+        />
+        <Toggle
+          title="Show cables"
+          description="Submarine and overhead cable linework (CBLSUB / CBLOHD), independent of the pipeline switch."
+          checked={preset.toggles.cables}
+          onChange={(next) => onPresetChange({ ...preset, toggles: { ...preset.toggles, cables: next } })}
+        />
+        <Toggle
+          title="Full light-sector lines"
+          description="Extend light-sector arcs to the light's nominal range. Persisted, but a no-op today: the tiles bake the arcs and a style expression cannot lengthen them."
+          checked={preset.toggles.fullSectorLines}
+          onChange={(next) =>
+            onPresetChange({ ...preset, toggles: { ...preset.toggles, fullSectorLines: next } })
+          }
+        />
+      </ToggleList>
 
       <div className="ui-stack ui-stack--tight">
         <Button variant="secondary" radius="lg" block disabled={busy} onClick={onOpenCatalog}>

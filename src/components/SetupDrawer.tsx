@@ -13,6 +13,7 @@ import { ContextDrawer, type DrawerWidth } from "./ContextDrawer";
 import { SetupChartsSection, type SetupChartArchive } from "./SetupChartsSection";
 import { SetupDepthsSection } from "./SetupDepthsSection";
 import { SetupDisplaySection } from "./SetupDisplaySection";
+import { SetupTextSymbolsSection } from "./SetupTextSymbolsSection";
 import {
   SetupWorkspaceSection,
   type SetupWorkspaceActions,
@@ -37,18 +38,19 @@ import { Button } from "./ui";
  * inside the panel, opening a section focuses its back chevron, and stepping back lands on the
  * rail entry the section came from.
  *
- * **Four wired sections, one honest stub.**  The Display section renders the chart's real controls
+ * **Five wired sections, no stubs.**  The Display section renders the chart's real controls
  * (`SetupDisplaySection`: Day / Dusk / Night, the brightness slider with the `Alt+Shift+B` bailout
  * note and the S-52 display category); the Depths section holds the depth shading (2 / 4 shades),
  * the three contour thresholds and the sounding-unit quick toggle (`SetupDepthsSection`); the
- * Charts section is the archive record and its two actions (`SetupChartsSection`: install/swap,
- * return to chart — the home the retired chart bar and note moved into); the Workspace section
- * carries the Settings / Vessel / Support / About / Documentation shortcuts the retired top header
- * bar used to hold (`SetupWorkspaceSection`).  `ChartDisplay`, the S-52 preset (`ChartPreset`) and
- * the archive state are handed down as props; the remaining section (Text & Symbols) is an honest
- * placeholder — no fake controls and no data of its own (Rules 1/2/11).  WRT Settings and the
- * Vessel Setup stub were trimmed: the vessel record lives in Settings → Setup → Vessel, and WRT
- * integration belongs to its own testbed.
+ * Text & Symbols section holds the three mariner text groups and the boundary / point-symbol
+ * presentation (`SetupTextSymbolsSection`); the Charts section is the archive record, its pipeline
+ * / cable / full-sector-line switches and its actions (`SetupChartsSection`: install/swap, return
+ * to chart — the home the retired chart bar and note moved into); the Workspace section carries the
+ * Settings / Vessel / Support / About / Documentation shortcuts the retired top header bar used to
+ * hold (`SetupWorkspaceSection`).  `ChartDisplay`, the S-52 preset (`ChartPreset`) and the archive
+ * state are handed down as props — every section reads or edits the preset, never the map (Rules
+ * 1/2/11).  WRT Settings and the Vessel Setup stub were trimmed earlier: the vessel record lives
+ * in Settings → Setup → Vessel, and WRT integration belongs to its own testbed.
  */
 
 /** The setup sections, in rail order. */
@@ -58,8 +60,6 @@ interface SetupSection {
   id: SetupSectionId;
   label: string;
   glyph: string;
-  /** Honest placeholder for a section that is not wired yet; absent for the wired sections. */
-  stub?: string;
 }
 
 const SETUP_SECTIONS: ReadonlyArray<SetupSection> = [
@@ -77,7 +77,6 @@ const SETUP_SECTIONS: ReadonlyArray<SetupSection> = [
     id: "text-symbols",
     label: "Text & Symbols",
     glyph: "Aa",
-    stub: "Label and symbol settings are not wired yet.",
   },
   {
     id: "charts",
@@ -318,12 +317,24 @@ export function SetupDrawer({
         onDepthUnitChange={onDepthUnitChange}
       />
     );
+  } else if (activeSection.id === "text-symbols") {
+    body = (
+      <SetupTextSymbolsSection preset={stylePreset} onPresetChange={onStylePresetChange} />
+    );
   } else if (activeSection.id === "charts") {
-    body = <SetupChartsSection display={display} {...chart} />;
+    body = (
+      <SetupChartsSection
+        display={display}
+        preset={stylePreset}
+        onPresetChange={onStylePresetChange}
+        {...chart}
+      />
+    );
   } else if (activeSection.id === "workspace") {
     body = <SetupWorkspaceSection {...workspace} />;
   } else {
-    body = <p className="ui-hint">{activeSection.stub}</p>;
+    // All five `SetupSectionId` values are handled above — this branch is unreachable.
+    body = null;
   }
 
   const railHeader = (

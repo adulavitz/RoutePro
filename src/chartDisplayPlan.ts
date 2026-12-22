@@ -186,6 +186,11 @@ export interface NoticeInput {
   backdropReason?: string | null;
   coverageState: ChartCoverageState;
   scaleLockViolation?: ScaleLockViolation | null;
+  /**
+   * True when the view is zoomed past the active chart's native `max_zoom` and the operator's
+   * `show_overscale` switch is on — the chart is now interpolating beyond its source data.
+   */
+  overscale?: boolean;
 }
 
 /** Code-unit comparator — deterministic across hosts (never `localeCompare`). */
@@ -207,10 +212,10 @@ function uniqueSorted(values: readonly string[]): string[] {
 }
 
 /**
- * The chart-derived notices — the exact four the view renders (no-archive reason, backdrop
- * unavailable, coverage state, scale-lock warning), with fixed ids so a notice never duplicates
- * (I8).  Warning state only: the lock's steady band is plain text in the Charts section, never a
- * `Badge`.
+ * The chart-derived notices — the exact five the view renders (no-archive reason, backdrop
+ * unavailable, coverage state, scale-lock warning, overscale), with fixed ids so a notice never
+ * duplicates (I8).  Warning state only: the lock's steady band is plain text in the Charts section,
+ * never a `Badge`.
  */
 export function chartPlanNotices(input: NoticeInput): PlanNotice[] {
   const notices: PlanNotice[] = [];
@@ -248,6 +253,16 @@ export function chartPlanNotices(input: NoticeInput): PlanNotice[] {
         direction === "below"
           ? `Zoomed below the locked chart's z${minZoom}–${maxZoom} band — chart detail starts at z${minZoom}; pan and zoom stay free.`
           : `Zoomed past the locked chart's z${minZoom}–${maxZoom} band — the chart is overzoomed past z${maxZoom}; pan and zoom stay free.`,
+    });
+  }
+  // The overscale notice: the view is past the active chart's native ceiling, so tiles are
+  // interpolated beyond the source data.  Gated upstream by the operator's `show_overscale`.
+  if (input.active && input.overscale) {
+    notices.push({
+      id: "chart-overscale",
+      level: "warning",
+      title: "Overscale",
+      message: `Zoomed past this chart's native scale (z${input.active.max_zoom}) — detail beyond it is interpolated, not charted.`,
     });
   }
   return notices;

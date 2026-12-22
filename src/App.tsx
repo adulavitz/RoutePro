@@ -12,7 +12,7 @@ import {
 } from "./chartPalette";
 import { openDocsWindow } from "./docsWindow";
 import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
-import { stylePresetFromSettings, type ChartPreset } from "./chartPreset";
+import { stylePresetFromSettings, stylePresetSettingsPatch, type ChartPreset } from "./chartPreset";
 import { StatusProvider, statusMessage, useStatusActions } from "./status";
 import { applyTheme, loadTheme } from "./theme";
 import { DEFAULT_SETTINGS, type AppSettings, type DepthUnit, type Theme } from "./types";
@@ -47,9 +47,9 @@ function Dashboard() {
   const [display, setDisplay] = useState<ChartDisplay>(DEFAULT_CHART_DISPLAY);
   /**
    * The S-52 mariner preset, derived from the persisted settings record (display category, depth
-   * shading, contour thresholds, sounding unit and rounding).  A memo, so `ChartView` sees the same
-   * object identity until one of the seven fields actually moves — the style effect keys on it, and
-   * the sounding unit/rounding is part of the preset because it converts the chart's own numerals.
+   * shading, contour thresholds, sounding unit and rounding, and the mariner display toggles).  A
+   * memo, so `ChartView` sees the same object identity until one of the preset fields actually
+   * moves — the style effect keys on it.
    */
   const stylePreset = useMemo<ChartPreset>(
     () =>
@@ -61,6 +61,15 @@ function Dashboard() {
         deep_contour: settings.deep_contour,
         units_depth: settings.units_depth,
         round_soundings: settings.round_soundings,
+        show_pipelines: settings.show_pipelines,
+        show_cables: settings.show_cables,
+        show_full_sector_lines: settings.show_full_sector_lines,
+        text_names: settings.text_names,
+        show_light_descriptions: settings.show_light_descriptions,
+        text_other: settings.text_other,
+        show_overscale: settings.show_overscale,
+        boundary_style: settings.boundary_style,
+        point_symbol_style: settings.point_symbol_style,
       }),
     [
       settings.display_category,
@@ -70,6 +79,15 @@ function Dashboard() {
       settings.deep_contour,
       settings.units_depth,
       settings.round_soundings,
+      settings.show_pipelines,
+      settings.show_cables,
+      settings.show_full_sector_lines,
+      settings.text_names,
+      settings.show_light_descriptions,
+      settings.text_other,
+      settings.show_overscale,
+      settings.boundary_style,
+      settings.point_symbol_style,
     ],
   );
   const [error, setError] = useState<string | null>(null);
@@ -216,14 +234,10 @@ function Dashboard() {
    */
   function changeStylePreset(next: ChartPreset): void {
     const { shallow, safety, deep } = next.contours;
+    // One patch list owns every preset field (`stylePresetSettingsPatch`), so a new toggle can
+    // never be dropped from the write path.
     void saveSettings(
-      {
-        display_category: next.category,
-        depth_shades: next.shades,
-        shallow_contour: shallow,
-        safety_contour: safety,
-        deep_contour: deep,
-      },
+      stylePresetSettingsPatch(next),
       `${next.category.replace("display_", "")} · ${next.shades} shades · ${shallow}/${safety}/${deep} m contours.`,
     );
   }

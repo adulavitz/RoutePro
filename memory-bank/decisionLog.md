@@ -3311,3 +3311,68 @@
   `git diff --check` clean.  Not run: `npm run tauri:dev` visual pass (Base vs Standard on an MLT
   cell — pipelines/marks gone in Base, back in Standard; no `SEGMENT *` labels; MVT unchanged) and
   `npm run tauri build`.
+
+## [2026-12-22] Phase D Slice 3 — mariner display toggles, separate pipeline/cable switches, boundary style, overscale notice
+
+- **Measured first (90 archives, 9,164 features):** `lines` now shows 45 classes and the attributes
+  `bnd` (a boolean boundary flag on FAIRWY 84/80, CTNARE 71/68, PIPARE 50/47, DMPGRD 35/33,
+  CBLARE 12/12, RESARE, ACHARE, PILBOP, SLCONS, ADMARE, WRECKS), `ls_style` (a line-style id, not
+  light sectors), `ls_arc0`, `display_category` (0/1/2 — **not** used: COALNE=0 but DEPCNT=2,
+  PIPSOL=2, WRECKS=2, so the code is unmappable), `display_priority`, `band`, `cell`, `scamin`,
+  `masked`.  `text` per-class values ground the three groups — LIGHTS `Fl G 2.5s` / `Fl R 6s`;
+  SEAARE/BCNLAT/BCNSPP/BOYLAT/OFSPLF/RIVERS/LNDRGN/LNDARE/BUAARE/LAKARE/CANALS/FAIRWY/ACHARE/
+  PILBOP/RESARE/ADMARE/OBSTRN/BRIDGE/RDOCAL/BERTHS are names; SBDARE `mud`/`sand`, DRGARE `11.8m`,
+  MAGVAR `0.85`, CBLOHD `clr 41.4`, PIPSOL `SEGMENT <n>` are other text; RECTRC is mixed (`347 deg`
+  / `GIWW`) and stays in no group (fail-open).  `lines` class LIGHTS = 2/9,164 (baked sector arcs).
+- **Settings (no SQLite migration):** nine `AppSettings` fields — `show_pipelines` (true),
+  `show_cables` (true), `show_full_sector_lines` (false), `text_names` (true),
+  `show_light_descriptions` (true), `text_other` (true), `show_overscale` (true), `boundary_style`
+  (`plain`|`symbolized`, default `plain`), `point_symbol_style` (`simplified`|`paper_chart`, default
+  `simplified`) — container `#[serde(default)]`, vocabularies validated in `normalized()`, 3 tests
+  (`legacy_settings_get_the_default_mariner_toggles`,
+  `unknown_boundary_or_point_symbol_styles_fall_back_to_the_default`,
+  `mariner_toggles_round_trip_and_keep_their_booleans`).
+- **Preset:** `ChartPreset.toggles: ChartToggles` (+ `DEFAULT_CHART_TOGGLES`,
+  `normalizeChartToggles`); `stylePresetFromSettings` maps the 9 fields (`boolOr`); `stylePresetKey`
+  appends `/bits/boundaryStyle/pointSymbolStyle`; `stylePresetSettingsPatch` is the single 16-field
+  patch `App.changeStylePreset` writes.  The default preset key string gained the suffix but every
+  fixture still plans the same default key (`check:display` 306).
+- **Pipelines / Cables:** separate switches over the measured classes (`PIPSOL`/`PIPARE`,
+  `CBLSUB`/`CBLOHD`) gated by **paint opacity** (`hiddenClassOpacity` → `case` on
+  `line-opacity` / `circle-opacity` / `icon-opacity`), not a filter, so the feature stays rendered
+  and the inspector still reads its `s57` bag; `SEGMENT <n>` stays suppressed; the mlt-backdrop
+  tier mirrors with its muted opacity; the default paint stays a plain number.  `CBLARE` (cable
+  area) is measured but left under the category rules.
+- **Text groups:** `mlt-text` = `["all", segmentLegendFilter(), …group hide-lists]` per off switch
+  (`MLT_TEXT_NAME_CLASSES`, `MLT_TEXT_LIGHT_CLASSES`, `MLT_TEXT_OTHER_CLASSES`); all on →
+  `segmentLegendFilter()` alone; unmeasured classes stay visible.
+- **Boundary style:** `symbolized` adds `lines-boundary` (measured `bnd == 1`, dash-dot
+  `MLT_BOUNDARY_DASH = [6,2,1,2]`) between `lines-dashed` and `lines-safety` and excludes `bnd == 1`
+  from solid/dashed; registered `display_base` with its siblings (the Base class hide-list still
+  filters the boundary classes — review fix, was `display_standard` and would have dropped CBLARE).
+  `show_full_sector_lines` and `point_symbol_style` are persisted **documented no-ops** (baked arcs;
+  one sprite set) — `check:view` asserts the layer group is byte-identical.
+- **Overscale notice:** `ChartView` derives `overscale = zoom > active.max_zoom` in the existing
+  `move` effect (flip-only state); `chartPlanNotices` gains `overscale?: boolean` → warning notice
+  `chart-overscale` ("Zoomed past this chart's native scale (z<max_zoom>) — detail beyond it is
+  interpolated, not charted."), gated by `stylePreset.toggles.overscale`, rendered as the existing
+  warning `Toast` in the top-right `chart-view__notices` stack (clear of the bottom-right inspector
+  and bottom-centre HUD); I8 notice order extended.
+- **Drawer UI:** `SetupTextSymbolsSection` wires the Text & Symbols section (text groups, boundary
+  style, point symbol style with the no-op note); `SetupChartsSection` gains a `ToggleList` with
+  **Show pipelines**, **Show cables**, **Full light-sector lines**; all five sections are wired —
+  the `stub` field and its fallback branch are deleted.  No new top-level section, no inline style.
+- **Review (ocr review unavailable — OpenRouter not configured; delegate preview 13 files
+  +1021/−63 + delegate rule + self-review):** 4 fixes — `mlt-lines-boundary` → `display_base`,
+  explicit `workspace` branch restored in SetupDrawer (gate), the text-group gate clause count,
+  stale docs (`chartPlanNotices` / `SetupDrawer` headers, `ui-standards.md` §4d,
+  MASTER_GUARDRAILS Rule 7, tauri-standards Rule 7, AGENTS.md row).  Report
+  `tile-sandbox-eval/25-phase-d-slice3-review.md`.
+- **Verification:** `cargo test --lib` **250 passed / 0 failed / 2 ignored** (+3);
+  `cargo check --all-targets` 0 warnings (operator's `tauri dev` tree stopped first — mistake §24);
+  `npx tsc --noEmit` 0; `check:view` **355** (+17); `check:display` **306** (+12);
+  `check:telemetry` OK (+ text-symbols and chart-layer toggle checks); `check:palette` OK;
+  `check:tokens` 145/4; `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build`
+  exit 0 (161 modules, CSS 113.43 kB, JS 1,560.93 kB); `git diff --check` clean.  Not run:
+  `npm run tauri:dev` visual pass (pipelines/cables off, text groups, boundary style, overscale
+  notice, the two new drawer controls) and `npm run tauri build`.

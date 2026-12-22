@@ -65,12 +65,18 @@ import { CHART_FONT_STACK } from "./chartFonts.ts";
 import {
   DEFAULT_CHART_PRESET,
   MLT_BASE_HIDDEN_CLASSES,
+  MLT_BOUNDARY_DASH,
+  MLT_TEXT_LIGHT_CLASSES,
+  MLT_TEXT_NAME_CLASSES,
+  MLT_TEXT_OTHER_CLASSES,
   classHiddenFilter,
   depthLabelExpression,
   depthShadeStep,
+  hiddenClassOpacity,
   normalizeChartPreset,
   safetyContourRange,
   segmentLegendFilter,
+  toggledOffClasses,
   usableDepthFilter,
   type ChartPreset,
 } from "./chartPreset.ts";
@@ -203,6 +209,7 @@ export function vectorSourceEncoding(
 type ChartLayer = ChartStyle["layers"][number];
 type FillPaint = NonNullable<Extract<ChartLayer, { type: "fill" }>["paint"]>;
 type LinePaint = NonNullable<Extract<ChartLayer, { type: "line" }>["paint"]>;
+type CirclePaint = NonNullable<Extract<ChartLayer, { type: "circle" }>["paint"]>;
 type SymbolPaint = NonNullable<Extract<ChartLayer, { type: "symbol" }>["paint"]>;
 type SymbolLayout = NonNullable<Extract<ChartLayer, { type: "symbol" }>["layout"]>;
 
@@ -402,6 +409,32 @@ export function mltChartLayers(
     (preset.category === "display_base"
       ? ["all", filter, classHiddenFilter(MLT_BASE_HIDDEN_CLASSES)]
       : filter) as FilterSpecification;
+  // The mariner toggles: pipelines / cables off hide their measured classes by PAINT OPACITY, so
+  // the feature stays rendered and the click-to-inspect panel still reads its s57 bag.  The list is
+  // empty when both switches are on, which keeps the default preset's paint as plain numbers.
+  const hiddenByToggle = toggledOffClasses(preset.toggles);
+  const toggleGated = hiddenByToggle.length > 0;
+  // Boundary symbolisation: "symbolized" draws the measured `bnd` boundary arcs in their own
+  // dash-dot layer, out of the solid/dashed pair; "plain" (the default) leaves every line there.
+  const symbolizedBoundary = preset.toggles.boundaryStyle === "symbolized";
+  const lineFilter = (dashed: boolean): FilterSpecification => {
+    const dash = dashed ? ["==", ["get", "dash"], "dashed"] : ["!=", ["get", "dash"], "dashed"];
+    return baseClassFiltered(
+      symbolizedBoundary ? ["all", dash, ["!=", ["get", "bnd"], 1]] : dash,
+    );
+  };
+  // The mariner text groups: each switch off hides its measured text classes through the same
+  // negated-membership rule (`classHiddenFilter`); with every group on the filter is exactly
+  // `segmentLegendFilter()`, which is what the default preset has always carried.
+  const textGroupFilters: unknown[] = [segmentLegendFilter()];
+  if (!preset.toggles.textNames) textGroupFilters.push(classHiddenFilter(MLT_TEXT_NAME_CLASSES));
+  if (!preset.toggles.lightDescriptions) {
+    textGroupFilters.push(classHiddenFilter(MLT_TEXT_LIGHT_CLASSES));
+  }
+  if (!preset.toggles.textOther) textGroupFilters.push(classHiddenFilter(MLT_TEXT_OTHER_CLASSES));
+  const textFilter = (
+    textGroupFilters.length === 1 ? textGroupFilters[0] : ["all", ...textGroupFilters]
+  ) as FilterSpecification;
   const colourByToken = (fallback: ChartColorRole) =>
     tokenMatch("color_token", CHART_COLOR_TOKEN_ROLES, palette, fallback);
 
@@ -467,7 +500,11 @@ export function mltChartLayers(
     const linePaint = (dashed: boolean): LinePaint => ({
       "line-color": colourByToken(layerFallbackRole(MLT_SOURCE_LAYERS.lines)) as LinePaint["line-color"],
       "line-width": lineWidthValue() as LinePaint["line-width"],
-      "line-opacity": underlay ? MLT_UNDERLAY_OPACITY.line : 0.9,
+      // Pipelines / cables off -> opacity 0 for those classes (still rendered, still inspectable).
+      "line-opacity": hiddenClassOpacity(
+        hiddenByToggle,
+        underlay ? MLT_UNDERLAY_OPACITY.line : 0.9,
+      ) as LinePaint["line-opacity"],
       ...(dashed ? { "line-dasharray": [...MLT_DASHED_PATTERN] } : {}),
     });
     // `line-dasharray` is a data-CONSTANT paint property, so the measured `dash` string
@@ -481,7 +518,7 @@ export function mltChartLayers(
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.lines,
         minzoom: detailFloor,
-        filter: baseClassFiltered(["!=", ["get", "dash"], "dashed"]),
+        filter: lineFilter(false),
         paint: linePaint(false),
       },
       {
@@ -490,32 +527,54 @@ export function mltChartLayers(
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.lines,
         minzoom: detailFloor,
-        filter: baseClassFiltered(["==", ["get", "dash"], "dashed"]),
+        filter: lineFilter(true),
         paint: linePaint(true),
       },
-      {
-        // The safety contour, emphasised: an S-52 depth contour (`class` DEPCNT) whose `valdco`
-        // sits at the mariner's safety threshold (± SAFETY_CONTOUR_TOLERANCE_M) is drawn solid and
-        // heavier over the dashed contour linework.  `to-number` accepts the measured numeric
-        // string; a line with no `valdco` falls back to -1, which is never inside the range.
-        id: `${prefix}lines-safety`,
+    );
+    if (symbolizedBoundary) {
+      // Symbolized boundaries: the measured `bnd` flag marks the boundary arc of a route / area
+      // class; a dash-dot line draws it apart from the rest while keeping its own colour token and
+      // measured width.  Registered as a Standard layer in the category table.
+      layers.push({
+        id: `${prefix}lines-boundary`,
         type: "line",
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.lines,
         minzoom: detailFloor,
-        filter: [
-          "all",
-          ["==", ["get", "class"], "DEPCNT"],
-          [">=", ["to-number", ["get", "valdco"], -1], safetyContour.min],
-          ["<=", ["to-number", ["get", "valdco"], -1], safetyContour.max],
-        ] as FilterSpecification,
+        filter: baseClassFiltered(["==", ["get", "bnd"], 1]),
         paint: {
-          "line-color": palette.contour,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.4, 14, 2.4],
-          "line-opacity": underlay ? MLT_UNDERLAY_OPACITY.line : 0.95,
+          "line-color": colourByToken(layerFallbackRole(MLT_SOURCE_LAYERS.lines)) as LinePaint["line-color"],
+          "line-width": lineWidthValue() as LinePaint["line-width"],
+          "line-opacity": hiddenClassOpacity(
+            hiddenByToggle,
+            underlay ? MLT_UNDERLAY_OPACITY.line : 0.9,
+          ) as LinePaint["line-opacity"],
+          "line-dasharray": [...MLT_BOUNDARY_DASH],
         },
+      });
+    }
+    layers.push({
+      // The safety contour, emphasised: an S-52 depth contour (`class` DEPCNT) whose `valdco`
+      // sits at the mariner's safety threshold (± SAFETY_CONTOUR_TOLERANCE_M) is drawn solid and
+      // heavier over the dashed contour linework.  `to-number` accepts the measured numeric
+      // string; a line with no `valdco` falls back to -1, which is never inside the range.
+      id: `${prefix}lines-safety`,
+      type: "line",
+      source: sourceId,
+      "source-layer": MLT_SOURCE_LAYERS.lines,
+      minzoom: detailFloor,
+      filter: [
+        "all",
+        ["==", ["get", "class"], "DEPCNT"],
+        [">=", ["to-number", ["get", "valdco"], -1], safetyContour.min],
+        ["<=", ["to-number", ["get", "valdco"], -1], safetyContour.max],
+      ] as FilterSpecification,
+      paint: {
+        "line-color": palette.contour,
+        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.4, 14, 2.4],
+        "line-opacity": underlay ? MLT_UNDERLAY_OPACITY.line : 0.95,
       },
-    );
+    });
   }
 
   if (present.has(MLT_SOURCE_LAYERS.pointSymbols)) {
@@ -543,7 +602,16 @@ export function mltChartLayers(
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 1.4, 15, 2.4],
           "circle-stroke-color": palette.rim,
           "circle-stroke-width": 0.8,
-          ...(underlay ? { "circle-opacity": MLT_UNDERLAY_OPACITY.point } : {}),
+          // Pipelines / cables off -> opacity 0 for those classes (still rendered, still inspectable);
+          // the underlay tier keeps its muted opacity.
+          ...(underlay || toggleGated
+            ? {
+                "circle-opacity": hiddenClassOpacity(
+                  hiddenByToggle,
+                  underlay ? MLT_UNDERLAY_OPACITY.point : 1,
+                ) as CirclePaint["circle-opacity"],
+              }
+            : {}),
         },
       },
       {
@@ -566,8 +634,18 @@ export function mltChartLayers(
           "icon-ignore-placement": true,
           "icon-size": ["interpolate", ["linear"], ["zoom"], 11, 0.7, 15, 1],
         },
-        // Paint only on the underlay tier: the foreground layer keeps the style it always had.
-        ...(underlay ? { paint: { "icon-opacity": MLT_UNDERLAY_OPACITY.point } } : {}),
+        // The underlay tier is muted, and a pipeline / cable class goes to opacity 0 when its
+        // switch is off (a foreground layer with both switches on keeps the style it always had).
+        ...(underlay || toggleGated
+          ? {
+              paint: {
+                "icon-opacity": hiddenClassOpacity(
+                  hiddenByToggle,
+                  underlay ? MLT_UNDERLAY_OPACITY.point : 1,
+                ) as SymbolPaint["icon-opacity"],
+              },
+            }
+          : {}),
       },
     );
   }
@@ -636,8 +714,11 @@ export function mltChartLayers(
       minzoom: detailFloor,
       // The measured `SEGMENT <digits>` pipeline-segment legends (171 of 171 text features of
       // class PIPSOL in the 24-archive sample) are dropped so Standard stays legible; every navaid
-      // description, place name and pipeline name keeps its label (`segmentLegendFilter`).
-      filter: segmentLegendFilter() as FilterSpecification,
+      // description, place name and pipeline name keeps its label (`segmentLegendFilter`).  The
+      // mariner text groups then hide their measured classes by the same negated-membership rule:
+      // names (`MLT_TEXT_NAME_CLASSES`), light descriptions (`LIGHTS`) and other text
+      // (`MLT_TEXT_OTHER_CLASSES`) — an unmeasured text class stays visible in every mode.
+      filter: textFilter,
       layout: {
         "text-field": ["get", "text"],
         "text-font": [CHART_FONT_STACK],

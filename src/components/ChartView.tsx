@@ -290,6 +290,8 @@ export function ChartView({
   const [busy, setBusy] = useState(false);
   const [protocolReady, setProtocolReady] = useState(true);
   const [coverageState, setCoverageState] = useState<ChartCoverageState>("in");
+  /** True when the camera zoom is past the active chart's native `max_zoom` (interpolated tiles). */
+  const [overscale, setOverscale] = useState(false);
   const [scaleLock, setScaleLock] = useState<ScaleLockState>(SCALE_LOCK_OFF);
   const scaleLockRef = useRef<ScaleLockState>(SCALE_LOCK_OFF);
   const [scaleLockViolation, setScaleLockViolation] = useState<ScaleLockViolation | null>(null);
@@ -701,9 +703,9 @@ export function ChartView({
     });
   }, [display.brightness, display.scheme]);
 
-  // Coverage state and the scale-lock check: recomputed on every move/zoom, but only a CHANGE
-  // re-renders — a pan does not cause a render per frame.  Subscribed here (not inside the
-  // map-creation effect) so an archive swap or a lock toggle re-evaluates immediately.
+  // Coverage state, the scale-lock check and the overscale state: recomputed on every move/zoom,
+  // but only a CHANGE re-renders — a pan does not cause a render per frame.  Subscribed here (not
+  // inside the map-creation effect) so an archive swap or a lock toggle re-evaluates immediately.
   useEffect(() => {
     const map = mapRef.current;
     const archive = status.active;
@@ -711,6 +713,7 @@ export function ChartView({
     if (!archive) {
       setCoverageState("in");
       setScaleLockViolation(null);
+      setOverscale(false);
       return;
     }
     const lockIntent: DisplayIntent = {
@@ -730,16 +733,26 @@ export function ChartView({
         sameScaleLockViolation(previous, next) ? previous : next,
       );
     };
+    // Past the archive's own `max_zoom` MapLibre keeps the last tile and stretches it — the chart
+    // is interpolating, not charting.  The notice itself is gated on `show_overscale` at render.
+    const updateOverscale = () => {
+      const zoom = map.getZoom();
+      const next = Number.isFinite(zoom) && Number.isFinite(archive.max_zoom) && zoom > archive.max_zoom;
+      setOverscale((previous) => (previous === next ? previous : next));
+    };
     // MapLibre's `move` fires during panning AND zooming (and on a `jumpTo`/`fitBounds`), so it is
-    // the single event both derivations need; subscribing to `zoom` as well would run them twice
+    // the single event these derivations need; subscribing to `zoom` as well would run them twice
     // per zoom frame.
     map.on("move", updateCoverage);
     map.on("move", updateScaleLock);
+    map.on("move", updateOverscale);
     updateCoverage();
     updateScaleLock();
+    updateOverscale();
     return () => {
       map.off("move", updateCoverage);
       map.off("move", updateScaleLock);
+      map.off("move", updateOverscale);
     };
   }, [
     status.active,
@@ -1005,8 +1018,9 @@ export function ChartView({
   }
 
   // The chart-derived notices (no archive, backdrop unavailable, coverage fallback, scale-lock
-  // warning) come from the pure Decide module so their copies and ids have one definition; the
-  // protocol and failure toasts stay view-local state.
+  // warning, overscale) come from the pure Decide module so their copies and ids have one
+  // definition; the protocol and failure toasts stay view-local state.  The overscale notice is the
+  // measured overscale state gated by the operator's `show_overscale` switch (the preset's toggle).
   const planNotices = useMemo(
     () =>
       chartPlanNotices({
@@ -1016,6 +1030,7 @@ export function ChartView({
         backdropReason: status.backdrop_reason,
         coverageState,
         scaleLockViolation,
+        overscale: overscale && stylePreset.toggles.overscale,
       }),
     [
       status.active,
@@ -1024,6 +1039,8 @@ export function ChartView({
       status.backdrop_reason,
       coverageState,
       scaleLockViolation,
+      overscale,
+      stylePreset.toggles.overscale,
     ],
   );
 
