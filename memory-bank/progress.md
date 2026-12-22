@@ -2196,6 +2196,46 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `check:telemetry`, `check:catalog` OK; `check:view` **152** checks; `check:display` 228;
   `npm run build` exit 0 (156 modules, JS 1,529.01 kB); `git diff --check` clean.
 - **Committed:** one conventional commit on `feat/chart-store-mlt-adapter` covering Slices 1–3.
+- **Follow-up `4b7aacb` (label zoom guard):** a pre-baked archive bakes generalised labels into
+  its low-zoom tiles (US5FOCCA carries one "Devils Island" text feature at z0–z11) while its
+  header says `min_zoom = 0`, and `mlt-text` had no `minzoom` — fixed by giving both MLT label
+  layers an explicit floor from the active archive's `ChartCoverage.min_zoom` (fallback 11).
 - **Tomorrow:** visual re-check of LIGHTS text spacing + brightness-slider feel in `tauri:dev`, then
   the Tile57 `symbol_name` sprite pack / `point_symbols.scale` / `area_patterns.pattern_name`
   slice, payload-cache cleanup on overwrite, and the directly-picked MLT title fallback.
+
+## Verified Gates (2026-12-21, Slice 4 — point_symbols → the existing sprite atlas, BCNSTK02/daymark fix)
+
+- **Measured (variant audit, 3 installed GoM MLT cells):** 22 of the 28 sprite-family
+  `symbol_name` values resolve EVERY feature of that name to one sprite through the S-57 attributes
+  tile57 puts in the `s57` JSON string (mirroring the MVT `symbolMarkLayers` rules); six are mixed
+  inside one name and keep the neutral dot (LIGHTS13, WRECKS01, MORFAC03, OBSTRN01, BCNSPP21,
+  BCNSTK02); `point_symbols.scale` is a constant (0.0283 on all 16,585 features) and is **not** a
+  size.
+- **`src/chartMltSymbols.ts`** (new, pure): `MLT_SYMBOL_SPRITES` (22 → existing core sprite ids),
+  `MLT_SUPPRESSED_SYMBOLS`, `splitSymbolNames` (comma-joined `SAFCON01,SAFCON68`),
+  `spriteForPointSymbol`, `isSuppressedPointSymbol`, `mappedSymbolNames`,
+  `circleExcludedSymbolNames`, and the `icon-image` match / icon filter / circle filter
+  expressions (fallback = a registered sprite, never `""`).
+- **`mlt-point-symbols` is two layers:** the circle (neutral placeholder, filter = `!in(mapped ∪
+  suppressed)`) and `mlt-point-symbols-icons` (symbol, `icon-image` = the match, MVT `icon-*`
+  conventions, no `minzoom` — a mark, not a label).
+- **"Yellow square over Light 38/40" fix (measured at Timbalier–Terrebonne Bay):** five records at
+  one coordinate — DAYTRI21/01 → `daymark`, LIGHTS11 → `light_red`, BCNLAT21 → beacon stake, and
+  the unmapped **BCNSTK02** → a yellow placeholder circle.  Fixes: `BCNSTK02` suppressed (0 of 100
+  aid clusters lose their only mark — 76 keep a mapped sprite, 24 a companion dot), the placeholder
+  circle recoloured from `--chart-navaid` (CHYLW) to neutral `contour` and shrunk (1.4–2.4 px),
+  and `daymark.svg` recoloured from `--chart-navaid` to chart ink `--chart-text` (Chart No. 1 draws
+  daymarks in black; tile57's `DAYSQR` is green/port, `DAYTRI` red/starboard).
+- **S-52 / Chart No. 1 sprite audit (follow-ups, not fixed):** `daymark` shape is square for both
+  DAYSQR and DAYTRI (author `daymark_port_square` green + `daymark_starboard_triangle` red);
+  `topmark`, `pilot_boarding`, `racon`, `fog_signal`, `mooring_dolphin`/`mooring_post` still use
+  the CHYLW `--chart-navaid` yellow where Chart No. 1 expects black/magenta; light sprites are
+  8-point stars (S-52 flare art pending); `buoy_isolated_danger` is red-only.
+- **Gates:** `cargo test --lib` **237 passed, 0 failed, 2 ignored**; `cargo check --all-targets`
+  **0 warnings**; `npx tsc --noEmit` 0; `check:palette`, `check:tokens` 145/4, `check:symbols`,
+  `check:telemetry`, `check:catalog` OK; `check:view` **215** checks; `check:display` 228;
+  `npm run build` exit 0 (157 modules, JS 1,531.07 kB); `git diff --check` clean.
+- **Next (operator):** restart `npm run tauri:dev` and run the **Louisiana coastal batch install**
+  to check multi-chart seam / scale stitching (adjacent + nested cells across bands, the band
+  priority resolver and the label zoom guards together).

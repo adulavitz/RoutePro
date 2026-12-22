@@ -37,6 +37,19 @@ import {
   tokenColorPairs,
 } from "../src/chartColorTokens.ts";
 import {
+  MLT_SUPPRESSED_SYMBOLS,
+  MLT_SYMBOL_ICON_DEFAULT,
+  MLT_SYMBOL_SPRITES,
+  circleExcludedSymbolNames,
+  isSuppressedPointSymbol,
+  mappedSymbolNames,
+  pointSymbolCircleFilter,
+  pointSymbolIconExpression,
+  pointSymbolIconFilter,
+  spriteForPointSymbol,
+  splitSymbolNames,
+} from "../src/chartMltSymbols.ts";
+import {
   CHART_SOURCE_ID,
   MLT_EXCLUDED_SOURCE_LAYERS,
   MLT_LABEL_MIN_ZOOM_DEFAULT,
@@ -410,12 +423,12 @@ expect(
   "no MLT layer may reference `pick_areas` — it duplicates `areas`",
 );
 expect(
-  mltLayers.length === 8,
-  `the full seven-layer archive must produce eight layers (got ${mltLayers.length})`,
+  mltLayers.length === 9,
+  `the full seven-layer archive must produce nine layers (got ${mltLayers.length})`,
 );
 expect(
   mltLayerIds.join(",") ===
-    "mlt-areas,mlt-area-patterns,mlt-lines-solid,mlt-lines-dashed,mlt-point-symbols,mlt-soundings,mlt-soundings-label,mlt-text",
+    "mlt-areas,mlt-area-patterns,mlt-lines-solid,mlt-lines-dashed,mlt-point-symbols,mlt-point-symbols-icons,mlt-soundings,mlt-soundings-label,mlt-text",
   `MLT layer order changed: ${mltLayerIds.join(",")}`,
 );
 const mltTypes = mltLayers.map((layer) => layer.type);
@@ -424,9 +437,16 @@ expect(
   "MLT paint order: every fill before every line",
 );
 expect(
-  mltTypes.lastIndexOf("line") < mltTypes.indexOf("circle") &&
-    mltTypes.lastIndexOf("circle") < mltTypes.indexOf("symbol"),
-  "MLT paint order: linework before points before text",
+  mltTypes.lastIndexOf("line") < mltTypes.indexOf("circle"),
+  "MLT paint order: linework before points",
+);
+expect(
+  mltLayerIds.indexOf("mlt-point-symbols-icons") === mltLayerIds.indexOf("mlt-point-symbols") + 1,
+  "the sprite layer must sit directly above the circle dots of the same source-layer",
+);
+expect(
+  mltLayerIds.slice(-2).join(",") === "mlt-soundings-label,mlt-text" && mltTypes[mltTypes.length - 1] === "symbol",
+  "the two text label layers must stay the last two in the stack",
 );
 const mltPaints = mltLayers.flatMap((layer) => Object.values(layer.paint ?? {}));
 expect(
@@ -752,13 +772,15 @@ expect(
   MLT_LABEL_MIN_ZOOM_DEFAULT > 0 && MLT_SOUNDINGS_LABEL_MIN_ZOOM > 0,
   "the MLT label zoom floors must be positive (a 0 floor is the bug)",
 );
-const guardedSymbols = mltLayers.filter((layer) => layer.type === "symbol");
-expect(guardedSymbols.length >= 2, "the MLT group must carry the soundings-label and text layers");
+const guardedSymbols = mltLayers.filter(
+  (layer) => layer.id === "mlt-soundings-label" || layer.id === "mlt-text",
+);
+expect(guardedSymbols.length === 2, "the MLT group must carry the soundings-label and text layers");
 expect(
   guardedSymbols.every(
     (layer) => typeof layer.minzoom === "number" && Number.isFinite(layer.minzoom) && layer.minzoom >= 1,
   ),
-  `every MLT symbol layer must carry an explicit minzoom >= 1 (got ${guardedSymbols
+  `every MLT label layer must carry an explicit minzoom >= 1 (got ${guardedSymbols
     .map((layer) => `${layer.id}:${layer.minzoom}`)
     .join(",")})`,
 );
@@ -806,6 +828,162 @@ expect(
 expect(
   mltLabelMinZoom({}, 12) === 12 && mltLabelMinZoom({ min_zoom: 9, max_zoom: 15 }, 12) === 12,
   "a fixture without zoom fields still produces a usable floor",
+);
+
+/* 7c — MLT point_symbols → the existing sprite atlas (Slice 4) ------------------------- */
+
+const spriteManifest = JSON.parse(read("src/assets/symbols/sprite-manifest.json"));
+const atlasIds = new Set((spriteManifest.symbols ?? []).map((sprite) => sprite.symbol_id));
+expect(atlasIds.size === 52, `the sprite atlas is 52 core sprites (got ${atlasIds.size})`);
+const mappedNames = Object.keys(MLT_SYMBOL_SPRITES);
+expect(mappedNames.length === 22, `22 measured symbol_names map 1:1 (got ${mappedNames.length})`);
+expect(mappedNames.every((name) => !name.includes(",")), "no mapped symbol_name may be comma-joined");
+expect(mappedNames.every((name) => /^[A-Z0-9]+$/.test(name)), "every mapped key is an uppercase tile57 id");
+const missingSprites = Object.entries(MLT_SYMBOL_SPRITES).filter(([, sprite]) => !atlasIds.has(sprite));
+expect(
+  missingSprites.length === 0,
+  `every mapped sprite must exist in the atlas (not found: ${missingSprites.map(([n, s]) => `${n}→${s}`).join(",")})`,
+);
+expect(atlasIds.has(MLT_SYMBOL_ICON_DEFAULT), "the icon match default must be a registered sprite");
+expect(
+  MLT_SUPPRESSED_SYMBOLS.join(",") === "LNDARE01,INFORM01,BCNSTK02",
+  "the measured anchors and the duplicate stake-beacon record are the suppressed set",
+);
+expect(
+  MLT_SUPPRESSED_SYMBOLS.every((name) => !(name in MLT_SYMBOL_SPRITES)),
+  "a suppressed anchor must never also be mapped to a sprite",
+);
+expect(
+  isSuppressedPointSymbol("INFORM01") && !isSuppressedPointSymbol("BCNLAT21"),
+  "suppression is exact",
+);
+for (const [name, sprite] of [
+  ["BCNLAT21", "beacon_lat_starboard_stake"],
+  ["BCNLAT22", "beacon_lat_port_stake"],
+  ["BOYCAN11", "buoy_lat_port_can"],
+  ["LIGHTS11", "light_red"],
+  ["LIGHTS12", "light_green"],
+  ["WRECKS05", "wreck_dangerous"],
+  ["OBSTRN11", "obstruction_wellhead"],
+  ["DAYTRI01", "daymark"],
+  ["PILPNT02", "pilot_boarding"],
+]) {
+  expect(MLT_SYMBOL_SPRITES[name] === sprite, `${name} must map to ${sprite}`);
+}
+expect(spriteForPointSymbol("BCNLAT21") === "beacon_lat_starboard_stake", "a mapped name resolves");
+expect(spriteForPointSymbol("LNDARE01") === null, "a suppressed anchor resolves to no sprite");
+expect(spriteForPointSymbol("SAFCON01,SAFCON68") === null, "the comma-joined SAFCON pair has no sprite");
+expect(
+  spriteForPointSymbol("BCNSTK02") === null && isSuppressedPointSymbol("BCNSTK02"),
+  "the duplicate stake-beacon BCNSTK02 has no sprite and is suppressed from the dots",
+);
+expect(
+  spriteForPointSymbol("NOPE") === null && spriteForPointSymbol(undefined) === null,
+  "an unknown or absent symbol_name answers null",
+);
+expect(
+  spriteForPointSymbol("WRECKS05,SAFCON68") === "wreck_dangerous",
+  "a comma-joined value resolves through its mapped part",
+);
+expect(
+  JSON.stringify(splitSymbolNames("SAFCON01,SAFCON68")) === JSON.stringify(["SAFCON01", "SAFCON68"]),
+  "a comma-joined symbol_name splits into its ids",
+);
+expect(
+  JSON.stringify(splitSymbolNames(" WRECKS05 , SAFCON68 ")) ===
+    JSON.stringify(["WRECKS05", "SAFCON68"]),
+  "the split parts are trimmed",
+);
+expect(
+  splitSymbolNames("").length === 0 &&
+    splitSymbolNames(null).length === 0 &&
+    splitSymbolNames(7).length === 0,
+  "an empty or non-string symbol_name answers an empty list",
+);
+expect(
+  JSON.stringify(circleExcludedSymbolNames()) ===
+    JSON.stringify([...mappedNames, ...MLT_SUPPRESSED_SYMBOLS].sort()),
+  "the circle exclusion is mapped ∪ suppressed",
+);
+expect(
+  JSON.stringify(mappedSymbolNames()) === JSON.stringify(mappedNames),
+  "the icon filter names are exactly the table keys",
+);
+
+const iconLayer = mltLayers.find((layer) => layer.id === "mlt-point-symbols-icons");
+const dotLayer = mltLayers.find((layer) => layer.id === "mlt-point-symbols");
+expect(
+  iconLayer !== undefined && iconLayer.type === "symbol" && iconLayer["source-layer"] === "point_symbols",
+  "mlt-point-symbols-icons must be a symbol layer over point_symbols",
+);
+expect(
+  JSON.stringify(iconLayer.layout["icon-image"]) === JSON.stringify(pointSymbolIconExpression()),
+  "the icon layer must carry the measured symbol_name match expression",
+);
+const iconExprJson = JSON.stringify(pointSymbolIconExpression());
+expect(
+  iconExprJson.includes('"match"') && mappedNames.every((name) => iconExprJson.includes(`"${name}"`)),
+  "the icon match must name every mapped symbol_name",
+);
+expect(
+  iconExprJson.endsWith(`"${MLT_SYMBOL_ICON_DEFAULT}" ]]`) ||
+    iconExprJson.includes(`,"${MLT_SYMBOL_ICON_DEFAULT}"]`),
+  "the icon match must fall back to a registered sprite",
+);
+expect(
+  JSON.stringify(iconLayer.filter) === JSON.stringify(pointSymbolIconFilter()),
+  "only mapped symbol_names may draw a sprite",
+);
+expect(
+  JSON.stringify(dotLayer.filter) === JSON.stringify(pointSymbolCircleFilter()),
+  "the dot layer must carry the circle filter",
+);
+const dotFilterJson = JSON.stringify(dotLayer.filter);
+expect(
+  dotFilterJson.includes('"!"') && dotFilterJson.includes("LNDARE01") && dotFilterJson.includes("INFORM01"),
+  "the suppressed anchors must be excluded from the dots too",
+);
+expect(
+  dotFilterJson.includes("BCNSTK02"),
+  "the duplicate stake-beacon record must be excluded from the placeholder dots",
+);
+expect(
+  !dotFilterJson.includes("WRECKS01") && !dotFilterJson.includes("MORFAC03"),
+  "the standalone mixed names must NOT be excluded from the dots — they keep the neutral mark",
+);
+expect(
+  circleExcludedSymbolNames().includes("BCNSTK02") &&
+    !circleExcludedSymbolNames().includes("LIGHTS13"),
+  "BCNSTK02 is suppressed; LIGHTS13 is neither mapped nor suppressed",
+);
+expect(
+  dotLayer.paint["circle-color"] === palette.contour &&
+    dotLayer.paint["circle-color"] !== palette.navaid,
+  "the placeholder dot must be the neutral contour grey — never the CHYLW navaid yellow",
+);
+expect(
+  JSON.stringify(dotLayer.paint["circle-radius"]).includes("1.4"),
+  "the placeholder dot stays smaller than the sprites it sits under",
+);
+const daymarkSvg = read("src/assets/symbols/svg/daymark.svg");
+expect(
+  !daymarkSvg.includes("chart-navaid") && daymarkSvg.includes("chart-text"),
+  "the daymark sprite must use chart ink (Chart No. 1), not the CHYLW navaid yellow",
+);
+expect(
+  iconLayer.layout["icon-anchor"] === "center" &&
+    iconLayer.layout["icon-allow-overlap"] === true &&
+    iconLayer.layout["icon-ignore-placement"] === true,
+  "the sprite layer must follow the MVT sprite conventions",
+);
+expect(
+  !JSON.stringify(iconLayer.layout["icon-size"]).includes("scale") &&
+    !JSON.stringify(dotLayer.paint).includes("scale"),
+  "point_symbols.scale (a measured constant) must never drive icon-size or circle-radius",
+);
+expect(
+  iconLayer.minzoom === undefined,
+  "the sprite layer keeps the source zoom range — it is a mark, not a label",
 );
 
 /* 8 — brightness paint coalescing (one requestAnimationFrame per burst) ---------------- */
@@ -856,6 +1034,15 @@ expect(
 expect(
   styleModule.includes("row.min_zoom"),
   "the label floor must be ChartCoverage.min_zoom (the effective band floor)",
+);
+// MVT isolation: the S-57 chart keeps its own sprite specs and never reaches the MLT symbol table.
+expect(
+  !styleModule.includes("pointSymbolIconExpression") && !styleModule.includes("chartMltSymbols"),
+  "the MVT path must not use the MLT point-symbol mapping",
+);
+expect(
+  (styleModule.match(/chartSymbolLayer\(/g) ?? []).length >= 50,
+  "the MVT sprite layers must be untouched (57 symbol specs)",
 );
 
 /* 6 — click-to-inspect: filter, dedupe, s57 parse, cap, and the view wiring ----------- */
@@ -989,7 +1176,7 @@ if (problems.length > 0) {
 console.log(
   `Chart view-switch OK — ${checks} unit checks (single match, out-of-bounds, zoom mismatch, ` +
     "overlap tie-break, band priority, viewport fallback, MLT encoding + layer group + measured " +
-    "color_token table/dash/width/text, click-to-inspect filter/dedupe/s57/cap); ChartView " +
-    "debounced moveend/zoomend auto-switch with programmatic-move + pending-target guards; " +
-    "single active archive preserved.",
+    "color_token/dash/width/text + point_symbols sprite mapping, click-to-inspect " +
+    "filter/dedupe/s57/cap); ChartView debounced moveend/zoomend auto-switch with " +
+    "programmatic-move + pending-target guards; single active archive preserved.",
 );

@@ -27,11 +27,18 @@
  *   • **Text and soundings are labels (Slice 3).**  `text` renders `["get","text"]`, `soundings`
  *     renders `["to-string",["get","depth"]]` behind a numeric filter, both in the embedded
  *     `Noto Sans Regular` stack (U+0000–U+00FF — every one of the 1,614 measured labels is in it).
+ *   • **Point symbols use the registered sprite atlas where the variant is 1:1 (Slice 4).**
+ *     `point_symbols` is drawn twice: a neutral dot for every mark without a sprite, and a symbol
+ *     layer whose `icon-image` matches the 22 `symbol_name` values `chartMltSymbols` maps onto the
+ *     existing 52 core sprites.  `LNDARE01` / `INFORM01` anchors and the duplicate `BCNSTK02`
+ *     record are suppressed, the five remaining mixed names keep the dot, and the measured
+ *     constant `point_symbols.scale` is never a size.
  *
  * Colour comes from the same `ChartPalette` roles as the MVT layers (`--chart-*` tokens, resolved
  * by scheme) — this module owns no colour of its own (Rule 7).
  */
 import { haloFor, type ChartColorRole, type ChartPalette } from "./chartPalette.ts";
+import type { FilterSpecification } from "maplibre-gl";
 import {
   CHART_COLOR_TOKEN_ROLES,
   CHART_HALO_TOKEN_ROLES,
@@ -42,6 +49,11 @@ import {
   layerFallbackRole,
   tokenColorPairs,
 } from "./chartColorTokens.ts";
+import {
+  pointSymbolCircleFilter,
+  pointSymbolIconExpression,
+  pointSymbolIconFilter,
+} from "./chartMltSymbols.ts";
 import { CHART_FONT_STACK } from "./chartFonts.ts";
 import type { ChartStyle } from "./chartStyle";
 import type { ChartArchiveInfo } from "./types";
@@ -341,18 +353,49 @@ export function mltChartLayers(
   }
 
   if (present.has(MLT_SOURCE_LAYERS.pointSymbols)) {
-    layers.push({
-      id: "mlt-point-symbols",
-      type: "circle",
-      source: CHART_SOURCE_ID,
-      "source-layer": MLT_SOURCE_LAYERS.pointSymbols,
-      paint: {
-        "circle-color": palette.navaid,
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 2, 15, 3.6],
-        "circle-stroke-color": palette.rim,
-        "circle-stroke-width": 1,
+    // Two passes over the same source-layer: the neutral dot for every mark with no sprite (the
+    // five remaining mixed symbol names plus every unmapped class), then the registered sprite for
+    // the 22 symbol names whose S-57 variant is 1:1 (`chartMltSymbols`).  `LNDARE01` / `INFORM01`
+    // anchors and the duplicate `BCNSTK02` stake-beacon record are in neither — they are
+    // suppressed (75 % of all point features are the anchors alone).  The measured
+    // `point_symbols.scale` is a constant (0.0283 on all 16,585 features), so it is deliberately
+    // NOT a size here; the icon-size ramp matches the MVT sprite layers.
+    layers.push(
+      {
+        id: "mlt-point-symbols",
+        type: "circle",
+        source: CHART_SOURCE_ID,
+        "source-layer": MLT_SOURCE_LAYERS.pointSymbols,
+        filter: pointSymbolCircleFilter() as FilterSpecification,
+        paint: {
+          // A NEUTRAL fallback mark, never a symbol colour: `--chart-navaid` is CHYLW (the yellow
+          // special-mark colour), so a co-located placeholder read as a yellow chart symbol over
+          // the sprites.  `contour` is the shipped neutral grey, and the dot is smaller than the
+          // sprites it sits under.
+          "circle-color": palette.contour,
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 1.4, 15, 2.4],
+          "circle-stroke-color": palette.rim,
+          "circle-stroke-width": 0.8,
+        },
       },
-    });
+      {
+        id: "mlt-point-symbols-icons",
+        type: "symbol",
+        source: CHART_SOURCE_ID,
+        "source-layer": MLT_SOURCE_LAYERS.pointSymbols,
+        filter: pointSymbolIconFilter() as FilterSpecification,
+        layout: {
+          "icon-image": pointSymbolIconExpression() as SymbolLayout["icon-image"],
+          // The MVT sprite conventions (`chartSymbolLayer` in chartStyle): centred on the pivot,
+          // drawn even where marks collide, and the same zoom size ramp.  The icons are already in
+          // the atlas (`applyChartSymbolImages`, re-applied after every setStyle).
+          "icon-anchor": "center",
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
+          "icon-size": ["interpolate", ["linear"], ["zoom"], 11, 0.7, 15, 1],
+        },
+      },
+    );
   }
 
   if (present.has(MLT_SOURCE_LAYERS.soundings)) {

@@ -2867,3 +2867,37 @@
   Tile57 `symbol_name` sprite pack (63 ids) · `point_symbols.scale` · `area_patterns.pattern_name`
   · payload-cache cleanup on overwrite (`sources/openwaters/<cell>/<oldrev>/`) · directly-picked
   MLT title fallback (`coverage.name` as the display title when the catalog has none).
+
+## [2026-12-21] Slice 4 — point_symbols onto the existing sprite atlas (and the yellow-square fix)
+
+- **Measured first:** `point_symbols` carries `<S57_CLASS><variant>` `symbol_name` values (63) whose
+  variant lives in the `s57` **JSON string** (`CATLAM`, `BCNSHP`, `BOYSHP`, `COLOUR`, `CATWRK`,
+  `CATOBS`, `CATSPM`, `CATMOR`, `CATOFP`) — a MapLibre expression cannot read it.  Joining each
+  name's measured attribute values against the existing MVT `symbolMarkLayers` rules (with a
+  missing-attribute bucket) gives **22 names → one sprite for every feature** (794 features) and
+  **six names mixed inside one id** (394) that stay on the neutral dot.  `point_symbols.scale` is a
+  constant (0.0283 on all 16,585 features), never a size.
+- **Decision:** `chartMltSymbols.ts` (pure, gate-loadable) owns the table, `splitSymbolNames`
+  (comma-joined `SAFCON01,SAFCON68`), `spriteForPointSymbol`, the suppressed list and the three
+  expressions.  `mlt-point-symbols` becomes the circle (dot for unmapped) plus
+  `mlt-point-symbols-icons` (symbol layer, `icon-image` = `match`, MVT `icon-*` conventions, no
+  `minzoom` — a mark, not a label).
+- **Rationale:** the variant cannot be read at render time, so only a 1:1 name is a sound key; a
+  wrong hazard icon is worse than a neutral dot, and the sprites are already registered by
+  `applyChartSymbolImages` (no new asset, no dependency).
+- **Decision (yellow square over "Light 38 / 40"):** measured five co-located records — DAYTRI21/01
+  (`daymark`), LIGHTS11 (`light_red`), BCNLAT21 (beacon stake) and the unmapped **BCNSTK02** (yellow
+  placeholder circle).  `BCNSTK02` joins `MLT_SUPPRESSED_SYMBOLS` (measured: 0 of 100 aid clusters
+  lose their only mark; 76 keep a mapped sprite, 24 a companion dot), the placeholder circle becomes
+  neutral `contour` at 1.4–2.4 px (never the CHYLW `navaid` yellow), and `daymark.svg` is recoloured
+  from `--chart-navaid` to chart ink `--chart-text` (Chart No. 1 draws daymarks in black; tile57's
+  `DAYSQR` is green/port and `DAYTRI` red/starboard).
+- **Audit (follow-ups, named):** `daymark` shape is square for both DAYSQR and DAYTRI (author
+  `daymark_port_square` green / `daymark_starboard_triangle` red); `topmark`, `pilot_boarding`,
+  `racon`, `fog_signal`, `mooring_dolphin`/`mooring_post` still use CHYLW where Chart No. 1 expects
+  black/magenta; light sprites are 8-point stars; `buoy_isolated_danger` is red-only.
+- **Verification:** `cargo test --lib` 237 passed / 0 failed / 2 ignored; `cargo check --all-targets`
+  0 warnings; `npx tsc --noEmit` 0; `check:view` 215 checks; `check:display` 228; `check:palette`,
+  `check:tokens` 145/4, `check:symbols`, `check:telemetry`, `check:catalog` OK; `npm run build` exit
+  0 (157 modules); `git diff --check` clean.  Review pass fixed three stale comments (the six→five
+  mixed names and the BCNSTK02 suppression) so the docs match the code.
