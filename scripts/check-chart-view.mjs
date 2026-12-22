@@ -71,8 +71,10 @@ import {
 } from "../src/chartMltStyle.ts";
 import {
   CHART_INSPECT_SOURCE,
+  INSPECT_DEPTH_KEYS,
   INSPECT_EXCLUDED_SOURCE_LAYERS,
   MAX_INSPECT_ROWS,
+  formatInspectFact,
   formatInspectValue,
   inspectAt,
   inspectRows,
@@ -1289,6 +1291,46 @@ expect(
 expect(
   inspectAt(many, { longitude: 0, latitude: 0 }, 10).dropped === 20,
   "the 40-row cap is reported as dropped hits, not hidden",
+);
+
+// Sounding readouts: the operator's depth unit and rounding render a depth fact, and nothing else.
+const metresReadout = { unit: "m", round: false };
+const feetReadout = { unit: "ft", round: false };
+const feetRounded = { unit: "ft", round: true };
+expect(
+  INSPECT_DEPTH_KEYS.includes("drval1") &&
+    INSPECT_DEPTH_KEYS.includes("drval2") &&
+    INSPECT_DEPTH_KEYS.includes("valdco") &&
+    INSPECT_DEPTH_KEYS.every((key) => key === key.toLowerCase()),
+  "the depth keys cover DEPARE drval1/drval2 and DEPCNT valdco, stored lowercase so the match is case-insensitive",
+);
+expect(
+  formatInspectFact({ key: "depth", value: "19.3" }, metresReadout).value === "19.3 m",
+  "a sounding depth formats in chart metres by default",
+);
+expect(
+  formatInspectFact({ key: "DEPTH", value: "19.3" }, feetReadout).value === "63.3 ft",
+  "an S-57 DEPTH converts to the operator's feet",
+);
+expect(
+  formatInspectFact({ key: "drval1", value: "12.3" }, feetRounded).value === "40 ft",
+  "a rounded readout drops the decimal in the operator's unit",
+);
+expect(
+  formatInspectFact({ key: "valdco", value: "5.5" }, { unit: "m", round: true }).value === "6 m",
+  "a rounded metre readout keeps the metre unit",
+);
+expect(
+  formatInspectFact({ key: "color_token", value: "DEPVS" }, feetRounded).value === "DEPVS",
+  "a non-depth fact is untouched by the sounding unit",
+);
+expect(
+  formatInspectFact({ key: "depth", value: "no depth" }, feetRounded).value === "no depth",
+  "a depth that is not a number is kept verbatim rather than invented",
+);
+expect(
+  formatInspectFact({ key: "depth", value: "" }, feetRounded).value === "",
+  "an absent depth stays absent",
 );
 
 for (const needle of [

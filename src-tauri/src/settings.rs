@@ -26,6 +26,14 @@ pub const BRIGHTNESS_MAX: f64 = 1.0;
 pub const STALE_DAYS_MIN: i64 = 0;
 pub const STALE_DAYS_MAX: i64 = 3650;
 pub const STALE_DAYS_DEFAULT: i64 = 180;
+/// Display-unit vocabularies — each mirrors a union type in `src/types.ts` (`DistanceUnit`,
+/// `DepthUnit`, `SpeedUnit`), so an unknown identifier on disk falls back to the first entry.
+pub const DISTANCE_UNITS: [&str; 2] = ["nm", "km"];
+pub const DEPTH_UNITS: [&str; 2] = ["m", "ft"];
+pub const SPEED_UNITS: [&str; 2] = ["kt", "kmh"];
+/// Reserved placeholder for the meteorological units preference: no vocabulary exists yet, so
+/// nothing validates or reads it — the field exists so the persisted record already has its slot.
+pub const METEOROLOGY_UNITS_PLACEHOLDER: &str = "";
 /// Settings file name inside the app data directory.
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
 
@@ -69,6 +77,17 @@ pub struct AppSettings {
     /// Show the bottom-right `+` / `−` zoom buttons on the chart surface.  Defaults to `true`
     /// (visible) — the map-chrome visibility switch the future menu reads as well.
     pub chart_zoom_controls: bool,
+    /// Distance display unit: "nm" | "km".
+    pub units_distance: String,
+    /// Depth / sounding display unit: "m" | "ft".  S-57 depths are metres; the readout converts.
+    pub units_depth: String,
+    /// Speed display unit: "kt" | "kmh".
+    pub units_speed: String,
+    /// Round sounding depths to whole display units.  A readout preference — the chart's own
+    /// tile labels are untouched (their unit is the archive's encoding).
+    pub round_soundings: bool,
+    /// Reserved placeholder for the meteorological units preference (no vocabulary yet).
+    pub meteorology_units: String,
     /// Master switch for every audible cue.
     pub alerts_enabled: bool,
     /// Cue on a provider swap.
@@ -99,6 +118,11 @@ impl Default for AppSettings {
             chart_stale_after_days: STALE_DAYS_DEFAULT,
             chart_conversion_auto: false,
             chart_zoom_controls: true,
+            units_distance: DISTANCE_UNITS[0].to_string(),
+            units_depth: DEPTH_UNITS[0].to_string(),
+            units_speed: SPEED_UNITS[0].to_string(),
+            round_soundings: false,
+            meteorology_units: METEOROLOGY_UNITS_PLACEHOLDER.to_string(),
             alerts_enabled: true,
             alert_provider_switch: true,
             alert_link_loss: true,
@@ -170,6 +194,18 @@ impl AppSettings {
         self.chart_stale_after_days = self
             .chart_stale_after_days
             .clamp(STALE_DAYS_MIN, STALE_DAYS_MAX);
+        // An unknown unit identifier falls back to the first entry (the chart's own convention:
+        // nm / m / kt).  `meteorology_units` is a placeholder with no vocabulary to validate
+        // against, so it is carried through untouched and nothing reads it yet.
+        if !DISTANCE_UNITS.contains(&self.units_distance.as_str()) {
+            self.units_distance = DISTANCE_UNITS[0].to_string();
+        }
+        if !DEPTH_UNITS.contains(&self.units_depth.as_str()) {
+            self.units_depth = DEPTH_UNITS[0].to_string();
+        }
+        if !SPEED_UNITS.contains(&self.units_speed.as_str()) {
+            self.units_speed = SPEED_UNITS[0].to_string();
+        }
         // The UI theme follows the chart scheme (Day → light, Dusk/Night → dark), so the two
         // persisted fields cannot disagree: dashboard, Settings window and native chrome follow
         // one control.
@@ -340,5 +376,74 @@ mod tests {
         let auto: AppSettings =
             serde_json::from_str(r#"{"chart_conversion_auto":true}"#).expect("auto JSON");
         assert!(auto.normalized().chart_conversion_auto);
+    }
+
+    #[test]
+    fn legacy_settings_get_the_default_mariner_units() {
+        let parsed: AppSettings =
+            serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy settings.json parses");
+        assert_eq!(parsed.units_distance, "nm");
+        assert_eq!(parsed.units_depth, "m");
+        assert_eq!(parsed.units_speed, "kt");
+        assert!(!parsed.round_soundings, "soundings are not rounded by default");
+        assert_eq!(parsed.meteorology_units, METEOROLOGY_UNITS_PLACEHOLDER);
+        let defaults = AppSettings::default();
+        assert_eq!(defaults.units_distance, "nm");
+        assert_eq!(defaults.units_depth, "m");
+        assert_eq!(defaults.units_speed, "kt");
+        assert!(!defaults.round_soundings);
+        assert_eq!(defaults.meteorology_units, "");
+    }
+
+    #[test]
+    fn unknown_unit_identifiers_fall_back_to_the_chart_convention() {
+        let settings = AppSettings {
+            units_distance: "miles".to_string(),
+            units_depth: "fathom".to_string(),
+            units_speed: "mph".to_string(),
+            round_soundings: true,
+            meteorology_units: "knots-and-degrees".to_string(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(settings.units_distance, "nm");
+        assert_eq!(settings.units_depth, "m");
+        assert_eq!(settings.units_speed, "kt");
+        // A preference that was explicitly set stays set — normalization only rejects bad keys.
+        assert!(settings.round_soundings);
+        // The meteorology slot is a placeholder: no vocabulary exists, so it is carried through.
+        assert_eq!(settings.meteorology_units, "knots-and-degrees");
+    }
+
+    #[test]
+    fn mariner_units_round_trip_and_survive_an_older_record() {
+        let chosen = AppSettings {
+            units_distance: "km".to_string(),
+            units_depth: "ft".to_string(),
+            units_speed: "kmh".to_string(),
+            round_soundings: true,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(chosen.units_distance, "km");
+        assert_eq!(chosen.units_depth, "ft");
+        assert_eq!(chosen.units_speed, "kmh");
+        assert!(chosen.round_soundings);
+
+        let json = serde_json::to_string(&chosen).expect("settings serialize");
+        let reparsed: AppSettings = serde_json::from_str(&json).expect("settings reparse");
+        assert_eq!(reparsed.units_distance, "km");
+        assert_eq!(reparsed.units_depth, "ft");
+        assert_eq!(reparsed.units_speed, "kmh");
+        assert!(reparsed.round_soundings);
+
+        // A record written before the units fields existed keeps the chosen values it does carry.
+        let partial: AppSettings =
+            serde_json::from_str(r#"{"units_depth":"ft"}"#).expect("partial JSON");
+        let partial = partial.normalized();
+        assert_eq!(partial.units_depth, "ft");
+        assert_eq!(partial.units_distance, "nm");
+        assert_eq!(partial.units_speed, "kt");
+        assert!(!partial.round_soundings);
     }
 }

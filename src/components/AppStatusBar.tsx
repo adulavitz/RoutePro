@@ -16,11 +16,12 @@ import { Badge, cx } from "./ui";
  *                  monospace counter once the backend reports a determinate progress.  There is no
  *                  permanent "Ready." indicator: an idle bar says nothing rather than narrating
  *                  that nothing is happening.
- *   • **right**  — the **chart telemetry strip**: steady read-only chart facts (archive title, ID,
- *                  zoom range, tile compression, soundings lamp) as plain text with hairline
- *                  dividers, tabular digits and fixed slots (ui-standards §7).  Read-only telemetry
- *                  never wears `Badge`; the live cursor/camera readouts stay on the map's HUD
- *                  capsule, which is rAF-coalesced for pointer rate.
+ *   • **right**  — the **chart telemetry strip**: steady read-only chart facts (archive title,
+ *                  sounding datum — `not recorded` when the cell states none — zoom range and the
+ *                  sounding unit beside the soundings lamp) as plain text with hairline dividers,
+ *                  tabular digits and fixed slots (ui-standards §7).  Read-only telemetry never
+ *                  wears `Badge`; the live cursor/camera readouts stay on the map's HUD capsule,
+ *                  which is rAF-coalesced for pointer rate.
  *
  * Rule 7: this is application chrome built from an approved primitive (`Badge`) plus token-styled
  * spans; every class lives in `App.css` and references design tokens only — there is no raw colour

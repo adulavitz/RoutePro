@@ -12,8 +12,8 @@
  */
 import { useEffect, useRef } from "react";
 
-import type { ChartInspectRow } from "../chartInspect";
-import { formatLatitude, formatLongitude } from "../chartTelemetry";
+import { formatInspectFact, type ChartInspectRow } from "../chartInspect";
+import { formatLatitude, formatLongitude, type SoundingDisplay } from "../chartTelemetry";
 import { Button, Card, CardBody, CardHeader } from "./ui";
 
 export interface ChartFeatureInspectorProps {
@@ -22,33 +22,47 @@ export interface ChartFeatureInspectorProps {
   dropped: number;
   point: { longitude: number; latitude: number };
   zoom: number;
+  /** The operator's sounding readout unit and rounding — depth facts are rendered through it. */
+  sounding: SoundingDisplay;
   onClose: () => void;
 }
 
 /** One feature: its layer and class as a heading, then its facts. */
-function InspectFeatureCard({ row }: { row: ChartInspectRow }) {
+function InspectFeatureCard({
+  row,
+  sounding,
+}: {
+  row: ChartInspectRow;
+  sounding: SoundingDisplay;
+}) {
   const heading = row.class_name ? `${row.source_layer} · ${row.class_name}` : row.source_layer;
   return (
     <article className="ui-stack ui-stack--tight chart-inspect__row" aria-label={heading}>
       <p className="ui-mono chart-inspect__heading">{heading}</p>
-      {row.properties.map((fact) => (
-        <div className="ui-defrow" key={`p-${fact.key}`}>
-          <span className="ui-defrow__label">{fact.key}</span>
-          <span className="ui-defrow__value">{fact.value}</span>
-        </div>
-      ))}
+      {row.properties.map((fact) => {
+        const shown = formatInspectFact(fact, sounding);
+        return (
+          <div className="ui-defrow" key={`p-${shown.key}`}>
+            <span className="ui-defrow__label">{shown.key}</span>
+            <span className="ui-defrow__value">{shown.value}</span>
+          </div>
+        );
+      })}
       {row.s57.length > 0 && (
         // Uncontrolled on purpose: an `open` prop would re-collapse a row the operator expanded
         // the moment the view re-renders (a status event, a scheme change).
         <details className="chart-inspect__more">
           <summary>S-57 attributes ({row.s57.length})</summary>
           <div className="ui-stack ui-stack--tight">
-            {row.s57.map((fact) => (
-              <div className="ui-defrow" key={`s-${fact.key}`}>
-                <span className="ui-defrow__label">{fact.key}</span>
-                <span className="ui-defrow__value">{fact.value}</span>
-              </div>
-            ))}
+            {row.s57.map((fact) => {
+              const shown = formatInspectFact(fact, sounding);
+              return (
+                <div className="ui-defrow" key={`s-${shown.key}`}>
+                  <span className="ui-defrow__label">{shown.key}</span>
+                  <span className="ui-defrow__value">{shown.value}</span>
+                </div>
+              );
+            })}
           </div>
         </details>
       )}
@@ -61,6 +75,7 @@ export function ChartFeatureInspector({
   dropped,
   point,
   zoom,
+  sounding,
   onClose,
 }: ChartFeatureInspectorProps) {
   const panelRef = useRef<HTMLElement | null>(null);
@@ -125,6 +140,7 @@ export function ChartFeatureInspector({
                 <InspectFeatureCard
                   key={`${row.source_layer}-${row.class_name}-${index}`}
                   row={row}
+                  sounding={sounding}
                 />
               ))
             )}

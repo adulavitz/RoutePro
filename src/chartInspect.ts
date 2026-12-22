@@ -27,6 +27,7 @@
  *   5. **Bounded.**  At most `MAX_INSPECT_ROWS` rows — a low-zoom click can hit hundreds.
  */
 import { CHART_SOURCE_ID, MLT_SOURCE_LAYERS } from "./chartMltStyle.ts";
+import { formatSoundingDepth, type SoundingDisplay } from "./chartTelemetry.ts";
 
 /** The only source whose features are chart content. */
 export const CHART_INSPECT_SOURCE = CHART_SOURCE_ID;
@@ -123,6 +124,37 @@ export function isInspectableFeature(feature: InspectFeatureLike): boolean {
   const layer = feature.sourceLayer ?? "";
   if (layer === "") return false;
   return !INSPECT_EXCLUDED_SOURCE_LAYERS.includes(layer);
+}
+
+/**
+ * The property keys whose value is a chart depth in metres: the MLT sounding `depth`, the S-57
+ * `DEPTH` bag entry, the DEPARE depth range (`drval1` / `drval2`) and the depth contour (`valdco`).
+ * Matched case-insensitively, so the MLT property and its S-57 twin read the same way.
+ */
+export const INSPECT_DEPTH_KEYS: ReadonlyArray<string> = [
+  "depth",
+  "drval1",
+  "drval2",
+  "valdco",
+];
+
+/**
+ * One inspected fact rendered for the operator's sounding unit and rounding.
+ *
+ * A depth key holding a finite number goes through `formatSoundingDepth` (chart metres → the
+ * operator's unit); every other fact — and a depth that is not a number — is returned untouched.
+ * The row keeps the raw text, so a unit change re-renders the same click instead of re-querying.
+ */
+export function formatInspectFact(
+  fact: ChartInspectFact,
+  sounding: SoundingDisplay,
+): ChartInspectFact {
+  if (!INSPECT_DEPTH_KEYS.includes(fact.key.toLowerCase())) return fact;
+  const text = fact.value.trim();
+  if (text === "") return fact;
+  const metres = Number(text);
+  if (!Number.isFinite(metres)) return fact;
+  return { key: fact.key, value: formatSoundingDepth(metres, sounding) };
 }
 
 /**

@@ -10,7 +10,7 @@
  * non-finite number or an out-of-range coordinate — never a fabricated zero (Rule 8).
  */
 
-import type { ChartArchiveInfo } from "./types";
+import type { ChartArchiveInfo, DepthUnit } from "./types";
 
 /** What a slot shows when there is no honest value yet (pointer off the map, before the map exists). */
 export const TELEMETRY_PLACEHOLDER = "—";
@@ -177,9 +177,44 @@ export function formatScale(latitude: number, zoom: number): string {
   return `1:${groupThousands(rounded)}`;
 }
 
+/* Sounding readouts — the operator's depth unit and rounding (`units_depth` + `round_soundings` in
+   `AppSettings`).  S-57 encodes every chart depth in metres, so the conversion is one exact factor
+   (the international foot, 0.3048 m) and the chart's own tile labels are left as the archive
+   encoded them: only the readouts speak the operator's unit. */
+
+/** International foot — the exact definition (0.3048 m). */
+export const METRES_PER_FOOT = 0.3048;
+
+/** The operator's sounding readout unit and rounding, derived once from the settings record. */
+export interface SoundingDisplay {
+  /** `m` (chart metres, unconverted) or `ft` (converted). */
+  unit: DepthUnit;
+  /** Round the value to whole display units. */
+  round: boolean;
+}
+
+/**
+ * One chart depth in metres → the readout string: `12.3 m`, `12 m` (rounded), `40.4 ft`,
+ * `40 ft` (rounded).  A non-finite depth answers `TELEMETRY_PLACEHOLDER` — never a fabricated
+ * zero (Rule 8).
+ */
+export function formatSoundingDepth(metres: number, display: SoundingDisplay): string {
+  if (!Number.isFinite(metres)) return TELEMETRY_PLACEHOLDER;
+  const feet = display.unit === "ft";
+  const converted = feet ? metres / METRES_PER_FOOT : metres;
+  if (display.round) return `${Math.round(converted)} ${display.unit}`;
+  // A converted value carries division noise, so it is trimmed to one decimal; a metre value is
+  // printed as the chart stated it (S-57 depths carry at most one decimal).
+  const text = feet ? String(Math.round(converted * 10) / 10) : String(converted);
+  return `${text} ${display.unit}`;
+}
+
 /* Chart status telemetry — the steady facts the status bar strip displays and the warning flags it
    carries as Badges (`ui-standards.md` §7).  Pure, like everything else here: `ChartView` owns the
    archive/coverage state and publishes the result through the status contract. */
+
+/** What the strip prints when a cell records no sounding datum — never a guessed datum (Rule 8). */
+export const DATUM_NOT_RECORDED = "not recorded";
 
 /** The coverage states the chart reports for the live view. */
 export type ChartCoverageState = "in" | "below-scale" | "outside";
@@ -217,15 +252,18 @@ export function coverageNotice(archive: ChartArchiveInfo, state: ChartCoverageSt
 }
 
 /**
- * The status bar's chart telemetry for one archive + coverage state.
+ * The status bar's chart telemetry for one archive + coverage state + sounding readout.
  *
  * Warning flags are the three actionable/fault states (no archive, below scale, outside coverage);
- * everything else is plain telemetry text — the fixed strip order is Chart | ID | z | Tiles |
- * Soundings, and no value is invented when there is no archive to describe.
+ * everything else is plain telemetry text — the fixed strip order is Chart | Datum | z | Soundings,
+ * and no value is invented when there is no archive to describe.  The sounding stat carries the
+ * operator's unit (the strip states what the soundings readouts speak; the lamp says soundings are
+ * present) and is absent for an archive that records none.
  */
 export function chartStatusTelemetry(
   archive: ChartArchiveInfo | null,
   coverage: ChartCoverageState,
+  sounding: SoundingDisplay,
 ): ChartTelemetry {
   const flags: ChartTelemetryFlag[] = [];
   if (archive === null) {
@@ -244,12 +282,20 @@ export function chartStatusTelemetry(
   }
   const stats: ChartTelemetryStat[] = [
     { id: "chart-title", label: "Chart", value: archive.title },
-    { id: "chart-id", label: "ID", value: archive.archive_id },
+    {
+      id: "chart-datum",
+      label: "Datum",
+      value: archive.sounding_datum.trim() || DATUM_NOT_RECORDED,
+    },
     { id: "chart-zoom", label: "z", value: `${archive.min_zoom}–${archive.max_zoom}` },
-    { id: "chart-tiles", label: "Tiles", value: archive.archive_tile_compression },
   ];
   if (archive.has_soundings) {
-    stats.push({ id: "chart-soundings", label: "Soundings", value: "", lamp: true });
+    stats.push({
+      id: "chart-soundings",
+      label: "Soundings",
+      value: sounding.unit,
+      lamp: true,
+    });
   }
   return { flags, stats };
 }

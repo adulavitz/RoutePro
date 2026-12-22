@@ -9,6 +9,15 @@ import type { ColorScheme } from "./chartPalette";
 
 export type Theme = "dark" | "light";
 
+/** Distance display unit — mirrors `DISTANCE_UNITS` in `src-tauri/src/settings.rs`. */
+export type DistanceUnit = "nm" | "km";
+
+/** Depth / sounding display unit — mirrors `DEPTH_UNITS`.  Chart depths are encoded in metres. */
+export type DepthUnit = "m" | "ft";
+
+/** Speed display unit — mirrors `SPEED_UNITS`. */
+export type SpeedUnit = "kt" | "kmh";
+
 /** Every field the Settings window can change; timestamps are i64 epoch seconds (Rule 3). */
 export interface AppSettings {
   /** Derived from `chart_scheme` by Rust `normalized()` — Day → light, Dusk/Night → dark. */
@@ -23,6 +32,16 @@ export interface AppSettings {
   chart_conversion_auto: boolean;
   /** Show the bottom-right `+` / `−` zoom buttons on the chart surface (default: visible). */
   chart_zoom_controls: boolean;
+  /** Distance display unit (`nm` | `km`) — persisted now, read by the distance readouts. */
+  units_distance: DistanceUnit;
+  /** Depth / sounding display unit (`m` | `ft`) — the sounding readouts convert from metres. */
+  units_depth: DepthUnit;
+  /** Speed display unit (`kt` | `kmh`) — persisted now, read by the speed readouts. */
+  units_speed: SpeedUnit;
+  /** Round sounding depths to whole display units (the chart's own tile labels stay as encoded). */
+  round_soundings: boolean;
+  /** Reserved placeholder for meteorological units — no vocabulary yet, nothing reads it. */
+  meteorology_units: string;
   alerts_enabled: boolean;
   alert_provider_switch: boolean;
   alert_link_loss: boolean;
@@ -43,6 +62,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   chart_stale_after_days: 180,
   chart_conversion_auto: false,
   chart_zoom_controls: true,
+  units_distance: "nm",
+  units_depth: "m",
+  units_speed: "kt",
+  round_soundings: false,
+  meteorology_units: "",
   alerts_enabled: true,
   alert_provider_switch: true,
   alert_link_loss: true,

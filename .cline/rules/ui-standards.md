@@ -246,10 +246,16 @@ alerts. Four rules apply to every one of them:
    beside the text that carries the fact). `Badge` / pill chrome is reserved for **actionable**
    states, **faults** and **warnings** (below chart scale, outside coverage, no chart archive, an
    offline preview flag, a failed load). A read-only fact never wears `Badge`. The chart's steady
-   telemetry lives in the **status bar strip** (`app__statusbar__right`: archive title, ID, zoom
-   range, tile compression, soundings lamp) with its warning states as `Badge` flags in the left
-   slot (`app__statusbar__left`), published by `chartStatusTelemetry` in `src/chartTelemetry.ts`;
-   the live cursor/camera readouts stay on the HUD capsule.
+   telemetry lives in the **status bar strip** (`app__statusbar__right`: archive title, sounding
+   **datum** — `not recorded` when the cell states none — zoom range and the **sounding unit** with
+   its soundings lamp) with its warning states as `Badge` flags in the left slot
+   (`app__statusbar__left`), published by `chartStatusTelemetry` in `src/chartTelemetry.ts`; the
+   live cursor/camera readouts stay on the HUD capsule. Sounding readouts speak the operator's
+   depth unit and rounding (`units_depth` / `round_soundings` in `AppSettings`, both validated in
+   Rust): one shared formatter (`formatSoundingDepth`) converts chart metres to the chosen unit,
+   the strip states the unit and the click-to-inspect panel renders each depth fact through it —
+   the chart's own tile labels stay in the archive's encoded unit, because the MVT/MLT layer
+   expressions are pinned by `check:view`.
 2. **Zero-reflow readouts.** Every live numeric readout — cursor lat/lon, zoom, scale, a
    status-bar counter or stat — sets `font-variant-numeric: tabular-nums` and lives in a fixed
    slot width (`ch`) and a fixed line height, so a changing value never jitters or pushes its

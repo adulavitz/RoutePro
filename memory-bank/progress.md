@@ -2324,3 +2324,40 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run:** `npm run tauri:dev` visual pass (restart the stopped session: check the opening zoom
   lands on the band floor, the underlay fills the viewport edges at z7.5 and traces in the log, the
   zoom buttons in Day/Dusk/Night and with the inspector open) and `npm run tauri build`.
+
+## What Works & Verified Gates — Mariner status bar + units/rounding settings (Phase B, 2026-12-22)
+
+- [x] **Status strip re-cut (datum + sounding units).** `chartStatusTelemetry(archive, coverage,
+  sounding)` (`src/chartTelemetry.ts`) now posts `chart-title | chart-datum | chart-zoom |
+  chart-soundings`: the archive ID and `gzip` compression readouts are retired; the datum is
+  `archive.sounding_datum` or `DATUM_NOT_RECORDED` (`"not recorded"`) and never a guessed datum;
+  the soundings stat carries the operator's depth unit (`m` / `ft`) beside the lamp and is still
+  absent for an archive with no soundings.  `ChartView` derives the `SoundingDisplay` once
+  (`useMemo`) from the new `unitsDepth` / `roundSoundings` props and re-posts on a change.
+- [x] **Units in `AppSettings` (no SQLite migration).** `units_distance` (`nm` | `km`),
+  `units_depth` (`m` | `ft`), `units_speed` (`kt` | `kmh`), `round_soundings` (bool) and the
+  reserved `meteorology_units` placeholder — Rust `AppSettings` (container `#[serde(default)]`,
+  `DISTANCE_UNITS` / `DEPTH_UNITS` / `SPEED_UNITS` validation falling back to nm / m / kt,
+  `METEOROLOGY_UNITS_PLACEHOLDER` carried through) mirrored field for field in `src/types.ts`
+  (`DistanceUnit` / `DepthUnit` / `SpeedUnit`, `DEFAULT_SETTINGS`).  Settings → Appearance gained a
+  `Display units` field (three `RadioGroup`s) and a `Round soundings` `Toggle`.
+- [x] **Sounding readouts, one formatter.** `formatSoundingDepth` (`METRES_PER_FOOT = 0.3048` exact;
+  metres as stated, feet one decimal, `round` → whole units, non-finite → `—`) and
+  `formatInspectFact` over the depth keys (`depth`, `drval1`, `drval2`, `valdco`, any case; every
+  other fact untouched) drive the click-to-inspect panel through a new `sounding` prop.
+- [x] **Limit recorded, not hidden.** The chart's own sounding labels stay in the archive's unit
+  (metres): the MLT/MVT `text-field` expressions are pinned by `check:view` and the style-plan
+  rebuild path by `check:display`; the Appearance hint and `ui-standards.md` §7.1 say so.
+- **Gates:** `cargo test --lib` **244 passed / 0 failed / 2 ignored** (246 tests; +3 settings
+  tests: legacy defaults, unknown identifiers fall back, round-trip + partial record);
+  `cargo check --all-targets` 0 warnings (the operator's running `tauri dev` tree was stopped first
+  — mistake §24); `npx tsc --noEmit` 0; `check:view` **242** unit checks (+8 sounding-fact checks);
+  `check:display` **259**; `check:telemetry` OK; `check:catalog`, `check:palette`, `check:tokens`
+  145/4, `check:symbols`, `check:settings` 6 OK; `npm run build` exit 0 — 158 modules, CSS
+  113.43 kB, JS 1,543.31 kB, docs 40 files / 0.89 MB; `git diff --check` clean.
+- **Review:** `ocr review` unavailable (OpenRouter provider not configured) → `ocr delegate
+  preview` / `delegate rule` + self-review over the delegated TS + Rust rules; 4 findings fixed
+  (hoisted unit branch, datum `.trim()`, merged import, real depth-key assertion); report
+  `tile-sandbox-eval/21-phase-b-status-bar-units-review.md`.
+- **Not run:** `npm run tauri:dev` visual pass (the new strip and the Appearance units controls in
+  Day/Dusk/Night) and `npm run tauri build`.

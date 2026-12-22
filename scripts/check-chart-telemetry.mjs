@@ -37,6 +37,8 @@ import {
   CHART_SCALE_MAX_SPAN_RATIO,
   CHART_SCALE_MIN_WIDTH_PX,
   CHART_SCALE_SEGMENTS,
+  DATUM_NOT_RECORDED,
+  METRES_PER_FOOT,
   METRES_PER_NAUTICAL_MILE,
   TELEMETRY_PLACEHOLDER,
   chartStatusTelemetry,
@@ -45,6 +47,7 @@ import {
   formatLongitude,
   formatNauticalMiles,
   formatScale,
+  formatSoundingDepth,
   formatZoom,
   metresPerPixel,
   nauticalMilesPerPixel,
@@ -71,6 +74,7 @@ const WORKSPACE_SECTION = path.join(
 );
 const SETUP_DRAWER = path.join(REPO_ROOT, "src", "components", "SetupDrawer.tsx");
 const STATUS_BAR = path.join(REPO_ROOT, "src", "components", "AppStatusBar.tsx");
+const INSPECTOR = path.join(REPO_ROOT, "src", "components", "ChartFeatureInspector.tsx");
 const APP_TSX = path.join(REPO_ROOT, "src", "App.tsx");
 
 const problems = [];
@@ -289,6 +293,48 @@ for (const [lat, zoom, maxWidthPx] of [
   }
 }
 
+/* sounding readouts (the depth unit + rounding) --------------------------------- */
+
+if (METRES_PER_FOOT !== 0.3048) {
+  fail("METRES_PER_FOOT must be the exact international foot (0.3048 m)");
+}
+const METRES_DISPLAY = { unit: "m", round: false };
+const METRES_ROUNDED = { unit: "m", round: true };
+const FEET_DISPLAY = { unit: "ft", round: false };
+const FEET_ROUNDED = { unit: "ft", round: true };
+for (const [metres, display, expected] of [
+  [12.3, METRES_DISPLAY, "12.3 m"],
+  [12.3, METRES_ROUNDED, "12 m"],
+  [12.5, METRES_ROUNDED, "13 m"],
+  [1, FEET_DISPLAY, "3.3 ft"],
+  [1, FEET_ROUNDED, "3 ft"],
+  [12.3, FEET_DISPLAY, "40.4 ft"],
+  [12.3, FEET_ROUNDED, "40 ft"],
+  [0, METRES_DISPLAY, "0 m"],
+]) {
+  const text = formatSoundingDepth(metres, display);
+  if (text !== expected) {
+    fail(
+      `formatSoundingDepth(${metres}, ${display.unit}${display.round ? ", rounded" : ""}) → ` +
+        `"${text}" must be "${expected}"`,
+    );
+  }
+}
+for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+  for (const display of [METRES_DISPLAY, FEET_DISPLAY]) {
+    if (formatSoundingDepth(bad, display) !== PLACEHOLDER) {
+      fail(`formatSoundingDepth(${bad}, ${display.unit}) must answer the placeholder`);
+    }
+  }
+}
+// A rounding preference only ever removes digits — the unit suffix survives it.
+if (!formatSoundingDepth(12.3, METRES_ROUNDED).endsWith(" m")) {
+  fail("a rounded metre readout must still state its unit");
+}
+if (!formatSoundingDepth(12.3, FEET_DISPLAY).endsWith(" ft")) {
+  fail("a converted readout must state the operator's unit");
+}
+
 /* chart status telemetry (the status bar strip) ------------------------------- */
 
 /** A complete `ChartArchiveInfo` for the composition checks — nothing optional left undefined. */
@@ -323,50 +369,71 @@ const SAMPLE_ARCHIVE = {
   band: "",
 };
 
-const noArchive = chartStatusTelemetry(null, "in");
+/** The sounding readout the strip is composed against (metres, unrounded by default). */
+const SOUNDING = METRES_DISPLAY;
+
+const noArchive = chartStatusTelemetry(null, "in", SOUNDING);
 if (noArchive.stats.length !== 0) {
   fail("chartStatusTelemetry(null, …) must not invent stats for an archive that does not exist");
 }
 if (noArchive.flags.length !== 1 || noArchive.flags[0].id !== "chart-none") {
   fail("chartStatusTelemetry(null, …) must carry exactly the No chart archive warning flag");
 }
-const noArchiveBelow = chartStatusTelemetry(null, "below-scale");
+const noArchiveBelow = chartStatusTelemetry(null, "below-scale", SOUNDING);
 if (noArchiveBelow.flags.length !== 1 || noArchiveBelow.flags[0].id !== "chart-none") {
   fail("chartStatusTelemetry(null, …) must not also claim a coverage warning with no archive");
 }
 
-const inside = chartStatusTelemetry(SAMPLE_ARCHIVE, "in");
+const inside = chartStatusTelemetry(SAMPLE_ARCHIVE, "in", SOUNDING);
 if (inside.flags.length !== 0) {
   fail("chartStatusTelemetry(archive, \"in\") must carry no warning flags");
 }
-const STAT_ORDER = ["chart-title", "chart-id", "chart-zoom", "chart-tiles", "chart-soundings"];
+const STAT_ORDER = ["chart-title", "chart-datum", "chart-zoom", "chart-soundings"];
 const statIds = inside.stats.map((stat) => stat.id);
 if (statIds.join(",") !== STAT_ORDER.join(",")) {
   fail(`chartStatusTelemetry strip order must be ${STAT_ORDER.join(" | ")} (found ${statIds.join(" | ")})`);
+}
+for (const retired of ["chart-id", "chart-tiles"]) {
+  if (statIds.includes(retired)) {
+    fail(`the status strip must not carry the retired ${retired} readout`);
+  }
 }
 const statById = Object.fromEntries(inside.stats.map((stat) => [stat.id, stat]));
 if (statById["chart-title"]?.value !== SAMPLE_ARCHIVE.title) {
   fail("chart-title must carry the archive title");
 }
-if (statById["chart-id"]?.value !== SAMPLE_ARCHIVE.archive_id) {
-  fail("chart-id must carry the archive id");
+if (statById["chart-datum"]?.value !== SAMPLE_ARCHIVE.sounding_datum) {
+  fail("chart-datum must carry the archive's recorded sounding datum");
 }
 if (statById["chart-zoom"]?.value !== "9–14") {
   fail(`chart-zoom must read "9–14" (found "${statById["chart-zoom"]?.value}")`);
 }
-if (statById["chart-tiles"]?.value !== SAMPLE_ARCHIVE.archive_tile_compression) {
-  fail("chart-tiles must carry the archive tile compression");
+if (statById["chart-soundings"]?.value !== "m") {
+  fail(
+    `chart-soundings must carry the operator's sounding unit ("m", found "${statById["chart-soundings"]?.value}")`,
+  );
 }
 if (statById["chart-soundings"]?.lamp !== true) {
   fail("chart-soundings must carry the status lamp");
 }
+const feet = chartStatusTelemetry(SAMPLE_ARCHIVE, "in", FEET_DISPLAY);
+if (feet.stats.find((stat) => stat.id === "chart-soundings")?.value !== "ft") {
+  fail("chart-soundings must follow the operator's depth unit (ft)");
+}
+const unrecorded = chartStatusTelemetry({ ...SAMPLE_ARCHIVE, sounding_datum: "" }, "in", SOUNDING);
+if (unrecorded.stats.find((stat) => stat.id === "chart-datum")?.value !== DATUM_NOT_RECORDED) {
+  fail(`an archive with no recorded datum must read "${DATUM_NOT_RECORDED}" — never a guessed datum`);
+}
+if (DATUM_NOT_RECORDED !== "not recorded") {
+  fail(`DATUM_NOT_RECORDED must be "not recorded" (found "${DATUM_NOT_RECORDED}")`);
+}
 for (const stat of inside.stats) {
-  if (stat.id !== "chart-soundings" && !stat.value) {
+  if (!stat.value) {
     fail(`${stat.id} must carry a value — an empty telemetry slot is a fabricated blank`);
   }
   if (!stat.label) fail(`${stat.id} must carry a label`);
 }
-const quiet = chartStatusTelemetry({ ...SAMPLE_ARCHIVE, has_soundings: false }, "in");
+const quiet = chartStatusTelemetry({ ...SAMPLE_ARCHIVE, has_soundings: false }, "in", SOUNDING);
 if (quiet.stats.some((stat) => stat.id === "chart-soundings")) {
   fail("chart-soundings must be absent for an archive with no soundings");
 }
@@ -374,7 +441,7 @@ for (const [state, flagId, needle] of [
   ["below-scale", "chart-below-scale", "z < 9"],
   ["outside", "chart-outside", "Outside chart coverage"],
 ]) {
-  const telemetry = chartStatusTelemetry(SAMPLE_ARCHIVE, state);
+  const telemetry = chartStatusTelemetry(SAMPLE_ARCHIVE, state, SOUNDING);
   if (telemetry.flags.length !== 1 || telemetry.flags[0].id !== flagId) {
     fail(`chartStatusTelemetry(archive, "${state}") must carry exactly the ${flagId} warning flag`);
   }
@@ -740,13 +807,26 @@ if (!appTsx.includes("themeForScheme(")) {
   fail("App.tsx must derive the UI theme from the chart scheme (themeForScheme)");
 }
 if (
-  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+zoomControls=\{settings\.chart_zoom_controls\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
+  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+zoomControls=\{settings\.chart_zoom_controls\}\s+unitsDepth=\{settings\.units_depth\}\s+roundSoundings=\{settings\.round_soundings\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
     appTsx,
   )
 ) {
   fail(
-    "App.tsx must pass the persisted display state, catalog staleness threshold, conversion preference, zoom-controls visibility and workspace callbacks to ChartView",
+    "App.tsx must pass the persisted display state, catalog staleness threshold, conversion preference, zoom-controls visibility, sounding unit, sounding rounding and workspace callbacks to ChartView",
   );
+}
+
+// The sounding unit/rounding reaches the readouts through one formatter: the strip states the unit
+// (`chartStatusTelemetry`) and the click-to-inspect panel renders its depth facts through it.
+const inspector = read(INSPECTOR);
+if (!inspector.includes("formatInspectFact(")) {
+  fail("ChartFeatureInspector.tsx must render inspected facts through formatInspectFact (sounding unit + rounding)");
+}
+if (!/sounding=\{sounding\}/.test(chartView)) {
+  fail("ChartView.tsx must hand the sounding readout to ChartFeatureInspector");
+}
+if (!chartView.includes("useMemo<SoundingDisplay>(")) {
+  fail("ChartView.tsx must derive the SoundingDisplay once from unitsDepth + roundSoundings (a memo, not an inline object)");
 }
 
 const setupDrawer = read(SETUP_DRAWER);
@@ -820,7 +900,8 @@ console.log(
     "frameless adaptive ResizeObserver ruler (bold label, scheme halo); full-bleed map; " +
     "bottom-right +/− zoom buttons (radius full, --chart-* chrome tokens, transparent modifier, " +
     "inspector-aware offset); " +
-    "status strip chart telemetry (flags as Badges, stats as plain text + dividers); " +
+    "status strip chart telemetry (Chart | Datum | z | Soundings unit — flags as Badges, stats as plain text + dividers); " +
+    `sounding readouts (${formatSoundingDepth(12.3, METRES_ROUNDED)} / ${formatSoundingDepth(12.3, FEET_ROUNDED)}); ` +
     'retired header (app__topbar) gone; persisted display + derived UI theme; ' +
     "SetupDrawer Workspace section wired; " +
     '"Ready." / mode / Theme readouts retired.',

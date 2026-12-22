@@ -72,6 +72,7 @@ import {
   formatZoom,
   nauticalScaleBar,
   type ChartCoverageState,
+  type SoundingDisplay,
 } from "../chartTelemetry";
 import { applyChartScheme, buildChartStyle, readChartPalette } from "../chartStyle";
 import {
@@ -99,7 +100,13 @@ import { decideMltBackdrop, describeMltBackdrop } from "../chartMltBackdrop";
 import { pickFile } from "../fileOps";
 import { logDebug, logError, logInfo, logWarn } from "../logging";
 import { useStatusActions } from "../status";
-import { EMPTY_CHART_STATUS, type ChartArchiveInfo, type ChartBounds, type ChartStatus } from "../types";
+import {
+  EMPTY_CHART_STATUS,
+  type ChartArchiveInfo,
+  type ChartBounds,
+  type ChartStatus,
+  type DepthUnit,
+} from "../types";
 import type { SettingsTab } from "./settings";
 import { Button, Toast } from "./ui";
 import { ChartCatalogModal } from "./ChartCatalogModal";
@@ -194,6 +201,10 @@ export interface ChartViewProps {
   autoConvert: boolean;
   /** Persisted `chart_zoom_controls`: show the bottom-right `+` / `−` zoom buttons on the chart. */
   zoomControls: boolean;
+  /** Persisted `units_depth`: the unit the sounding readouts speak (`m` or `ft`). */
+  unitsDepth: DepthUnit;
+  /** Persisted `round_soundings`: round sounding readouts to whole display units. */
+  roundSoundings: boolean;
   onOpenSettings: (tab: SettingsTab) => void;
   onOpenDocs: () => void;
 }
@@ -204,6 +215,8 @@ export function ChartView({
   catalogStaleAfterDays,
   autoConvert,
   zoomControls,
+  unitsDepth,
+  roundSoundings,
   onOpenSettings,
   onOpenDocs,
 }: ChartViewProps) {
@@ -283,6 +296,16 @@ export function ChartView({
    */
   const [underlayTrigger, setUnderlayTrigger] = useState(0);
   const { postChart } = useStatusActions();
+
+  /**
+   * The operator's sounding readout unit and rounding, derived once from the persisted settings.
+   * A memo rather than an inline object, so the telemetry effect re-posts only when the
+   * preference actually changes (not on every render).
+   */
+  const sounding = useMemo<SoundingDisplay>(
+    () => ({ unit: unitsDepth, round: roundSoundings }),
+    [unitsDepth, roundSoundings],
+  );
 
   useLayoutEffect(() => {
     scaleLockRef.current = scaleLock;
@@ -864,11 +887,11 @@ export function ChartView({
 
   // Publish the steady chart telemetry — the status bar's strip.  The slice is replaced
   // unconditionally, so a transient centre message never freezes what the chart actually shows;
-  // it changes only when the archive or the coverage STATE changes, never per pointer frame (the
-  // live cursor/camera readouts stay on the rAF-coalesced HUD above).
+  // it changes only when the archive, the coverage STATE or the sounding unit changes, never per
+  // pointer frame (the live cursor/camera readouts stay on the rAF-coalesced HUD above).
   useEffect(() => {
-    postChart(chartStatusTelemetry(status.active, coverageState));
-  }, [postChart, status.active, coverageState]);
+    postChart(chartStatusTelemetry(status.active, coverageState, sounding));
+  }, [postChart, status.active, coverageState, sounding]);
 
   // The chart owns the strip's slice: clear it when this surface unmounts, so nothing inherits a
   // stale archive.
@@ -1138,6 +1161,7 @@ export function ChartView({
             dropped={inspect.dropped}
             point={inspect.point}
             zoom={inspect.zoom}
+            sounding={sounding}
             onClose={() => setInspect(null)}
           />
         )}

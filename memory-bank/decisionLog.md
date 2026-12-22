@@ -3036,3 +3036,60 @@
   The operator's running `tauri dev` session was stopped for the Cargo gates (mistake §24) and
   must be restarted for the visual pass.  Not run: `npm run tauri:dev` visual pass (opening at the
   band floor, underlay edges at z7.5, zoom-button styling in Day/Dusk/Night), `npm run tauri build`.
+
+## [2026-12-22] Phase B — Mariner Status Bar (Datum & Sounding Units) + Units / Rounding Settings
+
+- **Decision (status strip content):** the chart telemetry strip's `chart-id` (archive ID) and
+  `chart-tiles` (`gzip` tile compression) readouts are **retired** and replaced by two facts a
+  mariner reads at a glance: `chart-datum` — the active archive's `sounding_datum`, or
+  `DATUM_NOT_RECORDED` (`"not recorded"`) when the cell states none, never a guessed datum — and
+  the `chart-soundings` stat now carrying the **operator's depth unit** (`m` / `ft`) beside the
+  soundings lamp (still absent for an archive with no soundings).  New fixed strip order:
+  `chart-title | chart-datum | chart-zoom | chart-soundings`; `chartStatusTelemetry(archive,
+  coverage, sounding)` takes the `SoundingDisplay` as a required third argument so no caller can
+  compose the strip without stating the unit.  `check:telemetry` asserts the order, both retired
+  ids' absence, the datum fallback and the `ft` follow-through.
+- **Decision (units in `AppSettings`, no migrations):** five preference fields, mirrored field for
+  field between `src-tauri/src/settings.rs` and `src/types.ts`: `units_distance` (`nm` | `km`),
+  `units_depth` (`m` | `ft`), `units_speed` (`kt` | `kmh`), `round_soundings` (bool) and
+  `meteorology_units` (a reserved **placeholder** — no vocabulary, nothing validates or reads it).
+  Rust keeps the vocabularies as `DISTANCE_UNITS` / `DEPTH_UNITS` / `SPEED_UNITS` /
+  `METEOROLOGY_UNITS_PLACEHOLDER`, `normalized()` falls an unknown identifier back to the first
+  entry (nm / m / kt), and `#[serde(default)]` gives an older `settings.json` the defaults.  Three
+  Rust tests pin it (`legacy_settings_get_the_default_mariner_units`,
+  `unknown_unit_identifiers_fall_back_to_the_chart_convention`,
+  `mariner_units_round_trip_and_survive_an_older_record`); the four readout fields are controlled
+  in Settings → Appearance (`Display units` RadioGroups + a `Round soundings` Toggle).  These are
+  preferences in `settings.json` — no SQLite migration and no new table (Rule 11 untouched).
+- **Decision (sounding readouts, one formatter):** `formatSoundingDepth(metres, display)` in
+  `src/chartTelemetry.ts` (`METRES_PER_FOOT = 0.3048` exact; metres printed as the chart stated
+  them, feet trimmed to one decimal, `round` → whole display units; non-finite → the placeholder).
+  `formatInspectFact(fact, sounding)` in `src/chartInspect.ts` renders the four depth keys
+  (`depth`, `drval1`, `drval2`, `valdco`, case-insensitive) through it and leaves every other fact
+  untouched; `ChartFeatureInspector` composes that over its property and `s57` facts, so a unit or
+  rounding change re-renders the same click from the raw row (no re-query, no hidden state).
+  `ChartView` derives the `SoundingDisplay` once (`useMemo`) from `unitsDepth` + `roundSoundings`
+  and hands it to the telemetry effect and the inspector.
+- **Deliberately not converted (measured limit):** the chart's own sounding labels stay as the
+  archive encoded them — S-57 / the MLT and MVT layers print chart metres, and their `text-field`
+  expressions are pinned by `check:view` (`["to-string", ["get", "depth"]]`) and by the style-plan
+  rebuild path in `check:display`.  The strip therefore states the unit the **readouts** speak, and
+  the Appearance hint says so.  Converting the map numerals is a style-expression + plan-key change
+  (a rebuild on unit change) — left for a phase that owns the MVT/MLT style contract.
+- **Rule surface:** `.cline/rules/ui-standards.md` §7.1 records the new strip content, the shared
+  sounding formatter and the tile-label limit; `AppStatusBar`'s doc comment matches it.
+- **Verification:** `cargo test --lib` **244 passed / 0 failed / 2 ignored** (246 tests; +3);
+  `cargo check --all-targets` 0 warnings; `npx tsc --noEmit` 0; `check:view` **242** unit checks
+  (+8: depth keys, metres/feet/rounding conversions, non-depth and non-numeric facts untouched);
+  `check:display` **259**; `check:telemetry` OK (sounding formatter samples `12 m` / `40 ft`,
+  strip order, datum fallback, `ft` follow-through, inspector + memo wiring); `check:catalog`,
+  `check:palette`, `check:tokens` 145/4, `check:symbols`, `check:settings` 6 OK; `npm run build`
+  exit 0 (158 modules, docs 40 files / 0.89 MB, CSS 113.43 kB, JS 1,543.31 kB); `git diff --check`
+  clean.  `ocr review` was unavailable (OpenRouter provider not configured), so the review ran via
+  `ocr delegate preview` / `delegate rule` (12 reviewable files, +616 / −54) with a self-review
+  over the delegated TS + Rust rules — 4 findings fixed (duplicate unit branch, untrimmed datum,
+  double import, tautological gate assertion) — report
+  `tile-sandbox-eval/21-phase-b-status-bar-units-review.md`.  The operator's running `tauri dev`
+  session was stopped for the Cargo gates (mistake §24) and must be restarted for the visual
+  pass.  Not run: `npm run tauri:dev` visual pass (the new strip and the Appearance units controls
+  in Day/Dusk/Night), `npm run tauri build`.

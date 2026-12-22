@@ -265,6 +265,8 @@ function Dashboard() {
             catalogStaleAfterDays={settings.chart_stale_after_days}
             autoConvert={settings.chart_conversion_auto}
             zoomControls={settings.chart_zoom_controls}
+            unitsDepth={settings.units_depth}
+            roundSoundings={settings.round_soundings}
             onOpenSettings={openSettings}
             onOpenDocs={openDocs}
           />

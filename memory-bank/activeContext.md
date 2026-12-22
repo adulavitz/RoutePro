@@ -1,7 +1,28 @@
 # Active Context
 
 ## Current Focus
-- **HEAD — sector-ring opening fix, MLT underlay tile routing, bottom-right zoom buttons
+- **HEAD — Phase B: mariner status bar (datum + sounding units) and units/rounding settings
+  (2026-12-22).**  The chart telemetry strip's archive-ID and `gzip` compression readouts are
+  retired: `chartStatusTelemetry(archive, coverage, sounding)` posts `chart-title | chart-datum |
+  chart-zoom | chart-soundings` — the datum is `archive.sounding_datum` or `not recorded` (never a
+  guessed datum), the soundings stat carries the operator's depth unit (`m` / `ft`) beside its
+  lamp and stays absent when the archive records none.  `AppSettings` gained `units_distance`
+  (`nm`|`km`), `units_depth` (`m`|`ft`), `units_speed` (`kt`|`kmh`), `round_soundings` (bool) and
+  the reserved `meteorology_units` placeholder (Rust `#[serde(default)]` + vocabularies falling
+  back to nm/m/kt, mirrored in `src/types.ts`; no SQLite migration) with Appearance-pane controls.
+  Sounding readouts go through one formatter: `formatSoundingDepth` (`METRES_PER_FOOT = 0.3048`)
+  and `formatInspectFact` over `depth` / `drval1` / `drval2` / `valdco` in the click-to-inspect
+  panel; the chart's own tile labels stay in the archive's unit (their expressions are pinned by
+  `check:view`).  Gates: `cargo test --lib` **244 passed / 0 failed / 2 ignored** (246 tests);
+  `cargo check --all-targets` 0 warnings; `tsc` 0; `check:view` **242**; `check:display` **259**;
+  `check:telemetry`/`check:catalog`/`check:palette`/`check:symbols`/`check:settings` OK;
+  `check:tokens` 145/4; `npm run build` OK (158 modules, CSS 113.43 kB, JS 1,543.31 kB);
+  `git diff --check` clean.  Review: `ocr review` unavailable (OpenRouter provider not configured)
+  → `ocr delegate` rules + self-review, 4 fixes, report
+  `tile-sandbox-eval/21-phase-b-status-bar-units-review.md`.  Owed: restart `npm run tauri:dev`
+  for the visual pass (the operator's session was stopped for the Cargo gates — mistake §24) +
+  `npm run tauri build`.
+- **Prior HEAD `b2a08db` — sector-ring opening fix, MLT underlay tile routing, bottom-right zoom buttons
   (2026-12-22).**  Two measured root causes: (1) the pre-baked Gulf MLT cell states header
   `min_zoom 0 / center_zoom 0` and serves its whole cell in the z0 tile, so the opening jump to z0
   drew ~16k marks and every line/sector at constant pixel size (fix: detail floor `minzoom` on
