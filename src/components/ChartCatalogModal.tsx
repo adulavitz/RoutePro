@@ -22,6 +22,11 @@
  *   • No background refresh, no timer: the catalog is read when the modal opens or a filter /
  *     action changes, and staleness is a visible fact only while the operator looks at it.
  *   • `Spinner` marks in-flight work; `Progress` is never given a make-believe percentage.
+ *   • **Specialty overlay archives (BOEM / USACE) enter here.**  The compact drop zone near the top
+ *     takes a baked `.pmtiles` overlay archive (OS drop through `useFileDropZone`, or the native
+ *     picker) and opens `ChartPipelineModal` in specialty mode with that path: the Download →
+ *     Convert → Install stages are not part of that run.  Catalog selection, the plan and the
+ *     ENC bundle copy below are untouched by it.
  */
 import { useEffect, useRef, useState } from "react";
 
@@ -35,6 +40,7 @@ import {
   releaseChartConversionHold,
 } from "../chart";
 import { planPipelineStages } from "../chartPipeline";
+import { useFileDropZone } from "../fileDrop";
 import { pickFile } from "../fileOps";
 import { formatBytes, formatEpochDate } from "../format";
 import type {
@@ -48,6 +54,7 @@ import type {
 } from "../types";
 import { EMPTY_CHART_CATALOG_VIEW } from "../types";
 import { ChartPipelineModal } from "./ChartPipelineModal";
+import type { SpecialtyIngestSeed } from "./SpecialtyIngestPanel";
 import {
   Badge,
   Button,
@@ -306,10 +313,21 @@ export function ChartCatalogModal({
   const [notices, setNotices] = useState<CatalogNotice[]>([]);
   const [pipelineOpen, setPipelineOpen] = useState(false);
   const [pipelineEntries, setPipelineEntries] = useState<ChartCatalogEntryInfo[]>([]);
+  /** The specialty overlay file the drop zone chose — the pipeline dialog opens in specialty mode. */
+  const [pipelineSeed, setPipelineSeed] = useState<SpecialtyIngestSeed | null>(null);
+  /** A native picker is open for the specialty drop zone. */
+  const [pickingSpecialty, setPickingSpecialty] = useState(false);
   /** The Plan B entry whose release or sidecar pass is in flight. */
   const [planBBusy, setPlanBBusy] = useState<string | null>(null);
   const noticeId = useRef(0);
   const loadSeqRef = useRef(0);
+
+  // The specialty drop zone: a drop lands only inside its own card; refused while a catalog
+  // action or the pipeline dialog itself is open (the dialog owns the operator's attention then).
+  const { zoneRef: specialtyZoneRef, dragActive: specialtyDragActive } = useFileDropZone({
+    enabled: !busy && !pipelineOpen,
+    onDrop: (path) => openSpecialtyPipeline(path),
+  });
 
   async function reloadCatalog(): Promise<void> {
     if (!open) return;
@@ -474,6 +492,35 @@ export function ChartCatalogModal({
     setPipelineOpen(true);
   }
 
+  /**
+   * Opens the pipeline dialog for one specialty overlay archive: no catalog entry is selected and
+   * the Download → Convert → Install stages never start — the specialty panel owns that run.
+   */
+  function openSpecialtyPipeline(path: string): void {
+    setFailure(null);
+    setNotices((previous) => previous.filter((item) => item.variant !== "danger"));
+    setPipelineEntries([]);
+    setPipelineSeed({ path, kind: null });
+    setPipelineOpen(true);
+  }
+
+  /** The specialty drop zone's picker: a chosen `.pmtiles` opens the pipeline in specialty mode. */
+  async function pickSpecialtyArchive(): Promise<void> {
+    if (busy || pipelineOpen || pickingSpecialty) return;
+    setPickingSpecialty(true);
+    const picked = await pickFile({
+      title: "Choose a specialty overlay archive",
+      extensions: ["pmtiles"],
+    });
+    setPickingSpecialty(false);
+    if (!picked.ok) {
+      setFailure(picked.reason ?? "The file picker is unavailable.");
+      return;
+    }
+    if (picked.cancelled || !picked.path) return;
+    openSpecialtyPipeline(picked.path);
+  }
+
   /** Awaited by the pipeline before Close: reload the catalog and sync the chart view status. */
   async function pipelineFinished(): Promise<void> {
     setFailure(null);
@@ -485,6 +532,7 @@ export function ChartCatalogModal({
   function closePipeline(): void {
     setPipelineOpen(false);
     setPipelineEntries([]);
+    setPipelineSeed(null);
     // A run may have parked a cell in the Plan B holding pen (a watchdog timeout records it) — re-read
     // the catalog so the held list and the active list cannot stay stale after the dialog closes.
     refresh();
@@ -708,6 +756,33 @@ export function ChartCatalogModal({
             {notice.message}
           </Toast>
         ))}
+
+        {/* Specialty overlay archives (BOEM / USACE): the entry point.  A dropped or picked baked
+            .pmtiles archive opens the pipeline dialog in specialty mode — no ENC bundle selection,
+            and the Download → Convert → Install stages are not part of that run. */}
+        <Card variant="sunken" padding="md">
+          <div className="ui-stack ui-stack--tight" ref={specialtyZoneRef}>
+            <span className="ui-section-sub">Specialty overlay archives (BOEM / USACE)</span>
+            <span className="ui-hint">
+              Drop a baked <code>.pmtiles</code> overlay archive here, or choose a file — the
+              pipeline dialog opens on its specialty ingest (sniff, verify, commit, receipt). An
+              overlay archive draws above the chart and is never the active chart.
+            </span>
+            <div className="ui-cluster">
+              <Button
+                variant="secondary"
+                radius="lg"
+                disabled={busy || pipelineOpen || pickingSpecialty}
+                onClick={() => void pickSpecialtyArchive()}
+              >
+                {pickingSpecialty ? "Choosing…" : "Choose overlay archive…"}
+              </Button>
+              {specialtyDragActive ? (
+                <span className="ui-hint">Release to open the specialty ingest.</span>
+              ) : null}
+            </div>
+          </div>
+        </Card>
 
         {view.entries.some((entry) => entry.payload_form === "s57-enc-zip") ? (
           <p className="ui-hint">
@@ -1181,6 +1256,7 @@ export function ChartCatalogModal({
         entries={pipelineEntries}
         autoConvert={autoConvert}
         onInstalled={pipelineFinished}
+        specialtySeed={pipelineSeed}
       />
     </>
   );

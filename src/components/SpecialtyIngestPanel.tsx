@@ -4,10 +4,13 @@
  *
  * One flow, four stages in Rust (`src-tauri/src/chart_specialty.rs`): sniff → stage → verify →
  * commit, and this panel is only the surface:
- *   • **Drop** goes through `safeDragDrop` (`src/ipc.ts`) — the only way a webview learns the
- *     absolute path of an OS-dropped file.  The event fires webview-wide, so a drop is taken only
- *     when its position is inside this panel's drop area; the picker (`pickFile`) is the primary
- *     path and always works without drag-drop.
+ *   • **Drop** goes through `useFileDropZone` (`src/fileDrop.ts` → `safeDragDrop` in `src/ipc.ts`)
+ *     — the only way a webview learns the absolute path of an OS-dropped file; the event is
+ *     webview-wide, so a drop counts only inside this panel's rectangle.  The picker (`pickFile`)
+ *     is the primary path and always works without drag-drop.
+ *   • **Seed** — the catalog modal's own drop zone opens the pipeline dialog with the file already
+ *     chosen (`seed`), and this panel sniffs it on appear; the operator can then drop or pick
+ *     another file here as usual.
  *   • **Kind** — `Detect from file` reads the archive's own vector layers; choosing a kind is a
  *     check, not a claim: a file that proves the other kind is refused (copy says so).
  *   • **Import** calls `ingestSpecialtyArchive`; the outcome is rendered as facts and one
@@ -21,8 +24,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ingestSpecialtyArchive, sniffSpecialtyArchive } from "../chart";
+import { useFileDropZone } from "../fileDrop";
 import { pickFile } from "../fileOps";
-import { safeDragDrop } from "../ipc";
 import type { SpecialtyIngestOutcome, SpecialtySniff } from "../types";
 import { Button, Card, Combobox, Spinner, Toast } from "./ui";
 
@@ -43,6 +46,19 @@ function kindParam(choice: SpecialtyKindChoice): string | null {
   return choice === "auto" ? null : choice;
 }
 
+/** A caller's kind string (a seed) in this panel's vocabulary; anything unknown detects. */
+function normalizeKindChoice(value: string | null | undefined): SpecialtyKindChoice {
+  return value === "boem-blocks" || value === "usace-survey" ? value : "auto";
+}
+
+/** A file chosen before the panel appeared (the catalog modal's drop zone): sniffed once. */
+export interface SpecialtyIngestSeed {
+  /** The absolute path the native picker or the OS drop handed over. */
+  path: string;
+  /** The operator's explicit kind, or `null` to detect it from the archive. */
+  kind: "boem-blocks" | "usace-survey" | null;
+}
+
 /** The log stream vocabulary the modal's rolling log already uses. */
 type LogStream = "runner" | "stdout" | "stderr";
 
@@ -53,10 +69,16 @@ export interface SpecialtyIngestPanelProps {
   onLog: (text: string, stream?: LogStream) => void;
   /** Called after an archive was installed (refreshes the catalog and the chart status). */
   onInstalled: () => Promise<void> | void;
+  /** A file the caller already chose (the catalog modal's drop zone): sniffed once on appear. */
+  seed?: SpecialtyIngestSeed | null;
 }
 
-export function SpecialtyIngestPanel({ disabled, onLog, onInstalled }: SpecialtyIngestPanelProps) {
-  const zoneRef = useRef<HTMLDivElement | null>(null);
+export function SpecialtyIngestPanel({
+  disabled,
+  onLog,
+  onInstalled,
+  seed = null,
+}: SpecialtyIngestPanelProps) {
   const [kindChoice, setKindChoice] = useState<SpecialtyKindChoice>("auto");
   const [kindText, setKindText] = useState(kindLabel("auto"));
   const [sourcePath, setSourcePath] = useState("");
@@ -64,7 +86,6 @@ export function SpecialtyIngestPanel({ disabled, onLog, onInstalled }: Specialty
   const [outcome, setOutcome] = useState<SpecialtyIngestOutcome | null>(null);
   const [busy, setBusy] = useState<"scanning" | "importing" | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [dragActive, setDragActive] = useState(false);
   /** Latest props for the once-subscribed drop listener (no resubscribe per render). */
   const live = useRef({ disabled, kind: kindChoice, onLog });
   const scanRef = useRef<(filePath: string) => void>(() => {});
@@ -113,46 +134,25 @@ export function SpecialtyIngestPanel({ disabled, onLog, onInstalled }: Specialty
   });
 
   // The OS drop channel is webview-wide: a drop counts only when it lands inside the drop area.
+  const { zoneRef, dragActive } = useFileDropZone({
+    enabled: !disabled,
+    onDrop: (filePath) => scanRef.current(filePath),
+    onBlocked: () =>
+      log("[specialty] a pipeline stage is running — wait for it to settle before dropping", "stderr"),
+  });
+
+  // A file the catalog modal's drop zone already chose: sniff it once when the panel appears.
+  // The path guard makes a re-render (or StrictMode's second run) a no-op.
+  const seededPathRef = useRef("");
   useEffect(() => {
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    const isInside = (position: { x: number; y: number } | undefined): boolean => {
-      const zone = zoneRef.current;
-      if (!zone || !position) return false;
-      const rect = zone.getBoundingClientRect();
-      const scale = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
-      const x = position.x / scale;
-      const y = position.y / scale;
-      return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-    };
-    void safeDragDrop((event) => {
-      if (disposed) return;
-      if (event.type === "leave") {
-        setDragActive(false);
-        return;
-      }
-      if (event.type === "enter" || event.type === "over") {
-        setDragActive(isInside(event.position));
-        return;
-      }
-      setDragActive(false);
-      if (!isInside(event.position)) return;
-      const dropped = event.paths.find((entry) => entry.length > 0);
-      if (!dropped) return;
-      if (live.current.disabled) {
-        log("[specialty] a pipeline stage is running — wait for it to settle before dropping", "stderr");
-        return;
-      }
-      scanRef.current(dropped);
-    }).then((off) => {
-      if (disposed) off();
-      else unlisten = off;
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, [log]);
+    const seedPath = seed?.path ?? "";
+    if (!seedPath || seededPathRef.current === seedPath) return;
+    seededPathRef.current = seedPath;
+    const choice = normalizeKindChoice(seed?.kind);
+    setKindChoice(choice);
+    setKindText(kindLabel(choice));
+    void scan(seedPath, choice);
+  }, [seed, scan]);
 
   async function chooseFile(): Promise<void> {
     if (disabled || busy !== null) return;
@@ -202,8 +202,7 @@ export function SpecialtyIngestPanel({ disabled, onLog, onInstalled }: Specialty
   }
 
   function selectKind(value: string): void {
-    const next: SpecialtyKindChoice =
-      value === "boem-blocks" || value === "usace-survey" ? value : "auto";
+    const next = normalizeKindChoice(value);
     setKindChoice(next);
     setKindText(kindLabel(next));
     setOutcome(null);

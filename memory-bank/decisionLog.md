@@ -3907,3 +3907,28 @@
   Report `tile-sandbox-eval/36-specialty-ingest-slice1-review.md`.
 - **Not verified:** a live drop / pick of a real BOEM or USACE `.pmtiles` — no such archive exists
   on this machine, so the proof is the six tests plus the gates; `npm run tauri build` still owed.
+
+## [2026-12-23] Specialty Drop Zone on the Catalog Modal (Entry Point)
+- **Decision:** the specialty overlay ingest is entered from `ChartCatalogModal` — a compact
+  `Card variant="sunken"` drop zone (plus `pickFile`) near the top — not only from inside the
+  pipeline dialog.  A drop or pick calls `openSpecialtyPipeline(path)`, which opens
+  `ChartPipelineModal` in **specialty mode** with `specialtySeed = { path, kind: null }` and an
+  empty `entries` list; the panel, the rolling `role="log"` and `onInstalled` → `pipelineFinished`
+  run in the one dialog.
+- **Decision:** the Download → Convert → Install state machine is not touched and never starts in
+  specialty mode — the session effect returns early, `autoConvert` refuses, `working` is false and
+  the stage chrome is hidden (Close only).  `entries: []` is the signal no ENC entry is selected.
+- **Decision:** one drop hook — `src/fileDrop.ts` `useFileDropZone` wraps `safeDragDrop` and accepts
+  a drop only inside the caller's rectangle (position ÷ `devicePixelRatio`); the catalog modal and
+  the specialty panel both use it, so the maths is not copied (Rule 12).
+- **Rationale:** a specialty archive is not a catalog selection; making the operator pick a chart
+  entry (or hunt inside an ENC run) to install an overlay was the wrong door.  The catalog modal is
+  where archives are managed, so it is where a dropped archive should be recognised.
+- **Verification:** `npx tsc --noEmit` 0; `check:view` / `check:display` / `check:telemetry` /
+  `check:palette` / `check:symbols` / `check:catalog` OK (new `fileDrop` block, specialty-mode
+  invariants, catalog entry-point pins); `check:tokens` 148/4; `check:settings` 6; `npm run build`
+  exit 0 — 166 modules, CSS 114.14 kB, JS 1,602.54 kB; `git diff --check` clean.  No Rust file
+  changed, so `cargo test --lib` / `cargo check --all-targets` were not re-run (green at `12101a5`:
+  266 passed / 0 failed / 2 ignored, 0 warnings).  Report
+  `tile-sandbox-eval/37-specialty-drop-zone-catalog-review.md`.
+- **Not verified:** the live drop / pick pass on the catalog modal and `npm run tauri build`.

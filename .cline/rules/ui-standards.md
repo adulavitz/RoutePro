@@ -117,7 +117,10 @@ Display section of `SetupDrawer` (the brightness dimmer), `Modal` / `Checkbox` /
 `Spinner` left it when the **chart catalog dialog** (`ChartCatalogModal`, Phase 13B) mounted them
 (and `SpecialtyIngestPanel`, mounted inside that dialog's pipeline, mounts `Combobox`, `Spinner` and
 `Toast` for the BOEM / USACE overlay ingest — `ui-*` layout classes only, no new CSS class, no inline
-style),
+style). The catalog modal's compact **Specialty overlay archives (BOEM / USACE)** drop zone is the
+entry point: it opens the pipeline dialog in specialty mode with the dropped/picked path (the
+Download → Convert → Install stages idle), and both drop zones share `src/fileDrop.ts`
+(`useFileDropZone` — the rect-gated `safeDragDrop` hook),
 and `Popover` left it when the setup drawer's compact toggle rows gave it its first mount
 (`SetupInfoPopover`, the `ⓘ` beside a row's title — Phase D Slice C).
 Unmounted is not "provisional": the same commit that gives one a mount moves

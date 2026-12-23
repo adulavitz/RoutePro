@@ -364,7 +364,7 @@ for (const testName of [
 // raw bridge, no file access, no inline style, no polling; approved primitives only.
 const specialtyPanel = read("src/components/SpecialtyIngestPanel.tsx");
 for (const needle of [
-  "safeDragDrop(",
+  "useFileDropZone(",
   "pickFile(",
   "sniffSpecialtyArchive(",
   "ingestSpecialtyArchive(",
@@ -377,6 +377,10 @@ for (const needle of [
   "disabled={disabled || busy !== null}",
   "Unrecognized file type",
   "onInstalled",
+  "seed?: SpecialtyIngestSeed | null",
+  "SpecialtyIngestSeed",
+  "normalizeKindChoice(",
+  "seededPathRef",
 ]) {
   if (!specialtyPanel.includes(needle)) {
     fail(`SpecialtyIngestPanel.tsx must provide the specialty drop / picker flow (${needle})`);
@@ -401,14 +405,86 @@ for (const forbidden of [
 if (/#[0-9a-fA-F]{3,8}/.test(specialtyPanel.replace(/<!--[\s\S]*?-->/g, ""))) {
   fail("SpecialtyIngestPanel.tsx must not contain a raw colour literal - tokens only (Rule 7)");
 }
+// The drop channel is one hook (src/fileDrop.ts): the webview-wide OS event narrowed to the
+// caller's rectangle (`getBoundingClientRect`, devicePixelRatio-scaled), never re-implemented per
+// component — both the catalog modal's drop zone and the specialty panel use it.
+const fileDropTs = read("src/fileDrop.ts");
+for (const needle of [
+  "export function useFileDropZone(",
+  "safeDragDrop(",
+  "getBoundingClientRect()",
+  "window.devicePixelRatio",
+  "event.paths.find(",
+  "live.current.onBlocked?.()",
+  "unlisten?.()",
+]) {
+  if (!fileDropTs.includes(needle)) {
+    fail(`src/fileDrop.ts must provide the rect-gated drop hook (${needle})`);
+  }
+}
+if (/@tauri-apps|\binvoke\(/.test(fileDropTs)) {
+  fail("src/fileDrop.ts must reach the bridge through src/ipc.ts only (Rule 2)");
+}
+if (!specialtyPanel.includes("useFileDropZone(")) {
+  fail("SpecialtyIngestPanel.tsx must take its drop zone from useFileDropZone");
+}
 if (!pipelineModalSource.includes("SpecialtyIngestPanel")) {
   fail("ChartPipelineModal.tsx must mount SpecialtyIngestPanel inside the pipeline dialog");
 }
 if (!pipelineModalSource.includes("disabled={working}")) {
   fail("ChartPipelineModal.tsx must disable the specialty panel while a pipeline stage is working");
 }
-if (!pipelineModalSource.includes("<SpecialtyIngestPanel disabled={working} onLog={append} onInstalled={onInstalled} />")) {
-  fail("ChartPipelineModal.tsx must hand the specialty panel the rolling log (append) and onInstalled");
+for (const needle of ["seed={specialtySeed}", "onLog={append}", "onInstalled={onInstalled}"]) {
+  if (!pipelineModalSource.includes(needle)) {
+    fail(
+      `ChartPipelineModal.tsx must hand the specialty panel the seed, the rolling log and onInstalled (${needle})`,
+    );
+  }
+}
+// Specialty mode: the catalog modal's drop zone opens this dialog for ONE overlay file, so the
+// Download → Convert → Install machine must not start for it and the stage chrome stays hidden.
+for (const needle of [
+  "specialtySeed?: SpecialtyIngestSeed | null;",
+  "const specialty = specialtySeed !== null;",
+  "if (specialty) return undefined;",
+  "if (!open || !autoConvert || specialty) return;",
+  'const working = !specialty && phase === "working";',
+  "const SPECIALTY_HINT =",
+  'title={specialty ? "Chart pipeline — specialty overlay" : "Chart pipeline"}',
+  "specialty ? null : (",
+  "{specialty ? SPECIALTY_HINT : stageHint}",
+]) {
+  if (!pipelineModalSource.includes(needle)) {
+    fail(`ChartPipelineModal.tsx specialty mode must keep the ENC stage machine idle (${needle})`);
+  }
+}
+
+// The catalog modal is the entry point: a compact drop zone near the top opens the pipeline dialog
+// in specialty mode with the dropped/picked path — no ENC entry selection, no plan, no second
+// installer UI.
+const catalogModalSource = read("src/components/ChartCatalogModal.tsx");
+for (const needle of [
+  "useFileDropZone(",
+  "function openSpecialtyPipeline(path: string): void {",
+  "setPipelineEntries([]);",
+  "setPipelineSeed({ path, kind: null });",
+  "setPipelineOpen(true);",
+  "async function pickSpecialtyArchive(): Promise<void> {",
+  'extensions: ["pmtiles"]',
+  "setPipelineSeed(null);",
+  "specialtySeed={pipelineSeed}",
+  "Choose overlay archive…",
+  "Specialty overlay archives (BOEM / USACE)",
+  "ref={specialtyZoneRef}",
+  "enabled: !busy && !pipelineOpen,",
+  "onDrop: (path) => openSpecialtyPipeline(path),",
+]) {
+  if (!catalogModalSource.includes(needle)) {
+    fail(`ChartCatalogModal.tsx must surface the specialty drop zone entry point (${needle})`);
+  }
+}
+if (!/setPipelineSeed\(null\);[\s\S]*?refresh\(\);/.test(catalogModalSource)) {
+  fail("ChartCatalogModal.tsx closePipeline must clear the specialty seed and refresh the catalog");
 }
 for (const file of [
   "src-tauri/src/chart_manifest.rs",
@@ -1690,7 +1766,7 @@ console.log(
     "coverage linkage (catalog_entry_id/source_revision) mirrored; " +
     "pipeline flush scoped to .staging/convert-* and sources/<adapter>/<cell>/<revision> (installed archives and receipts never a target); " +
     "bounded conversion watchdog (quiet/no-growth 180s + hard ceiling 1800s, timed_out bucket, staging_bytes/ms_since_growth events, Current cell meter); " +
-    "cancelled/timed-out purge eligibility carried by the outcome; specialty overlay ingest (BOEM / USACE): sniff, stage, verify, inactive commit + receipt; V007 update-bisect verdicts (unconvertible-base / bad-update) + V008 Plan B holding pen (watchdog-timeout / hanging base held out of batches, listed separately, release + sidecar pass never touch installed archives).",
+    "cancelled/timed-out purge eligibility carried by the outcome; specialty overlay ingest (BOEM / USACE): catalog-modal drop zone -> pipeline specialty mode, sniff, stage, verify, inactive commit + receipt; V007 update-bisect verdicts (unconvertible-base / bad-update) + V008 Plan B holding pen (watchdog-timeout / hanging base held out of batches, listed separately, release + sidecar pass never touch installed archives).",
 );
 
 

@@ -22,6 +22,12 @@
  * `completedRef` stays the installed set the install-target and purge logic read.  Converter lines
  * and active-chart samples are committed once per animation frame (`requestAnimationFrame`), so
  * `Elapsed` keeps ticking every heartbeat without a render per event starving paint frames.
+ *
+ * **Specialty overlay mode.**  When the catalog modal's specialty drop zone opens this dialog
+ * (`specialtySeed`), the Download → Convert → Install machine never starts: the dialog carries the
+ * `SpecialtyIngestPanel` seeded with that file, the same rolling log and a Close.  The two flows
+ * share the dialog, the log and the acknowledge callback and nothing else — the stage state
+ * machine is not entered, so `working` stays false and the panel is never blocked by it.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -63,7 +69,7 @@ import type {
   ChartPipelineFlushScope,
 } from "../types";
 import { Button, Card, Modal, Progress, Spinner, Toast } from "./ui";
-import { SpecialtyIngestPanel } from "./SpecialtyIngestPanel";
+import { SpecialtyIngestPanel, type SpecialtyIngestSeed } from "./SpecialtyIngestPanel";
 
 interface PipelineLine {
   id: number;
@@ -180,6 +186,10 @@ function stageHintFor(stage: PipelineStage): string {
   return "Step 3 of 3 — install verified archives";
 }
 
+/** What the dialog says in specialty mode — the Download → Convert → Install steps do not run. */
+const SPECIALTY_HINT =
+  "Specialty overlay archive — sniff, verify and commit. The Download → Convert → Install stages are not part of this run: an overlay archive draws above the chart and never becomes the active chart.";
+
 export interface ChartPipelineModalProps {
   open: boolean;
   onClose: () => void;
@@ -189,6 +199,12 @@ export interface ChartPipelineModalProps {
   autoConvert: boolean;
   /** Awaited before Close becomes available: catalog reload + chart-status sync. */
   onInstalled: () => Promise<void> | void;
+  /**
+   * Set when the dialog was opened for one specialty overlay archive (the catalog modal's drop
+   * zone): the specialty panel sniffs that file and the stage machine never starts.  `null` is
+   * the ordinary catalog run.
+   */
+  specialtySeed?: SpecialtyIngestSeed | null;
 }
 
 export function ChartPipelineModal({
@@ -197,7 +213,10 @@ export function ChartPipelineModal({
   entries,
   autoConvert,
   onInstalled,
+  specialtySeed = null,
 }: ChartPipelineModalProps) {
+  /** Specialty overlay mode: the two flows share the dialog, never the stage machine. */
+  const specialty = specialtySeed !== null;
   const [stage, setStage] = useState<PipelineStage>("download");
   const [phase, setPhase] = useState<Phase>("working");
   const [lines, setLines] = useState<PipelineLine[]>([]);
@@ -961,6 +980,8 @@ export function ChartPipelineModal({
 
   useEffect(() => {
     if (!open) return undefined;
+    // Specialty overlay mode has no Download → Convert → Install run: the panel owns the dialog.
+    if (specialty) return undefined;
     const session = sessionCounterRef.current + 1;
     sessionCounterRef.current = session;
     activeSessionRef.current = session;
@@ -1027,7 +1048,7 @@ export function ChartPipelineModal({
   // The settled marker is per session, so a reopened modal never advances on stale state; the
   // once-per-session ref keeps it to a single firing, and Install stays a human `Next`.
   useEffect(() => {
-    if (!open || !autoConvert) return;
+    if (!open || !autoConvert || specialty) return;
     if (stage !== "download" || phase !== "ready") return;
     const session = activeSessionRef.current;
     if (session === 0 || downloadReadySessionRef.current !== session) return;
@@ -1045,7 +1066,7 @@ export function ChartPipelineModal({
     element.scrollTop = element.scrollHeight;
   }, [lines]);
 
-  const working = phase === "working";
+  const working = !specialty && phase === "working";
   const primaryLabel = primaryLabelFor(phase);
   const cellProgress = activeChart
     ? currentCellProgress({
@@ -1086,38 +1107,44 @@ export function ChartPipelineModal({
     <Modal
       open={open}
       size="lg"
-      title="Chart pipeline"
+      title={specialty ? "Chart pipeline — specialty overlay" : "Chart pipeline"}
       onClose={onClose}
       // Backdrop/Escape/✕ are locked only while a stage is actively running — dismissal is
       // unlocked again on completion, error/retry and cancellation (Cancel while working, Close
       // between stages).
       dismissible={!working}
       footer={
-        <>
-          {working ? (
-            <Button
-              variant="secondary"
-              radius="lg"
-              disabled={cancelling}
-              onClick={() => void cancelActive()}
-            >
-              {cancelling ? "Cancelling…" : "Cancel"}
-            </Button>
-          ) : null}
-          {!working && phase !== "done" ? (
-            <Button variant="ghost" onClick={onClose}>
-              Close
-            </Button>
-          ) : null}
-          <Button
-            variant="primary"
-            radius="lg"
-            disabled={working}
-            onClick={handlePrimary}
-          >
-            {primaryLabel}
+        specialty ? (
+          <Button variant="ghost" onClick={onClose}>
+            Close
           </Button>
-        </>
+        ) : (
+          <>
+            {working ? (
+              <Button
+                variant="secondary"
+                radius="lg"
+                disabled={cancelling}
+                onClick={() => void cancelActive()}
+              >
+                {cancelling ? "Cancelling…" : "Cancel"}
+              </Button>
+            ) : null}
+            {!working && phase !== "done" ? (
+              <Button variant="ghost" onClick={onClose}>
+                Close
+              </Button>
+            ) : null}
+            <Button
+              variant="primary"
+              radius="lg"
+              disabled={working}
+              onClick={handlePrimary}
+            >
+              {primaryLabel}
+            </Button>
+          </>
+        )
       }
     >
       <div className="ui-stack">
@@ -1131,23 +1158,25 @@ export function ChartPipelineModal({
             {notice.text}
           </Toast>
         ) : null}
-        <p className="ui-hint">{stageHint}</p>
-        <Card variant="sunken" padding="md">
-          <div className="ui-stack ui-stack--tight">
-            <span className="ui-section-sub">Batch progress</span>
-            <Progress
-              label={`Batch progress: ${batch.done} of ${batch.total} chart(s) settled (${batch.completed} completed, ${batch.failed} failed, ${batch.timed_out} timed out, ${batch.cancelled} cancelled)`}
-              value={batch.done}
-              max={Math.max(1, batch.total)}
-              variant={
-                batch.failed > 0 || batch.timed_out > 0 || batch.cancelled > 0
-                  ? "warning"
-                  : "accent"
-              }
-            />
-            <span className="ui-hint">{pipelineBatchSummary(batch, stage)}</span>
-          </div>
-        </Card>
+        <p className="ui-hint">{specialty ? SPECIALTY_HINT : stageHint}</p>
+        {specialty ? null : (
+          <Card variant="sunken" padding="md">
+            <div className="ui-stack ui-stack--tight">
+              <span className="ui-section-sub">Batch progress</span>
+              <Progress
+                label={`Batch progress: ${batch.done} of ${batch.total} chart(s) settled (${batch.completed} completed, ${batch.failed} failed, ${batch.timed_out} timed out, ${batch.cancelled} cancelled)`}
+                value={batch.done}
+                max={Math.max(1, batch.total)}
+                variant={
+                  batch.failed > 0 || batch.timed_out > 0 || batch.cancelled > 0
+                    ? "warning"
+                    : "accent"
+                }
+              />
+              <span className="ui-hint">{pipelineBatchSummary(batch, stage)}</span>
+            </div>
+          </Card>
+        )}
         {activeChart ? (
           <Card variant="sunken" padding="md">
             <div className="ui-stack ui-stack--tight">
@@ -1185,43 +1214,50 @@ export function ChartPipelineModal({
         {/* Specialty overlay archives (BOEM / USACE): a self-contained ingest flow in this same
             dialog — disabled while a Download / Convert / Install stage is running, and its lines
             land in the rolling log below.  No second installer UI. */}
-        <SpecialtyIngestPanel disabled={working} onLog={append} onInstalled={onInstalled} />
+        <SpecialtyIngestPanel
+          disabled={working}
+          seed={specialtySeed}
+          onLog={append}
+          onInstalled={onInstalled}
+        />
 
-        <Card variant="sunken" padding="md">
-          <div className="ui-stack ui-stack--tight">
-            <span className="ui-section-sub">Pipeline flush</span>
-            <span className="ui-hint">
-              Cancels any active job through the same teardown Cancel uses, then removes only
-              conversion scratch (charts/.staging/convert-*) or the source bundles of the charts
-              that failed here. Installed archives and their receipts are never removed.
-            </span>
-            <div className="ui-cluster">
-              <Button
-                variant="secondary"
-                radius="lg"
-                disabled={working || flushing !== null}
-                onClick={() => void runFlush("queue_and_staging")}
-              >
-                {flushing === "queue_and_staging" ? "Flushing…" : "Clear queue + staging"}
-              </Button>
-              <Button
-                variant="secondary"
-                radius="lg"
-                disabled={working || flushing !== null || purgeIds.length === 0}
-                onClick={() => void runFlush("source_bundles")}
-              >
-                {flushing === "source_bundles"
-                  ? "Purging…"
-                  : `Purge failed source bundles (${purgeIds.length})`}
-              </Button>
-            </div>
-            {purgeIds.length === 0 ? (
+        {specialty ? null : (
+          <Card variant="sunken" padding="md">
+            <div className="ui-stack ui-stack--tight">
+              <span className="ui-section-sub">Pipeline flush</span>
               <span className="ui-hint">
-                No chart in this run failed, timed out or was cancelled — nothing to purge.
+                Cancels any active job through the same teardown Cancel uses, then removes only
+                conversion scratch (charts/.staging/convert-*) or the source bundles of the charts
+                that failed here. Installed archives and their receipts are never removed.
               </span>
-            ) : null}
-          </div>
-        </Card>
+              <div className="ui-cluster">
+                <Button
+                  variant="secondary"
+                  radius="lg"
+                  disabled={working || flushing !== null}
+                  onClick={() => void runFlush("queue_and_staging")}
+                >
+                  {flushing === "queue_and_staging" ? "Flushing…" : "Clear queue + staging"}
+                </Button>
+                <Button
+                  variant="secondary"
+                  radius="lg"
+                  disabled={working || flushing !== null || purgeIds.length === 0}
+                  onClick={() => void runFlush("source_bundles")}
+                >
+                  {flushing === "source_bundles"
+                    ? "Purging…"
+                    : `Purge failed source bundles (${purgeIds.length})`}
+                </Button>
+              </div>
+              {purgeIds.length === 0 ? (
+                <span className="ui-hint">
+                  No chart in this run failed, timed out or was cancelled — nothing to purge.
+                </span>
+              ) : null}
+            </div>
+          </Card>
+        )}
         <Card variant="sunken" padding="md">
           <div className="ui-stack ui-stack--tight">
             <span className="ui-section-sub">Pipeline log</span>

@@ -2987,3 +2987,23 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
       CSS 114.14 kB, JS 1,600.28 kB; `git diff --check` clean.
 - **Owed:** a live drop / pick of a real BOEM or USACE `.pmtiles`; Slice 2 (bake/convert from
       GeoJSON / GeoPackage / Shapefile); `npm run tauri build`.
+
+- [x] **Specialty overlay drop zone on the catalog modal (2026-12-23).**  New `src/fileDrop.ts`
+      (`useFileDropZone` — the rect-gated `safeDragDrop` hook, `devicePixelRatio` scaled), used by
+      both `ChartCatalogModal.tsx` and `SpecialtyIngestPanel.tsx`.  `ChartCatalogModal.tsx`: compact
+      "Specialty overlay archives (BOEM / USACE)" card near the top, **Choose overlay archive…**
+      (`pickFile`, `.pmtiles`) + drop zone → `openSpecialtyPipeline(path)` (`setPipelineEntries([])`,
+      `pipelineSeed`, `pipelineOpen`), zone disabled while `busy || pipelineOpen`, seed cleared in
+      `closePipeline`.  `ChartPipelineModal.tsx`: specialty mode via `specialtySeed` — session effect
+      and `autoConvert` refuse, `working = !specialty && phase === "working"`, `SPECIALTY_HINT`,
+      stage chrome hidden, single Close, title "Chart pipeline — specialty overlay".
+      `SpecialtyIngestPanel.tsx`: `seed` prop + `SpecialtyIngestSeed`, `normalizeKindChoice`,
+      once-only seed sniff.  Copy: `SetupChartsSection.tsx` points at the catalog drop zone.
+- [x] **Gates:** `check:catalog` (`src/fileDrop.ts` block, panel/seed needles, specialty-mode
+      invariants, catalog-modal entry-point block), `AGENTS.md` specialty row, `ui-standards` §4d.
+- **Gates:** `npx tsc --noEmit` 0; `check:view` OK; `check:display` OK; `check:telemetry` OK;
+      `check:palette` OK; `check:tokens` **148/4**; `check:symbols` OK; `check:catalog` OK;
+      `check:settings` 6; `npm run build` exit 0 — 166 modules, CSS 114.14 kB, JS 1,602.54 kB;
+      `git diff --check` clean.  No Rust change in this slice (Cargo green at `12101a5`).
+- **Owed:** the live drop/pick pass on the catalog modal, a real BOEM / USACE archive,
+      `npm run tauri build`.

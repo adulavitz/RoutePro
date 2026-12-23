@@ -1,7 +1,34 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Staged specialty overlay ingest, pass-through .pmtiles (2026-12-23).**
+- **HEAD (this commit) — Specialty drop zone on the catalog modal (2026-12-23).**
+  New `src/fileDrop.ts`: `useFileDropZone({ onDrop, enabled, onBlocked })` → `{ zoneRef, dragActive }` —
+  the one rect-gated `safeDragDrop` wrapper (event `position` ÷ `devicePixelRatio` against the zone's
+  `getBoundingClientRect()`), shared by the catalog modal and the specialty panel (Rule 12).
+  `ChartCatalogModal.tsx` gains the entry point: a compact `Card variant="sunken"` near the top
+  (**Specialty overlay archives (BOEM / USACE)**) with **Choose overlay archive…** (`pickFile`,
+  `.pmtiles`) and a drop zone; a drop or pick calls `openSpecialtyPipeline(path)` →
+  `setPipelineEntries([])` (no ENC entry), `pipelineSeed = { path, kind: null }`, `pipelineOpen`;
+  the zone is disabled while `busy || pipelineOpen` (`enabled: !busy && !pipelineOpen`) and
+  `closePipeline` clears the seed.  `ChartPipelineModal.tsx` gains specialty mode: optional
+  `specialtySeed?: SpecialtyIngestSeed | null`, `const specialty = specialtySeed !== null;`, the
+  session effect returns early (`if (specialty) return undefined;`) and so does `autoConvert`,
+  `const working = !specialty && phase === "working";`, the specialty hint (`SPECIALTY_HINT`), the
+  stage chrome hidden (`specialty ? null : (`), a single Close footer and the title
+  "Chart pipeline — specialty overlay"; `<SpecialtyIngestPanel disabled={working} seed={specialtySeed}
+  onLog={append} onInstalled={onInstalled} />` sits beside the same rolling `role="log"` card.
+  `SpecialtyIngestPanel.tsx`: `seed` prop + exported `SpecialtyIngestSeed`, `normalizeKindChoice`, a
+  once-only seed sniff (`seededPathRef` guard), and its own drop effect replaced by `useFileDropZone`.
+  `SetupChartsSection.tsx` copy now points at the Chart catalog… specialty drop zone.  Gates:
+  `check:catalog` (new `src/fileDrop.ts` block, panel/seed needles, specialty-mode invariants,
+  catalog modal entry-point block); `AGENTS.md` specialty row; `ui-standards` §4d.  Gates: `tsc` 0;
+  `check:view` / `check:display` / `check:telemetry` / `check:palette` / `check:symbols` /
+  `check:catalog` OK; `check:tokens` 148/4; `check:settings` 6; `npm run build` exit 0 (166 modules,
+  CSS 114.14 kB, JS 1,602.54 kB); `git diff --check` clean.  No Rust change (Cargo tests stay at
+  266 passed / 0 failed / 2 ignored from `12101a5`).  Report
+  `tile-sandbox-eval/37-specialty-drop-zone-catalog-review.md`.  Owed: the live drop/pick pass on
+  the catalog modal and `npm run tauri build`.
+- **Prior HEAD `12101a5` — Staged specialty overlay ingest, pass-through .pmtiles (2026-12-23).**
   New `src-tauri/src/chart_specialty.rs` (1 027 lines incl. 6 tests): pure
   `classify_overlay_kind(requested_kind, metadata overlay_kind, metadata_kind, vector_layers)`
   → `boem-blocks` / `usace-survey` by the archive's own `vector_layers` (`boem_blocks` /
