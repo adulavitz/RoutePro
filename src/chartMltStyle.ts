@@ -90,6 +90,9 @@ import type { ChartArchiveInfo } from "./types";
 /** The MapLibre source id every chart archive is addressed by. */
 export const CHART_SOURCE_ID = "chart";
 
+/** The foreground MLT layer-id prefix (`mlt-areas` … on source `chart`). */
+export const MLT_CHART_LAYER_PREFIX = "mlt-";
+
 /** The tile57 source-layer ids an MLT archive carries. */
 export const MLT_SOURCE_LAYERS = {
   areas: "areas",
@@ -132,6 +135,62 @@ export const MLT_SOUNDINGS_LABEL_MIN_ZOOM = 12;
  */
 export const MLT_BACKDROP_SOURCE_ID = "mlt-backdrop";
 export const MLT_BACKDROP_LAYER_PREFIX = "mlt-backdrop-";
+
+/**
+ * The canonical (tier-free) chart layer id for one MLT layer: the foreground id, `mlt-<role>`.
+ *
+ * The S-52 category table is keyed by those foreground ids (`mlt-areas`, `mlt-text`,
+ * `mlt-area-patterns` …), so the `mlt-backdrop-` underlay and every `mlt-cell-<id>-` composited
+ * cell resolve through the same keys as the active chart — one table, every tier.  An id that does
+ * not carry its tier prefix is returned untouched (never a guessed role).
+ */
+export function mltCanonicalLayerId(layerId: string, tierPrefix: string): string {
+  return layerId.startsWith(tierPrefix)
+    ? `${MLT_CHART_LAYER_PREFIX}${layerId.slice(tierPrefix.length)}`
+    : layerId;
+}
+
+/**
+ * Re-orders same-band MLT layer groups so every **role** paints across all cells before the next
+ * role begins: all fills, then all linework, then marks, then labels.
+ *
+ * Cells clip their features exactly at their own edge, so a contiguous per-cell stack can still let
+ * one cell's fill paint over a neighbour's linework on the one-pixel seam they share.  Grouping by
+ * role makes the seam order-independent.  `groups` is the tier in paint order — the active chart
+ * first, then the composited cells in plan order — each with the id prefix its own group carries;
+ * the role order is the first group's own order, and a role only a later group carries still paints
+ * after the shared ones (an archive that ships a layer its neighbour lacks loses nothing).
+ */
+export function transposeMltLayersByRole(
+  groups: ReadonlyArray<{ prefix: string; layers: ChartStyle["layers"] }>,
+): ChartStyle["layers"] {
+  type ChartLayer = ChartStyle["layers"][number];
+  const roleOrder: string[] = [];
+  const byRole = new Map<string, Map<number, ChartLayer>>();
+  groups.forEach((group, index) => {
+    for (const layer of group.layers) {
+      if (!layer.id.startsWith(group.prefix)) continue;
+      const role = layer.id.slice(group.prefix.length);
+      let slots = byRole.get(role);
+      if (!slots) {
+        slots = new Map<number, ChartLayer>();
+        byRole.set(role, slots);
+        roleOrder.push(role);
+      }
+      slots.set(index, layer);
+    }
+  });
+  const ordered: ChartStyle["layers"] = [];
+  for (const role of roleOrder) {
+    const slots = byRole.get(role);
+    if (!slots) continue;
+    for (let index = 0; index < groups.length; index += 1) {
+      const layer = slots.get(index);
+      if (layer) ordered.push(layer);
+    }
+  }
+  return ordered;
+}
 
 /** The source-layer vocabulary every MLT archive this build reads is styled from (no `pick_areas`). */
 export const MLT_DRAWN_SOURCE_LAYERS: ReadonlyArray<string> = [
@@ -400,7 +459,7 @@ export function mltChartLayers(
   // The tier this group belongs to: the foreground chart (`"chart"`, prefix `"mlt-"`) or the
   // coarser backdrop underlay (`"mlt-backdrop"`, prefix `"mlt-backdrop-"`) — ids never collide.
   const sourceId = options.sourceId ?? CHART_SOURCE_ID;
-  const prefix = options.idPrefix ?? "mlt-";
+  const prefix = options.idPrefix ?? MLT_CHART_LAYER_PREFIX;
   const underlay = options.underlay === true;
   // The detail floor: the archive's effective band floor (never the header's 0 — a pre-baked
   // archive carries its whole cell's detail in every low-zoom tile).  Every layer below carries it

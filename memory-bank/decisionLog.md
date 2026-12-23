@@ -3653,3 +3653,54 @@
   Report `tile-sandbox-eval/30-phase-d-slice-e1-review.md`.
 - **Not run:** `npm run tauri:dev` visual pass and `npm run tauri build`; the compositing feature is
   not wired to the map until E2, so no frame changes in this slice.
+
+## [2026-12-23] Viewport-Scoped Same-Band Cell Compositing Wired (Phase D Slice E2)
+
+- **Decision:** the composited set is **display-only state carried by the plan**, exactly like the
+  underlay: `DisplayPlan.compositedCellIds` (rank order) enters `planKey`, `diffDisplayPlan`
+  (membership change → `archive` rebuild) and `AppliedDisplay` (measured back from the live
+  `mlt-cell-*` sources, tile URL first, source key as the fallback).  `plan.sources` order is
+  `chart → mlt-cell-<id> → mlt-backdrop → backdrop → chart-coverage → overlay-<id>`.
+  - **Rationale:** one owner for the structure (Decide), one place that measures it (Apply) —
+    a drifted or hand-edited style comes back as a `reconcile`, and the active archive stays the
+    only active one for status, the strip and auto-switch.
+- **Decision:** the same-band tier is assembled **role-major** by a pure helper
+  (`chartMltStyle.transposeMltLayersByRole`): for each role, the active cell's layer then each
+  composited cell's in plan order.
+  - **Rationale (measured):** same-band cells clip their features exactly at their own edge, so a
+    contiguous per-cell stack leaves one cell's fill able to paint over a neighbour's linework on
+    the one-pixel seam they share.  Role-major makes the seam order-independent and drops or
+    duplicates nothing (gated).
+- **Decision (fixes a latent defect):** the display-category filter resolves every tier through the
+  canonical `mlt-<role>` id (`mltCanonicalLayerId`) instead of stripping `mlt-backdrop-` off the
+  id.  The old strip produced `areas` / `text` / `area-patterns`, which are **not** in the category
+  table (unregistered → Base), so the underlay tier silently ignored the display category — its
+  `mlt-backdrop-text` drew in Base and its `mlt-backdrop-area-patterns` drew in Standard.  Now the
+  underlay, the active chart and every composited cell answer the same keys.
+- **Decision:** click-to-inspect admits `mlt-cell-*` beside `chart` and the overlays (the underlay
+  and everything else still refused), and takes an optional `rankOf`
+  (`compositedInspectRank`: chart → composited cells in plan order → overlays) applied as a stable
+  sort **before** the dedupe.
+  - **Rationale:** `queryRenderedFeatures` returns hits in layer paint order, which role-major
+    interleaving shuffles; the rank makes the winner the finest chart actually drawn and leaves the
+    no-rank call byte-identical (existing tests unchanged).
+- **Decision:** `ChartView` runs the selector inside the existing debounced settle beside
+  `decideMltBackdrop` (one `logDebug` trace each, one shared trigger, one rebuild at most per
+  camera rest), passing the applied cells back as the sticky slots.  The applied/next comparison is
+  order-insensitive (`sameCellIds`) because the measured read-back sorts its ids while the plan
+  keeps rank order.
+- **Decision (deferred, deliberate):** `MAX_TILE_CACHE_SIZE` / `MAX_TILE_CACHE_ZOOM_LEVELS` stay
+  512 / 4 in this slice.  The live pass with four composited cells logged **0 reader evictions**
+  and no map error, so raising the MapLibre cache budget is not yet evidenced; it stays an E3 item
+  with its `check:display` literals.
+- **Verification:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings (dev tree stopped first — mistake §24); `npx tsc --noEmit` 0;
+  `check:view` **414** (was 388); `check:display` **359** (was 342); `check:telemetry` /
+  `check:palette` / `check:symbols` / `check:catalog` OK; `check:tokens` 148/4; `check:settings` 6;
+  `npm run build` exit 0 — 166 modules, CSS 113.95 kB, JS 1,586.26 kB; `git diff --check` clean.
+  Live `npm run tauri:dev` (restarted after the gates): style built —
+  `sources backdrop,mlt-backdrop,chart,mlt-cell-f04c40fe…,mlt-cell-94efb703…,mlt-cell-feb8d6a1…,mlt-cell-3a0e414e…,chart-coverage,
+  layers 70`, 80 new log lines, 0 errors, 0 map errors, **0 `evicted open reader`**.
+  Report `tile-sandbox-eval/31-phase-d-slice-e2-review.md`.
+- **Not verified:** the interactive LOOP / Mississippi Delta seam pan (the operator's gesture) and
+  `npm run tauri build`; still owed from Slice D: the Overlays group visual pass.

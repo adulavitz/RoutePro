@@ -35,6 +35,7 @@
  *       back to the archive range; an absent reason produces no notice).
  */
 import { pickMltBackdrop } from "./chartMltBackdrop.ts";
+import { compositedCellSourceId, selectCompositedCells } from "./chartComposite.ts";
 import { pickChartForView } from "./chartViewSwitch.ts";
 import {
   DEFAULT_CHART_PRESET,
@@ -137,6 +138,13 @@ export interface DisplayInput {
    * or hiding an overlay is a `reconcile` rebuild.
    */
   overlays?: ReadonlyArray<ChartOverlayLayer>;
+  /**
+   * The same-band cell ids already composited on the map (the previously applied plan), handed to
+   * `chartComposite` as its sticky slots — the zoom deadband and the padded keep margin are what
+   * stop a pan along a cell seam from rebuilding the style.  Optional: a caller without history
+   * gets the plain rank rule.
+   */
+  compositedCellIds?: readonly string[];
   noArchiveReason?: string | null;
   backdropReason?: string | null;
 }
@@ -154,11 +162,18 @@ export interface DisplayPlan {
    * inspection and auto-switch.
    */
   mltBackdropArchiveId: string | null;
+  /**
+   * The installed **same-band** MLT cells composited beside the active chart for this view
+   * (`chartComposite`), in rank order, or `[]`.  Display-only sources, like the underlay: the
+   * active archive stays the only active one for status, the status strip and auto-switch.
+   */
+  compositedCellIds: string[];
   backdropArchiveId: string | null;
   coverageArchiveIds: string[];
   /**
-   * Expected style source ids in fixed order: chart → mlt-backdrop → backdrop → chart-coverage →
-   * overlay sources (`overlay-<id>`, sorted by overlay id).
+   * Expected style source ids in fixed order: chart → each composited same-band cell
+   * (`mlt-cell-<id>`) → mlt-backdrop → backdrop → chart-coverage → overlay sources
+   * (`overlay-<id>`, sorted by overlay id).
    */
   sources: string[];
   /**
@@ -183,6 +198,7 @@ export interface AppliedDisplay {
   planKey: string;
   archiveId: string | null;
   mltBackdropArchiveId: string | null;
+  compositedCellIds: string[];
   backdropArchiveId: string | null;
   coverageArchiveIds: string[];
   display: ChartDisplay;
@@ -352,6 +368,7 @@ export function scaleLockViolationFor(
 function planKeyFor(
   activeArchiveId: string | null,
   mltBackdropArchiveId: string | null,
+  compositedCellIds: readonly string[],
   backdropArchiveId: string | null,
   coverageArchiveIds: readonly string[],
   scheme: ChartDisplay["scheme"],
@@ -362,6 +379,7 @@ function planKeyFor(
   return [
     "plan-v1",
     activeArchiveId ?? "-",
+    compositedCellIds.join(",") || "-",
     mltBackdropArchiveId ?? "-",
     backdropArchiveId ?? "-",
     coverageArchiveIds.join(","),
@@ -490,6 +508,14 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
       archives: input.archives,
       view: input.view,
     })?.archive_id ?? null;
+  // The same-band composited cells are view-derived too: the active chart's band anchors the set,
+  // the previous set rides along as its sticky slots, and the view decides what else is visible.
+  const compositedCellIds = selectCompositedCells({
+    active: input.active,
+    archives: input.archives,
+    view: input.view,
+    current: input.compositedCellIds,
+  }).cells.map((cell) => cell.archive_id);
   const backdropArchiveId = input.backdrop?.archive_id ?? null;
   const coverageArchiveIds = uniqueSorted(input.archives.map((archive) => archive.archive_id));
   const scheme = input.display.scheme;
@@ -503,6 +529,9 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
   );
   const sources: string[] = [];
   if (activeArchiveId !== null) sources.push("chart");
+  // The composited same-band cells sit directly above the active chart (same tier, plan order),
+  // ahead of the coarser underlay — I7.
+  for (const cellId of compositedCellIds) sources.push(compositedCellSourceId(cellId));
   if (mltBackdropArchiveId !== null) sources.push("mlt-backdrop");
   if (backdropArchiveId !== null) sources.push("backdrop");
   if (coverageArchiveIds.length > 0) sources.push("chart-coverage");
@@ -528,6 +557,7 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
     planKey: planKeyFor(
       activeArchiveId,
       mltBackdropArchiveId,
+      compositedCellIds,
       backdropArchiveId,
       coverageArchiveIds,
       scheme,
@@ -537,6 +567,7 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
     ),
     activeArchiveId,
     mltBackdropArchiveId,
+    compositedCellIds,
     backdropArchiveId,
     coverageArchiveIds,
     sources,
@@ -551,6 +582,7 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
     reasons: [
       switchDecision.reason,
       `coverage ${coverageState}`,
+      `cells ${compositedCellIds.join(",") || "none"}`,
       `sources ${sources.join(",") || "none"}`,
       `overlays ${overlays.map((o) => `${o.adapter.id}:${o.archive.archive_id}`).join(",") || "none"}`,
       ...(scaleLockViolation
@@ -575,6 +607,7 @@ export function diffDisplayPlan(applied: AppliedDisplay, next: DisplayPlan): Dis
   const archiveChanged =
     applied.archiveId !== next.activeArchiveId ||
     applied.mltBackdropArchiveId !== next.mltBackdropArchiveId ||
+    !sameIds(applied.compositedCellIds, next.compositedCellIds) ||
     applied.backdropArchiveId !== next.backdropArchiveId ||
     !sameIds(applied.coverageArchiveIds, next.coverageArchiveIds);
   const schemeChanged = applied.display.scheme !== next.display.scheme;

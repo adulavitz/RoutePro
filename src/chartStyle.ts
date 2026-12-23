@@ -46,10 +46,14 @@ import { CHART_FONT_STACK } from "./chartFonts";
 import {
   MLT_BACKDROP_LAYER_PREFIX,
   MLT_BACKDROP_SOURCE_ID,
+  MLT_CHART_LAYER_PREFIX,
   MLT_DRAWN_SOURCE_LAYERS,
+  mltCanonicalLayerId,
   mltChartLayers,
+  transposeMltLayersByRole,
   vectorSourceEncoding,
 } from "./chartMltStyle";
+import { compositedCellLayerPrefix, compositedCellSourceId } from "./chartComposite";
 import { usableMltCoverageRow } from "./chartMltBackdrop";
 import { OVERLAY_FILL_OPACITY, type ChartOverlayLayer } from "./chartOverlays";
 import {
@@ -970,9 +974,83 @@ function mltBackdropSourceAndLayers(
 }
 
 /**
+ * The S-52 display-category filter for one chart layer group.
+ *
+ * The category table is keyed by the canonical (tier-free) MLT ids (`mlt-areas`, `mlt-text`,
+ * `mlt-area-patterns` …), so the tier prefix is rewritten back to `mlt-` before the table is asked:
+ * the active chart, the `mlt-backdrop-` underlay and every `mlt-cell-<id>-` composited cell answer
+ * the same keys.  An MVT layer id carries no tier prefix and is asked as-is.  `allow_base_utilities`
+ * admits the converted-NOAAs `pipeline-*` layers in Base, on any tier.
+ */
+function filterChartCategory(
+  layers: ChartStyle["layers"],
+  tierPrefix: string,
+  preset: ChartPreset,
+): ChartStyle["layers"] {
+  return layers.filter((layer) => {
+    const canonicalId = mltCanonicalLayerId(layer.id, tierPrefix);
+    return (
+      layerVisibleInCategory(canonicalId, preset.category) ||
+      (preset.toggles.allowBaseUtilities && isUtilityChartLayer(canonicalId))
+    );
+  });
+}
+
+/**
+ * One composited same-band cell → its MapLibre source and its MLT layer group.
+ *
+ * Same builder, same preset, same detail floor as the active archive's group — a composited cell is
+ * the SAME tier as the active chart (not an underlay), so nothing is muted.  The source is addressed
+ * by the cell's own archive id through the existing tile protocol, and both its source id
+ * (`mlt-cell-<id>`) and its layer prefix (`mlt-cell-<id>-`) are namespaced so they can never
+ * collide with `chart` / `mlt-*` / `mlt-backdrop-*` / `backdrop` / `chart-coverage` / `overlay-*`.
+ * A row that is missing, not MLT or has an unusable range is skipped with a recorded reason.
+ */
+function compositedCellSourceAndLayers(
+  row: ChartCoverage,
+  palette: ChartPalette,
+  preset: ChartPreset = DEFAULT_CHART_PRESET,
+): { source: ChartStyle["sources"]; prefix: string; layers: ChartStyle["layers"] } | null {
+  if (!usableMltCoverageRow(row)) {
+    logWarn(`[chartStyle] composited cell ${row.archive_id} is not a usable installed MLT archive — skipped`);
+    return null;
+  }
+  const sourceId = compositedCellSourceId(row.archive_id);
+  const prefix = compositedCellLayerPrefix(row.archive_id);
+  return {
+    source: {
+      [sourceId]: {
+        type: "vector",
+        tiles: tilesFor(row.archive_id),
+        minzoom: row.min_zoom,
+        maxzoom: row.max_zoom,
+        bounds: boundsArray(row.bounds),
+        attribution: `OpenWaters NOAA ENC (MLT) — ${row.title}`,
+        ...vectorSourceEncoding({ tile_type: row.tile_type }),
+      },
+    },
+    prefix,
+    layers: mltChartLayers(
+      {
+        vector_layers: [...MLT_DRAWN_SOURCE_LAYERS],
+        min_zoom: row.min_zoom,
+        max_zoom: row.max_zoom,
+      },
+      palette,
+      {
+        detailMinZoom: row.min_zoom,
+        sourceId,
+        idPrefix: prefix,
+        preset,
+      },
+    ),
+  };
+}
+
+/**
  * The full style for the chart view: sea background → low-zoom land backdrop → the 2-tier MLT
- * underlay (when the plan names one) → the active chart archive's layers → the installed archives'
- * coverage outlines.
+ * underlay (when the plan names one) → the same-band tier (the active chart plus the composited
+ * cells) → the installed archives' coverage outlines.
  *
  * `chart` is `null` when no archive is installed (the backdrop and outlines still render), and
  * `backdrop` is `null` when the shipped resource failed to load (the chart still renders).
@@ -992,6 +1070,14 @@ function mltBackdropSourceAndLayers(
  * `overlay-vectors` slot, above the coverage outlines and outside the chart-base group — so the
  * chart's layer order, the MVT / MLT tiers and the 2-tier underlay are untouched.  An overlay is
  * its own archive and draws even when no chart archive is active.
+ *
+ * `compositedCellIds` are the installed same-band MLT cells the plan named for this view
+ * (`chartComposite`), in plan (rank) order.  Each becomes its own vector source (`mlt-cell-<id>`)
+ * and its own MLT layer group on the same tier as the active chart — never muted — and the whole
+ * same-band tier is assembled **role-major** (`transposeMltLayersByRole`): every cell's fills, then
+ * every cell's linework, marks and labels, so a neighbour's fill can never paint over a line on the
+ * seam the two cells share.  An MVT active archive carries no cells (the selector never seats one);
+ * a row that is absent or unusable is skipped with a recorded reason.
  */
 export function buildChartStyle(
   chart: ChartArchiveInfo | null,
@@ -1001,6 +1087,7 @@ export function buildChartStyle(
   mltBackdropArchiveId: string | null = null,
   preset: ChartPreset = DEFAULT_CHART_PRESET,
   overlays: ReadonlyArray<ChartOverlayLayer> = [],
+  compositedCellIds: readonly string[] = [],
 ): ChartStyle {
   const stylePreset = normalizeChartPreset(preset);
   const sources: ChartStyle["sources"] = {};
@@ -1045,10 +1132,11 @@ export function buildChartStyle(
   }
 
   if (chart) {
-    // The 2-tier MLT underlay paints BEFORE the active archive's own layers (same slot), so it
-    // sits beneath them and above the shipped land backdrop in `contextLayers`.  The foreground
-    // group keeps its own ids (`mlt-*` on `chart`); the backdrop group is `mlt-backdrop-*` on
-    // `mlt-backdrop`, so the two tiers can never collide.
+    // The 2-tier MLT underlay paints BEFORE the same-band tier (same slot), so it sits beneath it
+    // and above the shipped land backdrop in `contextLayers`.  The foreground group keeps its own
+    // ids (`mlt-*` on `chart`); the backdrop group is `mlt-backdrop-*` on `mlt-backdrop`, so the two
+    // tiers can never collide.  Its layers are category-filtered through the canonical role ids
+    // (`mlt-<role>`) exactly as the same-band tier below is.
     if (mltBackdropArchiveId !== null) {
       const underlay = mltBackdropSourceAndLayers(
         chart,
@@ -1059,28 +1147,46 @@ export function buildChartStyle(
       );
       if (underlay) {
         Object.assign(sources, underlay.source);
-        slotLayers[CHART_STYLE_SLOTS.chartBase].push(...underlay.layers);
+        slotLayers[CHART_STYLE_SLOTS.chartBase].push(
+          ...filterChartCategory(underlay.layers, MLT_BACKDROP_LAYER_PREFIX, stylePreset),
+        );
       }
     }
     const built = chartSourceAndLayers(chart, palette, effectiveFloorFor(chart, coverage), stylePreset);
     Object.assign(sources, built.source);
-    slotLayers[CHART_STYLE_SLOTS.chartBase].push(...built.layers);
-    // The S-52 display category filters the chart layer group (both MLT tiers included): an MLT
-    // backdrop layer carries the `mlt-backdrop-` prefix, so the prefix is stripped before the
-    // category table is asked — one table covers the foreground and the underlay.
-    // `allow_base_utilities` admits the converted-NOAA pipeline layers in Base (its own half of
-    // the MLT `baseClassHideList` override), so an operator can inspect a pipeline in Base on
-    // either tier; the pipeline switch still hides it by paint on the MLT tier.
-    slotLayers[CHART_STYLE_SLOTS.chartBase] = slotLayers[CHART_STYLE_SLOTS.chartBase].filter(
-      (layer) => {
-        const canonicalId = layer.id.startsWith(MLT_BACKDROP_LAYER_PREFIX)
-          ? layer.id.slice(MLT_BACKDROP_LAYER_PREFIX.length)
-          : layer.id;
-        return (
-          layerVisibleInCategory(canonicalId, stylePreset.category) ||
-          (stylePreset.toggles.allowBaseUtilities && isUtilityChartLayer(canonicalId))
-        );
-      },
+    // The same-band tier: the active chart's own layers plus one MLT group per composited cell, all
+    // one tier (nothing muted) and assembled role-major — every cell's fills, then every cell's
+    // linework, marks and labels — so a neighbour's fill can never paint over a line or fairway on
+    // the pixel seam the cells share.  `allow_base_utilities` admits the converted-NOAAs
+    // `pipeline-*` layers in Base (its own half of the MLT `baseClassHideList` override), so an
+    // operator can inspect a pipeline in Base on any tier; the pipeline switch still hides it by
+    // paint on the MLT tier.
+    const cellGroups: Array<{ prefix: string; layers: ChartStyle["layers"] }> = [];
+    if (chart.tile_type === "mlt") {
+      for (const cellId of compositedCellIds) {
+        if (cellId === chart.archive_id) continue;
+        const row = coverage.find((entry) => entry.archive_id === cellId);
+        if (!row) {
+          logWarn(`[chartStyle] composited cell ${cellId} is not an installed archive row — skipped`);
+          continue;
+        }
+        const cell = compositedCellSourceAndLayers(row, palette, stylePreset);
+        if (!cell) continue;
+        Object.assign(sources, cell.source);
+        cellGroups.push({
+          prefix: cell.prefix,
+          layers: filterChartCategory(cell.layers, cell.prefix, stylePreset),
+        });
+      }
+    }
+    const activeLayers = filterChartCategory(built.layers, MLT_CHART_LAYER_PREFIX, stylePreset);
+    slotLayers[CHART_STYLE_SLOTS.chartBase].push(
+      ...(cellGroups.length === 0
+        ? activeLayers
+        : transposeMltLayersByRole([
+            { prefix: MLT_CHART_LAYER_PREFIX, layers: activeLayers },
+            ...cellGroups,
+          ])),
     );
   }
 

@@ -51,7 +51,12 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { activateChartArchive, activateInstalledChart, getChartStatus, onChartChanged } from "../chart";
-import { inspectAt, type ChartInspectResult, type InspectFeatureLike } from "../chartInspect";
+import {
+  compositedInspectRank,
+  inspectAt,
+  type ChartInspectResult,
+  type InspectFeatureLike,
+} from "../chartInspect";
 import {
   activeOverlays,
   resolveOverlays,
@@ -101,6 +106,7 @@ import {
 } from "../chartDisplayPlan";
 import { coverageStateForView } from "../chartViewState";
 import { decideMltBackdrop, describeMltBackdrop } from "../chartMltBackdrop";
+import { describeCompositedCells, selectCompositedCells } from "../chartComposite";
 import type { ChartPreset } from "../chartPreset";
 import { pickFile } from "../fileOps";
 import { logDebug, logError, logInfo, logWarn } from "../logging";
@@ -180,6 +186,17 @@ function sameScaleLockViolation(
 
 /** The fixed switch policy: auto-switch on, no operator pin; the scale lock is session state. */
 const BASE_INTENT = { autoSwitch: true, pinnedArchiveId: null } as const;
+
+/**
+ * Same set of composited same-band cells, order-independent: the measured read-back sorts its ids
+ * while the plan carries them in rank order, and only a membership change is worth a rebuild.
+ */
+function sameCellIds(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.every((value, index) => value === right[index]);
+}
 
 /** The map's accessible name, including the scheme and the fallback state when there is one. */
 function chartAriaLabel(
@@ -385,6 +402,9 @@ export function ChartView({
       noArchiveReason: status.reason,
       backdropReason: status.backdrop_reason,
       overlays: activeOverlays(overlayResolutions),
+      // The cells the live map already carries are the selector's sticky slots, so a pan along a
+      // seam keeps its set and the zoom deadband holds.
+      compositedCellIds: appliedRef.current?.compositedCellIds ?? [],
     };
   }
 
@@ -586,6 +606,9 @@ export function ChartView({
         features as unknown as ReadonlyArray<InspectFeatureLike>,
         { longitude: event.lngLat.lng, latitude: event.lngLat.lat },
         map.getZoom(),
+        // Rank the hits: the active chart, then the composited same-band cells in plan order, then
+        // the overlays — so a dedupe tie is won by the finest chart actually drawn.
+        compositedInspectRank(appliedRef.current?.compositedCellIds ?? []),
       );
       // A colour token this build has never measured still paints (the style's match default is
       // the layer-type role); inspecting it is where the token is actually observed, so the
@@ -894,15 +917,17 @@ export function ChartView({
   }, [status]);
 
   /**
-   * 2-tier MLT underlay: the coarser backdrop is view-derived — it is only needed while the active
-   * cell does not fill the viewport (`chartMltBackdrop.pickMltBackdrop`) — so a camera settle
-   * re-plans it.  This is its own debounced listener rather than a branch of the auto-switch
-   * evaluator: the backdrop must also follow the programmatic moves the auto-switch evaluator
-   * deliberately ignores (`Return to chart` frames the archive with padding, which leaves the
-   * viewport wider than the cell).  The bump is the style effect's trigger; the effect re-plans
-   * from the live view, and `diffDisplayPlan` compares the measured `mlt-backdrop` source with the
-   * plan, so an unchanged selection costs nothing.  The timer and listeners are torn down on
-   * unmount or a status change (one timer, cleared).
+   * View-derived tiers: the 2-tier MLT underlay and the same-band composited cells are both
+   * view-derived — the underlay is only needed while the active cell does not fill the viewport
+   * (`chartMltBackdrop.pickMltBackdrop`), the cells are the same-band neighbours the view shows
+   * (`chartComposite.selectCompositedCells`) — so one camera settle re-plans both.  This is its
+   * own debounced listener rather than a branch of the auto-switch evaluator: the tiers must also
+   * follow the programmatic moves the auto-switch evaluator deliberately ignores (`Return to
+   * chart` frames the archive with padding, which leaves the viewport wider than the cell).  The
+   * bump is the style effect's trigger; the effect re-plans from the live view, and
+   * `diffDisplayPlan` compares the measured sources with the plan, so an unchanged selection costs
+   * nothing.  The timer and listeners are torn down on unmount or a status change (one timer,
+   * cleared).
    */
   useEffect(() => {
     const map = mapRef.current;
@@ -922,10 +947,34 @@ export function ChartView({
       logDebug(`[chart] MLT backdrop trace — ${describeMltBackdrop(input, decision)}`);
       const next = decision.archive?.archive_id ?? null;
       const applied = appliedRef.current?.mltBackdropArchiveId ?? null;
-      if (next === applied) return;
-      logInfo(
-        `[chart] MLT backdrop underlay ${next ?? "off"} (was ${applied ?? "off"}) — ${decision.reason}`,
+      const underlayChanged = next !== applied;
+      if (underlayChanged) {
+        logInfo(
+          `[chart] MLT backdrop underlay ${next ?? "off"} (was ${applied ?? "off"}) — ${decision.reason}`,
+        );
+      }
+      // The same-band composited cells share this settle: the selector reads the view, the active
+      // band and the set the live map already carries (its sticky slots), and a changed membership
+      // re-plans through the same trigger — one debounce, at most one rebuild per camera rest.
+      const compositeInput = {
+        active: status.active,
+        archives: status.coverage,
+        view: input.view,
+        current: appliedRef.current?.compositedCellIds ?? [],
+      };
+      const composite = selectCompositedCells(compositeInput);
+      logDebug(
+        `[chart] composited cells trace — ${describeCompositedCells(compositeInput, composite)}`,
       );
+      const nextCells = composite.cells.map((cell) => cell.archive_id);
+      const appliedCells = appliedRef.current?.compositedCellIds ?? [];
+      const cellsChanged = !sameCellIds(nextCells, appliedCells);
+      if (!underlayChanged && !cellsChanged) return;
+      if (cellsChanged) {
+        logInfo(
+          `[chart] composited cells ${nextCells.join(",") || "none"} (was ${appliedCells.join(",") || "none"}) — ${composite.reason}`,
+        );
+      }
       setUnderlayTrigger((count) => count + 1);
     };
     const schedule = () => {

@@ -2774,3 +2774,54 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run:** `npm run tauri:dev` visual pass and `npm run tauri build` — the feature is not wired
   to the map until E2, so no frame changes in this slice.  Still owed from Slice D: the Overlays
   group visual pass and `npm run tauri build`.
+
+## What Works & Verified Gates — Phase D Slice E2: viewport-scoped same-band cell compositing wired (2026-12-23)
+
+- [x] **Plan** (`chartDisplayPlan.ts`): `DisplayInput.compositedCellIds` (previous set → sticky
+  slots + zoom deadband) → `DisplayPlan.compositedCellIds` (rank order); `plan.sources` = chart →
+  `mlt-cell-<id>` per cell → mlt-backdrop → backdrop → chart-coverage → overlay-<id>; the ids join
+  `planKey`; a membership change is an `archive` rebuild; `AppliedDisplay.compositedCellIds`.
+- [x] **Apply** (`chartDisplayApply.ts`): `readAppliedDisplay` measures the live `mlt-cell-*`
+  sources (archive id from the tile URL, source key as fallback; sorted) and empties the plan key on
+  drift; `appliedFromPlan` copies; both `buildChartStyle` calls carry `plan.compositedCellIds`; the
+  `style built` line logs `…, underlay X, cells a,b,c`.
+- [x] **Style** (`chartStyle.ts`, `chartMltStyle.ts`): `compositedCellSourceAndLayers` — one vector
+  source (`mlt-cell-<id>`, tiles by archive id, the row's bounds/zoom range, `vectorSourceEncoding`)
+  and one MLT group (`mlt-cell-<id>-*`, same tier, nothing muted, detail floor = the row's band
+  floor) per cell; `transposeMltLayersByRole` assembles the same-band tier **role-major** (active
+  cell first, then cells in plan order); `mltCanonicalLayerId` routes the S-52 category filter
+  through canonical `mlt-<role>` ids for every tier — **fixing the underlay tier's latent
+  category defect** (`mlt-backdrop-` stripped to `areas`/`text` → unregistered → Base);
+  `mlt-backdrop` stays beneath, `overlay-vectors` last, MVT path untouched (`chart.tile_type ===
+  "mlt"` gates the cell loop).
+- [x] **Inspect** (`chartInspect.ts`, `ChartView.tsx`): `isInspectableFeature` admits `mlt-cell-*`
+  (the underlay, the backdrop, the coverage outline and an unregistered `overlay-*` stay refused);
+  `inspectRows(features, maxRows, rankOf?)` and `inspectAt(..., rankOf?)` sort by source rank
+  before the dedupe; `compositedInspectRank(compositedCellIds)` = chart → cells in plan order →
+  overlays → everything else; the click handler ranks with the applied cells.
+- [x] **View** (`ChartView.tsx`): the existing debounced settle runs `selectCompositedCells` beside
+  `decideMltBackdrop` (one `logDebug` trace each, one shared trigger, order-insensitive
+  `sameCellIds` comparison), `displayInput` passes the applied cells as the sticky slots.
+- [x] **Gates:** `check:display` — `appliedOf` carries the cells, I7 `expectedSources` includes
+  `mlt-cell-*` (and one-source-per-cell), `pushCount` 5 → 6, plan-level checks (rank order, sources
+  slice, coverage last, sticky hand-off, planKey, archive rebuild, no-op re-plan), apply/plan
+  needles; `check:view` — `buildChartStyle` call shape with `plan.compositedCellIds`,
+  `mltCanonicalLayerId` matrix, underlay category answers Base/Standard correctly, role-major
+  transpose fixture (every fill before the first line, ids unique, nothing dropped), style/plan/view
+  needles, rank-aware inspect fixtures (admission matrix, rank order, dedupe tie winner, cell-only
+  click).
+- **Gates:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (dev tree PID 53688 stopped first, mistake §24); `npx tsc --noEmit` 0; `check:view`
+  **414** (was 388); `check:display` **359** (was 342); `check:telemetry` OK; `check:palette` OK;
+  `check:tokens` **148/4**; `check:symbols` OK; `check:catalog` OK; `check:settings` 6;
+  `npm run build` exit 0 — 166 modules, CSS 113.95 kB, JS 1,586.26 kB; `git diff --check` clean.
+- **Live (`npm run tauri:dev` restarted, 80 new log lines):** `composited cells
+  94efb70348f19c82 (was none)` then `composited cells f04c40fe…,94efb703…,feb8d6a1…,3a0e414e… (was
+  none)`; `style built for archive … — sources backdrop,mlt-backdrop,chart,mlt-cell-…×4,
+  chart-coverage, layers 70, underlay …`; after an auto-switch the previously active cell became a
+  composited one (`mlt-cell-c3171ecc…`); **0 errors, 0 map errors, 0 `evicted open reader`**.
+- **Review:** self-review pass (report `tile-sandbox-eval/31-phase-d-slice-e2-review.md`); one
+  latent defect found and fixed (underlay display-category filtering).
+- **Owed:** the interactive LOOP / Mississippi Delta seam pan (operator gesture) and
+  `npm run tauri build`; `MAX_TILE_CACHE_SIZE` / `MAX_TILE_CACHE_ZOOM_LEVELS` raise stays an E3
+  item (no eviction evidence yet).

@@ -17,6 +17,7 @@ import type { Map as MapLibreMap } from "maplibre-gl";
 
 import { applyStylePaint, buildChartStyle } from "./chartStyle";
 import { applyChartSymbolImages } from "./chartSymbols";
+import { COMPOSITED_CELL_SOURCE_PREFIX } from "./chartComposite";
 import { senseView, type ViewSnapshot } from "./chartViewState";
 import type { AppliedDisplay, DisplayDiff, DisplayPlan } from "./chartDisplayPlan";
 import type { ChartPalette } from "./chartPalette";
@@ -105,6 +106,7 @@ const UNTRACKED: AppliedDisplay = {
   planKey: "",
   archiveId: null,
   mltBackdropArchiveId: null,
+  compositedCellIds: [],
   backdropArchiveId: null,
   coverageArchiveIds: [],
   display: { scheme: "day", brightness: 1 },
@@ -124,6 +126,7 @@ export function readAppliedDisplay(
   let sourceIds: string[] = [];
   let archiveId: string | null = null;
   let mltBackdropArchiveId: string | null = null;
+  let compositedCellIds: string[] = [];
   let backdropArchiveId: string | null = null;
   let coverageArchiveIds: string[] = [];
   let readable = false;
@@ -135,6 +138,17 @@ export function readAppliedDisplay(
     mltBackdropArchiveId = archiveIdFromTiles(
       (sources["mlt-backdrop"] as { tiles?: unknown } | undefined)?.tiles,
     );
+    // The composited same-band cells are whatever `mlt-cell-*` sources the live style carries; the
+    // archive id comes from the tile URL the source was built with (the key carries it too, and is
+    // the fallback when the tiles array is unreadable).
+    for (const [sourceKey, source] of Object.entries(sources)) {
+      if (!sourceKey.startsWith(COMPOSITED_CELL_SOURCE_PREFIX)) continue;
+      const cellId =
+        archiveIdFromTiles((source as { tiles?: unknown } | undefined)?.tiles) ??
+        sourceKey.slice(COMPOSITED_CELL_SOURCE_PREFIX.length);
+      compositedCellIds.push(cellId);
+    }
+    compositedCellIds = compositedCellIds.sort();
     backdropArchiveId = archiveIdFromTiles(
       (sources.backdrop as { tiles?: unknown } | undefined)?.tiles,
     );
@@ -150,6 +164,7 @@ export function readAppliedDisplay(
     tracked !== null &&
     tracked.archiveId === archiveId &&
     tracked.mltBackdropArchiveId === mltBackdropArchiveId &&
+    sameIds(tracked.compositedCellIds, compositedCellIds) &&
     tracked.backdropArchiveId === backdropArchiveId &&
     sameIds(tracked.coverageArchiveIds, coverageArchiveIds) &&
     sameIds(tracked.sourceIds, sourceIds);
@@ -157,6 +172,7 @@ export function readAppliedDisplay(
     planKey: consistent && tracked ? tracked.planKey : "",
     archiveId,
     mltBackdropArchiveId,
+    compositedCellIds,
     backdropArchiveId,
     coverageArchiveIds,
     display: tracked?.display ?? UNTRACKED.display,
@@ -170,6 +186,7 @@ export function appliedFromPlan(plan: DisplayPlan): AppliedDisplay {
     planKey: plan.planKey,
     archiveId: plan.activeArchiveId,
     mltBackdropArchiveId: plan.mltBackdropArchiveId,
+    compositedCellIds: [...plan.compositedCellIds],
     backdropArchiveId: plan.backdropArchiveId,
     coverageArchiveIds: [...plan.coverageArchiveIds],
     display: { scheme: plan.display.scheme, brightness: plan.display.brightness },
@@ -212,6 +229,7 @@ export function applyDisplayPlan(
       plan.mltBackdropArchiveId,
       plan.stylePreset,
       plan.overlays,
+      plan.compositedCellIds,
     );
     // `diff: false` forces the full `_updateStyle` path: an inline diff succeeds when the old
     // style is loaded but MapLibre does not emit `style.load` for it, and the symbol pack waits
@@ -254,7 +272,7 @@ export function applyDisplayPlan(
       }
       const sourceOrder = Object.keys(style.sources ?? {}).join(",") || "none";
       logInfo(
-        `[chart] style built for archive ${current.archive_id} (${plan.display.scheme}) — sources ${sourceOrder}, layers ${style.layers.length}, underlay ${plan.mltBackdropArchiveId ?? "none"}`,
+        `[chart] style built for archive ${current.archive_id} (${plan.display.scheme}) — sources ${sourceOrder}, layers ${style.layers.length}, underlay ${plan.mltBackdropArchiveId ?? "none"}, cells ${plan.compositedCellIds.join(",") || "none"}`,
       );
     }
     return {
@@ -276,6 +294,7 @@ export function applyDisplayPlan(
         plan.mltBackdropArchiveId,
         plan.stylePreset,
         plan.overlays,
+        plan.compositedCellIds,
       ),
     );
     // The dimmer multiplies the sprite colours too: the pack is re-rasterized from the resolved

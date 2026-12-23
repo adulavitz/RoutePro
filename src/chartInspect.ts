@@ -15,22 +15,26 @@
  *
  * Five rules:
  *
- *   1. **Chart source + installed overlays only.**  A hit on the shipped `backdrop`, the 2-tier
- *      `mlt-backdrop` underlay or the coverage outline is not the active chart's content; only the
- *      active archive's `chart` source is inspected.  The underlay is display-only — the foreground
- *      archive stays the one archive the inspector describes.  An installed **specialty overlay**
- *      (BOEM lease blocks, USACE survey — `chartOverlays`) is inspected too: it is a separate
- *      installed archive drawn above the chart, so its features are real chart content the
- *      operator clicked; its source id is `overlay-<id>` and its rows carry the overlay's own
- *      source-layer.
+ *   1. **Chart source, composited same-band cells and installed overlays only.**  A hit on the
+ *      shipped `backdrop`, the 2-tier `mlt-backdrop` underlay or the coverage outline is not chart
+ *      content this panel describes.  The active archive's `chart` source and the same-band cells
+ *      composited beside it (`mlt-cell-<id>` — `chartComposite`) are the chart the operator is
+ *      looking at; the foreground archive stays the one archive status and auto-switch follow.  An
+ *      installed **specialty overlay** (BOEM lease blocks, USACE survey — `chartOverlays`) is
+ *      inspected too: it is a separate installed archive drawn above the chart, so its features are
+ *      real chart content the operator clicked; its source id is `overlay-<id>` and its rows carry
+ *      the overlay's own source-layer.
  *   2. **`pick_areas` is dropped.**  It re-uses the `areas` geometry, so keeping it would show
  *      every area twice.
- *   3. **Dedupe** on (source-layer, class, geometry) — one row per thing under the cursor.
+ *   3. **Dedupe** on (source-layer, class, geometry) — one row per thing under the cursor, with the
+ *      caller's rank deciding which source wins a tie: the active `chart`, then the composited
+ *      cells in plan order, then the overlays (`compositedInspectRank`).
  *   4. **`s57` is a JSON string**, not an object: it is parsed defensively, and a value that is
  *      not a JSON object never throws (the raw text is kept so nothing is hidden).
  *   5. **Bounded.**  At most `MAX_INSPECT_ROWS` rows — a low-zoom click can hit hundreds.
  */
 import { CHART_SOURCE_ID, MLT_SOURCE_LAYERS } from "./chartMltStyle.ts";
+import { COMPOSITED_CELL_SOURCE_PREFIX, compositedCellSourceId } from "./chartComposite.ts";
 import { isOverlaySourceId } from "./chartOverlays.ts";
 import { formatSoundingDepth, type SoundingDisplay } from "./chartTelemetry.ts";
 
@@ -123,13 +127,36 @@ export function parseS57Fact(raw: unknown): ChartInspectFact[] {
   return [{ key: "s57", value: text }];
 }
 
-/** Whether one hit is chart content this panel may show (the chart source, or an installed overlay). */
+/** Whether one hit is chart content this panel may show: the chart source, a composited same-band cell or an installed overlay. */
 export function isInspectableFeature(feature: InspectFeatureLike): boolean {
   const source = feature.source ?? "";
-  if (source !== CHART_INSPECT_SOURCE && !isOverlaySourceId(source)) return false;
+  const chartSource =
+    source === CHART_INSPECT_SOURCE || source.startsWith(COMPOSITED_CELL_SOURCE_PREFIX);
+  if (!chartSource && !isOverlaySourceId(source)) return false;
   const layer = feature.sourceLayer ?? "";
   if (layer === "") return false;
   return !INSPECT_EXCLUDED_SOURCE_LAYERS.includes(layer);
+}
+
+/**
+ * The source rank for one click's hits: the active chart first (`0`), then the composited same-band
+ * cells in plan order, then any installed overlay, then everything else.  Paired with the dedupe in
+ * `inspectRows`, so a row's winner is the finest chart being drawn rather than whichever layer
+ * MapLibre happened to report first.  Sources the filter refuses (the underlay, the backdrop, the
+ * coverage outline) never reach the rank.
+ */
+export function compositedInspectRank(
+  compositedCellIds: readonly string[],
+): (source: string) => number {
+  const ranks = new Map<string, number>();
+  ranks.set(CHART_INSPECT_SOURCE, 0);
+  compositedCellIds.forEach((id, index) => ranks.set(compositedCellSourceId(id), index + 1));
+  const overlayRank = compositedCellIds.length + 1;
+  return (source: string) => {
+    const known = ranks.get(source);
+    if (known !== undefined) return known;
+    return isOverlaySourceId(source) ? overlayRank : overlayRank + 1;
+  };
 }
 
 /**
@@ -164,18 +191,24 @@ export function formatInspectFact(
 }
 
 /**
- * Reduces `queryRenderedFeatures` output for the panel: chart source only, `pick_areas` dropped,
- * deduplicated on (source-layer, class, geometry), capped.
+ * Reduces `queryRenderedFeatures` output for the panel: chart content only, `pick_areas` dropped,
+ * ordered by the caller's source rank when one is given (so the active chart wins a dedupe tie and
+ * the composited cells follow in plan order), deduplicated on (source-layer, class, geometry),
+ * capped.
  */
 export function inspectRows(
   features: ReadonlyArray<InspectFeatureLike>,
   maxRows: number = MAX_INSPECT_ROWS,
+  rankOf?: (source: string) => number,
 ): ChartInspectRow[] {
   const limit =
     Number.isFinite(maxRows) && maxRows > 0 ? Math.floor(maxRows) : MAX_INSPECT_ROWS;
+  const ordered = rankOf
+    ? [...features].sort((a, b) => rankOf(a.source ?? "") - rankOf(b.source ?? ""))
+    : features;
   const rows: ChartInspectRow[] = [];
   const seen = new Set<string>();
-  for (const feature of features) {
+  for (const feature of ordered) {
     if (!isInspectableFeature(feature)) continue;
     const sourceLayer = String(feature.sourceLayer ?? "");
     const properties = feature.properties ?? {};
@@ -210,8 +243,9 @@ export function inspectAt(
   features: ReadonlyArray<InspectFeatureLike>,
   point: { longitude: number; latitude: number },
   zoom: number,
+  rankOf?: (source: string) => number,
 ): ChartInspectResult {
-  const rows = inspectRows(features);
+  const rows = inspectRows(features, MAX_INSPECT_ROWS, rankOf);
   return {
     rows,
     dropped: features.length - rows.length,

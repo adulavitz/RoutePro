@@ -56,6 +56,7 @@ import {
   CHART_SOURCE_ID,
   MLT_BACKDROP_LAYER_PREFIX,
   MLT_BACKDROP_SOURCE_ID,
+  MLT_CHART_LAYER_PREFIX,
   MLT_DRAWN_SOURCE_LAYERS,
   MLT_EXCLUDED_SOURCE_LAYERS,
   MLT_DETAIL_MIN_ZOOM_DEFAULT,
@@ -64,12 +65,14 @@ import {
   MLT_SOUNDINGS_LABEL_MIN_ZOOM,
   MLT_SOURCE_LAYERS,
   MLT_UNDERLAY_OPACITY,
+  mltCanonicalLayerId,
   mltChartLayers,
   mltDetailMinZoom,
   parseLabelOffset,
   textAnchorExpression,
   textAnchorFor,
   textOffsetExpression,
+  transposeMltLayersByRole,
   vectorSourceEncoding,
 } from "../src/chartMltStyle.ts";
 import {
@@ -77,6 +80,7 @@ import {
   INSPECT_DEPTH_KEYS,
   INSPECT_EXCLUDED_SOURCE_LAYERS,
   MAX_INSPECT_ROWS,
+  compositedInspectRank,
   formatInspectFact,
   formatInspectValue,
   inspectAt,
@@ -529,15 +533,15 @@ for (const needle of ["switchDecision", "blockedBy", "inFlightTarget", "programm
   }
 }
 // Step 1 keeps the single active archive: one MapLibre chart source, one archive in the style —
-// Decide exposes the one "chart" source, Apply builds the style from the one active archive plus
-// the optional coarser MLT underlay the plan names (`mlt-backdrop`).
+// Decide exposes the one "chart" source, the same-band composited cells and the optional coarser
+// MLT underlay the plan names (`mlt-backdrop`).  Apply builds the style from the plan's own values.
 if (
-  !/buildChartStyle\(\s*current,\s*data\.backdrop,\s*data\.coverage,\s*palette,\s*plan\.mltBackdropArchiveId,\s*plan\.stylePreset,\s*plan\.overlays,?\s*\)/.test(
+  !/buildChartStyle\(\s*current,\s*data\.backdrop,\s*data\.coverage,\s*palette,\s*plan\.mltBackdropArchiveId,\s*plan\.stylePreset,\s*plan\.overlays,\s*plan\.compositedCellIds,?\s*\)/.test(
     applyModule,
   )
 ) {
   fail(
-    "chartDisplayApply.ts must build the style from the one active archive, the plan's optional MLT underlay, the plan's S-52 preset and its visible overlays",
+    "chartDisplayApply.ts must build the style from the one active archive, the plan's optional MLT underlay, the plan's S-52 preset, its visible overlays and its composited same-band cells",
   );
 }
 // The opening zoom is the active coverage row's effective band floor (never the pre-baked header's
@@ -1500,6 +1504,57 @@ expect(
   "the 40-row cap is reported as dropped hits, not hidden",
 );
 
+// Composited same-band cells are inspectable beside the chart; the rank decides a dedupe tie.
+expect(
+  isInspectableFeature(hit("lines", { class: "FAIRWY" }, "LineString", "mlt-cell-cell-west")) &&
+    isInspectableFeature(hit("text", { class: "FAIRWY" }, "Point", "mlt-cell-abc123")) &&
+    !isInspectableFeature(hit("lines", {}, "LineString", "mlt-backdrop")) &&
+    !isInspectableFeature(hit("lines", {}, "LineString", "mlt-cell")),
+  "a composited cell (mlt-cell-<id>) is inspectable; the underlay, the backdrop and a bare prefix are not",
+);
+const ranked = compositedInspectRank(["cell-b", "cell-a"]);
+expect(
+  ranked("chart") === 0 &&
+    ranked("mlt-cell-cell-b") === 1 &&
+    ranked("mlt-cell-cell-a") === 2 &&
+    ranked("overlay-boem_blocks") === 3 &&
+    ranked("mlt-backdrop") > ranked("overlay-boem_blocks"),
+  "compositedInspectRank orders chart → composited cells in plan order → overlays → everything else",
+);
+const tieHits = [
+  hit("lines", { class: "FAIRWY", cell: "cell-a" }, "LineString", "mlt-cell-cell-a"),
+  hit("lines", { class: "FAIRWY", cell: "cell-active" }, "LineString", "chart"),
+  hit("lines", { class: "FAIRWY", cell: "cell-b" }, "LineString", "mlt-cell-cell-b"),
+];
+const unrankedRows = inspectRows(tieHits);
+const rankedRows = inspectRows(
+  tieHits,
+  MAX_INSPECT_ROWS,
+  compositedInspectRank(["cell-a", "cell-b"]),
+);
+expect(
+  unrankedRows.length === 1 && unrankedRows[0].properties.some((fact) => fact.value === "cell-a"),
+  "without a rank the first hit reported wins the dedupe tie (unchanged behaviour)",
+);
+expect(
+  rankedRows.length === 1 &&
+    rankedRows[0].properties.some((fact) => fact.key === "cell" && fact.value === "cell-active"),
+  "with a rank the active chart's hit wins the dedupe tie",
+);
+const cellOnlyClick = inspectAt(
+  [
+    hit("lines", { class: "FAIRWY" }, "LineString", "mlt-backdrop"),
+    hit("lines", { class: "FAIRWY" }, "LineString", "mlt-cell-cell-west"),
+  ],
+  { longitude: -90.2, latitude: 29.25 },
+  12,
+  compositedInspectRank(["cell-west"]),
+);
+expect(
+  cellOnlyClick.rows.length === 1 && cellOnlyClick.dropped === 1,
+  "a click on a composited cell reports its row and drops the underlay hit",
+);
+
 // Sounding readouts: the operator's depth unit and rounding render a depth fact, and nothing else.
 const metresReadout = { unit: "m", round: false };
 const feetReadout = { unit: "ft", round: false };
@@ -1727,10 +1782,111 @@ for (const needle of [
   expect(styleModule.includes(needle), `chartStyle.ts must apply the S-52 preset (${needle})`);
 }
 expect(
-  styleModule.includes("stylePreset.category") &&
-    styleModule.includes("MLT_BACKDROP_LAYER_PREFIX.length"),
-  "the display category filter strips the MLT backdrop tier prefix before asking the table",
+  styleModule.includes("preset.category") && styleModule.includes("mltCanonicalLayerId("),
+  "the display category filter resolves every tier through the canonical mlt-<role> id",
 );
+// The same-band tier is assembled role-major: every cell's fills, then every cell's linework, …
+// `transposeMltLayersByRole` is the one implementation and `mltCanonicalLayerId` rewrites each tier
+// prefix back to `mlt-` (the underlay's strip-by-prefix bug is gone with it).
+expect(
+  mltCanonicalLayerId("mlt-areas", "mlt-") === "mlt-areas" &&
+    mltCanonicalLayerId("mlt-backdrop-text", MLT_BACKDROP_LAYER_PREFIX) === "mlt-text" &&
+    mltCanonicalLayerId("mlt-backdrop-area-patterns", MLT_BACKDROP_LAYER_PREFIX) ===
+      "mlt-area-patterns" &&
+    mltCanonicalLayerId("mlt-cell-abc123-areas", "mlt-cell-abc123-") === "mlt-areas" &&
+    mltCanonicalLayerId("depare", "mlt-") === "depare" &&
+    mltCanonicalLayerId("pipeline-active", "mlt-") === "pipeline-active",
+  "mltCanonicalLayerId rewrites the underlay and cell prefixes back to the mlt-<role> category keys and leaves MVT ids untouched",
+);
+expect(
+  !layerVisibleInCategory(
+    mltCanonicalLayerId("mlt-backdrop-area-patterns", MLT_BACKDROP_LAYER_PREFIX),
+    "display_base",
+  ) &&
+    !layerVisibleInCategory(
+      mltCanonicalLayerId("mlt-backdrop-text", MLT_BACKDROP_LAYER_PREFIX),
+      "display_base",
+    ) &&
+    layerVisibleInCategory(
+      mltCanonicalLayerId("mlt-backdrop-text", MLT_BACKDROP_LAYER_PREFIX),
+      "display_standard",
+    ),
+  "the underlay tier now answers the display category like the foreground (text is Standard, area patterns Other)",
+);
+const cellPrefix = "mlt-cell-cell-west-";
+const cellLayers = mltChartLayers(fullMltArchive, palette, {
+  sourceId: "mlt-cell-cell-west",
+  idPrefix: cellPrefix,
+});
+const transposed = transposeMltLayersByRole([
+  { prefix: MLT_CHART_LAYER_PREFIX, layers: mltLayers },
+  { prefix: cellPrefix, layers: cellLayers },
+]);
+expect(
+  transposed.length === mltLayers.length + cellLayers.length,
+  "the role-major transpose seats every layer of both cell groups",
+);
+const roleOfTransposed = transposed.map((layer) =>
+  layer.id.startsWith(cellPrefix)
+    ? layer.id.slice(cellPrefix.length)
+    : layer.id.startsWith("mlt-")
+      ? layer.id.slice("mlt-".length)
+      : layer.id,
+);
+expect(
+  roleOfTransposed.join(",") ===
+    [
+      ...new Set(
+        [...mltLayers, ...cellLayers].map((layer) => {
+          const prefix = layer.id.startsWith(cellPrefix) ? cellPrefix : "mlt-";
+          return layer.id.slice(prefix.length);
+        }),
+      ),
+    ].flatMap((role) => [role, role]).join(","),
+  `the transpose groups by role: each role's active layer then the cell's (got ${roleOfTransposed.join(",")})`,
+);
+const firstFill = transposed.findIndex((layer) => layer.type === "fill");
+const lastFill = transposed.map((layer) => layer.type).lastIndexOf("fill");
+const firstLine = transposed.findIndex((layer) => layer.type === "line");
+expect(
+  lastFill < firstLine,
+  "every fill of the same-band tier paints before the first line — a neighbour's fill can never cover a line at the seam",
+);
+expect(
+  transposed.filter((layer) => layer.id === "mlt-areas").length === 1 &&
+    transposed.filter((layer) => layer.id === `${cellPrefix}areas`).length === 1 &&
+    new Set(transposed.map((layer) => layer.id)).size === transposed.length,
+  "both cells keep only their own layer ids — role-major reordering drops nothing and duplicates nothing",
+);
+for (const needle of [
+  "filterChartCategory(",
+  "compositedCellSourceAndLayers(",
+  "compositedCellSourceId(row.archive_id)",
+  "compositedCellLayerPrefix(row.archive_id)",
+  "transposeMltLayersByRole(",
+  'chart.tile_type === "mlt"',
+  "compositedCellIds: readonly string[] = []",
+]) {
+  expect(styleModule.includes(needle), `chartStyle.ts must build the same-band compositing tier (${needle})`);
+}
+// The plan and the view carry the cells: the plan pushes one mlt-cell-<id> source per cell, and the
+// settle path runs the selector beside the underlay decision.
+for (const needle of [
+  'sources.push(compositedCellSourceId(cellId))',
+  "selectCompositedCells({",
+  "compositedCellIds,",
+]) {
+  expect(planModule.includes(needle), `chartDisplayPlan.ts must place the composited cell sources (${needle})`);
+}
+for (const needle of [
+  "selectCompositedCells(compositeInput)",
+  "describeCompositedCells(compositeInput, composite)",
+  "compositedCellIds: appliedRef.current?.compositedCellIds ?? [],",
+  "sameCellIds(nextCells, appliedCells)",
+  "compositedInspectRank(appliedRef.current?.compositedCellIds ?? [])",
+]) {
+  expect(chartView.includes(needle), `ChartView.tsx must thread the composited cells (${needle})`);
+}
 
 /* 9 — MLT class-level display category + SEGMENT legend suppression ------------------ */
 
@@ -2353,13 +2509,14 @@ expect(
 expect(
   CHART_INSPECT_SOURCE === "chart" &&
     isInspectableFeature({ source: "chart", sourceLayer: "lines" }) &&
+    isInspectableFeature({ source: "mlt-cell-89c13976bd8419cf", sourceLayer: "lines" }) &&
     isInspectableFeature({ source: "overlay-boem_blocks", sourceLayer: "boem_blocks" }) &&
     isInspectableFeature({ source: "overlay-usace_survey", sourceLayer: "usace_survey" }) &&
     !isInspectableFeature({ source: "mlt-backdrop", sourceLayer: "lines" }) &&
     !isInspectableFeature({ source: "backdrop", sourceLayer: "land" }) &&
     !isInspectableFeature({ source: "chart-coverage", sourceLayer: "coverage" }) &&
     !isInspectableFeature({ source: "overlay-unregistered", sourceLayer: "boem_blocks" }),
-  "CHART_INSPECT_SOURCE stays \"chart\"; an overlay's own source is inspectable and nothing else becomes so",
+  "CHART_INSPECT_SOURCE stays \"chart\"; the composited cells and an overlay's own source are inspectable and nothing else becomes so",
 );
 const overlayInspectHits = [
   { source: "chart", sourceLayer: "soundings", geometry: { type: "Point" }, properties: { class: "SOUNDG", depth: 12.3 } },

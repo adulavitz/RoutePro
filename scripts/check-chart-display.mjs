@@ -171,6 +171,7 @@ const appliedOf = (plan) => ({
   planKey: plan.planKey,
   archiveId: plan.activeArchiveId,
   mltBackdropArchiveId: plan.mltBackdropArchiveId,
+  compositedCellIds: plan.compositedCellIds,
   backdropArchiveId: plan.backdropArchiveId,
   coverageArchiveIds: plan.coverageArchiveIds,
   display: plan.display,
@@ -1020,6 +1021,55 @@ expect(
 
 /* 4 — Decide: switch decision precedence, guards and tie-break ---------------- */
 
+// The plan carries the cells: sources in fixed order, the plan key, the sticky hand-off and the
+// archive rebuild when membership changes.
+const compositedDisplayPlan = planDisplay(
+  baseInput({ active: compositeActive, archives: compositeArchives, view: compositeView() }),
+);
+expect(
+  compositedDisplayPlan.compositedCellIds.join(",") === "cell-west,cell-3,cell-1,cell-2",
+  `the plan carries the composited cells in rank order (got ${compositedDisplayPlan.compositedCellIds.join(",")})`,
+);
+expect(
+  compositedDisplayPlan.sources.slice(0, 5).join(",") ===
+    "chart,mlt-cell-cell-west,mlt-cell-cell-3,mlt-cell-cell-1,mlt-cell-cell-2",
+  `the composited cell sources follow the chart source in rank order (got ${compositedDisplayPlan.sources.join(",")})`,
+);
+expect(
+  compositedDisplayPlan.sources.indexOf("chart-coverage") >
+    compositedDisplayPlan.sources.indexOf("mlt-cell-cell-2") &&
+    compositedDisplayPlan.sources[compositedDisplayPlan.sources.length - 1] === "chart-coverage",
+  "the coverage outlines stay above every composited cell and the underlay",
+);
+const compositedStickyPlan = planDisplay(
+  baseInput({
+    active: compositeActive,
+    archives: compositeArchives,
+    view: compositeView(),
+    compositedCellIds: ["cell-far-west"],
+  }),
+);
+expect(
+  compositedStickyPlan.compositedCellIds.join(",") === "cell-west,cell-3,cell-1,cell-far-west",
+  `the previous plan's cells ride along as the selector's sticky slots (got ${compositedStickyPlan.compositedCellIds.join(",")})`,
+);
+const compositedOffPlan = planDisplay(
+  baseInput({ active: compositeActive, archives: compositeArchives, view: compositeView({ zoom: 5 }) }),
+);
+expect(
+  compositedOffPlan.compositedCellIds.length === 0 &&
+    compositedDisplayPlan.planKey !== compositedOffPlan.planKey,
+  "the composited cell set is part of the structural plan key",
+);
+expect(
+  diffDisplayPlan(appliedOf(compositedDisplayPlan), compositedOffPlan).rebuildReason === "archive",
+  "dropping the composited cells rebuilds with reason `archive`",
+);
+expect(
+  !diffDisplayPlan(appliedOf(compositedDisplayPlan), compositedDisplayPlan).needsStyleRebuild,
+  "re-planning the same composited set asks for no rebuild",
+);
+
 const single = planDisplay(baseInput());
 expect(single.switchDecision.action === "keep", "the active archive that fits the view keeps its place");
 expect(single.switchDecision.blockedBy === null, "a keep decision has no blocker");
@@ -1243,21 +1293,29 @@ for (const [label, input] of variants) {
     }).planKey === plan.planKey,
     `${label}/I6: brightness never enters planKey`,
   );
-  // I7 — fixed source order
-  const expectedSources = ["chart", "mlt-backdrop", "backdrop", "chart-coverage"].filter(
-    (id) =>
-      (id === "chart" && activeId !== null) ||
-      (id === "mlt-backdrop" && plan.mltBackdropArchiveId !== null) ||
-      (id === "backdrop" && input.backdrop !== null) ||
-      (id === "chart-coverage" && input.archives.length > 0),
-  );
+  // I7 — fixed source order: chart → each composited same-band cell → mlt-backdrop → backdrop →
+  // chart-coverage → overlay sources.
+  const expectedSources = [
+    ...(activeId !== null ? ["chart"] : []),
+    ...((plan.compositedCellIds ?? []).map((id) => `mlt-cell-${id}`)),
+    ...(plan.mltBackdropArchiveId !== null ? ["mlt-backdrop"] : []),
+    ...(input.backdrop !== null ? ["backdrop"] : []),
+    ...(input.archives.length > 0 ? ["chart-coverage"] : []),
+    ...(plan.overlays ?? []).map((overlay) => overlay.adapter.sourceId),
+  ];
   expect(
     JSON.stringify(plan.sources) === JSON.stringify(expectedSources),
-    `${label}/I7: sources follow chart → mlt-backdrop → backdrop → chart-coverage`,
+    `${label}/I7: sources follow chart → mlt-cell-* → mlt-backdrop → backdrop → chart-coverage → overlays`,
   );
   expect(
     plan.sources.includes("mlt-backdrop") === (plan.mltBackdropArchiveId !== null),
     `${label}/I7: the mlt-backdrop source appears iff an underlay was chosen`,
+  );
+  expect(
+    (plan.compositedCellIds ?? []).every((id) => plan.sources.includes(`mlt-cell-${id}`)) &&
+      plan.sources.filter((id) => id.startsWith("mlt-cell-")).length ===
+        (plan.compositedCellIds ?? []).length,
+    `${label}/I7: one mlt-cell-<id> source per composited cell, and no more`,
   );
   // I8 — notices unique, ordered and levelled
   const noticeIds = plan.notices.map((notice) => notice.id);
@@ -1548,7 +1606,13 @@ for (const forbidden of ["chartStyle", "chartSymbols", "maplibre"]) {
   if (planCode.includes(forbidden)) fail(`chartDisplayPlan.ts must not reach the map/style layer (${forbidden})`);
 }
 const pushCount = (planTs.match(/sources\.push\(/g) ?? []).length;
-expect(pushCount === 5, `chartDisplayPlan.ts must push exactly the four fixed source ids (chart, mlt-backdrop, backdrop, chart-coverage) plus the overlay sources (found ${pushCount})`);
+expect(pushCount === 6, `chartDisplayPlan.ts must push exactly the four fixed source ids (chart, mlt-backdrop, backdrop, chart-coverage), the per-cell mlt-cell-<id> sources and the overlay sources (found ${pushCount})`);
+for (const needle of ["selectCompositedCells({", "compositedCellSourceId(cellId)", "compositedCellIds.join", "sameIds(applied.compositedCellIds"]) {
+  if (!planTs.includes(needle)) fail(`chartDisplayPlan.ts must carry the composited cells through the plan (${needle})`);
+}
+for (const needle of ["plan.compositedCellIds", "compositedCellIds: [...plan.compositedCellIds]", "COMPOSITED_CELL_SOURCE_PREFIX"]) {
+  if (!applyTs.includes(needle)) fail(`chartDisplayApply.ts must apply and read back the composited cells (${needle})`);
+}
 
 /* Report --------------------------------------------------------------------- */
 

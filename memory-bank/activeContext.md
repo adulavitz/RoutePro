@@ -1,7 +1,35 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Phase D Slice E1: reader headroom + pure multi-cell selector (2026-12-23).**
+- **HEAD (this commit) — Phase D Slice E2: viewport-scoped same-band cell compositing wired (2026-12-23).**
+  `chartComposite.selectCompositedCells` now drives the map.  `chartDisplayPlan.ts`:
+  `DisplayInput.compositedCellIds` (the previous set — sticky slots + zoom deadband) →
+  `DisplayPlan.compositedCellIds` in rank order, in `planKey`, in `diffDisplayPlan` (membership
+  change = `archive` rebuild) and in `AppliedDisplay` (`readAppliedDisplay` measures `mlt-cell-*`
+  sources; `appliedFromPlan` copies); `plan.sources` is chart → `mlt-cell-<id>` (rank order) →
+  mlt-backdrop → backdrop → chart-coverage → overlay-<id>.  `chartStyle.ts`: one vector source +
+  one MLT group per cell (`compositedCellSourceAndLayers`, same tier — nothing muted — tiles by
+  archive id through the existing protocol), assembled **role-major**
+  (`chartMltStyle.transposeMltLayersByRole`, new pure helper): every cell's fills, then linework,
+  marks and labels, so a neighbour's fill can never cover a line on the seam the cells share; the
+  display-category filter now resolves every tier through canonical `mlt-<role>` ids
+  (`mltCanonicalLayerId`) — which also fixes a latent underlay defect (the `mlt-backdrop-` strip
+  produced `areas`/`text`, unregistered → Base, so the underlay ignored the display category).
+  `chartInspect.ts`: `isInspectableFeature` admits `mlt-cell-*` beside `chart` and the overlays
+  (mlt-backdrop / backdrop / chart-coverage / an unregistered `overlay-*` still refused) and
+  `inspectRows`/`inspectAt` take an optional `rankOf` (`compositedInspectRank`: chart → cells in
+  plan order → overlays) so a dedupe tie is won by the finest chart drawn.  `ChartView.tsx` runs
+  the selector in the existing debounced settle beside `decideMltBackdrop` (one trace line each,
+  same trigger), passes the applied cells as the sticky slots and ranks the click hits.  Gates:
+  `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check --all-targets` 0 warnings
+  (dev tree stopped first); `tsc` 0; `check:view` **414** (was 388); `check:display` **359** (was
+  342); `check:telemetry` / `check:palette` / `check:symbols` / `check:catalog` OK; `check:tokens`
+  148/4; `check:settings` 6; `npm run build` OK (166 modules, CSS 113.95 kB, JS 1,586.26 kB);
+  `git diff --check` clean.  Live (`npm run tauri:dev` restarted, 80 new log lines): style built
+  with `sources backdrop,mlt-backdrop,chart,mlt-cell-…×4,chart-coverage, layers 70`, **0 errors,
+  0 map errors, 0 reader evictions** (77 were logged before the capacity raise).  LOOP / Delta
+  seam pan still owed to the operator.  Report `tile-sandbox-eval/31-phase-d-slice-e2-review.md`.
+- **Prior HEAD `d995ffe` — Phase D Slice E1: reader headroom + pure multi-cell selector (2026-12-23).**
   `chart_store.rs` `OPEN_READER_CAPACITY` 4 → **8** (the active chart, the 2-tier underlay and the up
   to four same-band composited cells share one reader each; eight slots leave headroom — the last
   operator session logged 77 `evicted open reader` lines with two archives in play).  The three
