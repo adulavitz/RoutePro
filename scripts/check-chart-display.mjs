@@ -39,6 +39,7 @@ import {
   CHART_OVERLAY_ADAPTERS,
   DEFAULT_OVERLAY_VISIBILITY,
   activeOverlays,
+  isOverlayArchiveKind,
   resolveOverlays,
 } from "../src/chartOverlays.ts";
 import {
@@ -400,6 +401,30 @@ expect(
     hiddenOverlayPlan.planKey === planA.planKey &&
     !hiddenOverlayPlan.sources.some((id) => id.startsWith("overlay-")),
   "a hidden overlay leaves the plan exactly as it was (no overlay source, same key)",
+);
+// An installed overlay archive resolves `not-installed` → `visible` / `hidden` by its kind, and it
+// is never a candidate for the active chart: the store refuses to activate one and the viewport
+// pick filters overlay kinds out (so auto-switch can never propose a BOEM/USACE archive).
+expect(
+  resolveOverlays([boemRow], DEFAULT_OVERLAY_VISIBILITY).map((r) => r.state).join(",") ===
+    "visible,not-installed" &&
+    resolveOverlays([boemRow], { boem_blocks: false, usace_survey: true })[0].state === "hidden" &&
+    isOverlayArchiveKind("boem-blocks") &&
+    isOverlayArchiveKind("usace-survey") &&
+    !isOverlayArchiveKind("s57-pmtiles"),
+  "an installed overlay archive resolves to visible or hidden by its kind, never not-installed",
+);
+const overlayOnlyPlan = planDisplay(
+  baseInput({
+    archives: [coverage("ov-only", { kind: "boem-blocks", bounds: bounds(-94, 29, -93, 30) })],
+    active: archiveInfo("a"),
+  }),
+);
+expect(
+  overlayOnlyPlan.switchDecision.action === "none" &&
+    overlayOnlyPlan.switchDecision.reason === "no installed archives to choose from" &&
+    overlayOnlyPlan.switchDecision.blockedBy === null,
+  "an installed overlay archive is never a viewport-switch candidate (it is not a chart)",
 );
 expect(
   planDisplay(baseInput({ overlays: [] })).planKey === planA.planKey &&

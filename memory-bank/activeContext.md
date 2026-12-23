@@ -1,7 +1,35 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Units toggle rows show the active value (2026-12-23).**
+- **HEAD (this commit) — BOEM / USACE overlay archives installable (2026-12-23).**
+  `chart_manifest.rs`: `INSTALLABLE_KINDS` 1 → **3** (`s57-pmtiles`, `boem-blocks`,
+  `usace-survey`; `KNOWN_KINDS` stays 6, `raster-tiles` / `bathymetry` / `radar` still refused
+  with the kind named) + new `OVERLAY_KINDS` and `is_overlay_kind`; `installability()` unchanged
+  in logic.  `chart_store.rs`: `commit_staged` never activates an overlay archive
+  (`let activated = !overlay && (force_active || previous_was_active || active_now.is_none());`,
+  + an info log) and `activate_installed_inner` refuses one with a reason naming the overlay kind;
+  new store test `an_overlay_archive_installs_from_the_catalog_and_is_never_the_active_chart`
+  (catalog view `kind_installable`, plan accepts, install on an empty inventory activates nothing,
+  `activate_installed` refused, a chart installed beside it becomes active) → `cargo test --lib`
+  **260**.  `chartOverlays.ts`: both adapters `installable: true` + `isOverlayArchiveKind(kind)`;
+  `chartDisplayPlan.ts` filters overlay kinds out of the viewport switch candidates (a BOEM/USACE
+  archive is never proposed for the active chart; auto-switch can't pick one).  Copy updated where
+  it claimed the build installs S-57 charts only (Charts-section overlay popover + hint, App
+  visibility toasts, `settings.rs` / `types.ts` comments) — the ship-no-second-installer-UI rule
+  stays.  Gates: `check:view` (installable true + helper), `check:display` (resolveOverlays
+  `not-installed → visible/hidden` + overlay row never a switch candidate, 359 → **361**),
+  `check:telemetry` (new overlay copy needles; negatives for `installable: false` and the old
+  claim), `check:catalog` (`INSTALLABLE_KINDS` = the three, `OVERLAY_KINDS` / `is_overlay_kind`,
+  the store activation guard and the store test).  Rules: `MASTER_GUARDRAILS` Rule 7,
+  `tauri-standards` Rule 7, `AGENTS.md`.  Gates: `cargo test --lib` **260 passed / 0 failed /
+  2 ignored**; `cargo check --all-targets` 0 warnings (dev tree stopped first); `tsc` 0;
+  `check:view` 414; `check:display` 361; `check:telemetry` / `check:palette` / `check:symbols` /
+  `check:catalog` OK; `check:tokens` 148/4; `check:settings` 6; `npm run build` OK (166 modules,
+  CSS 114.14 kB, JS 1,589.89 kB); `git diff --check` clean.  Report
+  `tile-sandbox-eval/35-overlay-installer-hook-review.md`.  Owed: a live GOA BSEE install (no
+  overlay archive or manifest exists on this machine — the store test is the end-to-end proof) and
+  `npm run tauri build`.
+- **Prior HEAD `c2464c5` — Units toggle rows show the active value (2026-12-23).**
   Every binary unit toggle is now titled `<Setting>` with the **value in effect** beside it in a
   new optional `Toggle` `state` slot: `Distance (nm)` / `Distance (km)`, `Depth & soundings (m)` /
   `(ft)`, `Speed (kt)` / `(km/h)` (display map `SPEED_STATE_TEXT`), and the nine saved-for-

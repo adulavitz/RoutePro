@@ -96,6 +96,7 @@ import {
   OVERLAY_FILL_OPACITY,
   OVERLAY_INSPECT_SOURCES,
   activeOverlays,
+  isOverlayArchiveKind,
   isOverlaySourceId,
   overlayAdapter,
   overlayVisibilityFromSettings,
@@ -2483,9 +2484,12 @@ expect(
     JSON.stringify(CHART_OVERLAY_ADAPTERS.map((a) => a.id)) === JSON.stringify([...CHART_OVERLAY_IDS]) &&
     JSON.stringify(CHART_OVERLAY_ADAPTERS.map((a) => a.kind)) ===
       JSON.stringify(["boem-blocks", "usace-survey"]) &&
-    CHART_OVERLAY_ADAPTERS.every((a) => a.installable === false) &&
+    CHART_OVERLAY_ADAPTERS.every((a) => a.installable === true) &&
+    CHART_OVERLAY_ADAPTERS.every((a) => isOverlayArchiveKind(a.kind)) &&
+    !isOverlayArchiveKind("s57-pmtiles") &&
+    !isOverlayArchiveKind("raster-tiles") &&
     CHART_OVERLAY_ADAPTERS.every((a) => overlayAdapter(a.id) === a),
-  "the overlay registry names BOEM lease blocks and USACE survey, both reserved (no installer in this build)",
+  "the overlay registry names BOEM lease blocks and USACE survey, both installable through the ordinary archive flow (no second installer UI) and never an active chart kind",
 );
 expect(
   CHART_OVERLAY_ADAPTERS.every((a) => a.slot === CHART_OVERLAY_SLOT && a.slot === "overlay-vectors") &&

@@ -3827,3 +3827,41 @@
   Report `tile-sandbox-eval/34-units-active-state-labels-review.md`.
 - **Not verified:** the visual pass (toggle a row, watch the parenthetical flip value and colour)
   and `npm run tauri build`.
+
+## [2026-12-23] BOEM / USACE Overlay Archives Installable Through the Ordinary Flow
+
+- **Decision:** `INSTALLABLE_KINDS` grows from `["s57-pmtiles"]` to
+  `["s57-pmtiles", "boem-blocks", "usace-survey"]`; `KNOWN_KINDS` stays at 6 and the display tiers
+  (`raster-tiles`, `bathymetry`, `radar`) stay catalog-only — `installability()`'s logic is
+  unchanged, so their refusal still names the kind and the installable set.
+- **Decision:** a new `OVERLAY_KINDS` + `is_overlay_kind(kind)` marks the two overlay kinds, and
+  the store enforces "never the active chart" in two places: `commit_staged` computes
+  `activated = !overlay && (force_active || previous_was_active || active_now.is_none())` (so an
+  overlay install never flips the active pointer — not even on an empty inventory) and
+  `activate_installed_inner` refuses an overlay archive with a reason naming its kind.  The
+  TS mirror `isOverlayArchiveKind(kind)` filters overlay kinds out of `chartDisplayPlan`'s
+  viewport-switch candidates.
+  - **Rationale:** an overlay archive is drawn above the chart by the adapter seam; letting it
+    hold `is_active` would make the view, the status strip, click-to-inspect and auto-switch
+    follow a BOEM/USACE archive as if it were the chart.  Both guards keep the invariant the
+    overlay seam was built on.
+- **Decision:** **no second installer UI.**  The catalogue / `Install chart archive file…` flow
+  installs an overlay archive once its entry carries the overlay kind (`kind_installable` follows
+  `installability`, `plan_install` accepts it).  A file picked outside a catalog still records the
+  default chart kind — the kind travels on the catalog entry; recorded in `chartOverlays.ts`.
+- **Copy that changed with the behaviour:** the Charts-section overlay popover/hint ("add one
+  through Chart catalog… or Install chart archive file…"), the App visibility toasts ("applies
+  whenever a boem-blocks archive is installed"), `settings.rs` / `types.ts` comments and the rule
+  surfaces (`MASTER_GUARDRAILS` Rule 7, `tauri-standards` Rule 7, `AGENTS.md`) no longer claim the
+  build installs S-57 charts only or refuses the overlay kinds.
+- **Verification:** `cargo test --lib` **260 passed / 0 failed / 2 ignored** (the new store test
+  `an_overlay_archive_installs_from_the_catalog_and_is_never_the_active_chart` covers catalog
+  view → plan → install on an empty inventory → refused activation → a chart beside it becomes
+  active); `cargo check --all-targets` 0 warnings (dev tree stopped first — mistake §24);
+  `npx tsc --noEmit` 0; `check:view` 414; `check:display` **361** (359 → +2: resolveOverlays
+  transitions + overlay row never a switch candidate); `check:telemetry` OK; `check:palette` OK;
+  `check:tokens` 148/4; `check:symbols` OK; `check:catalog` OK; `check:settings` 6;
+  `npm run build` exit 0 — 166 modules, CSS 114.14 kB, JS 1,589.89 kB; `git diff --check` clean.
+  Report `tile-sandbox-eval/35-overlay-installer-hook-review.md`.
+- **Not verified:** a live GOA BSEE install — no overlay archive or manifest exists on this
+  machine, so the end-to-end proof is the store test plus the gates.

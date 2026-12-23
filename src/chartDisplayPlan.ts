@@ -36,6 +36,7 @@
  */
 import { pickMltBackdrop } from "./chartMltBackdrop.ts";
 import { compositedCellSourceId, selectCompositedCells } from "./chartComposite.ts";
+import { isOverlayArchiveKind } from "./chartOverlays.ts";
 import { pickChartForView } from "./chartViewSwitch.ts";
 import {
   DEFAULT_CHART_PRESET,
@@ -448,7 +449,11 @@ function decideSwitch(
       keepView,
     };
   }
-  if (input.archives.length === 0) {
+  // Only chart archives compete for the active slot: an installed specialty overlay
+  // (`boem-blocks` / `usace-survey`) is drawn above the chart and is never the chart the view
+  // follows — the Rust store refuses to activate one, and the viewport pick must not propose it.
+  const chartArchives = input.archives.filter((row) => !isOverlayArchiveKind(row.kind));
+  if (chartArchives.length === 0) {
     return {
       action: "none",
       targetArchiveId: null,
@@ -458,7 +463,7 @@ function decideSwitch(
     };
   }
   const candidate = pickChartForView(
-    [...input.archives],
+    [...chartArchives],
     { longitude: input.view.center.longitude, latitude: input.view.center.latitude },
     input.view.zoom,
     input.view.bounds,

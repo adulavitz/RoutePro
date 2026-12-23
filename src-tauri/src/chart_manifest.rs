@@ -33,10 +33,11 @@ use crate::file_ops::safe_relative_path;
 /// `check:catalog` gate asserts the two lists agree.
 ///
 /// `s57-pmtiles` is the chart archive the catalog installs; `raster-tiles`, `bathymetry` and
-/// `radar` are reserved display tiers.  `boem-blocks` (BOEM oil-and-gas lease blocks) and
-/// `usace-survey` (USACE hydrographic survey sheets) are the **specialty overlay** kinds: an
-/// installed archive of either is drawn above the chart through the overlay adapter seam
-/// (`src/chartOverlays.ts`), and neither has an installer in this build.
+/// `radar` are reserved display tiers (catalog-only — refused at install with the kind named).
+/// `boem-blocks` (BOEM oil-and-gas lease blocks) and `usace-survey` (USACE hydrographic survey
+/// sheets) are the **specialty overlay** kinds: they are installable through the ordinary
+/// catalog / file flow, and an installed archive of either is drawn above the chart through the
+/// overlay adapter seam (`src/chartOverlays.ts`) — never as the active chart archive.
 pub const KNOWN_KINDS: [&str; 6] = [
     "s57-pmtiles",
     "raster-tiles",
@@ -45,8 +46,14 @@ pub const KNOWN_KINDS: [&str; 6] = [
     "boem-blocks",
     "usace-survey",
 ];
-/// The kinds v1 can actually install.  Reserved kinds enter the catalog and are refused at install.
-pub const INSTALLABLE_KINDS: [&str; 1] = ["s57-pmtiles"];
+/// The kinds this build can install: the S-57 chart archive and the two specialty overlay
+/// archives.  The remaining `KNOWN_KINDS` (`raster-tiles`, `bathymetry`, `radar`) enter the
+/// catalog and are refused at install with the kind named.
+pub const INSTALLABLE_KINDS: [&str; 3] = ["s57-pmtiles", "boem-blocks", "usace-survey"];
+/// The specialty **overlay** kinds (a subset of `INSTALLABLE_KINDS`): an installed archive of one
+/// is drawn above the chart through the overlay adapter seam and is **never** the active chart
+/// archive — the store refuses to activate one and the store never marks one active on install.
+pub const OVERLAY_KINDS: [&str; 2] = ["boem-blocks", "usace-survey"];
 /// Default when a manifest entry omits `kind`.
 pub const DEFAULT_KIND: &str = "s57-pmtiles";
 /// Every catalog source kind this build recognises (mirrored as `ChartSourceId` in `src/types.ts`).
@@ -156,6 +163,12 @@ pub fn installability(kind: &str) -> Result<(), String> {
         ));
     }
     Err(format!("kind \"{kind}\" is not a recognised chart kind"))
+}
+
+/// Whether an installed archive of `kind` is a specialty **overlay** rather than a chart: it is
+/// drawn above the chart by the overlay adapter seam and never becomes the active chart archive.
+pub fn is_overlay_kind(kind: &str) -> bool {
+    OVERLAY_KINDS.contains(&kind)
 }
 
 /// Whether a source kind can be acquired by this build.  `url` is a reserved schema value only.
@@ -433,20 +446,27 @@ mod tests {
     }
 
     #[test]
-    fn specialty_overlay_kinds_are_reserved_and_refused_at_install() {
-        // `boem-blocks` and `usace-survey` are part of the vocabulary (a catalog entry may name
-        // them, and an installed archive of either is drawn through the overlay adapter seam),
-        // but this build installs `s57-pmtiles` only — the refusal names the kind.
+    fn specialty_overlay_kinds_are_installable_and_never_a_chart() {
+        // `boem-blocks` and `usace-survey` are part of the vocabulary, in `INSTALLABLE_KINDS`, and
+        // marked as overlay kinds: the ordinary catalog / file flow installs them, an installed
+        // archive draws above the chart through the overlay adapter seam, and neither can become
+        // the active chart archive.
         for kind in ["boem-blocks", "usace-survey"] {
             assert!(KNOWN_KINDS.contains(&kind), "{kind} must be a known kind");
-            let err = installability(kind).expect_err("overlay kinds are refused at install");
-            assert!(err.contains(kind), "{err}");
-            assert!(err.contains("reserved"), "{err}");
+            assert!(OVERLAY_KINDS.contains(&kind), "{kind} is an overlay kind");
+            assert!(installability(kind).is_ok(), "{kind} installs through the ordinary flow");
+            assert!(is_overlay_kind(kind), "{kind} is never the active chart");
             let raw = manifest(&[entry_json("o1", &format!(r#","kind":"{kind}""#))]);
             let draft = parse_manifest(&raw).expect("overlay kinds parse into the catalog");
             assert_eq!(draft.entries[0].kind, kind);
         }
-        assert_eq!(INSTALLABLE_KINDS, ["s57-pmtiles"]);
+        assert!(!is_overlay_kind("s57-pmtiles"), "the chart archive is not an overlay");
+        assert_eq!(INSTALLABLE_KINDS, ["s57-pmtiles", "boem-blocks", "usace-survey"]);
+        assert_eq!(KNOWN_KINDS.len(), 6, "the vocabulary stays at six kinds");
+        // The display tiers stay reserved: the refusal names the kind and what IS installable.
+        let err = installability("radar").expect_err("reserved display tiers are refused");
+        assert!(err.contains("radar") && err.contains("reserved"), "{err}");
+        assert!(err.contains("boem-blocks"), "the refusal names the installable kinds: {err}");
     }
 
     #[test]

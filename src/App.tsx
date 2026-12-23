@@ -334,22 +334,22 @@ function Dashboard() {
 
   /**
    * Persists one specialty overlay's visibility switch (`show_boem_blocks` / `show_usace_survey`).
-   * The acknowledgement says no overlay archive is installed, because this build cannot install
-   * one — the switch is a preference the seam honours the moment an archive of that kind exists.
+   * The switch is a preference: an installed overlay of that kind draws while it is on, and the
+   * acknowledgement says so rather than claiming the archive is already there.
    */
   function changeOverlayVisibility(id: ChartOverlayId, next: boolean): void {
     if (id === "boem_blocks") {
       if (next === settingsRef.current.show_boem_blocks) return;
       void saveSettings(
         { show_boem_blocks: next },
-        `BOEM lease blocks ${next ? "shown" : "hidden"} — no overlay archive is installed in this build.`,
+        `BOEM lease blocks ${next ? "shown" : "hidden"} — applies whenever a boem-blocks archive is installed.`,
       );
       return;
     }
     if (next === settingsRef.current.show_usace_survey) return;
     void saveSettings(
       { show_usace_survey: next },
-      `USACE survey sheets ${next ? "shown" : "hidden"} — no overlay archive is installed in this build.`,
+      `USACE survey sheets ${next ? "shown" : "hidden"} — applies whenever a usace-survey archive is installed.`,
     );
   }
 

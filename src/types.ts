@@ -163,9 +163,9 @@ export interface AppSettings {
   show_seabed_features: boolean;
   /** Show the data-accuracy / quality classes (`M_QUAL`, `M_SDAT`). */
   show_data_accuracy_notes: boolean;
-  /** Show the BOEM lease-block overlay when a `boem-blocks` archive is installed (inert in this build). */
+  /** Show the BOEM lease-block overlay when a `boem-blocks` archive is installed (inert until one is). */
   show_boem_blocks: boolean;
-  /** Show the USACE survey overlay when a `usace-survey` archive is installed (inert in this build). */
+  /** Show the USACE survey overlay when a `usace-survey` archive is installed (inert until one is). */
   show_usace_survey: boolean;
   /** Boundary symbolisation: `plain` (as charted) or `symbolized` (dash-dot on the measured `bnd` flag). */
   boundary_style: BoundaryStyle;

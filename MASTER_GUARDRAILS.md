@@ -172,12 +172,15 @@
   validated in Rust, consumed by nothing yet (one note says so) — and Tides & Currents the two
   honest stubs; `npm run check:view` asserts every layer id is registered in the category table.
   The **specialty overlay** seam (`src/chartOverlays.ts`: `boem_blocks`, `usace_survey`) is a
-  separate installed-archive path, not a chart layer: an archive of the reserved kind
-  `boem-blocks` / `usace-survey` is drawn above the chart in the `overlay-vectors` slot from a
-  namespaced `overlay-<id>` source (translucent fill + outline, palette roles), is inspected on
-  click beside the chart source (`CHART_INSPECT_SOURCE` stays `"chart"`), enters the plan's fixed
-  source order after `chart-coverage`, and is listed in the Charts section as *not installed*
-  until one exists — this build ships no overlay installer.  The dashboard
+  separate installed-archive path, not a chart layer: an archive of kind `boem-blocks` /
+  `usace-survey` installs through the ordinary catalog / archive flow (`INSTALLABLE_KINDS`), is
+  drawn above the chart in the `overlay-vectors` slot from a namespaced `overlay-<id>` source
+  (translucent fill + outline, palette roles), is inspected on click beside the chart source
+  (`CHART_INSPECT_SOURCE` stays `"chart"`), enters the plan's fixed source order after
+  `chart-coverage`, and is NEVER the active chart archive (`is_overlay_kind` refuses it as the
+  active chart; installing one never sets `is_active`).  The Charts section lists each overlay as
+  *not installed* until an archive of its kind exists — the ordinary flow installs one, so no
+  second installer UI exists.  The dashboard
   has **no top header bar**: the full-bleed chart runs to the window
   edge and the slide-out `SetupDrawer` carries the workspace actions (Settings, Vessel settings,
   Support, About, Documentation) in its Workspace section. `npm run check:telemetry` and

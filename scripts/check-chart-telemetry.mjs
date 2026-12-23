@@ -1356,9 +1356,10 @@ for (const [field, value] of [
 }
 
 // The specialty overlay seam (`chartOverlays`): the drawer's Charts section lists one row per
-// adapter — installed with a visibility switch, or disabled and labelled "not installed".  The
-// view resolves them against the inventory (it owns the status), App persists the switch, and the
-// seam keeps `CHART_INSPECT_SOURCE = "chart"` (check:view) with no installer UI of its own.
+// adapter — installed with a visibility switch, or disabled and labelled "not installed" until an
+// archive of its kind is installed through the ordinary catalog / file flow.  The view resolves
+// them against the inventory (it owns the status), App persists the switch, and the seam keeps
+// `CHART_INSPECT_SOURCE = "chart"` (check:view) with no second installer UI of its own.
 const overlaysModule = read(path.join(REPO_ROOT, "src", "chartOverlays.ts"));
 for (const needle of [
   "boem_blocks",
@@ -1371,10 +1372,14 @@ for (const needle of [
   "not-installed",
   "resolveOverlays",
   "activeOverlays",
+  "isOverlayArchiveKind",
 ]) {
   if (!overlaysModule.includes(needle)) {
     fail(`chartOverlays.ts must provide the overlay adapter seam (${needle})`);
   }
+}
+if (overlaysModule.includes("installable: false")) {
+  fail("chartOverlays.ts must mark the overlay kinds installable — they install through the ordinary archive flow");
 }
 for (const needle of [
   "Overlays",
@@ -1382,10 +1387,16 @@ for (const needle of [
   "overlayRows(",
   "onOverlayVisibilityChange",
   "SetupInfoPopover",
+  "add one through",
 ]) {
   if (!chartsSection.includes(needle)) {
     fail(`SetupChartsSection.tsx must provide the overlay rows (${needle})`);
   }
+}
+if (chartsSection.includes("installs S-57 chart archives only")) {
+  fail(
+    "SetupChartsSection.tsx must not claim the build installs S-57 chart archives only — overlay kinds are installable",
+  );
 }
 if (!chartView.includes("resolveOverlays(") || !chartView.includes("activeOverlays(")) {
   fail("ChartView.tsx must resolve the specialty overlays against the installed inventory");

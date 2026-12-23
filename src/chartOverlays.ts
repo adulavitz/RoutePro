@@ -14,11 +14,14 @@
  *   • **Namespaced, never the chart's ids.**  Every source id is `overlay-<id>` and every layer id
  *     is `overlay-<id>-…`, so an overlay can never collide with `chart`, `mlt-backdrop`,
  *     `backdrop`, `chart-coverage` or an `mlt-*` / `mlt-backdrop-*` layer.
- *   • **Reserved kinds, no installer in this build.**  `boem-blocks` and `usace-survey` are in
- *     `KNOWN_KINDS` (`src-tauri/src/chart_manifest.rs`) and refused at install
- *     (`INSTALLABLE_KINDS` is `s57-pmtiles` only).  This seam deliberately ships **no second
- *     installer UI**: an overlay resolves against the installed inventory and is reported as
- *     `not-installed` until an archive of its kind exists — no SQLite migration, no fake row.
+ *   • **Installable kinds, no second installer.**  `boem-blocks` and `usace-survey` are in
+ *     `KNOWN_KINDS` and `INSTALLABLE_KINDS` (`src-tauri/src/chart_manifest.rs`), so the ordinary
+ *     catalog / `Install chart archive file…` flow installs an overlay archive — this seam
+ *     deliberately ships **no second installer UI**.  An installed overlay resolves against the
+ *     inventory to `visible` / `hidden`; an overlay archive is never the active chart archive
+ *     (`is_overlay_kind` refuses it as the active chart, and installing one never sets `is_active`).
+ *     A catalog entry carries the kind; a file picked outside a catalog installs as the default
+ *     chart kind.
  *   • **Visibility is a preference, drawing is derived.**  `show_boem_blocks` /
  *     `show_usace_survey` persist the operator's choice; `resolveOverlays` turns inventory +
  *     visibility into `not-installed` | `hidden` | `visible`, and `activeOverlays` is the only
@@ -66,15 +69,17 @@ export interface ChartOverlayAdapter {
   fillRole: ChartColorRole;
   /** The palette role the outline (and the fill's edge) reads. */
   lineRole: ChartColorRole;
-  /** Whether this build can install an archive of `kind` (`INSTALLABLE_KINDS`: `s57-pmtiles` only). */
+  /** Whether this build can install an archive of `kind` (`INSTALLABLE_KINDS` includes it). */
   installable: boolean;
 }
 
 /**
- * The adapter registry, in display order.  `installable: false` is the honest answer for both:
- * no BOEM or USACE installer exists in this build (the kinds are reserved and refused at install),
- * so each overlay is reported as not installed until one is added — the seam is the contract a
- * future installer plugs into, not a promise the product already keeps.
+ * The adapter registry, in display order.  Both kinds are **installable** through the ordinary
+ * catalog / archive-install flow (`INSTALLABLE_KINDS` in `src-tauri/src/chart_manifest.rs`), so
+ * `installable: true` is the honest answer for both: an overlay resolves to `not-installed` only
+ * until an archive of its kind is installed, and then draws in `overlay-vectors` while its
+ * visibility switch is on.  No second installer UI exists — the flow that installs a chart
+ * installs an overlay.
  */
 export const CHART_OVERLAY_ADAPTERS: ReadonlyArray<ChartOverlayAdapter> = [
   {
@@ -89,7 +94,7 @@ export const CHART_OVERLAY_ADAPTERS: ReadonlyArray<ChartOverlayAdapter> = [
     layerPrefix: "overlay-boem_blocks-",
     fillRole: "area",
     lineRole: "area",
-    installable: false,
+    installable: true,
   },
   {
     id: "usace_survey",
@@ -103,7 +108,7 @@ export const CHART_OVERLAY_ADAPTERS: ReadonlyArray<ChartOverlayAdapter> = [
     layerPrefix: "overlay-usace_survey-",
     fillRole: "light",
     lineRole: "light",
-    installable: false,
+    installable: true,
   },
 ];
 
@@ -120,6 +125,15 @@ export const OVERLAY_INSPECT_SOURCES: ReadonlyArray<string> = CHART_OVERLAY_ADAP
 /** True when a MapLibre source id belongs to an overlay (never true for `chart` / `chart-coverage`). */
 export function isOverlaySourceId(source: string | null | undefined): boolean {
   return OVERLAY_INSPECT_SOURCES.includes(source ?? "");
+}
+
+/**
+ * True when an installed archive's `kind` is one of the overlay kinds: such an archive is drawn
+ * above the chart and is never a candidate for the active chart (`chartDisplayPlan` filters it
+ * out of the viewport pick, mirroring the Rust `is_overlay_kind` guard).
+ */
+export function isOverlayArchiveKind(kind: string): boolean {
+  return CHART_OVERLAY_ADAPTERS.some((adapter) => adapter.kind === kind);
 }
 
 /** The persisted visibility switches, as one map keyed by overlay id. */

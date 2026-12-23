@@ -169,6 +169,41 @@ if (!kindsMatch) {
   }
 }
 const sourcesMatch = /pub const SOURCE_KINDS: \[&str; \d+\] = \[([^\]]+)\];/.exec(manifestRs);
+// The installable set: the chart archive and the two specialty overlay kinds install through the
+// ordinary catalog flow; the display tiers stay catalog-only (refused at install with the kind
+// named).  `OVERLAY_KINDS` / `is_overlay_kind` is what keeps an installed overlay out of the
+// active-chart slot in the store (commit never activates one, activate refuses one).
+const installableMatch = /pub const INSTALLABLE_KINDS: \[&str; \d+\] = \[([^\]]+)\];/.exec(manifestRs);
+if (!installableMatch) {
+  fail("chart_manifest.rs must declare INSTALLABLE_KINDS");
+} else {
+  const installable = [...installableMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
+  if (JSON.stringify(installable) !== JSON.stringify(["boem-blocks", "s57-pmtiles", "usace-survey"])) {
+    fail(
+      `INSTALLABLE_KINDS must be the chart archive plus the two overlay kinds (got ${installable.join(",")})`,
+    );
+  }
+}
+for (const needle of [
+  'pub const OVERLAY_KINDS: [&str; 2] = ["boem-blocks", "usace-survey"]',
+  "pub fn is_overlay_kind(kind: &str) -> bool",
+]) {
+  if (!manifestRs.includes(needle)) {
+    fail(`chart_manifest.rs must mark the overlay kinds (${needle})`);
+  }
+}
+const catalogStoreRs = read("src-tauri/src/chart_store.rs");
+for (const needle of [
+  "let activated = !overlay && (force_active || previous_was_active || active_now.is_none());",
+  "if chart_manifest::is_overlay_kind(&row.kind) {",
+]) {
+  if (!catalogStoreRs.includes(needle)) {
+    fail(`chart_store.rs must keep an overlay archive out of the active-chart slot (${needle})`);
+  }
+}
+if (!/fn an_overlay_archive_installs_from_the_catalog_and_is_never_the_active_chart/.test(catalogStoreRs)) {
+  fail("chart_store.rs must carry the overlay-install store test");
+}
 const tsSourcesMatch = /export type ChartSourceId = ([^;]+);/.exec(typesTs);
 if (!sourcesMatch || !tsSourcesMatch) {
   fail("SOURCE_KINDS / ChartSourceId mirror is missing");

@@ -907,6 +907,14 @@ impl ChartStore {
     fn activate_installed_inner(&self, archive_id: &str) -> Result<ChartArchiveInfo, String> {
         let row = chart_inventory::read_archive(&self.db, archive_id)?
             .ok_or_else(|| format!("no installed chart archive has the id \"{archive_id}\""))?;
+        // A specialty overlay archive is drawn above the chart by the overlay adapter seam; it is
+        // never the chart the view, the status strip or auto-switch follows.
+        if chart_manifest::is_overlay_kind(&row.kind) {
+            return Err(format!(
+                "archive {archive_id} is a {} specialty overlay — it is drawn above the chart and never becomes the active chart",
+                row.kind
+            ));
+        }
         let path = self.root.join(&row.file_name);
         let archive = match self.cached_reader(archive_id, &path) {
             Some(cached) => cached,
@@ -1032,7 +1040,13 @@ impl ChartStore {
         };
         let active_now = chart_inventory::active_archive(&self.db)?;
         let previous_was_active = previous.as_ref().is_some_and(|row| row.is_active);
-        let activated = force_active || previous_was_active || active_now.is_none();
+        // A specialty overlay archive is never the active chart: it is drawn above the chart by
+        // the overlay adapter seam, so installing one must not flip the active pointer — not even
+        // on an empty inventory — and an overwrite of an overlay row was never active to begin
+        // with.  The catalog / file flow still installs it like any archive; it simply stays an
+        // overlay row in the inventory (`status.coverage`).
+        let overlay = chart_manifest::is_overlay_kind(&staged.kind);
+        let activated = !overlay && (force_active || previous_was_active || active_now.is_none());
 
         // A valid file already at the final name (an orphan from a crash): reuse it, drop the copy.
         let final_valid = match if staged.final_path.exists() {
@@ -1118,6 +1132,14 @@ impl ChartStore {
             if prev_row.file_name != staged.file_name {
                 self.retire_file(&prev_row.file_name);
             }
+        }
+        if overlay {
+            log::info!(
+                "chart: installed {} ({} bytes) is a {} specialty overlay — drawn above the chart, never the active chart",
+                staged.info.archive_id,
+                staged.info.bytes,
+                staged.kind
+            );
         }
 
         // Drop any open handle for the superseded archive and for the archive being reloaded, so
@@ -2346,6 +2368,92 @@ mod tests {
         assert!(again.installed[0].overwrote);
         assert!(again.skipped.is_empty());
         assert_eq!(store.status().archives_on_disk, 1, "the archive file was replaced, not duplicated");
+    }
+
+    #[test]
+    fn an_overlay_archive_installs_from_the_catalog_and_is_never_the_active_chart() {
+        let scratch = Scratch::new("overlay-install");
+        let catalog_dir = scratch.join("catalog");
+        let block = source_archive(&scratch, "catalog/payloads/blocks.pmtiles", CENTRE_TILE);
+        let chart = source_archive(&scratch, "catalog/payloads/chart.pmtiles", WRAPPED_TILE);
+        let block_sha = chart_acquire::sha256_file(&block).expect("sha blocks");
+        let chart_sha = chart_acquire::sha256_file(&chart).expect("sha chart");
+        let block_bytes = fs::metadata(&block).expect("meta blocks").len();
+        let chart_bytes = fs::metadata(&chart).expect("meta chart").len();
+        let manifest = write_manifest(
+            &catalog_dir,
+            &format!(
+                "{},{}",
+                manifest_entry(
+                    "blocks",
+                    "boem-blocks",
+                    "payloads/blocks.pmtiles",
+                    block_bytes,
+                    &block_sha
+                ),
+                manifest_entry("chart", "s57-pmtiles", "payloads/chart.pmtiles", chart_bytes, &chart_sha),
+            ),
+        );
+        let store = open_store(&scratch);
+        store.import_catalog(&manifest).expect("import");
+
+        // The overlay kind is catalog-installable: `kind_installable` is true and the plan accepts it
+        // — the ordinary catalog flow, no second installer.
+        let view = store
+            .catalog_view(&ChartCatalogFilter::default(), 180)
+            .expect("view");
+        let blocks = view
+            .entries
+            .iter()
+            .find(|entry| entry.entry_id == "blocks")
+            .expect("blocks row");
+        assert!(blocks.kind_installable, "boem-blocks is installable through the ordinary flow");
+        assert!(blocks.kind_reason.is_none());
+        let plan = store
+            .plan_catalog_install(&["blocks".to_string()])
+            .expect("plan");
+        assert_eq!(plan.install_count, 1);
+        assert!(plan.blocked.is_empty());
+
+        // Installed on an empty inventory: the row exists with its kind, and NOTHING becomes active.
+        let outcome = run_install(&store, &["blocks".to_string()]).expect("install overlay");
+        assert_eq!(outcome.installed.len(), 1);
+        assert!(
+            !outcome.installed[0].activated,
+            "an overlay archive never becomes the active chart — not even on an empty inventory"
+        );
+        let status = store.status();
+        assert!(status.active.is_none(), "the active chart is still unset");
+        assert_eq!(status.coverage.len(), 1);
+        assert_eq!(status.coverage[0].kind, "boem-blocks");
+        assert!(
+            !status.coverage[0].is_active,
+            "the overlay row is a coverage row, never the active archive"
+        );
+
+        // It cannot be activated afterwards either — the refusal names the overlay kind.
+        let err = store
+            .activate_installed(&status.coverage[0].archive_id)
+            .expect_err("an overlay archive is refused as the active chart");
+        assert!(err.contains("overlay"), "{err}");
+        assert!(err.contains("boem-blocks"), "{err}");
+
+        // A chart archive installed beside it becomes the active chart; the overlay stays a row.
+        let chart_outcome = run_install(&store, &["chart".to_string()]).expect("install chart");
+        assert_eq!(chart_outcome.installed.len(), 1);
+        assert!(
+            chart_outcome.installed[0].activated,
+            "the first chart archive becomes the active chart"
+        );
+        let status = store.status();
+        assert_eq!(status.active.as_ref().expect("active").title, "Chart chart");
+        assert_eq!(status.coverage.len(), 2);
+        let overlay_row = status
+            .coverage
+            .iter()
+            .find(|row| row.kind == "boem-blocks")
+            .expect("overlay row");
+        assert!(!overlay_row.is_active, "the overlay is still not the active chart");
     }
 
     #[test]

@@ -2925,3 +2925,38 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   CSS 114.14 kB, JS 1,589.69 kB; `git diff --check` clean.
 - **Owed:** the visual pass in the restarted dev tree (toggle a Units row, watch the parenthetical
   flip value + colour) and `npm run tauri build`.
+
+## What Works & Verified Gates — BOEM / USACE overlay archives installable (2026-12-23)
+
+- [x] **Rust admission** (`chart_manifest.rs`): `INSTALLABLE_KINDS` = `["s57-pmtiles",
+  "boem-blocks", "usace-survey"]` (`KNOWN_KINDS` stays 6; `raster-tiles` / `bathymetry` / `radar`
+  still refused with the kind named), `OVERLAY_KINDS` + `is_overlay_kind`; the manifest test now
+  asserts the overlay kinds are installable, marked as overlays, and that the refusal for a
+  reserved tier names the installable set (no SQLite migration).
+- [x] **Store** (`chart_store.rs`): `commit_staged` never activates an overlay (`!overlay && …`,
+  plus an info log); `activate_installed_inner` refuses an overlay archive naming its kind; new
+  test `an_overlay_archive_installs_from_the_catalog_and_is_never_the_active_chart`
+  (`cargo test --lib` 259 → **260**).
+- [x] **TS seam:** `chartOverlays.ts` both adapters `installable: true` + `isOverlayArchiveKind`;
+  `chartDisplayPlan.ts` filters overlay kinds out of the viewport switch candidates (auto-switch
+  never proposes an overlay); Charts-section overlay popover/hint and App visibility toasts
+  rewired to the honest "install one through the catalog / file picker" copy; `settings.rs` /
+  `types.ts` comments updated.
+- [x] **Overlay rendering & inspect unchanged:** `resolveOverlays` maps an installed
+  `boem-blocks` / `usace-survey` row to `visible` / `hidden`; `overlay-<id>` stays in
+  `overlay-vectors` above `chart-base`; `isInspectableFeature` / rank-aware `inspectRows` keep
+  overlay rows below the active chart and the composited cells.
+- [x] **Gates:** `check:view` (installable true + helper + kind checks), `check:display` (+2
+  checks: resolve transitions, overlay row never a switch candidate), `check:telemetry` (overlay
+  copy needles + negatives for `installable: false` and "installs S-57 chart archives only"),
+  `check:catalog` (`INSTALLABLE_KINDS`, `OVERLAY_KINDS` / `is_overlay_kind`, the store activation
+  guard and the store test).
+- [x] **Rules:** `MASTER_GUARDRAILS` Rule 7, `tauri-standards` Rule 7, `AGENTS.md` overlay rows.
+- **Gates:** `cargo test --lib` **260 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (dev tree stopped first, mistake §24); `npx tsc --noEmit` 0; `check:view` **414**;
+  `check:display` **361**; `check:telemetry` OK; `check:palette` OK; `check:tokens` **148/4**;
+  `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 — 166 modules,
+  CSS 114.14 kB, JS 1,589.89 kB; `git diff --check` clean.
+- **Owed:** a live GOA BSEE import/install (no overlay archive or manifest on this machine — craft
+  a manifest entry with `"kind":"boem-blocks"` and a local pmtiles payload) and
+  `npm run tauri build`.

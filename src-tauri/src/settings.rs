@@ -94,8 +94,9 @@ pub const SHOW_CAUTIONARY_NOTES_DEFAULT: bool = true;
 pub const SHOW_SEABED_FEATURES_DEFAULT: bool = true;
 pub const SHOW_DATA_ACCURACY_NOTES_DEFAULT: bool = true;
 /// Specialty overlay visibility — mirrors `OverlayVisibility` in `src/chartOverlays.ts`.  On by
-/// default (shown), and inert until an archive of the overlay's kind is installed: this build
-/// installs S-57 chart archives only, so neither overlay can be installed here.
+/// default (shown), and inert until an archive of the overlay's kind is installed: a `boem-blocks`
+/// or `usace-survey` archive installs through the ordinary catalog / file flow, and the switch
+/// decides whether that installed overlay draws.
 pub const SHOW_BOEM_BLOCKS_DEFAULT: bool = true;
 pub const SHOW_USACE_SURVEY_DEFAULT: bool = true;
 /// Chart text group: important (regulatory / caution / limit) labels — on like its siblings.
@@ -260,10 +261,11 @@ pub struct AppSettings {
     pub show_seabed_features: bool,
     /// Show the data-accuracy / quality classes (`M_QUAL`, `M_SDAT`).
     pub show_data_accuracy_notes: bool,
-    /// Show the BOEM lease-block overlay when a `boem-blocks` archive is installed (inert in this
-    /// build — the overlay kinds are reserved and refused at install).
+    /// Show the BOEM lease-block overlay when a `boem-blocks` archive is installed (inert until
+    /// one is installed — the overlay kind is installable through the catalog / file flow).
     pub show_boem_blocks: bool,
-    /// Show the USACE survey overlay when a `usace-survey` archive is installed (inert in this build).
+    /// Show the USACE survey overlay when a `usace-survey` archive is installed (inert until one
+    /// is installed).
     pub show_usace_survey: bool,
     /// Boundary symbolisation: "plain" | "symbolized" (dash-dot on the measured `bnd` flag).
     pub boundary_style: String,
