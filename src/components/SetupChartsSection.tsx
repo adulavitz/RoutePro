@@ -96,7 +96,7 @@ function overlayRows(
               info={
                 <SetupInfoPopover
                   title={`${entry.adapter.label} — not installed`}
-                  detail={`${entry.adapter.detail} No ${entry.adapter.kind} archive is installed yet — add one through Chart catalog… or Install chart archive file…; the overlay stays inactive and draws nothing until then.`}
+                  detail={`${entry.adapter.detail} No ${entry.adapter.kind} archive is installed yet — add one through Chart catalog… → Chart pipeline (Specialty overlay archives) or Install chart archive file…; the overlay stays inactive and draws nothing until then.`}
                 />
               }
               checked={false}
@@ -122,7 +122,8 @@ function overlayRows(
       <p className="ui-hint">
         Overlays are separate installed archives drawn above the chart and inspected on click. A
         row reads <em>not installed</em> until an archive of its kind is installed — add one
-        through <strong>Chart catalog…</strong> or <strong>Install chart archive file…</strong>.
+        through <strong>Chart catalog…</strong> → <strong>Chart pipeline</strong> (Specialty
+        overlay archives) or <strong>Install chart archive file…</strong>.
       </p>
     </>
   );

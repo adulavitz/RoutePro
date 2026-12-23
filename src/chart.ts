@@ -34,6 +34,8 @@ import type {
   ChartPipelineFlush,
   ChartPipelineFlushScope,
   ChartStatus,
+  SpecialtyIngestOutcome,
+  SpecialtySniff,
 } from "./types";
 
 /** Rust's broadcast after a successful activation (`src-tauri/src/chart_api.rs`). */
@@ -402,5 +404,47 @@ export async function activateInstalledChart(
   );
   if (result.failure) logError(`[chart] activate_installed_chart failed: ${result.failure}`);
   else if (result.value) logInfo(`[chart] activated installed archive ${result.value.archive_id}`);
+  return result;
+}
+
+/**
+ * Reads a dropped or picked specialty overlay file and says whether it is an installable
+ * BOEM / USACE archive — `sniff_specialty_archive`, read-only (nothing is written).
+ * `kind` is the operator's explicit choice (`null` = detect from the file); it can only agree
+ * with the file or refuse the contradiction.
+ */
+export async function sniffSpecialtyArchive(
+  path: string,
+  kind: string | null = null,
+): Promise<DetailedInvoke<SpecialtySniff | null>> {
+  if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<SpecialtySniff | null>(
+    "sniff_specialty_archive",
+    { path, kind },
+    null,
+  );
+  if (result.failure) logError(`[chart] sniff_specialty_archive failed: ${result.failure}`);
+  return result;
+}
+
+/**
+ * Ingests one baked specialty overlay archive — `ingest_specialty_archive`: sniff, stage under
+ * the charts staging tree, verify the staged copy and commit it as an INACTIVE overlay inventory
+ * row plus its receipt.  A refusal is a value (`status = "refused"`), never a thrown error.
+ */
+export async function ingestSpecialtyArchive(
+  path: string,
+  kind: string | null = null,
+): Promise<DetailedInvoke<SpecialtyIngestOutcome | null>> {
+  if (!isTauriRuntime()) return { value: null, failure: OFFLINE_REASON };
+  const result = await safeInvokeDetailed<SpecialtyIngestOutcome | null>(
+    "ingest_specialty_archive",
+    { path, kind },
+    null,
+  );
+  if (result.failure) logError(`[chart] ingest_specialty_archive failed: ${result.failure}`);
+  else if (result.value && result.value.status !== "refused") {
+    logInfo(`[chart] specialty ingest ${result.value.status}: ${result.value.kind} ${result.value.archive_id}`);
+  }
   return result;
 }

@@ -79,7 +79,7 @@ const ARCHIVE_SUFFIX: &str = ".pmtiles";
 pub const ACTIVE_FILE_NAME: &str = "active.json";
 /// Copies in flight.  `sweep_staging` is shared with the database module's importer, so the
 /// directory name is a parameter there and a constant here.
-const STAGING_DIR: &str = ".staging";
+pub(crate) const STAGING_DIR: &str = ".staging";
 /// Superseded archives waiting to be removed.
 const OBSOLETE_DIR: &str = ".obsolete";
 /// A `.part` copy older than this is abandoned — an hour is far longer than any archive copy.
@@ -287,6 +287,31 @@ struct CommittedInstall {
     activated: bool,
 }
 
+/// One verified specialty overlay copy waiting to be committed (row + rename in one transaction;
+/// the row is never the active chart).
+pub struct StagedSpecialty {
+    /// The staged copy under `.staging/convert-specialty-<archive_id>/`.
+    pub staged: PathBuf,
+    /// Where the archive lands inside the charts root (`chart-<archive_id>.pmtiles`).
+    pub final_path: PathBuf,
+    pub file_name: String,
+    /// The overlay kind (`boem-blocks` | `usace-survey`) — asserted overlay-only by the store.
+    pub kind: String,
+    /// The archive as `ChartArchive::open` read the staged copy back.
+    pub info: ChartArchiveInfo,
+    /// SHA-256 of the staged copy — the bytes that will be served.
+    pub payload_sha256: String,
+}
+
+/// What one specialty overlay commit did.
+pub struct CommittedSpecialty {
+    pub info: ChartArchiveInfo,
+    /// The identical archive was already installed — nothing was written.
+    pub already_installed: bool,
+    /// Archives of the same overlay kind superseded by this commit (their files are retired).
+    pub replaced_archive_ids: Vec<String>,
+}
+
 /// One verified copy waiting to be committed (file renamed + row written in one transaction).
 struct StagedInstall {
     /// Empty for a picker-installed file, the catalog entry id for a catalog install.
@@ -322,6 +347,21 @@ fn cancelled_skip(entry: &CatalogEntryRow) -> ChartInstallSkip {
         title: entry.title.clone(),
         archive_id: String::new(),
         reason: "cancelled by operator".to_string(),
+    }
+}
+
+/// Removes a specialty staging folder once its staged copy was committed or discarded.  Best
+/// effort: a leftover is swept at the next start, and a failure is recorded rather than swallowed.
+pub(crate) fn discard_staging_dir(dir: &Path) {
+    if !dir.exists() {
+        return;
+    }
+    match fs::remove_dir_all(dir) {
+        Ok(()) => log::debug!("chart: removed the specialty staging folder {}", dir.display()),
+        Err(err) => log::warn!(
+            "chart: the specialty staging folder {} could not be removed ({err})",
+            dir.display()
+        ),
     }
 }
 
@@ -1164,6 +1204,162 @@ impl ChartStore {
             self.tile_served_logged.store(false, Ordering::SeqCst);
         }
         Ok(CommittedInstall { info, activated })
+    }
+
+    /// Commits a verified specialty overlay copy: the inventory row and the rename happen in one
+    /// transaction, and the row is **never** the active chart (`is_active = 0` — the overlay
+    /// adapter seam draws it above the chart).  Any previously installed archive of the same
+    /// overlay kind is superseded in the same transaction (`resolveOverlays` keeps one archive per
+    /// kind, so a regional update replaces its predecessor instead of shadowing it) and its file
+    /// is retired into `.obsolete` afterwards.  An archive id already in the inventory answers
+    /// `already_installed` with no write at all.
+    pub fn commit_specialty(&self, staged: StagedSpecialty) -> Result<CommittedSpecialty, String> {
+        let _busy = self.begin_install()?;
+        let staging_dir = staged.staged.parent().map(Path::to_path_buf);
+        if !chart_manifest::is_overlay_kind(&staged.kind) {
+            chart_acquire::remove_staged(&staged.staged);
+            if let Some(dir) = staging_dir.as_deref() {
+                discard_staging_dir(dir);
+            }
+            return Err(format!(
+                "kind \"{}\" is not a specialty overlay — only {} commit through the specialty ingest",
+                staged.kind,
+                chart_manifest::OVERLAY_KINDS.join(", ")
+            ));
+        }
+        if let Some(existing) = chart_inventory::read_archive(&self.db, &staged.info.archive_id)? {
+            chart_acquire::remove_staged(&staged.staged);
+            if let Some(dir) = staging_dir.as_deref() {
+                discard_staging_dir(dir);
+            }
+            if existing.kind != staged.kind {
+                return Err(format!(
+                    "archive {} is already installed as {} — refusing to re-record it as {}",
+                    existing.archive_id, existing.kind, staged.kind
+                ));
+            }
+            let mut info = staged.info.clone();
+            info.title = display_title(&existing.title, &info);
+            return Ok(CommittedSpecialty {
+                info,
+                already_installed: true,
+                replaced_archive_ids: Vec::new(),
+            });
+        }
+        let superseded: Vec<ArchiveRow> = chart_inventory::list_archives(&self.db)?
+            .into_iter()
+            .filter(|row| row.kind == staged.kind && row.archive_id != staged.info.archive_id)
+            .collect();
+
+        // A valid file already at the final name (an orphan from a crash): reuse it, drop the copy.
+        let final_valid = match if staged.final_path.exists() {
+            ChartArchive::open(&staged.final_path).ok()
+        } else {
+            None
+        } {
+            Some(existing) => existing.info().archive_id == staged.info.archive_id,
+            None => false,
+        };
+        let needs_rename = !final_valid;
+        if final_valid {
+            chart_acquire::remove_staged(&staged.staged);
+        } else if staged.final_path.exists() {
+            log::warn!(
+                "chart: {} exists but does not open — replacing it with the staged specialty copy",
+                staged.final_path.display()
+            );
+            if let Err(err) = fs::remove_file(&staged.final_path) {
+                log::warn!(
+                    "chart: the unreadable archive {} could not be removed ({err})",
+                    staged.final_path.display()
+                );
+            }
+        }
+
+        let mut info = staged.info.clone();
+        info.title = display_title("", &info);
+        let row = ArchiveRow {
+            archive_id: info.archive_id.clone(),
+            kind: staged.kind.clone(),
+            file_name: staged.file_name.clone(),
+            title: info.title.clone(),
+            catalog_entry_id: String::new(),
+            catalog_issued_epoch_secs: 0,
+            installed_epoch_secs: get_current_epoch_secs(),
+            bytes: info.bytes.max(1),
+            payload_sha256: staged.payload_sha256.clone(),
+            min_zoom: info.min_zoom,
+            max_zoom: info.max_zoom,
+            bounds: info.bounds.clone(),
+            is_active: false,
+            source_revision: String::new(),
+            band: String::new(),
+        };
+        let staged_path = staged.staged.clone();
+        let final_path = staged.final_path.clone();
+        let committed = chart_inventory::with_immediate(
+            &self.db,
+            "specialty overlay install",
+            |tx| -> Result<(), String> {
+                for previous in &superseded {
+                    chart_inventory::delete_archive_tx(tx, &previous.archive_id)
+                        .map_err(|err| err.to_string())?;
+                }
+                chart_inventory::insert_archive_tx(tx, &row).map_err(|err| err.to_string())?;
+                if needs_rename {
+                    fs::rename(&staged_path, &final_path).map_err(|err| {
+                        format!(
+                            "the staged overlay could not be moved into {} ({err})",
+                            final_path.display()
+                        )
+                    })?;
+                }
+                Ok(())
+            },
+        );
+        if let Err(err) = committed {
+            if needs_rename {
+                chart_acquire::remove_staged(&staged_path);
+            }
+            if let Some(dir) = staging_dir.as_deref() {
+                discard_staging_dir(dir);
+            }
+            return Err(err);
+        }
+        for previous in &superseded {
+            self.retire_file(&previous.file_name);
+            self.invalidate_reader(&previous.archive_id, "superseded by a specialty overlay install");
+        }
+        self.invalidate_reader(&info.archive_id, "reloaded after a specialty install");
+        if let Some(dir) = staging_dir.as_deref() {
+            discard_staging_dir(dir);
+        }
+        log::info!(
+            "chart: installed {} specialty overlay {} ({} bytes){}",
+            row.kind,
+            info.archive_id,
+            info.bytes,
+            if superseded.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " — superseded {}",
+                    superseded
+                        .iter()
+                        .map(|previous| previous.archive_id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
+        );
+        Ok(CommittedSpecialty {
+            info,
+            already_installed: false,
+            replaced_archive_ids: superseded
+                .iter()
+                .map(|previous| previous.archive_id.clone())
+                .collect(),
+        })
     }
 
     /// Imports (replaces) the catalog from a local manifest file.

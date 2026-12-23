@@ -363,6 +363,18 @@ pub fn read_tile_type(path: &Path) -> Result<String, String> {
     Ok(tile_type_label(reader.get_header().tile_type))
 }
 
+/// The archive's raw metadata JSON, read without validating the whole archive.
+///
+/// The specialty overlay sniffer reads a file's declared `overlay_kind` / `kind` and its
+/// `vector_layers` before deciding anything about it; `ChartArchive::open` remains the one place
+/// an archive is validated for serving.  An unreadable container answers `Err` with the reason.
+pub fn read_metadata(path: &Path) -> Result<String, String> {
+    let reader = PmTilesReader::new_with_path(path).map_err(describe_open_error)?;
+    reader.get_metadata().map_err(|err| {
+        format!("the archive metadata could not be read ({err}) — the archive is incomplete")
+    })
+}
+
 /// Turns an open failure into a sentence that says what is wrong with the file.
 fn describe_open_error(err: pmtiles::PmtError) -> String {
     use pmtiles::PmtError;

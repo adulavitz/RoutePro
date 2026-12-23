@@ -114,7 +114,10 @@ typed, exported, styled and documented). `Textarea` left this list when Settings
 Vessel gave it its first mount (the record's notes field), `RadioGroup` left it when the chart
 surface gained the S-52 Day / Dusk / Night scheme, `Slider` was mounted from the start by the
 Display section of `SetupDrawer` (the brightness dimmer), `Modal` / `Checkbox` / `Combobox` /
-`Spinner` left it when the **chart catalog dialog** (`ChartCatalogModal`, Phase 13B) mounted them,
+`Spinner` left it when the **chart catalog dialog** (`ChartCatalogModal`, Phase 13B) mounted them
+(and `SpecialtyIngestPanel`, mounted inside that dialog's pipeline, mounts `Combobox`, `Spinner` and
+`Toast` for the BOEM / USACE overlay ingest — `ui-*` layout classes only, no new CSS class, no inline
+style),
 and `Popover` left it when the setup drawer's compact toggle rows gave it its first mount
 (`SetupInfoPopover`, the `ⓘ` beside a row's title — Phase D Slice C).
 Unmounted is not "provisional": the same commit that gives one a mount moves

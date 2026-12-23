@@ -646,6 +646,50 @@ pub async fn activate_installed_chart(
     Ok(info)
 }
 
+/// Reads a dropped or picked file and says whether it is an installable specialty overlay
+/// archive — read-only: nothing is written and no job is started.  `kind` is the operator's
+/// explicit choice (`None` = detect); it can only agree with the file or refuse the contradiction.
+#[tauri::command]
+pub async fn sniff_specialty_archive(
+    path: String,
+    kind: Option<String>,
+) -> Result<crate::chart_specialty::SpecialtySniff, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::chart_specialty::sniff_specialty(&path, kind.as_deref())
+    })
+    .await
+    .map_err(|err| format!("the specialty sniff task failed ({err})"))?
+}
+
+/// Ingests one baked specialty overlay archive: sniff, stage, verify and commit it as an INACTIVE
+/// overlay inventory row (`is_active` is never touched) plus its receipt.  A refusal is an
+/// `Ok` outcome with `status = "refused"` and zero store writes; `Err` is a real failure.
+/// Every window is sent the refreshed status after a commit.
+#[tauri::command]
+pub async fn ingest_specialty_archive(
+    app: AppHandle,
+    state: State<'_, Arc<ChartStore>>,
+    backdrop: State<'_, Arc<ChartBackdrop>>,
+    path: String,
+    kind: Option<String>,
+) -> Result<crate::chart_specialty::SpecialtyIngestOutcome, String> {
+    let store = Arc::clone(&state);
+    let task_store = Arc::clone(&store);
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        crate::chart_specialty::ingest_specialty(&task_store, &path, kind.as_deref())
+    })
+    .await
+    .map_err(|err| format!("the specialty ingest task failed ({err})"))??;
+
+    if outcome.status != "refused" {
+        let status = chart_api::composed_status(&store, backdrop.inner());
+        if let Err(err) = app.emit(CHART_EVENT, &status) {
+            log::warn!("chart: the chart:changed broadcast failed ({err})");
+        }
+    }
+    Ok(outcome)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

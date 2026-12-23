@@ -863,6 +863,56 @@ export interface ChartPipelineFlush {
   errors: string[];
 }
 
+/**
+ * One specialty overlay file as the Rust sniffer read it — `SpecialtySniff` in
+ * `src-tauri/src/chart_specialty.rs`.  `status` is `"ready"` or `"refused"`; a refusal names its
+ * reason family (`unrecognised` | `bake-required` | `kind-mismatch` | `ambiguous`) and the
+ * measured sentence, and nothing was written for it.
+ */
+export interface SpecialtySniff {
+  status: "ready" | "refused" | string;
+  code: string;
+  reason: string;
+  /** The bare source file name — never an absolute path. */
+  file_name: string;
+  /** `pmtiles` | `geojson` | `geopackage` | `shapefile` | `unknown`. */
+  container: string;
+  /** The agreed overlay kind when ready (`boem-blocks` | `usace-survey`); empty when refused. */
+  kind: string;
+  /** What evidenced the kind: `metadata-kind` | `vector-layer`; empty when refused. */
+  kind_source: string;
+  archive_id: string;
+  title: string;
+  tile_type: string;
+  vector_layers: string[];
+  min_zoom: number;
+  max_zoom: number;
+  bounds: ChartBounds;
+  bytes: number;
+  source_sha256: string;
+}
+
+/**
+ * What one specialty ingest did — `SpecialtyIngestOutcome` in `chart_specialty.rs`.
+ * `installed` / `already-installed` (identical bytes, nothing written) / `refused` (nothing
+ * written); `activated` is always `false` — an overlay archive is never the active chart.
+ */
+export interface SpecialtyIngestOutcome {
+  status: "installed" | "already-installed" | "refused" | string;
+  code: string;
+  reason: string;
+  kind: string;
+  archive_id: string;
+  title: string;
+  bytes: number;
+  source_sha256: string;
+  output_sha256: string;
+  detected_by: string;
+  replaced_archive_ids: string[];
+  receipt_written: boolean;
+  activated: boolean;
+}
+
 
 
 

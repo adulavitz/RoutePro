@@ -1388,6 +1388,7 @@ for (const needle of [
   "onOverlayVisibilityChange",
   "SetupInfoPopover",
   "add one through",
+  "Specialty overlay archives",
 ]) {
   if (!chartsSection.includes(needle)) {
     fail(`SetupChartsSection.tsx must provide the overlay rows (${needle})`);

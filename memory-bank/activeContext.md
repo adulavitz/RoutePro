@@ -1,7 +1,46 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — BOEM / USACE overlay archives installable (2026-12-23).**
+- **HEAD (this commit) — Staged specialty overlay ingest, pass-through .pmtiles (2026-12-23).**
+  New `src-tauri/src/chart_specialty.rs` (1 027 lines incl. 6 tests): pure
+  `classify_overlay_kind(requested_kind, metadata overlay_kind, metadata_kind, vector_layers)`
+  → `boem-blocks` / `usace-survey` by the archive's own `vector_layers` (`boem_blocks` /
+  `usace_survey`) or metadata, with the four refusal families `bake-required` (GeoJSON / GeoPackage
+  / Shapefile), `kind-mismatch` (explicit choice contradicts the evidence), `ambiguous`,
+  `unrecognised`; `sniff_specialty` (read-only: container sniff → `ChartArchive::open` →
+  `chart::read_metadata` → classify → `source_sha256`); `ingest_specialty` — stage under
+  `.staging/convert-specialty-<archive_id>/` (`chart_acquire::stage_copy`), re-hash and compare with
+  `source_sha256`, verify the staged copy (`ChartArchive::open`, archive-id equality, the adapter
+  `sourceLayer` present in `vector_layers`, `output_sha256`), then `ChartStore::commit_specialty`
+  (single-flight, `chart_manifest::is_overlay_kind` assertion, `already_installed` short-circuit,
+  same-kind supersede via `delete_archive_tx` in one transaction, `is_active: false` —
+  `force_active = false`, previous file retired into `.obsolete`), then the v1 receipt at
+  `charts/specialty/<archive_id>.json` (`schema_version`, `kind`, `archive_id`, `title`,
+  `source_file_name`, `source_sha256`, `output_sha256`, `output_bytes`, `detected_by`,
+  `tool: "pass-through"`, `tile_type`, `min_zoom`, `max_zoom`, `built_epoch_secs`) — a receipt write
+  failure is logged and reported (`receipt_written: false`), the row stands.  A refusal is an `Ok`
+  outcome with zero store writes; staging is discarded on every failure path
+  (`chart_store::discard_staging_dir` made `pub(crate)`; `STAGING_DIR` too).  `chart.rs` gains
+  `read_metadata` (raw metadata JSON, ~12 lines).  Commands **12 → 14**:
+  `sniff_specialty_archive`, `ingest_specialty_archive` (`chart_catalog_api.rs`, blocking tasks; the
+  ingest emits `CHART_EVENT` on a non-refused outcome).  TS: `SpecialtySniff` /
+  `SpecialtyIngestOutcome` in `types.ts`, `sniffSpecialtyArchive` / `ingestSpecialtyArchive` in
+  `chart.ts`; new `SpecialtyIngestPanel.tsx` mounted inside `ChartPipelineModal` (`safeDragDrop` with
+  rect + `devicePixelRatio` gating, `pickFile` fallback, `Combobox` kind `Detect from file` /
+  `boem-blocks` / `usace-survey`, `Spinner`, `Toast`, `ui-defrow` facts, `disabled={working}`,
+  `onLog={append}`, `onInstalled={onInstalled}`).  Charts overlay popover/hint now point at
+  **Chart catalog… → Chart pipeline (Specialty overlay archives)**.  Gates: `check:catalog` 12 → 14
+  commands + new §3c block (ingest API, refusal codes, no SQL, `OVERLAY_SOURCE_LAYERS` ↔
+  `chartOverlays.ts` `sourceLayer` mirror, store guard, module, tests, panel wiring + forbidden
+  list, modal mount); `check:telemetry` one new copy needle.  Rules: `AGENTS.md` specialty row,
+  `ui-standards` §4d `Spinner` paragraph.  Gates: `cargo test --lib` **266 passed / 0 failed /
+  2 ignored**; `cargo check --all-targets` 0 warnings (dev tree stopped first); `tsc` 0;
+  `check:view` / `check:display` / `check:telemetry` / `check:palette` / `check:symbols` /
+  `check:catalog` OK; `check:tokens` 148/4; `check:settings` 6; `npm run build` exit 0 (166 modules,
+  CSS 114.14 kB, JS 1,600.28 kB); `git diff --check` clean.  Report
+  `tile-sandbox-eval/36-specialty-ingest-slice1-review.md`.  Owed: a live drop/pick of a real BOEM /
+  USACE `.pmtiles` (none on this machine) and `npm run tauri build`.
+- **Prior HEAD `b839dc3` — BOEM / USACE overlay archives installable (2026-12-23).**
   `chart_manifest.rs`: `INSTALLABLE_KINDS` 1 → **3** (`s57-pmtiles`, `boem-blocks`,
   `usace-survey`; `KNOWN_KINDS` stays 6, `raster-tiles` / `bathymetry` / `radar` still refused
   with the kind named) + new `OVERLAY_KINDS` and `is_overlay_kind`; `installability()` unchanged

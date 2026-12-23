@@ -255,6 +255,8 @@ const COMMANDS = [
   "bisect_chart_conversion",
   "release_chart_conversion_hold",
   "activate_installed_chart",
+  "sniff_specialty_archive",
+  "ingest_specialty_archive",
 ];
 const libRs = read("src-tauri/src/lib.rs");
 const catalogApi = read("src-tauri/src/chart_catalog_api.rs");
@@ -273,6 +275,141 @@ for (const command of COMMANDS) {
 if (!read("src-tauri/Cargo.toml").includes('sha2 = "0.11"')) {
   fail("Cargo.toml must carry the sha2 dependency used for payload verification");
 }
+
+/* 3c — specialty overlay ingest (BOEM / USACE): sniff, stage, verify, commit ------------- */
+
+// One staged ingest path for baked specialty overlay archives: classify by the archive's own
+// vector layers (and an explicit overlay_kind), stage under .staging/convert-specialty-* (the
+// prefix the existing pipeline flush claims), verify the staged copy with ChartArchive::open, and
+// commit an INACTIVE overlay row through the store (is_active never touched).  No SQL, no network,
+// no migration — the kind vocabulary and the direct-install convention already exist.
+const specialtyRs = read("src-tauri/src/chart_specialty.rs");
+for (const needle of [
+  'pub fn classify_overlay_kind(',
+  'pub fn sniff_specialty(',
+  'pub fn ingest_specialty(',
+  'pub fn validate_receipt(',
+  'pub fn receipt_path(',
+  'pub struct SpecialtySniff',
+  'pub struct SpecialtyIngestOutcome',
+  'pub struct SpecialtyReceipt',
+  'pub const SPECIALTY_STAGING_PREFIX: &str = "convert-specialty-";',
+  'pub const SPECIALTY_RECEIPTS_DIR: &str = "specialty";',
+  'pub const RECEIPT_SCHEMA_VERSION: i64 = 1;',
+  'pub const OVERLAY_SOURCE_LAYERS: [(&str, &str); 2] = [',
+  '"bake-required"',
+  '"kind-mismatch"',
+  '"ambiguous"',
+  '"unrecognised"',
+  'chart_acquire::stage_copy(',
+  'ChartArchive::open(&staged)',
+  'chart::read_metadata(',
+  'store.commit_specialty(',
+  'activated: false',
+  '"already-installed"',
+  'source_sha256',
+  'output_sha256',
+]) {
+  if (!specialtyRs.includes(needle)) {
+    fail(`chart_specialty.rs must provide the staged overlay ingest (${needle})`);
+  }
+}
+if (/rusqlite|SELECT |INSERT |UPDATE |DELETE FROM/.test(specialtyRs)) {
+  fail("chart_specialty.rs must carry no SQL — the store and inventory own every statement (Rule 11)");
+}
+// The overlay source-layer contract is one list mirrored in TS: the adapter's sourceLayer names.
+const overlaysTs = read("src/chartOverlays.ts");
+const pipelineModalSource = read("src/components/ChartPipelineModal.tsx");
+for (const [kind, layer] of [
+  ["boem-blocks", "boem_blocks"],
+  ["usace-survey", "usace_survey"],
+]) {
+  if (!specialtyRs.includes(`("${kind}", "${layer}")`)) {
+    fail(`chart_specialty.rs OVERLAY_SOURCE_LAYERS must map ${kind} → ${layer}`);
+  }
+  if (!overlaysTs.includes(`kind: "${kind}"`) || !overlaysTs.includes(`sourceLayer: "${layer}"`)) {
+    fail(`chartOverlays.ts must declare kind ${kind} with sourceLayer ${layer}`);
+  }
+}
+// The store commit: overlay-only, single-flight, inactive, same-kind supersede, file retirement.
+const storeForSpecialty = read("src-tauri/src/chart_store.rs");
+for (const needle of [
+  "pub fn commit_specialty(&self, staged: StagedSpecialty)",
+  "pub struct StagedSpecialty",
+  "pub struct CommittedSpecialty",
+  "chart_manifest::is_overlay_kind(&staged.kind)",
+  "is_active: false,",
+  "chart_inventory::delete_archive_tx(tx, &previous.archive_id)",
+  "self.retire_file(&previous.file_name);",
+]) {
+  if (!storeForSpecialty.includes(needle)) {
+    fail(`chart_store.rs commit_specialty must keep an overlay row inactive and supersede its kind (${needle})`);
+  }
+}
+if (!libRs.includes("mod chart_specialty;")) {
+  fail("lib.rs must declare the chart_specialty module");
+}
+for (const testName of [
+  "classification_reads_the_vector_layers_and_honours_the_explicit_choice",
+  "the_sniffer_refuses_unbaked_and_unrelated_sources_without_writing",
+  "ingesting_a_baked_overlay_archive_installs_it_inactive_with_a_receipt",
+  "ingesting_the_same_archive_again_answers_already_installed_without_writing",
+  "a_new_regional_archive_replaces_the_previous_one_of_the_same_kind",
+]) {
+  if (!specialtyRs.includes(`fn ${testName}(`)) {
+    fail(`chart_specialty.rs must keep its ${testName} test`);
+  }
+}
+// The panel: a drop zone + picker in the existing pipeline dialog — no second installer UI, no
+// raw bridge, no file access, no inline style, no polling; approved primitives only.
+const specialtyPanel = read("src/components/SpecialtyIngestPanel.tsx");
+for (const needle of [
+  "safeDragDrop(",
+  "pickFile(",
+  "sniffSpecialtyArchive(",
+  "ingestSpecialtyArchive(",
+  "from \"./ui\"",
+  "<Combobox",
+  "<Spinner",
+  "<Toast",
+  "<Card",
+  "<Button",
+  "disabled={disabled || busy !== null}",
+  "Unrecognized file type",
+  "onInstalled",
+]) {
+  if (!specialtyPanel.includes(needle)) {
+    fail(`SpecialtyIngestPanel.tsx must provide the specialty drop / picker flow (${needle})`);
+  }
+}
+for (const forbidden of [
+  "invoke(",
+  "listen(",
+  "@tauri-apps",
+  "dangerouslySetInnerHTML",
+  "style={{",
+  "setInterval(",
+  "setTimeout(",
+  "readFile",
+  "writeFile",
+]) {
+  if (forbidden === "invoke(" && specialtyPanel.includes("safeInvokeDetailed")) continue;
+  if (specialtyPanel.includes(forbidden)) {
+    fail(`SpecialtyIngestPanel.tsx must not use ${forbidden} — the bridge is src/ipc.ts, file work is Rust`);
+  }
+}
+if (/#[0-9a-fA-F]{3,8}/.test(specialtyPanel.replace(/<!--[\s\S]*?-->/g, ""))) {
+  fail("SpecialtyIngestPanel.tsx must not contain a raw colour literal - tokens only (Rule 7)");
+}
+if (!pipelineModalSource.includes("SpecialtyIngestPanel")) {
+  fail("ChartPipelineModal.tsx must mount SpecialtyIngestPanel inside the pipeline dialog");
+}
+if (!pipelineModalSource.includes("disabled={working}")) {
+  fail("ChartPipelineModal.tsx must disable the specialty panel while a pipeline stage is working");
+}
+if (!pipelineModalSource.includes("<SpecialtyIngestPanel disabled={working} onLog={append} onInstalled={onInstalled} />")) {
+  fail("ChartPipelineModal.tsx must hand the specialty panel the rolling log (append) and onInstalled");
+}
 for (const file of [
   "src-tauri/src/chart_manifest.rs",
   "src-tauri/src/chart_inventory.rs",
@@ -283,6 +420,7 @@ for (const file of [
   "src-tauri/src/chart_source.rs",
   "src-tauri/src/chart_source_noaa.rs",
   "src-tauri/src/chart_openwaters.rs",
+  "src-tauri/src/chart_specialty.rs",
 ]) {
   const source = read(file);
   if (/reqwest|ureq|TcpStream|std::net/.test(source)) {
@@ -1552,7 +1690,7 @@ console.log(
     "coverage linkage (catalog_entry_id/source_revision) mirrored; " +
     "pipeline flush scoped to .staging/convert-* and sources/<adapter>/<cell>/<revision> (installed archives and receipts never a target); " +
     "bounded conversion watchdog (quiet/no-growth 180s + hard ceiling 1800s, timed_out bucket, staging_bytes/ms_since_growth events, Current cell meter); " +
-    "cancelled/timed-out purge eligibility carried by the outcome; V007 update-bisect verdicts (unconvertible-base / bad-update) + V008 Plan B holding pen (watchdog-timeout / hanging base held out of batches, listed separately, release + sidecar pass never touch installed archives).",
+    "cancelled/timed-out purge eligibility carried by the outcome; specialty overlay ingest (BOEM / USACE): sniff, stage, verify, inactive commit + receipt; V007 update-bisect verdicts (unconvertible-base / bad-update) + V008 Plan B holding pen (watchdog-timeout / hanging base held out of batches, listed separately, release + sidecar pass never touch installed archives).",
 );
 
 

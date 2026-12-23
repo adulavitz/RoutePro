@@ -20,6 +20,7 @@ mod chart_openwaters;
 mod chart_pipeline;
 mod chart_source;
 mod chart_source_noaa;
+mod chart_specialty;
 mod chart_store;
 mod db;
 mod diagnostics;
@@ -401,6 +402,11 @@ pub fn run() {
             // Release a cell from the Plan B holding pen (V008) — a DB record only, nothing on disk.
             chart_catalog_api::release_chart_conversion_hold,
             chart_catalog_api::activate_installed_chart,
+            // Specialty overlay ingest (src/chart_specialty.rs): sniff a baked BOEM / USACE
+            // .pmtiles archive, then stage, verify and commit it as an INACTIVE overlay row with
+            // its receipt.  No second installer — the same guarded door as every other command.
+            chart_catalog_api::sniff_specialty_archive,
+            chart_catalog_api::ingest_specialty_archive,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

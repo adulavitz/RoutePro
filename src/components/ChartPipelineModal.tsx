@@ -63,6 +63,7 @@ import type {
   ChartPipelineFlushScope,
 } from "../types";
 import { Button, Card, Modal, Progress, Spinner, Toast } from "./ui";
+import { SpecialtyIngestPanel } from "./SpecialtyIngestPanel";
 
 interface PipelineLine {
   id: number;
@@ -1181,6 +1182,11 @@ export function ChartPipelineModal({
             </div>
           </Card>
         ) : null}
+        {/* Specialty overlay archives (BOEM / USACE): a self-contained ingest flow in this same
+            dialog — disabled while a Download / Convert / Install stage is running, and its lines
+            land in the rolling log below.  No second installer UI. */}
+        <SpecialtyIngestPanel disabled={working} onLog={append} onInstalled={onInstalled} />
+
         <Card variant="sunken" padding="md">
           <div className="ui-stack ui-stack--tight">
             <span className="ui-section-sub">Pipeline flush</span>

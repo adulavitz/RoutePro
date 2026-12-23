@@ -3865,3 +3865,45 @@
   Report `tile-sandbox-eval/35-overlay-installer-hook-review.md`.
 - **Not verified:** a live GOA BSEE install — no overlay archive or manifest exists on this
   machine, so the end-to-end proof is the store test plus the gates.
+
+## [2026-12-23] Staged Specialty Overlay Ingest (BOEM / USACE, Slice 1)
+- **Decision:** specialty overlay archives enter the store through one Rust-owned staged ingest
+  (`src-tauri/src/chart_specialty.rs`: `sniff_specialty` / `ingest_specialty`, commands
+  `sniff_specialty_archive` / `ingest_specialty_archive`) — sniff → stage → verify → commit → receipt —
+  for **baked `.pmtiles` pass-through only**.  GeoJSON / GeoPackage / Shapefile are refused with
+  `bake-required`; no converter, no GDAL, no external CLI is invoked in this slice.
+- **Decision:** the kind is classified from the archive itself (`classify_overlay_kind`: metadata
+  `overlay_kind` / `kind` and the measured `vector_layers` carrying `boem_blocks` / `usace_survey`),
+  and an explicit operator choice (`auto` default in the UI) is a **check, not a claim** — a
+  contradiction is `kind-mismatch`, two kinds is `ambiguous`, neither is `unrecognised`.
+- **Decision:** storage is the existing flat layout — `charts/chart-<archive_id>.pmtiles` plus the
+  provenance receipt `charts/specialty/<archive_id>.json` (schema v1).  **No SQLite migration**: the
+  inventory row is the truth, the receipt is provenance whose write failure is recorded without
+  rolling the install back (`receipt_written: false`).
+- **Decision:** same-kind semantics — one overlay archive per kind (`resolveOverlays` keeps one).  A
+  new archive of an installed kind supersedes the previous row **in the same transaction** as the
+  commit (`delete_archive_tx`) and its file is retired into `.obsolete` afterwards; identical bytes
+  for an installed id answer `already-installed` with no write.  `is_active` is never touched
+  (`force_active = false`, `is_overlay_kind` asserted in `ChartStore::commit_specialty`).
+- **Decision:** a hash proves bytes, not meaning — `source_sha256` (sniff + staged-copy comparison),
+  `output_sha256` (the copy actually served) sit beside the **structural** gate that runs before the
+  commit: `ChartArchive::open`, archive-id equality, the adapter `sourceLayer` present in
+  `vector_layers`.
+- **Decision:** the UI is a panel inside the existing pipeline dialog (`SpecialtyIngestPanel.tsx` in
+  `ChartPipelineModal`), not a second installer — `safeDragDrop` (rect-gated, `devicePixelRatio`
+  scaled) plus `pickFile`, `Combobox` kind, `Spinner` / `Toast`, `ui-defrow` facts, `onLog` into the
+  rolling log, `disabled={working}`.  All file I/O stays in Rust (Rules 1/2/11).
+- **Rationale:** specialty overlays are regional context layers, not chart cells.  A staged,
+  verified, inactive commit keeps the active-chart invariant and the overlay seam intact, and the
+  pass-through boundary keeps a conversion toolchain out of the binary until Slice 2 proves it is
+  needed.
+- **Verification:** `cargo test --lib` **266 passed / 0 failed / 2 ignored** (6 new
+  `chart_specialty` tests: classification matrix, sniffer hashing, refusal/zero-writes, happy-path
+  inactive install + receipt, duplicate `already-installed`, same-kind replace); `cargo check
+  --all-targets` 0 warnings (dev tree stopped first — mistake §24); `npx tsc --noEmit` 0;
+  `check:view` / `check:display` / `check:telemetry` / `check:palette` / `check:symbols` /
+  `check:catalog` OK (commands 12 → 14, new §3c block); `check:tokens` 148/4; `check:settings` 6;
+  `npm run build` exit 0 — 166 modules, CSS 114.14 kB, JS 1,600.28 kB; `git diff --check` clean.
+  Report `tile-sandbox-eval/36-specialty-ingest-slice1-review.md`.
+- **Not verified:** a live drop / pick of a real BOEM or USACE `.pmtiles` — no such archive exists
+  on this machine, so the proof is the six tests plus the gates; `npm run tauri build` still owed.

@@ -2960,3 +2960,30 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Owed:** a live GOA BSEE import/install (no overlay archive or manifest on this machine — craft
   a manifest entry with `"kind":"boem-blocks"` and a local pmtiles payload) and
   `npm run tauri build`.
+
+- [x] **Staged specialty overlay ingest — BOEM / USACE (Slice 1, 2026-12-23).**  New
+      `src-tauri/src/chart_specialty.rs`: `classify_overlay_kind` (metadata `overlay_kind` / `kind`
+      + measured `vector_layers` `boem_blocks` / `usace_survey`; refusals `bake-required`,
+      `kind-mismatch`, `ambiguous`, `unrecognised`), `sniff_specialty` (read-only), `ingest_specialty`
+      (stage `.staging/convert-specialty-*` → verify with `ChartArchive::open` + archive-id equality +
+      adapter `sourceLayer` → `ChartStore::commit_specialty` → v1 receipt
+      `charts/specialty/<archive_id>.json`).  Store: `commit_specialty` single-flight,
+      `is_overlay_kind` asserted, `is_active: false`, same-kind supersede (`delete_archive_tx`) +
+      `.obsolete` retirement, `already_installed` no-write short-circuit.  `chart.rs` `read_metadata`.
+      Commands 12 → 14 (`sniff_specialty_archive`, `ingest_specialty_archive`; `CHART_EVENT` on a
+      non-refused ingest).  TS: `SpecialtySniff` / `SpecialtyIngestOutcome`, `sniffSpecialtyArchive`
+      / `ingestSpecialtyArchive`, `SpecialtyIngestPanel.tsx` mounted in `ChartPipelineModal`
+      (`safeDragDrop` rect-gated + `pickFile`, `Combobox` kind `auto` / `boem-blocks` /
+      `usace-survey`, `Spinner`, `Toast`, `disabled={working}`, `onLog={append}`,
+      `onInstalled={onInstalled}`).  Charts overlay copy points at Chart catalog… → Chart pipeline.
+- [x] **Gates:** `check:catalog` (12 → 14 commands, §3c specialty block: ingest API, refusal codes,
+      no SQL, `OVERLAY_SOURCE_LAYERS` ↔ `chartOverlays.ts` mirror, store guard, tests, panel wiring +
+      forbidden list, modal mount), `check:telemetry` (new copy needle), `AGENTS.md` specialty row,
+      `ui-standards` §4d `Spinner` paragraph.
+- **Gates:** `cargo test --lib` **266 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+      **0 warnings** (dev tree stopped first, mistake §24); `npx tsc --noEmit` 0; `check:view` OK;
+      `check:display` OK; `check:telemetry` OK; `check:palette` OK; `check:tokens` **148/4**;
+      `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 — 166 modules,
+      CSS 114.14 kB, JS 1,600.28 kB; `git diff --check` clean.
+- **Owed:** a live drop / pick of a real BOEM or USACE `.pmtiles`; Slice 2 (bake/convert from
+      GeoJSON / GeoPackage / Shapefile); `npm run tauri build`.
