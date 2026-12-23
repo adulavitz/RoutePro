@@ -29,7 +29,7 @@
  *   • **The backdrop is the floor, the coverage outlines are on top — through slot anchors.**  Paint
  *     order is: sea background → backdrop land (map context) → `underlay-raster` (reserved) →
  *     `chart-base` (the active archive's layers) → `overlay-radar` (reserved) → `overlay-vectors`
- *     (coverage outlines).  MapLibre already clips the chart source to its
+ *     (coverage outlines, then the specialty overlays).  MapLibre already clips the chart source to its
  *     `minzoom`/`maxzoom`/`bounds`, so zooming out past coverage simply stops requesting chart
  *     tiles and leaves the backdrop visible — no blank void and no tile error.
  */
@@ -51,6 +51,7 @@ import {
   vectorSourceEncoding,
 } from "./chartMltStyle";
 import { usableMltCoverageRow } from "./chartMltBackdrop";
+import { OVERLAY_FILL_OPACITY, type ChartOverlayLayer } from "./chartOverlays";
 import {
   DEFAULT_CHART_PRESET,
   depthLabelExpression,
@@ -90,10 +91,13 @@ export const CHART_GLYPHS_URL = "routepro-tile://glyphs/{fontstack}/{range}.pbf"
  *   underlay-raster   satellite / raster imagery beneath the chart
  *   chart-base        the active archive's S-57 layers (a future bathymetry base joins here)
  *   overlay-radar     weather radar / live overlays above the chart
- *   overlay-vectors   coverage outlines and future vector overlays above everything
+ *   overlay-vectors   coverage outlines, then the specialty overlays (`chartOverlays`: BOEM lease
+ *                     blocks, USACE survey) — each on its own namespaced source, above the chart
  *
  * `buildChartStyle` composes its layer groups in `CHART_STYLE_SLOT_ORDER`, so the slot a layer
- * belongs to decides its place — never its position in the code.
+ * belongs to decides its place — never its position in the code.  The specialty-overlay layers are
+ * the one group that is NOT a chart layer: they sit outside `chart-base`, so the display-category
+ * filter and the chart layer table never touch them.
  */
 export const CHART_STYLE_SLOTS = {
   underlayRaster: "underlay-raster",
@@ -982,6 +986,12 @@ function mltBackdropSourceAndLayers(
  * The default preset reproduces the style the chart shipped with: everything shown, four shades,
  * 5 / 10 / 30 m contours.  The background, the land backdrop and the coverage outlines are map
  * context, not chart layers, so the category filter never touches them.
+ *
+ * `overlays` are the installed, visible **specialty overlays** (`chartOverlays`): each adds its own
+ * namespaced vector source (`overlay-<id>`) and a translucent fill + outline pair in the
+ * `overlay-vectors` slot, above the coverage outlines and outside the chart-base group — so the
+ * chart's layer order, the MVT / MLT tiers and the 2-tier underlay are untouched.  An overlay is
+ * its own archive and draws even when no chart archive is active.
  */
 export function buildChartStyle(
   chart: ChartArchiveInfo | null,
@@ -990,6 +1000,7 @@ export function buildChartStyle(
   palette: ChartPalette,
   mltBackdropArchiveId: string | null = null,
   preset: ChartPreset = DEFAULT_CHART_PRESET,
+  overlays: ReadonlyArray<ChartOverlayLayer> = [],
 ): ChartStyle {
   const stylePreset = normalizeChartPreset(preset);
   const sources: ChartStyle["sources"] = {};
@@ -1105,11 +1116,78 @@ export function buildChartStyle(
     );
   }
 
+  // Specialty overlays (BOEM lease blocks, USACE survey — `chartOverlays`): one namespaced vector
+  // source each, drawn in the `overlay-vectors` slot ABOVE the coverage outlines and outside the
+  // chart-base group, so the chart's layer order, the MVT / MLT tiers and the 2-tier underlay are
+  // untouched.  An overlay is its own archive: it draws whether or not a chart archive is active.
+  for (const overlay of overlays) {
+    const built = overlaySourceAndLayers(overlay, palette);
+    Object.assign(sources, built.source);
+    slotLayers[CHART_STYLE_SLOTS.overlayVectors].push(...built.layers);
+  }
+
   layers.push(...contextLayers);
   for (const slot of CHART_STYLE_SLOT_ORDER) {
     layers.push(...slotLayers[slot]);
   }
   return { version: 8, glyphs: CHART_GLYPHS_URL, sources, layers };
+}
+
+/**
+ * One installed overlay archive → its MapLibre source and the two layers that draw it (the
+ * specialty overlay seam, `chartOverlays.ts`).
+ *
+ * The source is a vector source addressed by the overlay archive's own id, so the tile protocol
+ * answers it through the same `installed_tile` path as any installed archive — no second server,
+ * no second protocol.  `vectorSourceEncoding` reads the archive's `tile_type`, so an MVT overlay
+ * carries no `encoding` key and an MLT overlay declares its own (the same encoder seam the chart
+ * and the backdrop use).  The two layers are a translucent fill (the chart reads through) and an
+ * outline, both on the adapter's declared source-layer, both in the adapter's palette roles.
+ *
+ * The source is `overlay-<id>` and the layers are `overlay-<id>-fill` / `overlay-<id>-outline`,
+ * so nothing here can collide with `chart`, `mlt-backdrop`, `backdrop`, `chart-coverage` or any
+ * `mlt-*` layer.
+ */
+function overlaySourceAndLayers(
+  overlay: ChartOverlayLayer,
+  palette: ChartPalette,
+): { source: ChartStyle["sources"]; layers: ChartStyle["layers"] } {
+  const { adapter, archive } = overlay;
+  const source: ChartStyle["sources"] = {
+    [adapter.sourceId]: {
+      type: "vector",
+      tiles: tilesFor(archive.archive_id),
+      minzoom: archive.min_zoom,
+      maxzoom: archive.max_zoom,
+      bounds: boundsArray(archive.bounds),
+      ...vectorSourceEncoding({ tile_type: archive.tile_type }),
+    },
+  };
+  const layers: ChartStyle["layers"] = [
+    {
+      id: `${adapter.layerPrefix}fill`,
+      type: "fill",
+      source: adapter.sourceId,
+      "source-layer": adapter.sourceLayer,
+      paint: {
+        "fill-color": palette[adapter.fillRole],
+        "fill-opacity": OVERLAY_FILL_OPACITY,
+        "fill-outline-color": palette[adapter.lineRole],
+      },
+    },
+    {
+      id: `${adapter.layerPrefix}outline`,
+      type: "line",
+      source: adapter.sourceId,
+      "source-layer": adapter.sourceLayer,
+      paint: {
+        "line-color": palette[adapter.lineRole],
+        "line-width": 1.4,
+        "line-opacity": 0.9,
+      },
+    },
+  ];
+  return { source, layers };
 }
 
 /**

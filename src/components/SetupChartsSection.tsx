@@ -1,8 +1,10 @@
 import type { ZoomBand } from "../chartDisplayPlan";
+import type { ChartOverlayId, ChartOverlayResolution } from "../chartOverlays";
 import type { ChartDisplay } from "../chartPalette";
 import { coverageNotice, type ChartCoverageState } from "../chartTelemetry";
 import type { ChartArchiveInfo } from "../types";
-import { Button, Toggle } from "./ui";
+import { SetupInfoPopover } from "./SetupInfoPopover";
+import { Button, Toggle, ToggleList } from "./ui";
 
 /**
  * SetupChartsSection.tsx — the wired **Charts** section of `SetupDrawer`.
@@ -44,6 +46,68 @@ export interface SetupChartArchive {
   scaleLock: { enabled: boolean; zoomBand: ZoomBand | null };
   /** Enables/disables the session scale lock (the toggle is disabled when no band is recorded). */
   onScaleLockChange: (next: boolean) => void;
+  /**
+   * The specialty overlays (`chartOverlays`) resolved against the installed inventory: one row per
+   * adapter — `not-installed` (no archive of its kind is installed) or installed, with its
+   * visibility switch.  Resolved in `ChartView`, which owns the inventory; this section only
+   * renders the rows and reports a toggle.
+   */
+  overlays: ReadonlyArray<ChartOverlayResolution>;
+  /** Persists an overlay's visibility switch (inert while no archive of its kind is installed). */
+  onOverlayVisibilityChange: (id: ChartOverlayId, next: boolean) => void;
+}
+
+/**
+ * The Overlays group: one row per specialty-overlay adapter (`chartOverlays`).  An adapter with no
+ * installed archive of its kind is a **disabled** row whose title says `— not installed` (never a
+ * working switch that draws nothing); an installed overlay gets its visibility switch.  The row's
+ * `ⓘ` popover carries the adapter's own description, so the density matches the other drawer rows.
+ */
+function overlayRows(
+  overlays: ReadonlyArray<ChartOverlayResolution>,
+  onOverlayVisibilityChange: (id: ChartOverlayId, next: boolean) => void,
+) {
+  return (
+    <>
+      <ToggleList label="Overlays">
+        {overlays.map((entry) =>
+          entry.archive === null ? (
+            <Toggle
+              key={entry.adapter.id}
+              title={`${entry.adapter.label} — not installed`}
+              info={
+                <SetupInfoPopover
+                  title={`${entry.adapter.label} — not installed`}
+                  detail={`${entry.adapter.detail} No ${entry.adapter.kind} archive is installed, and this build installs S-57 chart archives only — so this overlay is inactive and draws nothing.`}
+                />
+              }
+              checked={false}
+              disabled
+              onChange={() => undefined}
+            />
+          ) : (
+            <Toggle
+              key={entry.adapter.id}
+              title={`Show ${entry.adapter.label}`}
+              info={
+                <SetupInfoPopover
+                  title={`Show ${entry.adapter.label}`}
+                  detail={`${entry.adapter.detail} Installed as ${entry.archive.archive_id}; drawn above the chart and inspected on click.`}
+                />
+              }
+              checked={entry.state === "visible"}
+              onChange={(next) => onOverlayVisibilityChange(entry.adapter.id, next)}
+            />
+          ),
+        )}
+      </ToggleList>
+      <p className="ui-hint">
+        Overlays are separate installed archives drawn above the chart and inspected on click. This
+        build installs S-57 chart archives only, so an overlay reads <em>not installed</em> until
+        an archive of its kind is installed.
+      </p>
+    </>
+  );
 }
 
 /** The steady lock copy — plain text, no Badge: only the out-of-band warning is a warning state. */
@@ -74,6 +138,8 @@ export function SetupChartsSection({
   display,
   scaleLock,
   onScaleLockChange,
+  overlays,
+  onOverlayVisibilityChange,
 }: SetupChartsSectionProps) {
   if (active === null) {
     return (
@@ -87,6 +153,7 @@ export function SetupChartsSection({
         <Button variant="primary" radius="lg" block disabled={busy} onClick={onInstall}>
           Install chart archive file…
         </Button>
+        {overlayRows(overlays, onOverlayVisibilityChange)}
       </div>
     );
   }
@@ -178,6 +245,8 @@ export function SetupChartsSection({
           Install chart archive file…
         </Button>
       </div>
+
+      {overlayRows(overlays, onOverlayVisibilityChange)}
     </div>
   );
 }

@@ -31,7 +31,20 @@ use crate::file_ops::safe_relative_path;
 
 /// Every chart kind this build recognises.  Mirrored as `ChartKind` in `src/types.ts` — the
 /// `check:catalog` gate asserts the two lists agree.
-pub const KNOWN_KINDS: [&str; 4] = ["s57-pmtiles", "raster-tiles", "bathymetry", "radar"];
+///
+/// `s57-pmtiles` is the chart archive the catalog installs; `raster-tiles`, `bathymetry` and
+/// `radar` are reserved display tiers.  `boem-blocks` (BOEM oil-and-gas lease blocks) and
+/// `usace-survey` (USACE hydrographic survey sheets) are the **specialty overlay** kinds: an
+/// installed archive of either is drawn above the chart through the overlay adapter seam
+/// (`src/chartOverlays.ts`), and neither has an installer in this build.
+pub const KNOWN_KINDS: [&str; 6] = [
+    "s57-pmtiles",
+    "raster-tiles",
+    "bathymetry",
+    "radar",
+    "boem-blocks",
+    "usace-survey",
+];
 /// The kinds v1 can actually install.  Reserved kinds enter the catalog and are refused at install.
 pub const INSTALLABLE_KINDS: [&str; 1] = ["s57-pmtiles"];
 /// Default when a manifest entry omits `kind`.
@@ -417,6 +430,23 @@ mod tests {
         let unknown = manifest(&[entry_json("u1", r#","kind":"sonar""#)]);
         let err = parse_manifest(&unknown).expect_err("unknown kind must be refused");
         assert!(err.contains("not a recognised chart kind"), "{err}");
+    }
+
+    #[test]
+    fn specialty_overlay_kinds_are_reserved_and_refused_at_install() {
+        // `boem-blocks` and `usace-survey` are part of the vocabulary (a catalog entry may name
+        // them, and an installed archive of either is drawn through the overlay adapter seam),
+        // but this build installs `s57-pmtiles` only — the refusal names the kind.
+        for kind in ["boem-blocks", "usace-survey"] {
+            assert!(KNOWN_KINDS.contains(&kind), "{kind} must be a known kind");
+            let err = installability(kind).expect_err("overlay kinds are refused at install");
+            assert!(err.contains(kind), "{err}");
+            assert!(err.contains("reserved"), "{err}");
+            let raw = manifest(&[entry_json("o1", &format!(r#","kind":"{kind}""#))]);
+            let draft = parse_manifest(&raw).expect("overlay kinds parse into the catalog");
+            assert_eq!(draft.entries[0].kind, kind);
+        }
+        assert_eq!(INSTALLABLE_KINDS, ["s57-pmtiles"]);
     }
 
     #[test]

@@ -81,8 +81,22 @@ import {
   formatInspectValue,
   inspectAt,
   inspectRows,
+  isInspectableFeature,
   parseS57Fact,
 } from "../src/chartInspect.ts";
+import {
+  CHART_OVERLAY_ADAPTERS,
+  CHART_OVERLAY_IDS,
+  CHART_OVERLAY_SLOT,
+  DEFAULT_OVERLAY_VISIBILITY,
+  OVERLAY_FILL_OPACITY,
+  OVERLAY_INSPECT_SOURCES,
+  activeOverlays,
+  isOverlaySourceId,
+  overlayAdapter,
+  overlayVisibilityFromSettings,
+  resolveOverlays,
+} from "../src/chartOverlays.ts";
 import {
   CHART_LAYER_DISPLAY_CATEGORIES,
   DEFAULT_CHART_PRESET,
@@ -494,7 +508,7 @@ for (const needle of [
   "setUnderlayTrigger(",
   "decideMltBackdrop(input)",
   "describeMltBackdrop(input, decision)",
-  "}, [status, display.scheme, stylePreset, underlayTrigger]);",
+  "}, [status, display.scheme, stylePreset, underlayTrigger, overlayKey]);",
   // Low-zoom / world-copy guards and the bottom-right zoom buttons.
   "renderWorldCopies: false",
   "map.zoomTo(",
@@ -518,12 +532,12 @@ for (const needle of ["switchDecision", "blockedBy", "inFlightTarget", "programm
 // Decide exposes the one "chart" source, Apply builds the style from the one active archive plus
 // the optional coarser MLT underlay the plan names (`mlt-backdrop`).
 if (
-  !/buildChartStyle\(\s*current,\s*data\.backdrop,\s*data\.coverage,\s*palette,\s*plan\.mltBackdropArchiveId,\s*plan\.stylePreset,?\s*\)/.test(
+  !/buildChartStyle\(\s*current,\s*data\.backdrop,\s*data\.coverage,\s*palette,\s*plan\.mltBackdropArchiveId,\s*plan\.stylePreset,\s*plan\.overlays,?\s*\)/.test(
     applyModule,
   )
 ) {
   fail(
-    "chartDisplayApply.ts must build the style from the one active archive, the plan's optional MLT underlay and the plan's S-52 preset",
+    "chartDisplayApply.ts must build the style from the one active archive, the plan's optional MLT underlay, the plan's S-52 preset and its visible overlays",
   );
 }
 // The opening zoom is the active coverage row's effective band floor (never the pre-baked header's
@@ -2287,6 +2301,139 @@ expect(
   ) !== JSON.stringify(stylePresetKey(DEFAULT_CHART_PRESET)) &&
     stylePresetKey(DEFAULT_CHART_PRESET).split("/")[6].length === 15,
   "every chart-feature and text toggle is one bit of the preset key (15 bits)",
+);
+
+/* 13 — specialty overlay adapter seam (BOEM lease blocks, USACE survey) -------------------- */
+
+const overlayCoverage = (archiveId, kind) => ({
+  archive_id: archiveId,
+  title: `Overlay ${archiveId}`,
+  kind,
+  tile_type: "mvt",
+  bounds: { min_longitude: -98, min_latitude: 25, max_longitude: -88, max_latitude: 30 },
+  min_zoom: 6,
+  max_zoom: 14,
+  band: "",
+  band_priority: null,
+  installed_epoch_secs: 0,
+  catalog_issued_epoch_secs: 0,
+  catalog_entry_id: "",
+  source_revision: "",
+  is_active: false,
+});
+
+expect(
+  JSON.stringify(CHART_OVERLAY_IDS) === JSON.stringify(["boem_blocks", "usace_survey"]) &&
+    JSON.stringify(CHART_OVERLAY_ADAPTERS.map((a) => a.id)) === JSON.stringify([...CHART_OVERLAY_IDS]) &&
+    JSON.stringify(CHART_OVERLAY_ADAPTERS.map((a) => a.kind)) ===
+      JSON.stringify(["boem-blocks", "usace-survey"]) &&
+    CHART_OVERLAY_ADAPTERS.every((a) => a.installable === false) &&
+    CHART_OVERLAY_ADAPTERS.every((a) => overlayAdapter(a.id) === a),
+  "the overlay registry names BOEM lease blocks and USACE survey, both reserved (no installer in this build)",
+);
+expect(
+  CHART_OVERLAY_ADAPTERS.every((a) => a.slot === CHART_OVERLAY_SLOT && a.slot === "overlay-vectors") &&
+    new Set(CHART_OVERLAY_ADAPTERS.map((a) => a.sourceId)).size === CHART_OVERLAY_ADAPTERS.length &&
+    new Set(CHART_OVERLAY_ADAPTERS.map((a) => a.layerPrefix)).size === CHART_OVERLAY_ADAPTERS.length &&
+    CHART_OVERLAY_ADAPTERS.every((a) => a.sourceId.startsWith("overlay-") && a.layerPrefix.startsWith("overlay-")) &&
+    CHART_OVERLAY_ADAPTERS.every((a) => !["chart", "mlt-backdrop", "backdrop", "chart-coverage"].includes(a.sourceId)),
+  "overlay sources and layers are namespaced (overlay-<id>) and never collide with the chart's own source ids",
+);
+expect(
+  JSON.stringify(OVERLAY_INSPECT_SOURCES) === JSON.stringify(CHART_OVERLAY_ADAPTERS.map((a) => a.sourceId)) &&
+    OVERLAY_INSPECT_SOURCES.every((source) => isOverlaySourceId(source)) &&
+    !isOverlaySourceId("chart") &&
+    !isOverlaySourceId("chart-coverage") &&
+    !isOverlaySourceId("mlt-backdrop") &&
+    !isOverlaySourceId("overlay") &&
+    !isOverlaySourceId("") &&
+    !isOverlaySourceId(null),
+  "the inspection door admits exactly the overlay source ids beside the chart source",
+);
+expect(
+  CHART_INSPECT_SOURCE === "chart" &&
+    isInspectableFeature({ source: "chart", sourceLayer: "lines" }) &&
+    isInspectableFeature({ source: "overlay-boem_blocks", sourceLayer: "boem_blocks" }) &&
+    isInspectableFeature({ source: "overlay-usace_survey", sourceLayer: "usace_survey" }) &&
+    !isInspectableFeature({ source: "mlt-backdrop", sourceLayer: "lines" }) &&
+    !isInspectableFeature({ source: "backdrop", sourceLayer: "land" }) &&
+    !isInspectableFeature({ source: "chart-coverage", sourceLayer: "coverage" }) &&
+    !isInspectableFeature({ source: "overlay-unregistered", sourceLayer: "boem_blocks" }),
+  "CHART_INSPECT_SOURCE stays \"chart\"; an overlay's own source is inspectable and nothing else becomes so",
+);
+const overlayInspectHits = [
+  { source: "chart", sourceLayer: "soundings", geometry: { type: "Point" }, properties: { class: "SOUNDG", depth: 12.3 } },
+  { source: "overlay-boem_blocks", sourceLayer: "boem_blocks", geometry: { type: "Polygon" }, properties: { block: "N1", royalty: 0.125 } },
+  { source: "mlt-backdrop", sourceLayer: "lines", geometry: { type: "LineString" }, properties: { class: "COALNE" } },
+];
+const overlayInspectRows = inspectRows(overlayInspectHits);
+expect(
+  overlayInspectRows.length === 2 &&
+    overlayInspectRows[0].source_layer === "soundings" &&
+    overlayInspectRows[1].source_layer === "boem_blocks" &&
+    overlayInspectRows[1].properties.some((fact) => fact.key === "block" && fact.value === "N1") &&
+    inspectAt(overlayInspectHits, { longitude: -90, latitude: 29 }, 12).dropped === 1,
+  "a click returns the chart rows plus the overlay rows (its own source-layer and properties), still dropping the underlay",
+);
+expect(
+  JSON.stringify(resolveOverlays([], DEFAULT_OVERLAY_VISIBILITY).map((r) => r.state)) ===
+    JSON.stringify(["not-installed", "not-installed"]) &&
+    resolveOverlays([], DEFAULT_OVERLAY_VISIBILITY).every((r) => r.archive === null) &&
+    activeOverlays(resolveOverlays([], DEFAULT_OVERLAY_VISIBILITY)).length === 0,
+  "with no overlay archive installed every adapter resolves to not-installed and nothing is drawn",
+);
+const boemCoverage = overlayCoverage("boem-0001", "boem-blocks");
+const boemInstalled = resolveOverlays([boemCoverage], DEFAULT_OVERLAY_VISIBILITY);
+expect(
+  boemInstalled[0].state === "visible" &&
+    boemInstalled[0].archive?.archive_id === "boem-0001" &&
+    boemInstalled[1].state === "not-installed" &&
+    activeOverlays(boemInstalled).length === 1 &&
+    activeOverlays(boemInstalled)[0].adapter.id === "boem_blocks",
+  "an installed overlay of the adapter's kind resolves visible and is the only overlay the style sees",
+);
+const boemHidden = resolveOverlays([boemCoverage], { boem_blocks: false, usace_survey: true });
+expect(
+  boemHidden[0].state === "hidden" &&
+    boemHidden[0].archive?.archive_id === "boem-0001" &&
+    activeOverlays(boemHidden).length === 0,
+  "hiding an installed overlay keeps its archive known but drops it from what the style draws",
+);
+const twoBoem = resolveOverlays(
+  [overlayCoverage("boem-0002", "boem-blocks"), boemCoverage],
+  DEFAULT_OVERLAY_VISIBILITY,
+);
+expect(
+  twoBoem[0].archive?.archive_id === "boem-0001" &&
+    resolveOverlays([overlayCoverage("usace-x", "s57-pmtiles")], DEFAULT_OVERLAY_VISIBILITY).every(
+      (r) => r.state === "not-installed",
+    ),
+  "two archives of a kind resolve deterministically (lowest archive id) and another kind never matches",
+);
+expect(
+  overlayVisibilityFromSettings({}).boem_blocks === true &&
+    overlayVisibilityFromSettings({}).usace_survey === true &&
+    overlayVisibilityFromSettings({ show_boem_blocks: false }).boem_blocks === false &&
+    overlayVisibilityFromSettings({ show_boem_blocks: false }).usace_survey === true &&
+    overlayVisibilityFromSettings({ show_usace_survey: null }).usace_survey === true &&
+    overlayVisibilityFromSettings({ show_boem_blocks: null }).boem_blocks === true,
+  "the persisted switches map onto overlay visibility with shown-by-default for a missing or null value",
+);
+expect(
+  OVERLAY_FILL_OPACITY > 0 &&
+    OVERLAY_FILL_OPACITY < 0.5 &&
+    CHART_OVERLAY_ADAPTERS.every((a) => a.fillRole && a.lineRole),
+  "an overlay is a translucent fill (the chart reads through) plus an outline, in palette roles",
+);
+expect(
+  styleModule.includes("overlaySourceAndLayers(") &&
+    styleModule.includes("OVERLAY_FILL_OPACITY") &&
+    styleModule.includes("slotLayers[CHART_STYLE_SLOTS.overlayVectors].push(...built.layers)") &&
+    styleModule.includes("id: `${adapter.layerPrefix}fill`") &&
+    styleModule.includes("id: `${adapter.layerPrefix}outline`") &&
+    styleModule.includes("...vectorSourceEncoding({ tile_type: archive.tile_type })") &&
+    styleModule.includes("overlays: ReadonlyArray<ChartOverlayLayer> = []"),
+  "buildChartStyle composes the overlays into the overlay-vectors slot from namespaced ids with the archive's own tile encoding",
 );
 
 if (problems.length > 0) {

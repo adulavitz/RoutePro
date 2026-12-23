@@ -54,7 +54,7 @@ import { Button } from "./ui";
  * Base utility override and the full-sector-line no-op (`SetupChartFeaturesSection`); the Charts
  * section is the archive record and its actions (`SetupChartsSection`: scale lock, install/swap,
  * return to chart — the home the retired chart bar and note moved into); the **Units** section is
- * the one place units are set — the four active chart units first, then the ten reserved
+ * the one place units are set — the four active chart units first, then the eleven reserved
  * placeholders labelled "Reserved / not yet wired" (`SetupUnitsSection`); the Tides & Currents
  * section is an honest stub — no tide or current feed is wired, so its two switches persist and
  * draw nothing (`SetupTidesCurrentsSection`); the Workspace section carries the Settings / Vessel /

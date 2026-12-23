@@ -53,6 +53,9 @@ export type BearingMode = "true" | "magnetic";
 /** Reserved: sailing calculation — mirrors `SAILING_CALCS`. */
 export type SailingCalc = "rhumb" | "great_circle";
 
+/** Reserved: time zone — mirrors `TIME_ZONES` (`local` first: every timestamp prints local time). */
+export type TimeZone = "local" | "utc";
+
 /**
  * S-52 display category — mirrors `DISPLAY_CATEGORIES` in `src-tauri/src/settings.rs`.
  * Base is always drawn; Standard adds routeing/areas/chart text; Other adds the remaining detail.
@@ -118,6 +121,8 @@ export interface AppSettings {
   bearing_mode: BearingMode;
   /** Reserved placeholder: sailing calculation (`rhumb` | `great_circle`) — nothing reads it yet. */
   sailing_calc: SailingCalc;
+  /** Reserved placeholder: time zone (`local` | `utc`) — nothing reads it yet. */
+  time_zone: TimeZone;
   /** S-52 display category (Base is always active; Standard/Other add detail). */
   display_category: DisplayCategory;
   /** Depth shading: 2 or 4 shades of water. */
@@ -158,6 +163,10 @@ export interface AppSettings {
   show_seabed_features: boolean;
   /** Show the data-accuracy / quality classes (`M_QUAL`, `M_SDAT`). */
   show_data_accuracy_notes: boolean;
+  /** Show the BOEM lease-block overlay when a `boem-blocks` archive is installed (inert in this build). */
+  show_boem_blocks: boolean;
+  /** Show the USACE survey overlay when a `usace-survey` archive is installed (inert in this build). */
+  show_usace_survey: boolean;
   /** Boundary symbolisation: `plain` (as charted) or `symbolized` (dash-dot on the measured `bnd` flag). */
   boundary_style: BoundaryStyle;
   /** Point-symbol presentation — persisted, a documented no-op until a second sprite set exists. */
@@ -203,6 +212,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   time_format: "24h",
   bearing_mode: "true",
   sailing_calc: "rhumb",
+  time_zone: "local",
   display_category: "display_other",
   depth_shades: 4,
   shallow_contour: 5,
@@ -223,6 +233,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   show_cautionary_notes: true,
   show_seabed_features: true,
   show_data_accuracy_notes: true,
+  show_boem_blocks: true,
+  show_usace_survey: true,
   boundary_style: "plain",
   point_symbol_style: "simplified",
   show_tide_stations: false,
@@ -256,6 +268,7 @@ export type UnitPlaceholderSettings = Pick<
   | "time_format"
   | "bearing_mode"
   | "sailing_calc"
+  | "time_zone"
 >;
 
 /**
@@ -495,7 +508,7 @@ export interface ChartCoverage {
  * `src-tauri/src/chart_manifest.rs` (the `check:catalog` gate asserts the two lists agree).
  * `s57-pmtiles` is the only kind v1 can install; the rest are reserved in the vocabulary.
  */
-export type ChartKind = "s57-pmtiles" | "raster-tiles" | "bathymetry" | "radar";
+export type ChartKind = "s57-pmtiles" | "raster-tiles" | "bathymetry" | "radar" | "boem-blocks" | "usace-survey";
 
 /** The archive status — `ChartStatus` in `src-tauri/src/chart_store.rs`. */
 export interface ChartStatus {

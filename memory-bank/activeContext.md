@@ -1,7 +1,37 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Phase D Slice C: units schema expansion (placeholders first) & drawer
+- **HEAD (this commit) — Phase D Slice D: specialty chart overlay seam (BOEM / USACE) (2026-12-23).**
+  New pure `src/chartOverlays.ts`: the adapter registry (`CHART_OVERLAY_ADAPTERS` — `boem_blocks`
+  / `usace_survey`, reserved archive kinds `boem-blocks` / `usace-survey`, the `overlay-vectors`
+  slot, namespaced `overlay-<id>` source ids + `overlay-<id>-` layer prefixes, source-layers,
+  palette roles, `installable: false`), `resolveOverlays(coverage, visibility)` →
+  `not-installed` | `hidden` | `visible` (lowest `archive_id` wins), `activeOverlays`,
+  `overlayVisibilityFromSettings`.  `KNOWN_KINDS` 4 → 6 (both new kinds reserved, refused at
+  install; no SQLite migration) + 1 Rust test; `show_boem_blocks` / `show_usace_survey` persisted
+  (default true) + 1 Rust test; `time_zone` (`local` | `utc`) placeholder added to the units schema
+  (existing tests extended) with the control-shape direction (RadioGroup for a vocabulary, Toggle
+  for a boolean) recorded in the Units section doc.  `chartStyle.ts`: `overlaySourceAndLayers` +
+  `buildChartStyle(..., overlays = [])` — per overlay a vector source by archive id (the existing
+  `installed_tile` protocol, `vectorSourceEncoding` from `tile_type`), a translucent fill (0.18)
+  + outline in the `overlay-vectors` slot after the coverage outlines, outside `chart-base` (chart
+  order, MVT/MLT tiers, 2-tier underlay untouched).  `chartDisplayPlan.ts`: `overlays` on input
+  and plan, sorted by adapter id, in the source order after `chart-coverage` and in the plan key
+  (reconcile on install/show, unchanged on hide).  `chartInspect.ts`: overlay source ids inspectable
+  beside `CHART_INSPECT_SOURCE = "chart"`.  Drawer: Charts section gains an **Overlays** group
+  (`overlayRows` — disabled `… — not installed` rows with `ⓘ` popovers until an archive exists,
+  else `Show …` switches); ChartView resolves against `status.coverage` and threads it through
+  `chart={{…}}`; App persists via `changeOverlayVisibility`.  Gates: `cargo test --lib` **259
+  passed / 0 failed / 2 ignored**; `cargo check --all-targets` 0 warnings (dev tree PID 63884
+  stopped first); `tsc` 0; `check:view` **388**; `check:display` **318**; `check:telemetry` OK;
+  `check:palette`/`check:symbols`/`check:catalog` OK (`KNOWN_KINDS` ↔ `ChartKind` 6); `check:tokens`
+  148/4; `check:settings` 6; `npm run build` OK (166 modules, CSS 113.95 kB, JS 1,579.59 kB);
+  `git diff --check` clean.  Review: `ocr review` unavailable → `ocr delegate` + self-review, report
+  `tile-sandbox-eval/29-phase-d-slice-d-review.md`.  Remaining Phase D backlog: the Weather view
+  mode; a real BOEM / USACE installer (the seam's `installable: false` is the hook) and the first
+  painted overlay pass.  Owed: restart `npm run tauri:dev` for the visual pass (the operator's
+  session was stopped for the Cargo gates — mistake §24) + `npm run tauri build`.
+- **Prior HEAD `852a8b4` — Phase D Slice C: units schema expansion (placeholders first) & drawer
   density polish (2026-12-23).**  Ten reserved unit / navigation fields on the container
   `#[serde(default)]` (no SQLite migration; 3 Rust tests → `cargo test --lib` 257): `units_height`,
   `units_wind_speed`, `units_temperature`, `units_pressure`, `units_fuel`, `position_format`,

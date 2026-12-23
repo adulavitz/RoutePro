@@ -49,6 +49,9 @@ pub const DATE_FORMATS: [&str; 2] = ["iso", "locale"];
 pub const TIME_FORMATS: [&str; 2] = ["24h", "12h"];
 pub const BEARING_MODES: [&str; 2] = ["true", "magnetic"];
 pub const SAILING_CALCS: [&str; 2] = ["rhumb", "great_circle"];
+/// Time zone — `local` first: every timestamp this build prints is the machine's local time, so
+/// the default reproduces today's readouts.
+pub const TIME_ZONES: [&str; 2] = ["local", "utc"];
 /// Legacy free-text slot kept for compatibility: the typed `units_wind_speed`,
 /// `units_temperature` and `units_pressure` above supersede it.  No vocabulary, no reader — the
 /// record still parses an existing `settings.json` that carries it.
@@ -90,6 +93,11 @@ pub const SHOW_RESTRICTED_AREAS_DEFAULT: bool = true;
 pub const SHOW_CAUTIONARY_NOTES_DEFAULT: bool = true;
 pub const SHOW_SEABED_FEATURES_DEFAULT: bool = true;
 pub const SHOW_DATA_ACCURACY_NOTES_DEFAULT: bool = true;
+/// Specialty overlay visibility — mirrors `OverlayVisibility` in `src/chartOverlays.ts`.  On by
+/// default (shown), and inert until an archive of the overlay's kind is installed: this build
+/// installs S-57 chart archives only, so neither overlay can be installed here.
+pub const SHOW_BOEM_BLOCKS_DEFAULT: bool = true;
+pub const SHOW_USACE_SURVEY_DEFAULT: bool = true;
 /// Chart text group: important (regulatory / caution / limit) labels — on like its siblings.
 pub const TEXT_IMPORTANT_DEFAULT: bool = true;
 /// Tide / current station switches — declared **stubs**: no tide or current feed is wired, so both
@@ -201,6 +209,8 @@ pub struct AppSettings {
     pub bearing_mode: String,
     /// Reserved placeholder: sailing calculation (`rhumb` | `great_circle`) — nothing reads it yet.
     pub sailing_calc: String,
+    /// Reserved placeholder: time zone (`local` | `utc`) — nothing reads it yet.
+    pub time_zone: String,
     /// S-52 display category: "display_base" | "display_standard" | "display_other".
     pub display_category: String,
     /// Depth shading: 2 or 4 shades of water.
@@ -250,6 +260,11 @@ pub struct AppSettings {
     pub show_seabed_features: bool,
     /// Show the data-accuracy / quality classes (`M_QUAL`, `M_SDAT`).
     pub show_data_accuracy_notes: bool,
+    /// Show the BOEM lease-block overlay when a `boem-blocks` archive is installed (inert in this
+    /// build — the overlay kinds are reserved and refused at install).
+    pub show_boem_blocks: bool,
+    /// Show the USACE survey overlay when a `usace-survey` archive is installed (inert in this build).
+    pub show_usace_survey: bool,
     /// Boundary symbolisation: "plain" | "symbolized" (dash-dot on the measured `bnd` flag).
     pub boundary_style: String,
     /// Point-symbol presentation: "simplified" | "paper_chart" — persisted, a documented no-op
@@ -306,6 +321,7 @@ impl Default for AppSettings {
             time_format: TIME_FORMATS[0].to_string(),
             bearing_mode: BEARING_MODES[0].to_string(),
             sailing_calc: SAILING_CALCS[0].to_string(),
+            time_zone: TIME_ZONES[0].to_string(),
             display_category: DISPLAY_CATEGORY_DEFAULT.to_string(),
             depth_shades: DEPTH_SHADES_DEFAULT,
             shallow_contour: CONTOUR_DEFAULTS[0],
@@ -326,6 +342,8 @@ impl Default for AppSettings {
             show_cautionary_notes: SHOW_CAUTIONARY_NOTES_DEFAULT,
             show_seabed_features: SHOW_SEABED_FEATURES_DEFAULT,
             show_data_accuracy_notes: SHOW_DATA_ACCURACY_NOTES_DEFAULT,
+            show_boem_blocks: SHOW_BOEM_BLOCKS_DEFAULT,
+            show_usace_survey: SHOW_USACE_SURVEY_DEFAULT,
             boundary_style: BOUNDARY_STYLE_DEFAULT.to_string(),
             point_symbol_style: POINT_SYMBOL_STYLE_DEFAULT.to_string(),
             show_tide_stations: SHOW_TIDE_STATIONS_DEFAULT,
@@ -419,6 +437,7 @@ impl AppSettings {
         normalize_choice(&mut self.time_format, &TIME_FORMATS);
         normalize_choice(&mut self.bearing_mode, &BEARING_MODES);
         normalize_choice(&mut self.sailing_calc, &SAILING_CALCS);
+        normalize_choice(&mut self.time_zone, &TIME_ZONES);
         // Display category / depth shading / contours: an unknown identifier or shade count falls
         // back to the default (Other, four shades), each threshold clamps into the accepted range,
         // and shallow <= safety <= deep is enforced so the style's `step` stops are never inverted.
@@ -1028,6 +1047,7 @@ mod tests {
             ("time_format", &parsed.time_format, "24h"),
             ("bearing_mode", &parsed.bearing_mode, "true"),
             ("sailing_calc", &parsed.sailing_calc, "rhumb"),
+            ("time_zone", &parsed.time_zone, "local"),
         ] {
             assert_eq!(value, expected, "{name} must default to its first vocabulary entry");
         }
@@ -1047,6 +1067,7 @@ mod tests {
         assert_eq!(defaults.time_format, parsed.time_format);
         assert_eq!(defaults.bearing_mode, parsed.bearing_mode);
         assert_eq!(defaults.sailing_calc, parsed.sailing_calc);
+        assert_eq!(defaults.time_zone, parsed.time_zone);
         assert_eq!(defaults.meteorology_units, parsed.meteorology_units);
     }
 
@@ -1067,6 +1088,7 @@ mod tests {
             time_format: "binary".to_string(),
             bearing_mode: "grid".to_string(),
             sailing_calc: "loxodrome".to_string(),
+            time_zone: "martian".to_string(),
             // The legacy free-text slot has no vocabulary and is carried through untouched.
             meteorology_units: "whatever the operator typed".to_string(),
             ..AppSettings::default()
@@ -1085,6 +1107,7 @@ mod tests {
         assert_eq!(bogus.time_format, TIME_FORMATS[0]);
         assert_eq!(bogus.bearing_mode, BEARING_MODES[0]);
         assert_eq!(bogus.sailing_calc, SAILING_CALCS[0]);
+        assert_eq!(bogus.time_zone, TIME_ZONES[0]);
         assert_eq!(bogus.meteorology_units, "whatever the operator typed");
 
         // Every accepted identifier survives `normalized()` — the vocabulary is the contract.
@@ -1128,6 +1151,14 @@ mod tests {
             .normalized();
             assert_eq!(chosen.sailing_calc, value);
         }
+        for value in TIME_ZONES {
+            let chosen = AppSettings {
+                time_zone: value.to_string(),
+                ..AppSettings::default()
+            }
+            .normalized();
+            assert_eq!(chosen.time_zone, value);
+        }
     }
 
     #[test]
@@ -1148,6 +1179,7 @@ mod tests {
             time_format: "12h".to_string(),
             bearing_mode: "magnetic".to_string(),
             sailing_calc: "great_circle".to_string(),
+            time_zone: "utc".to_string(),
             ..AppSettings::default()
         }
         .normalized();
@@ -1167,5 +1199,31 @@ mod tests {
         assert_eq!(reparsed.time_format, "12h");
         assert_eq!(reparsed.bearing_mode, "magnetic");
         assert_eq!(reparsed.sailing_calc, "great_circle");
+        assert_eq!(reparsed.time_zone, "utc");
+    }
+
+    #[test]
+    fn specialty_overlay_visibility_defaults_on_and_round_trips() {
+        // Both overlay visibility switches are shown-by-default (an overlay that IS installed is
+        // drawn unless the operator hides it) and inert in this build: no archive of an overlay
+        // kind can be installed yet, so the switches persist and draw nothing.
+        let parsed: AppSettings =
+            serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy settings.json parses");
+        assert!(parsed.show_boem_blocks, "the BOEM overlay is shown by default");
+        assert!(parsed.show_usace_survey, "the USACE overlay is shown by default");
+        let defaults = AppSettings::default();
+        assert_eq!(defaults.show_boem_blocks, SHOW_BOEM_BLOCKS_DEFAULT);
+        assert_eq!(defaults.show_usace_survey, SHOW_USACE_SURVEY_DEFAULT);
+
+        let hidden = AppSettings {
+            show_boem_blocks: false,
+            show_usace_survey: false,
+            ..AppSettings::default()
+        }
+        .normalized();
+        let json = serde_json::to_string(&hidden).expect("settings serialize");
+        let reparsed: AppSettings = serde_json::from_str(&json).expect("settings reparse");
+        assert!(!reparsed.show_boem_blocks);
+        assert!(!reparsed.show_usace_survey);
     }
 }

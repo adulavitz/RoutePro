@@ -3548,3 +3548,56 @@
   6; `npm run build` exit 0 (165 modules, CSS 113.95 kB, JS 1,575.40 kB); `git diff --check` clean.
   Not run: `npm run tauri:dev` visual pass and `npm run tauri build`.  Report
   `tile-sandbox-eval/28-phase-d-slice-c-review.md`.
+
+## [2026-12-23] Phase D Slice D — specialty chart overlay seam (BOEM lease blocks, USACE survey)
+
+- **Decision:** specialty overlays are **separate installed archives** behind one adapter registry
+  (`src/chartOverlays.ts`), not chart layers and not catalog sources.
+  - **Shape:** `CHART_OVERLAY_ADAPTERS` names `boem_blocks` (`boem-blocks`) and `usace_survey`
+    (`usace-survey`), each with the `overlay-vectors` slot, a namespaced `overlay-<id>` source id
+    and `overlay-<id>-` layer prefix, the source-layer its tiles carry, the palette roles its two
+    layers read (the scheme-calibrated `area` / `light` roles), and `installable: false`.
+  - **Rationale:** the chart keeps its single active S-57 archive and its layer order
+    (`CHART_INSPECT_SOURCE` stays `"chart"`, the MVT / MLT tiers and the 2-tier underlay are
+    untouched); an overlay sits in the `overlay-vectors` slot **outside** `chart-base`, so the
+    display-category filter and the chart layer table never see it, and its source id can never
+    collide with `chart` / `mlt-backdrop` / `backdrop` / `chart-coverage`.
+- **Decision:** `KNOWN_KINDS` gains `boem-blocks` and `usace-survey` as **reserved** kinds (no SQLite
+  migration — `kind` is a text vocabulary in the inventory, Rule 11), `INSTALLABLE_KINDS` unchanged.
+  - **Rationale:** a catalog entry may name the kind and an installed archive of it is what the
+    adapter claims; `installability` refuses with the kind in the reason, so the seam is the whole
+    contract a future installer plugs into.  **No second installer UI is built** — the adapter
+    resolves against the inventory and reports `not-installed` until such an archive exists.
+- **Decision:** the tile protocol needs no change — an overlay source addresses
+  `routepro-tile://<archive_id>/{z}/{x}/{y}`, which `installed_tile` already answers for any
+  installed archive by id.
+- **Decision:** `buildChartStyle(..., overlays)` adds a vector source per overlay (the archive's
+  own zoom range / bounds and its `tile_type` through `vectorSourceEncoding`, so an MLT overlay
+  declares its encoding and an MVT one stays silent) plus a translucent fill
+  (`OVERLAY_FILL_OPACITY = 0.18`) and an outline, pushed to `overlay-vectors` **after** the
+  coverage outlines.  An overlay draws whether or not a chart archive is active.
+- **Decision:** the plan owns the overlay identity — `DisplayPlan.overlays` (sorted by adapter id),
+  sources after `chart-coverage`, and a plan key of `<id>:<archive_id>` — so installing or showing
+  an overlay is a `reconcile` rebuild and hiding it leaves the plan byte-identical; Apply builds
+  the style from `plan.overlays` and never re-derives.
+- **Decision:** click-to-inspect admits the overlay's own source beside the chart's
+  (`isInspectableFeature`: `CHART_INSPECT_SOURCE` **or** `OVERLAY_INSPECT_SOURCES`), and nothing
+  else — the underlay, the backdrop, the coverage outline and an unregistered `overlay-*` stay out.
+  The overlay rows carry the overlay's own source-layer, so the existing panel needs no change.
+- **Decision:** visibility is a persisted preference (`show_boem_blocks` / `show_usace_survey`,
+  default true) mapped by `overlayVisibilityFromSettings`; the acknowledgement states that no
+  overlay archive is installed.  An adapter with no archive resolves `not-installed` whatever the
+  switch says — the switch is a preference, not an installation.
+- **Decision (units polish, item 3, kept small):** add the `time_zone` placeholder
+  (`local` | `utc`, `local` first — every timestamp prints local time) and record the
+  **control-shape direction** in the Units section doc: a unit is a labelled vocabulary → a
+  `RadioGroup` (a `Combobox` only if a vocabulary grows past a handful of entries), while the one
+  boolean (`round_soundings`) is a `Toggle`.
+- **Verification:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings (operator's `tauri dev` tree stopped first — mistake §24);
+  `npx tsc --noEmit` 0; `check:view` 388; `check:display` 318; `check:telemetry` OK;
+  `check:palette` OK; `check:tokens` 148/4; `check:symbols` OK; `check:catalog` OK; `check:settings`
+  6; `npm run build` exit 0 (166 modules, CSS 113.95 kB, JS 1,579.59 kB); `git diff --check` clean.
+  Not run: `npm run tauri:dev` visual pass and `npm run tauri build`; no overlay archive can be
+  installed in this build, so the drawn path is gate-verified, not painted.  Report
+  `tile-sandbox-eval/29-phase-d-slice-d-review.md`.

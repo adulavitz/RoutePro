@@ -24,8 +24,10 @@
  *   I5  coverageState matches the Sense rule for (active, view).
  *   I6  planKey is structural only — archive / MLT underlay / backdrop / sorted coverage ids /
  *       scheme / layer bands / the S-52 preset (display category, shade count, contour
- *       thresholds) — never brightness (paint-only), timestamps or reason strings.
- *   I7  `sources` order is fixed: chart → mlt-backdrop → backdrop → chart-coverage.
+ *       thresholds) / the installed visible overlay archives — never brightness (paint-only),
+ *       timestamps or reason strings.
+ *   I7  `sources` order is fixed: chart → mlt-backdrop → backdrop → chart-coverage → the overlay
+ *       source ids (`overlay-<id>`, sorted by overlay id).
  *   I8  notices are unique by id, in the fixed chart-none → chart-backdrop → chart-coverage
  *       order, with the levels ChartView renders.
  *   I9  no duplicate ids inside coverageArchiveIds / sources / layerBands.
@@ -42,6 +44,7 @@ import {
 } from "./chartPreset.ts";
 import { coverageNotice } from "./chartTelemetry.ts";
 import { coverageStateForView } from "./chartViewState.ts";
+import type { ChartOverlayLayer } from "./chartOverlays.ts";
 import type { ChartCoverageState } from "./chartTelemetry";
 import type { ChartDisplay } from "./chartPalette";
 import type { ChartArchiveInfo, ChartCoverage } from "./types";
@@ -127,6 +130,13 @@ export interface DisplayInput {
   stylePreset?: ChartPreset;
   guards: SwitchGuards;
   intent: DisplayIntent;
+  /**
+   * The installed, **visible** specialty overlays (`chartOverlays.activeOverlays`) — BOEM lease
+   * blocks, USACE survey.  Optional: a caller that predates the seam draws no overlay.  Each
+   * contributes its own source id to `sources` and its archive id to the plan key, so installing
+   * or hiding an overlay is a `reconcile` rebuild.
+   */
+  overlays?: ReadonlyArray<ChartOverlayLayer>;
   noArchiveReason?: string | null;
   backdropReason?: string | null;
 }
@@ -146,8 +156,16 @@ export interface DisplayPlan {
   mltBackdropArchiveId: string | null;
   backdropArchiveId: string | null;
   coverageArchiveIds: string[];
-  /** Expected style source ids in fixed order: chart → mlt-backdrop → backdrop → chart-coverage. */
+  /**
+   * Expected style source ids in fixed order: chart → mlt-backdrop → backdrop → chart-coverage →
+   * overlay sources (`overlay-<id>`, sorted by overlay id).
+   */
   sources: string[];
+  /**
+   * The installed, visible specialty overlays the style draws (`chartOverlays`), sorted by adapter
+   * id — carried so Apply builds the style from the plan it was given, never from a re-derivation.
+   */
+  overlays: ChartOverlayLayer[];
   display: ChartDisplay;
   /** The normalised S-52 preset the style is built with — carried so Apply never re-derives it. */
   stylePreset: ChartPreset;
@@ -339,6 +357,7 @@ function planKeyFor(
   scheme: ChartDisplay["scheme"],
   bands: readonly PlanLayerBand[],
   stylePreset: string,
+  overlayKey: string,
 ): string {
   return [
     "plan-v1",
@@ -349,6 +368,7 @@ function planKeyFor(
     scheme,
     bands.map((band) => `${band.id}:${band.minZoom}-${band.maxZoom}`).join(","),
     stylePreset,
+    overlayKey || "-",
   ].join("|");
 }
 
@@ -452,6 +472,13 @@ function decideSwitch(
   };
 }
 
+/** Deterministic overlay order (code-point compare — the plan must not depend on locale). */
+function compareOverlayIds(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
 /** Builds the plan for one view/settings/guard state — deterministic and idempotent. */
 export function planDisplay(input: DisplayInput): DisplayPlan {
   const activeArchiveId = input.active?.archive_id ?? null;
@@ -469,11 +496,19 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
   const stylePreset = normalizeChartPreset(input.stylePreset ?? DEFAULT_CHART_PRESET);
   const coverageState = coverageStateForView(input.view, input.active);
   const layerBands = layerBandsFor(input.active);
+  // The installed, visible specialty overlays, in a deterministic order (adapter id) so the plan
+  // key and the source list never depend on the caller's array order.
+  const overlays = [...(input.overlays ?? [])].sort((a, b) =>
+    compareOverlayIds(a.adapter.id, b.adapter.id),
+  );
   const sources: string[] = [];
   if (activeArchiveId !== null) sources.push("chart");
   if (mltBackdropArchiveId !== null) sources.push("mlt-backdrop");
   if (backdropArchiveId !== null) sources.push("backdrop");
   if (coverageArchiveIds.length > 0) sources.push("chart-coverage");
+  // Overlay sources follow the chart's own four: an overlay is an addition above the chart, never
+  // a replacement for one of its sources (I7).
+  for (const overlay of overlays) sources.push(overlay.adapter.sourceId);
   const keepView =
     input.guards.keepViewArchiveId !== null && input.guards.keepViewArchiveId === activeArchiveId;
   const switchDecision = decideSwitch(input, activeArchiveId, keepView);
@@ -486,6 +521,9 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
     coverageState,
     scaleLockViolation,
   });
+  const overlayKey = overlays
+    .map((overlay) => `${overlay.adapter.id}:${overlay.archive.archive_id}`)
+    .join(",");
   return {
     planKey: planKeyFor(
       activeArchiveId,
@@ -495,12 +533,14 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
       scheme,
       layerBands,
       stylePresetKey(stylePreset),
+      overlayKey,
     ),
     activeArchiveId,
     mltBackdropArchiveId,
     backdropArchiveId,
     coverageArchiveIds,
     sources,
+    overlays,
     display: { scheme, brightness: input.display.brightness },
     stylePreset,
     coverageState,
@@ -512,6 +552,7 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
       switchDecision.reason,
       `coverage ${coverageState}`,
       `sources ${sources.join(",") || "none"}`,
+      `overlays ${overlays.map((o) => `${o.adapter.id}:${o.archive.archive_id}`).join(",") || "none"}`,
       ...(scaleLockViolation
         ? [
             `scale lock: view is ${scaleLockViolation.direction} the locked band z${scaleLockViolation.minZoom}–${scaleLockViolation.maxZoom}`,

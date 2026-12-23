@@ -52,6 +52,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { activateChartArchive, activateInstalledChart, getChartStatus, onChartChanged } from "../chart";
 import { inspectAt, type ChartInspectResult, type InspectFeatureLike } from "../chartInspect";
+import {
+  activeOverlays,
+  resolveOverlays,
+  type ChartOverlayControls,
+} from "../chartOverlays";
 import { reportUnknownColorTokens } from "../chartColorTokens";
 import {
   BRIGHTNESS_MAX,
@@ -214,6 +219,13 @@ export interface ChartViewProps {
    */
   tides: SetupTidesCurrents;
   /**
+   * Specialty overlay visibility (`chartOverlays`): the persisted `show_boem_blocks` /
+   * `show_usace_survey` switches and the handler that persists a change.  The overlays themselves
+   * are resolved here against the installed inventory — an overlay is a separate installed archive
+   * of its own kind, never one of the chart's sources.
+   */
+  overlays: ChartOverlayControls;
+  /**
    * The persisted S-52 preset (display category, depth shading, contour thresholds, sounding unit
    * and rounding).  A preset change rebuilds the style (`reconcile`).
    */
@@ -232,6 +244,7 @@ export function ChartView({
   zoomControls,
   units,
   tides,
+  overlays,
   stylePreset,
   onStylePresetChange,
   onOpenSettings,
@@ -323,6 +336,20 @@ export function ChartView({
    */
   const sounding = stylePreset.sounding;
 
+  /**
+   * The specialty overlays (`chartOverlays`) resolved against the installed inventory: one row per
+   * adapter — `not-installed` (no archive of its kind is installed), `hidden` or `visible`.  The
+   * overlay *drawn* list is the only one the plan and the style ever see.
+   */
+  const overlayResolutions = resolveOverlays(status.coverage, overlays.visibility);
+  /**
+   * The drawn overlays as one string, so the style effect can key on it: `overlays.visibility` is a
+   * fresh object per render, and an object identity in the deps would re-plan on every render.
+   */
+  const overlayKey = activeOverlays(overlayResolutions)
+    .map((entry) => `${entry.adapter.id}:${entry.archive.archive_id}`)
+    .join(",");
+
   useLayoutEffect(() => {
     scaleLockRef.current = scaleLock;
   }, [scaleLock]);
@@ -357,6 +384,7 @@ export function ChartView({
       },
       noArchiveReason: status.reason,
       backdropReason: status.backdrop_reason,
+      overlays: activeOverlays(overlayResolutions),
     };
   }
 
@@ -646,7 +674,7 @@ export function ChartView({
       cancelled = true;
       map.off("style.load", apply);
     };
-  }, [status, display.scheme, stylePreset, underlayTrigger]);
+  }, [status, display.scheme, stylePreset, underlayTrigger, overlayKey]);
 
   // The dimmer arrives here as a paint-only update: Apply pushes the colours onto the layers that
   // already exist (`setPaintProperty`), so the tiles, the glyph atlas and the camera stay put.
@@ -1202,10 +1230,10 @@ export function ChartView({
         {/* The left floating setup drawer (`ui-standards.md` §4d): a sibling of the MapLibre
             container, anchored to this frame so it overlays the map and never resizes the canvas.
             Its Display section edits the persisted `ChartDisplay` state (which also drives the UI
-            theme); Charts is the archive record and its actions; Chart Features and Text & Symbols
-            edit the S-52 preset; Units is the single place units are set; Tides & Currents is an
-            honest stub (no feed is wired); Workspace carries the Settings / Documentation /
-            Support / About shortcuts the retired header used to hold. */}
+            theme); Charts is the archive record, its actions and the specialty-overlay rows; Chart
+            Features and Text & Symbols edit the S-52 preset; Units is the single place units are
+            set; Tides & Currents is an honest stub (no feed is wired); Workspace carries the
+            Settings / Documentation / Support / About shortcuts the retired header used to hold. */}
         <SetupDrawer
           display={display}
           onDisplayChange={onDisplayChange}
@@ -1226,6 +1254,8 @@ export function ChartView({
             },
             scaleLock: { enabled: scaleLock.enabled, zoomBand: zoomBandFor(active) },
             onScaleLockChange: toggleScaleLock,
+            overlays: overlayResolutions,
+            onOverlayVisibilityChange: overlays.onVisibilityChange,
           }}
           workspace={{
             onOpenSettings,

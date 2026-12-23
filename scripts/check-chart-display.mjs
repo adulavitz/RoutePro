@@ -33,6 +33,12 @@ import {
 } from "../src/chartDisplayPlan.ts";
 import { zoomFitsArchive } from "../src/chartViewSwitch.ts";
 import {
+  CHART_OVERLAY_ADAPTERS,
+  DEFAULT_OVERLAY_VISIBILITY,
+  activeOverlays,
+  resolveOverlays,
+} from "../src/chartOverlays.ts";
+import {
   MLT_BACKDROP_TRACE_LIMIT,
   boundsFinite,
   boundsContainBounds,
@@ -343,6 +349,50 @@ expect(
     basePreset.toggles.pointSymbolStyle === "simplified",
   "an input without toggles plans the documented defaults (today's chart)",
 );
+// Specialty overlays (`chartOverlays`): an installed, visible overlay adds its own namespaced
+// source after the chart's four and enters the plan key — so installing or showing one is a
+// `reconcile` rebuild.  A hidden overlay, or one whose archive kind is not installed, leaves the
+// plan exactly as it was.
+const boemRow = coverage("ov-boem", { kind: "boem-blocks" });
+const overlayPlan = planDisplay(
+  baseInput({ overlays: activeOverlays(resolveOverlays([boemRow], DEFAULT_OVERLAY_VISIBILITY)) }),
+);
+expect(
+  overlayPlan.overlays.length === 1 &&
+    overlayPlan.overlays[0].adapter.id === "boem_blocks" &&
+    CHART_OVERLAY_ADAPTERS.some((adapter) => adapter.id === overlayPlan.overlays[0].adapter.id) &&
+    JSON.stringify(overlayPlan.sources) ===
+      JSON.stringify(["chart", "chart-coverage", "overlay-boem_blocks"]) &&
+    overlayPlan.planKey !== planA.planKey,
+  "an installed, visible overlay adds its namespaced source after chart-coverage and moves the plan key",
+);
+const overlayRebuild = diffDisplayPlan(appliedOf(planA), overlayPlan);
+expect(
+  overlayRebuild.needsStyleRebuild &&
+    overlayRebuild.rebuildReason === "reconcile" &&
+    !overlayRebuild.paintOnly,
+  "showing an overlay asks for a reconcile style rebuild (it adds a source and two layers)",
+);
+const hiddenOverlayPlan = planDisplay(
+  baseInput({
+    overlays: activeOverlays(
+      resolveOverlays([boemRow], { boem_blocks: false, usace_survey: true }),
+    ),
+  }),
+);
+expect(
+  hiddenOverlayPlan.overlays.length === 0 &&
+    hiddenOverlayPlan.planKey === planA.planKey &&
+    !hiddenOverlayPlan.sources.some((id) => id.startsWith("overlay-")),
+  "a hidden overlay leaves the plan exactly as it was (no overlay source, same key)",
+);
+expect(
+  planDisplay(baseInput({ overlays: [] })).planKey === planA.planKey &&
+    planDisplay(baseInput()).planKey === planA.planKey &&
+    activeOverlays(resolveOverlays([], DEFAULT_OVERLAY_VISIBILITY)).length === 0,
+  "an input without overlays (or with none installed) plans today's map",
+);
+
 // The overscale notice: warning, id `chart-overscale`, the archive's native ceiling in the copy,
 // and absent when the upstream `show_overscale` gate is off or there is no chart.
 const overscaleNotices = chartPlanNotices({
@@ -1209,7 +1259,7 @@ for (const forbidden of ["chartStyle", "chartSymbols", "maplibre"]) {
   if (planCode.includes(forbidden)) fail(`chartDisplayPlan.ts must not reach the map/style layer (${forbidden})`);
 }
 const pushCount = (planTs.match(/sources\.push\(/g) ?? []).length;
-expect(pushCount === 4, `chartDisplayPlan.ts must push exactly the four fixed source ids (chart, mlt-backdrop, backdrop, chart-coverage — found ${pushCount})`);
+expect(pushCount === 5, `chartDisplayPlan.ts must push exactly the four fixed source ids (chart, mlt-backdrop, backdrop, chart-coverage) plus the overlay sources (found ${pushCount})`);
 
 /* Report --------------------------------------------------------------------- */
 

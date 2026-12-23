@@ -2668,3 +2668,59 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run:** `npm run tauri:dev` visual pass (compact rows + `ⓘ` panels inside the drawer on
   hover and focus, the new Units section, the trimmed Appearance pane) and `npm run tauri build`.
   The ten placeholders are persisted only — no reader, no formatter, no readout until one lands.
+
+## What Works & Verified Gates — Phase D Slice D: specialty chart overlay seam for BOEM and USACE (2026-12-23)
+
+- [x] **Overlay adapter seam** (`src/chartOverlays.ts`, new, pure): `CHART_OVERLAY_ADAPTERS` —
+  `boem_blocks` (kind `boem-blocks`) and `usace_survey` (kind `usace-survey`), each with label,
+  detail, `overlay-vectors` slot, `overlay-<id>` source id, `overlay-<id>-` layer prefix,
+  source-layer, palette roles (`area` / `light`) and `installable: false`; `overlayAdapter`,
+  `OVERLAY_INSPECT_SOURCES`, `isOverlaySourceId`, `OVERLAY_FILL_OPACITY = 0.18`,
+  `OverlayVisibility` + `overlayVisibilityFromSettings`, `resolveOverlays(coverage, visibility)`
+  → `not-installed` | `hidden` | `visible` (lowest `archive_id` wins), `activeOverlays`,
+  `ChartOverlayLayer`, `ChartOverlayControls`.
+- [x] **Rust (no SQLite migration):** `chart_manifest.rs` `KNOWN_KINDS` 4 → 6 with `boem-blocks`
+  and `usace-survey` reserved (`INSTALLABLE_KINDS` stays `["s57-pmtiles"]`, `installability`
+  refuses with the kind named) + 1 test; `settings.rs` `show_boem_blocks` / `show_usace_survey`
+  (default true) + `time_zone` (`local` | `utc`, `local` first) with `TIME_ZONES`, `normalized()`
+  and the existing tests extended, + 1 overlay-visibility test → `cargo test --lib` 257 → **259**.
+- [x] **Style:** `overlaySourceAndLayers` + `buildChartStyle(chart, backdrop, coverage, palette,
+  mltBackdropArchiveId, preset, overlays = [])` — one namespaced vector source per overlay (tiles
+  by archive id through the existing `installed_tile` protocol, the archive's
+  `min_zoom`/`max_zoom`/`bounds`, `vectorSourceEncoding({ tile_type })`), a translucent fill
+  (`0.18`) + outline pushed to the `overlay-vectors` slot **after** the coverage outlines and
+  outside `chart-base`; draws with or without a chart archive; chart order, MVT/MLT tiers and the
+  2-tier underlay untouched.
+- [x] **Plan / Apply:** `DisplayInput.overlays` → `DisplayPlan.overlays` (sorted by adapter id),
+  `sources` order chart → mlt-backdrop → backdrop → chart-coverage → `overlay-<id>`, plan key
+  carries `<id>:<archive_id>` (install/show = `reconcile`, hide = unchanged plan), Apply passes
+  `plan.overlays` to both `buildChartStyle` calls; `appliedFromPlan` sourceIds include the overlay
+  sources.
+- [x] **Inspection:** `isInspectableFeature` admits `CHART_INSPECT_SOURCE` (`"chart"`) **or** an
+  `OVERLAY_INSPECT_SOURCES` id; `mlt-backdrop` / `backdrop` / `chart-coverage` / an unregistered
+  `overlay-*` stay refused; `pick_areas` exclusion unchanged; rows carry the overlay's own
+  source-layer and properties.
+- [x] **UI / plumbing:** `SetupChartsSection` **Overlays** group (`overlayRows`): a disabled
+  `… — not installed` row with an `ⓘ` `SetupInfoPopover` until an archive of its kind is installed,
+  otherwise a `Show …` visibility switch; `ChartView` resolves against `status.coverage`, threads
+  the rows through `chart={{…}}` and keys the style effect on `overlayKey`; `App.tsx`
+  `changeOverlayVisibility` persists `show_boem_blocks` / `show_usace_survey` and says no overlay
+  archive is installed.
+- [x] **Units polish:** `time_zone` placeholder row (`Time zone — Local time · Reserved / not yet
+  wired`) and the control-shape direction (a unit is a labelled vocabulary → `RadioGroup`; the one
+  boolean → `Toggle`) recorded in the Units section doc; "ten → eleven" placeholder wording fixed
+  across the rules and comments.
+- **Gates:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (dev tree PID 63884 stopped first, mistake §24); `npx tsc --noEmit` 0; `check:view`
+  **388** (was 376, overlay seam section); `check:display` **318** (was 314, overlay plan/sources/
+  reconcile); `check:telemetry` OK (overlay seam wiring, `time_zone` mirror, overlay visibility
+  fields); `check:palette` OK; `check:tokens` **148/4**; `check:symbols` OK; `check:catalog` OK
+  (`KNOWN_KINDS` ↔ `ChartKind`, 6 kinds); `check:settings` 6; `npm run build` exit 0 — 166 modules,
+  CSS 113.95 kB, JS 1,579.59 kB, docs 40 files / 0.89 MB; `git diff --check` clean.
+- **Review:** `ocr review` unavailable → `ocr delegate preview` (16 files, +875 / −42) +
+  `ocr delegate rule` + manual pass; 2 gate-caught wiring fixes recorded (single-line `ChartKind`
+  union for the catalog mirror regex; the plan push count, apply call shape and effect deps
+  extended); 4 prose surfaces updated.  Report `tile-sandbox-eval/29-phase-d-slice-d-review.md`.
+- **Not run:** `npm run tauri:dev` visual pass (the Overlays group in the Charts section) and
+  `npm run tauri build`.  No overlay archive can be installed in this build, so the drawn overlay
+  path is verified by the pure gates and fixture plans, not by a painted frame.

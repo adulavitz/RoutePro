@@ -11,6 +11,7 @@ import {
   type ChartDisplay,
 } from "./chartPalette";
 import { openDocsWindow } from "./docsWindow";
+import { overlayVisibilityFromSettings, type ChartOverlayId } from "./chartOverlays";
 import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
 import { stylePresetFromSettings, stylePresetSettingsPatch, type ChartPreset } from "./chartPreset";
 import { StatusProvider, statusMessage, useStatusActions } from "./status";
@@ -286,6 +287,27 @@ function Dashboard() {
   }
 
   /**
+   * Persists one specialty overlay's visibility switch (`show_boem_blocks` / `show_usace_survey`).
+   * The acknowledgement says no overlay archive is installed, because this build cannot install
+   * one — the switch is a preference the seam honours the moment an archive of that kind exists.
+   */
+  function changeOverlayVisibility(id: ChartOverlayId, next: boolean): void {
+    if (id === "boem_blocks") {
+      if (next === settingsRef.current.show_boem_blocks) return;
+      void saveSettings(
+        { show_boem_blocks: next },
+        `BOEM lease blocks ${next ? "shown" : "hidden"} — no overlay archive is installed in this build.`,
+      );
+      return;
+    }
+    if (next === settingsRef.current.show_usace_survey) return;
+    void saveSettings(
+      { show_usace_survey: next },
+      `USACE survey sheets ${next ? "shown" : "hidden"} — no overlay archive is installed in this build.`,
+    );
+  }
+
+  /**
    * Persists a tide / current station switch (the Tides & Currents stubs).  No feed is wired, so
    * the acknowledgement says so rather than implying the chart changed.
    */
@@ -413,6 +435,10 @@ function Dashboard() {
               source: settings.tide_current_source,
               onShowTideStationsChange: changeTideStations,
               onShowCurrentStationsChange: changeCurrentStations,
+            }}
+            overlays={{
+              visibility: overlayVisibilityFromSettings(settings),
+              onVisibilityChange: changeOverlayVisibility,
             }}
             stylePreset={stylePreset}
             onStylePresetChange={changeStylePreset}

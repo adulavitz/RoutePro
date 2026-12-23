@@ -15,10 +15,14 @@
  *
  * Five rules:
  *
- *   1. **Chart source only.**  A hit on the shipped `backdrop`, the 2-tier `mlt-backdrop` underlay
- *      or the coverage outline is not the active chart's content; only the active archive's
- *      `chart` source is inspected.  The underlay is display-only — the foreground archive stays
- *      the one archive the inspector describes.
+ *   1. **Chart source + installed overlays only.**  A hit on the shipped `backdrop`, the 2-tier
+ *      `mlt-backdrop` underlay or the coverage outline is not the active chart's content; only the
+ *      active archive's `chart` source is inspected.  The underlay is display-only — the foreground
+ *      archive stays the one archive the inspector describes.  An installed **specialty overlay**
+ *      (BOEM lease blocks, USACE survey — `chartOverlays`) is inspected too: it is a separate
+ *      installed archive drawn above the chart, so its features are real chart content the
+ *      operator clicked; its source id is `overlay-<id>` and its rows carry the overlay's own
+ *      source-layer.
  *   2. **`pick_areas` is dropped.**  It re-uses the `areas` geometry, so keeping it would show
  *      every area twice.
  *   3. **Dedupe** on (source-layer, class, geometry) — one row per thing under the cursor.
@@ -27,9 +31,10 @@
  *   5. **Bounded.**  At most `MAX_INSPECT_ROWS` rows — a low-zoom click can hit hundreds.
  */
 import { CHART_SOURCE_ID, MLT_SOURCE_LAYERS } from "./chartMltStyle.ts";
+import { isOverlaySourceId } from "./chartOverlays.ts";
 import { formatSoundingDepth, type SoundingDisplay } from "./chartTelemetry.ts";
 
-/** The only source whose features are chart content. */
+/** The only chart source whose features are the active archive's content. */
 export const CHART_INSPECT_SOURCE = CHART_SOURCE_ID;
 
 /** Never shown: the hit-target duplicate of `areas`. */
@@ -118,9 +123,10 @@ export function parseS57Fact(raw: unknown): ChartInspectFact[] {
   return [{ key: "s57", value: text }];
 }
 
-/** Whether one hit is chart content this panel may show. */
+/** Whether one hit is chart content this panel may show (the chart source, or an installed overlay). */
 export function isInspectableFeature(feature: InspectFeatureLike): boolean {
-  if ((feature.source ?? "") !== CHART_INSPECT_SOURCE) return false;
+  const source = feature.source ?? "";
+  if (source !== CHART_INSPECT_SOURCE && !isOverlaySourceId(source)) return false;
   const layer = feature.sourceLayer ?? "";
   if (layer === "") return false;
   return !INSPECT_EXCLUDED_SOURCE_LAYERS.includes(layer);

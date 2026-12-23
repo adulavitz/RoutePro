@@ -1178,6 +1178,7 @@ for (const [constant, union] of [
   ["POSITION_FORMATS", 'PositionFormat = "ddm" | "dd" | "dms"'],
   ["DATE_FORMATS", 'DateFormat = "iso" | "locale"'],
   ["TIME_FORMATS", 'TimeFormat = "24h" | "12h"'],
+  ["TIME_ZONES", 'TimeZone = "local" | "utc"'],
   ["BEARING_MODES", 'BearingMode = "true" | "magnetic"'],
   ["SAILING_CALCS", 'SailingCalc = "rhumb" | "great_circle"'],
 ]) {
@@ -1198,6 +1199,7 @@ for (const [field, value] of [
   ["position_format", '"ddm"'],
   ["date_format", '"iso"'],
   ["time_format", '"24h"'],
+  ["time_zone", '"local"'],
   ["bearing_mode", '"true"'],
   ["sailing_calc", '"rhumb"'],
 ]) {
@@ -1207,6 +1209,56 @@ for (const [field, value] of [
   if (!typesTs.includes(`${field}: ${value},`)) {
     fail(`src/types.ts DEFAULT_SETTINGS must default ${field} to ${value}`);
   }
+}
+
+// The specialty overlay seam (`chartOverlays`): the drawer's Charts section lists one row per
+// adapter — installed with a visibility switch, or disabled and labelled "not installed".  The
+// view resolves them against the inventory (it owns the status), App persists the switch, and the
+// seam keeps `CHART_INSPECT_SOURCE = "chart"` (check:view) with no installer UI of its own.
+const overlaysModule = read(path.join(REPO_ROOT, "src", "chartOverlays.ts"));
+for (const needle of [
+  "boem_blocks",
+  "usace_survey",
+  "boem-blocks",
+  "usace-survey",
+  "overlay-boem_blocks",
+  "overlay-usace_survey",
+  "overlay-vectors",
+  "not-installed",
+  "resolveOverlays",
+  "activeOverlays",
+]) {
+  if (!overlaysModule.includes(needle)) {
+    fail(`chartOverlays.ts must provide the overlay adapter seam (${needle})`);
+  }
+}
+for (const needle of [
+  "Overlays",
+  "not installed",
+  "overlayRows(",
+  "onOverlayVisibilityChange",
+  "SetupInfoPopover",
+]) {
+  if (!chartsSection.includes(needle)) {
+    fail(`SetupChartsSection.tsx must provide the overlay rows (${needle})`);
+  }
+}
+if (!chartView.includes("resolveOverlays(") || !chartView.includes("activeOverlays(")) {
+  fail("ChartView.tsx must resolve the specialty overlays against the installed inventory");
+}
+if (!chartView.includes("overlays: overlayResolutions")) {
+  fail("ChartView.tsx must hand the resolved overlays to the Charts section");
+}
+if (!appTsx.includes("overlays={{") || !appTsx.includes("overlayVisibilityFromSettings(settings)")) {
+  fail("App.tsx must pass the persisted overlay visibility to ChartView through the `overlays` prop");
+}
+if (
+  !settingsRs.includes("pub show_boem_blocks: bool") ||
+  !settingsRs.includes("pub show_usace_survey: bool") ||
+  !typesTs.includes("show_boem_blocks: boolean;") ||
+  !typesTs.includes("show_usace_survey: boolean;")
+) {
+  fail("settings.rs and src/types.ts must both carry the overlay visibility switches");
 }
 
 if (problems.length > 0) {

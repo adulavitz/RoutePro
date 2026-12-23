@@ -1,0 +1,211 @@
+/**
+ * chartOverlays.ts — the **specialty overlay** adapter seam (BOEM lease blocks, USACE survey).
+ *
+ * An overlay is a *separate installed archive* drawn above the chart — not a chart layer and not a
+ * catalog source: the chart keeps describing one active S-57 archive (`CHART_INSPECT_SOURCE`,
+ * MVT/MLT tiers, the 2-tier underlay and the layer order are all untouched), and an overlay adds
+ * its own MapLibre source plus a fill/outline pair in the `overlay-vectors` slot.
+ *
+ * Four rules:
+ *
+ *   • **One registry.**  `CHART_OVERLAY_ADAPTERS` is the only place an overlay is described:
+ *     its id, the archive `kind` it claims, the style slot, the namespaced source id and layer
+ *     prefix, the source-layer its tiles carry and the palette roles its two layers read.
+ *   • **Namespaced, never the chart's ids.**  Every source id is `overlay-<id>` and every layer id
+ *     is `overlay-<id>-…`, so an overlay can never collide with `chart`, `mlt-backdrop`,
+ *     `backdrop`, `chart-coverage` or an `mlt-*` / `mlt-backdrop-*` layer.
+ *   • **Reserved kinds, no installer in this build.**  `boem-blocks` and `usace-survey` are in
+ *     `KNOWN_KINDS` (`src-tauri/src/chart_manifest.rs`) and refused at install
+ *     (`INSTALLABLE_KINDS` is `s57-pmtiles` only).  This seam deliberately ships **no second
+ *     installer UI**: an overlay resolves against the installed inventory and is reported as
+ *     `not-installed` until an archive of its kind exists — no SQLite migration, no fake row.
+ *   • **Visibility is a preference, drawing is derived.**  `show_boem_blocks` /
+ *     `show_usace_survey` persist the operator's choice; `resolveOverlays` turns inventory +
+ *     visibility into `not-installed` | `hidden` | `visible`, and `activeOverlays` is the only
+ *     list the style and the plan ever see.
+ *
+ * Pure: no MapLibre import, no DOM, no I/O — asserted by `npm run check:view` and
+ * `npm run check:display`.
+ */
+import type { ChartColorRole } from "./chartPalette";
+import type { ChartStyleSlot } from "./chartStyle";
+import type { ChartCoverage, ChartKind } from "./types";
+
+/** The overlay ids — mirrors the `boem_blocks` / `usace_survey` adapters below. */
+export const CHART_OVERLAY_IDS = ["boem_blocks", "usace_survey"] as const;
+
+export type ChartOverlayId = (typeof CHART_OVERLAY_IDS)[number];
+
+/** The style slot every overlay paints in: above the chart, never inside `chart-base`. */
+export const CHART_OVERLAY_SLOT: ChartStyleSlot = "overlay-vectors";
+
+/**
+ * The overlay fill's opacity: translucent by design ("transparent inspectable overlay") so the
+ * chart's soundings and contours stay readable beneath it; the outline carries the edge.
+ */
+export const OVERLAY_FILL_OPACITY = 0.18;
+
+/** One specialty overlay: what it is, which installed archive kind it claims, how it is drawn. */
+export interface ChartOverlayAdapter {
+  id: ChartOverlayId;
+  /** Display name for the status row and the visibility toggle. */
+  label: string;
+  /** One sentence: what the overlay carries. */
+  detail: string;
+  /** The installed-archive kind it claims — part of `KNOWN_KINDS` in `src-tauri/src/chart_manifest.rs`. */
+  kind: ChartKind;
+  /** The style slot its layers paint in. */
+  slot: ChartStyleSlot;
+  /** The source-layer the overlay archive's features carry. */
+  sourceLayer: string;
+  /** MapLibre source id — `overlay-<id>`, never one of the chart's own source ids. */
+  sourceId: string;
+  /** Layer-id prefix — `overlay-<id>-`, never `mlt-*` / `mlt-backdrop-*`. */
+  layerPrefix: string;
+  /** The palette role the translucent fill reads (a scheme-calibrated `--chart-*` role). */
+  fillRole: ChartColorRole;
+  /** The palette role the outline (and the fill's edge) reads. */
+  lineRole: ChartColorRole;
+  /** Whether this build can install an archive of `kind` (`INSTALLABLE_KINDS`: `s57-pmtiles` only). */
+  installable: boolean;
+}
+
+/**
+ * The adapter registry, in display order.  `installable: false` is the honest answer for both:
+ * no BOEM or USACE installer exists in this build (the kinds are reserved and refused at install),
+ * so each overlay is reported as not installed until one is added — the seam is the contract a
+ * future installer plugs into, not a promise the product already keeps.
+ */
+export const CHART_OVERLAY_ADAPTERS: ReadonlyArray<ChartOverlayAdapter> = [
+  {
+    id: "boem_blocks",
+    label: "BOEM lease blocks",
+    detail:
+      "BOEM oil-and-gas lease blocks as a transparent, inspectable vector overlay above the chart.",
+    kind: "boem-blocks",
+    slot: CHART_OVERLAY_SLOT,
+    sourceLayer: "boem_blocks",
+    sourceId: "overlay-boem_blocks",
+    layerPrefix: "overlay-boem_blocks-",
+    fillRole: "area",
+    lineRole: "area",
+    installable: false,
+  },
+  {
+    id: "usace_survey",
+    label: "USACE survey sheets",
+    detail:
+      "USACE hydrographic survey sheet footprints as a transparent, inspectable vector overlay above the chart.",
+    kind: "usace-survey",
+    slot: CHART_OVERLAY_SLOT,
+    sourceLayer: "usace_survey",
+    sourceId: "overlay-usace_survey",
+    layerPrefix: "overlay-usace_survey-",
+    fillRole: "light",
+    lineRole: "light",
+    installable: false,
+  },
+];
+
+/** The adapter for one id — the registry is the single source, so this cannot disagree with it. */
+export function overlayAdapter(id: ChartOverlayId): ChartOverlayAdapter {
+  return CHART_OVERLAY_ADAPTERS.find((adapter) => adapter.id === id) ?? CHART_OVERLAY_ADAPTERS[0];
+}
+
+/** Every overlay source id — the inspection door admits exactly these beside the chart source. */
+export const OVERLAY_INSPECT_SOURCES: ReadonlyArray<string> = CHART_OVERLAY_ADAPTERS.map(
+  (adapter) => adapter.sourceId,
+);
+
+/** True when a MapLibre source id belongs to an overlay (never true for `chart` / `chart-coverage`). */
+export function isOverlaySourceId(source: string | null | undefined): boolean {
+  return OVERLAY_INSPECT_SOURCES.includes(source ?? "");
+}
+
+/** The persisted visibility switches, as one map keyed by overlay id. */
+export type OverlayVisibility = Record<ChartOverlayId, boolean>;
+
+/** Both overlays shown by default — an installed overlay draws unless the operator hides it. */
+export const DEFAULT_OVERLAY_VISIBILITY: OverlayVisibility = {
+  boem_blocks: true,
+  usace_survey: true,
+};
+
+/** The visibility map a persisted settings record describes (`show_boem_blocks` / `show_usace_survey`). */
+export function overlayVisibilityFromSettings(settings: {
+  show_boem_blocks?: boolean | null;
+  show_usace_survey?: boolean | null;
+}): OverlayVisibility {
+  return {
+    boem_blocks: settings.show_boem_blocks !== false,
+    usace_survey: settings.show_usace_survey !== false,
+  };
+}
+
+/** Deterministic id order (code-point compare — never `localeCompare`, which is locale-dependent). */
+function compareIds(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+/** What one overlay is right now: not installed, installed but hidden, or drawn. */
+export type ChartOverlayState = "not-installed" | "hidden" | "visible";
+
+export interface ChartOverlayResolution {
+  adapter: ChartOverlayAdapter;
+  /** The installed archive of the adapter's kind (lowest `archive_id` when several match), or `null`. */
+  archive: ChartCoverage | null;
+  state: ChartOverlayState;
+}
+
+/**
+ * Resolves every adapter against the installed inventory.  The archive of an adapter's kind is the
+ * one whose `kind` matches; with several installed the lowest `archive_id` wins (deterministic —
+ * the display picks one archive per overlay, never a stack).  An adapter with no archive is
+ * `not-installed` **whatever** the visibility switch says: the switch is a preference, not an
+ * installation.
+ */
+export function resolveOverlays(
+  archives: ReadonlyArray<ChartCoverage>,
+  visibility: OverlayVisibility = DEFAULT_OVERLAY_VISIBILITY,
+): ChartOverlayResolution[] {
+  return CHART_OVERLAY_ADAPTERS.map((adapter) => {
+    const matches = archives
+      .filter((row) => row.kind === adapter.kind)
+      .sort((a, b) => compareIds(a.archive_id, b.archive_id));
+    const archive = matches.length > 0 ? matches[0] : null;
+    if (archive === null) return { adapter, archive: null, state: "not-installed" as const };
+    const shown = visibility[adapter.id] !== false;
+    return { adapter, archive, state: shown ? ("visible" as const) : ("hidden" as const) };
+  });
+}
+
+/** The callback the shell hands down: persist one overlay's visibility switch. */
+export interface ChartOverlayControls {
+  visibility: OverlayVisibility;
+  onVisibilityChange: (id: ChartOverlayId, next: boolean) => void;
+}
+
+/** One overlay the map draws: its adapter and the installed archive behind it. */
+export interface ChartOverlayLayer {
+  adapter: ChartOverlayAdapter;
+  archive: ChartCoverage;
+}
+
+/**
+ * The overlays the style and the plan see: installed **and** visible, in registry order.  This is
+ * the only list `buildChartStyle` and `planDisplay` accept — a hidden or missing overlay cannot
+ * leak into the style.
+ */
+export function activeOverlays(
+  resolutions: ReadonlyArray<ChartOverlayResolution>,
+): ChartOverlayLayer[] {
+  const active: ChartOverlayLayer[] = [];
+  for (const resolution of resolutions) {
+    if (resolution.state === "visible" && resolution.archive !== null) {
+      active.push({ adapter: resolution.adapter, archive: resolution.archive });
+    }
+  }
+  return active;
+}

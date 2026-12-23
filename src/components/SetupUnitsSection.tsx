@@ -17,14 +17,19 @@ import { RadioGroup, Toggle, ToggleList, type RadioOption } from "./ui";
  * `units_speed` and `round_soundings`.  They are `RadioGroup`s / a `Toggle` from the curated set,
  * written through the shell's `saveSettings` patch like every other drawer control.
  *
- * **Reserved, clearly labelled.**  The ten placeholder fields (`units_height`, `units_wind_speed`,
+ * **Reserved, clearly labelled.**  The eleven placeholder fields (`units_height`, `units_wind_speed`,
  * `units_temperature`, `units_pressure`, `units_fuel`, `position_format`, `date_format`,
- * `time_format`, `bearing_mode`, `sailing_calc`) are persisted and validated in Rust — typed
- * defaults, an unknown identifier falls back to its vocabulary's first entry — so a future readout
- * already has its slot.  Nothing in this build reads them, so the section renders them as
- * **read-only rows** labelled "Reserved / not yet wired": no picker that would pretend to work and
- * no readout nobody computed.  The legacy free-text `meteorology_units` slot stays in the record
- * for compatibility and is named in the hint rather than shown as a row.
+ * `time_format`, `time_zone`, `bearing_mode`, `sailing_calc`) are persisted and validated in Rust
+ * — typed defaults, an unknown identifier falls back to its vocabulary's first entry — so a
+ * future readout already has its slot.  Nothing in this build reads them, so the section renders
+ * them as **read-only rows** labelled "Reserved / not yet wired": no picker that would pretend to
+ * work and no readout nobody computed.  The legacy free-text `meteorology_units` slot stays in the
+ * record for compatibility and is named in the hint rather than shown as a row.
+ *
+ * **Control shape (the direction):** a unit is a labelled *vocabulary*, so the two-option ones are
+ * `RadioGroup`s — both options stay readable at a glance — and a `Combobox` would only earn its
+ * place if a vocabulary grew past a handful of entries.  The one binary preference here,
+ * `round_soundings`, is a `Toggle` because it is a boolean, not a choice of unit.
  *
  * The section holds no state of its own and performs no data access (Rules 1/2/11): the values and
  * their change handlers arrive from `App.tsx` through `ChartView` in one `SetupUnits` object.
@@ -53,7 +58,7 @@ interface ReservedRow {
 }
 
 /**
- * The ten reserved placeholders, in the order the section prints them.  `names` maps each
+ * The eleven reserved placeholders, in the order the section prints them.  `names` maps each
  * vocabulary identifier to its printed form; an identifier missing from the map prints as itself
  * (Rust already guarantees it is one of the vocabulary's values).
  */
@@ -94,6 +99,11 @@ const RESERVED_ROWS: ReadonlyArray<ReservedRow> = [
     label: "Time format",
     names: { "24h": "24-hour", "12h": "12-hour (AM/PM)" },
   },
+  {
+    key: "time_zone",
+    label: "Time zone",
+    names: { local: "Local time", utc: "UTC" },
+  },
   { key: "bearing_mode", label: "Bearings", names: { true: "True", magnetic: "Magnetic" } },
   {
     key: "sailing_calc",
@@ -111,7 +121,7 @@ export interface SetupUnits {
   speed: SpeedUnit;
   /** Persisted `round_soundings` — whole-unit readouts. */
   roundSoundings: boolean;
-  /** The ten reserved placeholders, printed read-only as "Reserved / not yet wired". */
+  /** The eleven reserved placeholders, printed read-only as "Reserved / not yet wired". */
   reserved: UnitPlaceholderSettings;
   onDistanceChange: (next: DistanceUnit) => void;
   onDepthChange: (next: DepthUnit) => void;
@@ -187,7 +197,7 @@ export function SetupUnitsSection({
         })}
       </div>
       <p className="ui-hint">
-        These ten preferences are persisted and validated in Rust (typed defaults; an unknown
+        These eleven preferences are persisted and validated in Rust (typed defaults; an unknown
         identifier falls back to its first entry), so a future readout — a weather panel, a route
         calculator, a position formatter — already has its slot. Nothing reads them yet, so no
         readout is shown for them. The legacy <code>meteorology_units</code> text slot stays in the
