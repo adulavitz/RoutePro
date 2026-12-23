@@ -797,6 +797,16 @@ for (const category of ['"display_base"', '"display_standard"', '"display_other"
     fail(`SetupDisplaySection.tsx must offer the ${category} option`);
   }
 }
+// The zoom-buttons switch moved here from the Settings window's Appearance pane: the drawer is
+// the single source of truth for chart operations.
+for (const needle of ["zoomControls", "Show zoom buttons", "onZoomControlsChange"]) {
+  if (!displaySection.includes(needle)) {
+    fail(`SetupDisplaySection.tsx must carry the map-chrome zoom-buttons switch (${needle})`);
+  }
+}
+if (/<Toggle[\s\S]*?description=/.test(displaySection)) {
+  fail("SetupDisplaySection.tsx must carry toggle explanations in the info popover, not an inline description");
+}
 const depthsSection = read(DEPTHS_SECTION);
 for (const needle of [
   "Depth shading",
@@ -911,10 +921,27 @@ for (const needle of [
   "Scale lock",
   "<Toggle",
   "onScaleLockChange",
+  // The catalog / ENC preferences the Settings window no longer carries (drawer = single source):
+  "Catalog staleness (days)",
+  "staleAfterDays",
+  "onStaleAfterDaysChange",
+  "Convert downloaded bundles automatically",
+  "conversionAuto",
+  "onConversionAutoChange",
 ]) {
   if (!chartsSection.includes(needle)) {
     fail(`SetupChartsSection.tsx must provide ${needle}`);
   }
+}
+if (
+  /<Toggle[\s\S]*?description=/.test(
+    chartsSection.slice(
+      chartsSection.indexOf('title="Convert downloaded bundles automatically"'),
+      chartsSection.indexOf("onChange={onConversionAutoChange}"),
+    ),
+  )
+) {
+  fail("SetupChartsSection.tsx must carry the automatic-conversion explanation in the info popover, not an inline description");
 }
 if (!setupDrawer.includes("SetupWorkspaceSection")) {
   fail("SetupDrawer.tsx must mount SetupWorkspaceSection for the Workspace section");
@@ -1111,12 +1138,14 @@ if (!appTsx.includes("tides={{")) {
 // that nothing reads.  The drawer must mount it, and the Settings window must not repeat them.
 const unitsSection = read(UNITS_SECTION);
 for (const needle of [
-  "Distance",
-  "Depth and soundings",
-  "Speed",
+  // The 2-option units are compact Toggle sliders (title = the on-state unit); the 3+ rule is a
+  // Combobox when one is presented — no radio row.
+  "Distance in kilometres",
+  "Depth and soundings in feet",
+  "Speed in kilometres per hour",
   "Round soundings",
   "Reserved / not yet wired",
-  "RadioGroup",
+  "Toggle",
   "ToggleList",
   "SetupInfoPopover",
   "units_height",
@@ -1130,10 +1159,28 @@ for (const needle of [
   "bearing_mode",
   "sailing_calc",
   "meteorology_units",
+  // The reserved rows print the stored identifier's words (schema unchanged, identifiers kept).
+  "US Format",
+  "ISO",
+  "AM/PM (12h)",
+  "24-hour",
+  "System (local)",
+  "UTC",
 ]) {
   if (!unitsSection.includes(needle)) {
     fail(`SetupUnitsSection.tsx must provide the Units controls (${needle})`);
   }
+}
+if (unitsSection.includes("RadioGroup")) {
+  fail("SetupUnitsSection.tsx must use the compact Toggle rows for the 2-option units — no RadioGroup");
+}
+if (!unitsSection.includes("Combobox")) {
+  fail(
+    "SetupUnitsSection.tsx must record the 3+ option rule (a Combobox select, never a toggle or radio row)",
+  );
+}
+if (/<Toggle[\s\S]*?description=/.test(unitsSection)) {
+  fail("SetupUnitsSection.tsx must carry toggle explanations in the info popover, not an inline description");
 }
 if (!unitsSection.includes("reserved[row.key]")) {
   fail("SetupUnitsSection.tsx must render the persisted placeholder value, not a fabricated one");
@@ -1153,11 +1200,36 @@ if (!appTsx.includes("units={{")) {
   fail("App.tsx must hand the persisted units to ChartView through the `units` prop");
 }
 const appearancePane = read(path.join(REPO_ROOT, "src", "components", "settings", "AppearancePane.tsx"));
-for (const gone of ["units_distance", "units_depth", "units_speed", "round_soundings", "DISTANCE_OPTIONS"]) {
+for (const gone of [
+  // The drawer's Units section is the single Units surface …
+  "units_distance",
+  "units_depth",
+  "units_speed",
+  "round_soundings",
+  "DISTANCE_OPTIONS",
+  // … and the drawer is the single source of truth for chart operations: the Settings window's
+  // Appearance pane carries no chart display, catalog or map-chrome control.
+  "chart_scheme",
+  "Chart display scheme",
+  "SHADE_OPTIONS",
+  "SCHEME_OPTIONS",
+  "RadioGroup",
+  "chart_stale_after_days",
+  "Catalog staleness",
+  "chart_conversion_auto",
+  "Convert downloaded bundles",
+  "chart_zoom_controls",
+  "Show zoom buttons",
+]) {
   if (appearancePane.includes(gone)) {
     fail(
-      `AppearancePane.tsx must not repeat the unit control "${gone}" — the drawer's Units section is the single Units surface`,
+      `AppearancePane.tsx must not carry the chart-operational control "${gone}" — the drawer is the single source of truth (Units / Display / Charts)`,
     );
+  }
+}
+for (const pointer of ["Display", "Charts", "Units", "setup drawer"]) {
+  if (!appearancePane.includes(pointer)) {
+    fail(`AppearancePane.tsx must point at the setup drawer where the chart controls live (${pointer})`);
   }
 }
 

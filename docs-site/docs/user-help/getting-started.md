@@ -28,12 +28,16 @@ instead of opening a duplicate.
 ## 3. Change the display scheme and theme
 
 The slide-out setup drawer (open the handle on the left edge of the chart) → **Display**
-carries the Day / Dusk / Night chart scheme and the brightness slider. Settings →
-**Appearance** carries the same scheme. The scheme also sets the application theme —
-Day uses the light theme, Dusk and Night use the dark theme — and the choice is written
-straight through to the Rust backend, which stores it and broadcasts the change to every
-window, so the dashboard and the Settings window can never disagree and the native window
-frame is re-tinted too.
+carries the Day / Dusk / Night chart scheme, the brightness slider, the S-52 display category
+and the map's zoom-buttons switch. That drawer is the single place the chart's own controls
+live: **Charts** carries the archives, the catalog, the staleness threshold and automatic
+ENC conversion; **Units** carries distance, depth, speed and sounding rounding. The scheme
+also sets the application theme — Day uses the light theme, Dusk and Night use the dark theme
+— and the choice is written straight through to the Rust backend, which stores it and
+broadcasts the change to every window, so the dashboard and the Settings window can never
+disagree and the native window frame is re-tinted too. Settings → **Appearance** shows the
+resulting theme and points at the drawer; it carries application-level preferences only
+(alerts, the vessel record, tray & startup).
 
 ## 4. Where your preferences live
 

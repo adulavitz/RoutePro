@@ -5,7 +5,7 @@ import type {
   UnitPlaceholderSettings,
 } from "../types";
 import { SetupInfoPopover } from "./SetupInfoPopover";
-import { RadioGroup, Toggle, ToggleList, type RadioOption } from "./ui";
+import { Toggle, ToggleList } from "./ui";
 
 /**
  * SetupUnitsSection.tsx — the wired **Units** section of `SetupDrawer`, and the **single** place
@@ -14,8 +14,17 @@ import { RadioGroup, Toggle, ToggleList, type RadioOption } from "./ui";
  * **Active first.**  The four preferences that already drive something are at the top:
  * `units_distance`, `units_depth` (the S-52 preset's sounding unit — it converts the chart's own
  * sounding and contour labels, the status-bar unit and the click-to-inspect depths),
- * `units_speed` and `round_soundings`.  They are `RadioGroup`s / a `Toggle` from the curated set,
- * written through the shell's `saveSettings` patch like every other drawer control.
+ * `units_speed` and `round_soundings`.
+ *
+ * **Control shape (2 options → toggle, 3+ → select).**  A two-option unit is a compact `Toggle`
+ * row — the same "Switch 12" slider every other drawer preference uses: the title names what the
+ * switch turns on ("Distance in kilometres"), the off state is the other identifier, and the
+ * `info` popover spells both names out.  A vocabulary of **three or more** options is a
+ * `Combobox` (the curated select) when one is presented — never a radio row and never a toggle.
+ * Nothing here presents one today: `position_format` (DDM / DD / DMS) and `units_wind_speed`
+ * (kt / m/s / km/h) are reserved placeholders, and the rule is recorded so the picker that wires
+ * one is a select, not a third shape.  `round_soundings` stays a `Toggle` because it is a
+ * boolean, not a choice of unit.
  *
  * **Reserved, clearly labelled.**  The eleven placeholder fields (`units_height`, `units_wind_speed`,
  * `units_temperature`, `units_pressure`, `units_fuel`, `position_format`, `date_format`,
@@ -23,32 +32,15 @@ import { RadioGroup, Toggle, ToggleList, type RadioOption } from "./ui";
  * — typed defaults, an unknown identifier falls back to its vocabulary's first entry — so a
  * future readout already has its slot.  Nothing in this build reads them, so the section renders
  * them as **read-only rows** labelled "Reserved / not yet wired": no picker that would pretend to
- * work and no readout nobody computed.  The legacy free-text `meteorology_units` slot stays in the
- * record for compatibility and is named in the hint rather than shown as a row.
- *
- * **Control shape (the direction):** a unit is a labelled *vocabulary*, so the two-option ones are
- * `RadioGroup`s — both options stay readable at a glance — and a `Combobox` would only earn its
- * place if a vocabulary grew past a handful of entries.  The one binary preference here,
- * `round_soundings`, is a `Toggle` because it is a boolean, not a choice of unit.
+ * work and no readout nobody computed.  Each row prints the persisted identifier's printed form —
+ * `date_format` as **ISO** / **US Format**, `time_format` as **24-hour** / **AM/PM (12h)** and
+ * `time_zone` as **System (local)** / **UTC**, so the stored value is readable in words.  The
+ * legacy free-text `meteorology_units` slot stays in the record for compatibility and is named in
+ * the hint rather than shown as a row.
  *
  * The section holds no state of its own and performs no data access (Rules 1/2/11): the values and
  * their change handlers arrive from `App.tsx` through `ChartView` in one `SetupUnits` object.
  */
-
-const DISTANCE_OPTIONS: ReadonlyArray<RadioOption<DistanceUnit>> = [
-  { value: "nm", label: "Nautical miles (nm)" },
-  { value: "km", label: "Kilometres (km)" },
-];
-
-const DEPTH_OPTIONS: ReadonlyArray<RadioOption<DepthUnit>> = [
-  { value: "m", label: "Metres (m)" },
-  { value: "ft", label: "Feet (ft)" },
-];
-
-const SPEED_OPTIONS: ReadonlyArray<RadioOption<SpeedUnit>> = [
-  { value: "kt", label: "Knots (kt)" },
-  { value: "kmh", label: "Kilometres per hour (km/h)" },
-];
 
 /** One reserved placeholder row: its field, its heading and the printed form of each identifier. */
 interface ReservedRow {
@@ -92,17 +84,17 @@ const RESERVED_ROWS: ReadonlyArray<ReservedRow> = [
   {
     key: "date_format",
     label: "Date format",
-    names: { iso: "ISO 8601 (YYYY-MM-DD)", locale: "Local display order" },
+    names: { iso: "ISO", locale: "US Format" },
   },
   {
     key: "time_format",
     label: "Time format",
-    names: { "24h": "24-hour", "12h": "12-hour (AM/PM)" },
+    names: { "24h": "24-hour", "12h": "AM/PM (12h)" },
   },
   {
     key: "time_zone",
     label: "Time zone",
-    names: { local: "Local time", utc: "UTC" },
+    names: { local: "System (local)", utc: "UTC" },
   },
   { key: "bearing_mode", label: "Bearings", names: { true: "True", magnetic: "Magnetic" } },
   {
@@ -142,27 +134,41 @@ export function SetupUnitsSection({
 }: SetupUnits) {
   return (
     <div className="ui-stack">
-      <RadioGroup<DistanceUnit>
-        name="chart-units-distance"
-        label="Distance"
-        value={distance}
-        options={DISTANCE_OPTIONS}
-        onChange={onDistanceChange}
-      />
-      <RadioGroup<DepthUnit>
-        name="chart-units-depth"
-        label="Depth and soundings"
-        value={depth}
-        options={DEPTH_OPTIONS}
-        onChange={onDepthChange}
-      />
-      <RadioGroup<SpeedUnit>
-        name="chart-units-speed"
-        label="Speed"
-        value={speed}
-        options={SPEED_OPTIONS}
-        onChange={onSpeedChange}
-      />
+      <ToggleList label="Display units">
+        <Toggle
+          title="Distance in kilometres"
+          info={
+            <SetupInfoPopover
+              title="Distance"
+              detail="On: kilometres (km). Off: nautical miles (nm). The readouts that show a distance follow this switch."
+            />
+          }
+          checked={distance === "km"}
+          onChange={(next) => onDistanceChange(next ? "km" : "nm")}
+        />
+        <Toggle
+          title="Depth and soundings in feet"
+          info={
+            <SetupInfoPopover
+              title="Depth and soundings"
+              detail="On: feet (ft). Off: metres (m). The depth unit converts the chart's own sounding and contour labels, the status bar's unit and the click-to-inspect depths (S-57 encodes chart depths in metres)."
+            />
+          }
+          checked={depth === "ft"}
+          onChange={(next) => onDepthChange(next ? "ft" : "m")}
+        />
+        <Toggle
+          title="Speed in kilometres per hour"
+          info={
+            <SetupInfoPopover
+              title="Speed"
+              detail="On: kilometres per hour (km/h). Off: knots (kt). The readouts that show a speed follow this switch."
+            />
+          }
+          checked={speed === "kmh"}
+          onChange={(next) => onSpeedChange(next ? "kmh" : "kt")}
+        />
+      </ToggleList>
       <ToggleList label="Sounding readouts">
         <Toggle
           title="Round soundings"
@@ -177,10 +183,10 @@ export function SetupUnitsSection({
         />
       </ToggleList>
       <p className="ui-hint">
-        The depth unit converts the chart&apos;s own sounding and contour labels, the status
-        bar&apos;s unit and the click-to-inspect depths (S-57 encodes chart depths in metres).
-        Distance and speed are persisted for the readouts that use them. These are the only unit
-        controls in the application — the Settings window no longer repeats them.
+        Each switch turns the alternate unit on; the off state is the other unit. The depth unit
+        converts the chart&apos;s own sounding and contour labels, the status bar&apos;s unit and
+        the click-to-inspect depths (S-57 encodes chart depths in metres). These are the only unit
+        controls in the application — the Settings window carries app-level preferences only.
       </p>
 
       <span className="ui-label">Reserved / not yet wired</span>

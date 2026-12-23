@@ -204,6 +204,10 @@ export interface SetupDrawerProps {
   stylePreset: ChartPreset;
   /** Persists the next preset — the Display section edits the category, Depths the rest. */
   onStylePresetChange: (next: ChartPreset) => void;
+  /** Persisted `chart_zoom_controls`: show the bottom-right `+` / `−` buttons (Display section). */
+  zoomControls: boolean;
+  /** Persists the next zoom-buttons visibility. */
+  onZoomControlsChange: (next: boolean) => void;
   /** Persisted `units_distance` / `units_depth` / `units_speed` / `round_soundings` and the ten
    *  reserved placeholders — the Units section, the one place units are set. */
   units: SetupUnits;
@@ -220,6 +224,8 @@ export function SetupDrawer({
   onDisplayChange,
   stylePreset,
   onStylePresetChange,
+  zoomControls,
+  onZoomControlsChange,
   units,
   tides,
   chart,
@@ -345,6 +351,8 @@ export function SetupDrawer({
         onDisplayChange={onDisplayChange}
         preset={stylePreset}
         onPresetChange={onStylePresetChange}
+        zoomControls={zoomControls}
+        onZoomControlsChange={onZoomControlsChange}
       />
     );
   } else if (activeSection.id === "depths") {

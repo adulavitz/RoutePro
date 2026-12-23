@@ -157,12 +157,18 @@
   geometry layers in every category and never touch text.  `show_full_sector_lines` and
   `point_symbol_style` are persisted but **documented no-ops** (sector arcs are baked; there is one
   sprite set) — `check:view` asserts their layer group is byte-identical.  The drawer's sections
-  own the controls: Display the category, Depths the shading and contours, Text & Symbols the text
+  own the controls (it is the single source of truth for chart operations — the Settings window
+  keeps application-level preferences only and its Appearance pane only states the derived theme
+  and points at the drawer): Display the scheme, brightness, category and the map-chrome
+  zoom-buttons switch, Depths the shading and contours, Text & Symbols the text
   groups and boundary/symbol style, Chart Features the feature / cable / pipeline / Base-utility /
-  sector-line switches, Units the active chart units (and the eleven "Reserved / not yet wired"
+  sector-line switches, Charts the archive actions plus the catalog staleness threshold and the
+  automatic ENC conversion switch, Units the active chart units as compact `Toggle` rows (a
+  three-or-more-option vocabulary is a `Combobox` select when one is presented) and the eleven
+  "Reserved / not yet wired"
   placeholders — `units_height`, `units_wind_speed`, `units_temperature`, `units_pressure`,
   `units_fuel`, `position_format`, `date_format`, `time_format`, `time_zone`, `bearing_mode`,
-  `sailing_calc`, typed and validated in Rust, read by nothing yet) and Tides & Currents the two
+  `sailing_calc`, typed and validated in Rust, read by nothing yet — and Tides & Currents the two
   honest stubs; `npm run check:view` asserts every layer id is registered in the category table.
   The **specialty overlay** seam (`src/chartOverlays.ts`: `boem_blocks`, `usace_survey`) is a
   separate installed-archive path, not a chart layer: an archive of the reserved kind

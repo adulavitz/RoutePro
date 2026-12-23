@@ -286,6 +286,38 @@ function Dashboard() {
     );
   }
 
+  /** Persists the catalog staleness threshold from the drawer's Charts section (0 turns it off). */
+  function changeCatalogStaleAfterDays(next: number): void {
+    if (!Number.isFinite(next) || next < 0) return;
+    if (next === settingsRef.current.chart_stale_after_days) return;
+    void saveSettings(
+      { chart_stale_after_days: Math.trunc(next) },
+      next === 0
+        ? "Catalog staleness flag off."
+        : `Catalog entries flag stale after ${Math.trunc(next)} day(s).`,
+    );
+  }
+
+  /** Persists the automatic post-download conversion switch (drawer → Charts). */
+  function changeAutoConvert(next: boolean): void {
+    if (next === settingsRef.current.chart_conversion_auto) return;
+    void saveSettings(
+      { chart_conversion_auto: next },
+      next
+        ? "Downloaded bundles convert automatically after the download."
+        : "Downloaded bundles wait for a manual conversion run.",
+    );
+  }
+
+  /** Persists the bottom-right zoom-buttons visibility (drawer → Display). */
+  function changeZoomControls(next: boolean): void {
+    if (next === settingsRef.current.chart_zoom_controls) return;
+    void saveSettings(
+      { chart_zoom_controls: next },
+      next ? "Chart zoom buttons shown." : "Chart zoom buttons hidden — wheel and keyboard stay.",
+    );
+  }
+
   /**
    * Persists one specialty overlay's visibility switch (`show_boem_blocks` / `show_usace_survey`).
    * The acknowledgement says no overlay archive is installed, because this build cannot install
@@ -444,6 +476,9 @@ function Dashboard() {
             onStylePresetChange={changeStylePreset}
             onOpenSettings={openSettings}
             onOpenDocs={openDocs}
+            onZoomControlsChange={changeZoomControls}
+            onCatalogStaleAfterDaysChange={changeCatalogStaleAfterDays}
+            onAutoConvertChange={changeAutoConvert}
           />
         </main>
 

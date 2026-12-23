@@ -224,6 +224,12 @@ export interface ChartViewProps {
   autoConvert: boolean;
   /** Persisted `chart_zoom_controls`: show the bottom-right `+` / `−` zoom buttons on the chart. */
   zoomControls: boolean;
+  /** Persists the next zoom-buttons visibility (drawer → Display). */
+  onZoomControlsChange: (next: boolean) => void;
+  /** Persists the next catalog staleness threshold (drawer → Charts). */
+  onCatalogStaleAfterDaysChange: (next: number) => void;
+  /** Persists the next automatic-conversion switch (drawer → Charts). */
+  onAutoConvertChange: (next: boolean) => void;
   /**
    * Units for the drawer's **Units** section — the four active unit preferences plus the ten
    * reserved placeholders, and their handlers.  `depth` is also the S-52 preset's sounding unit
@@ -259,6 +265,9 @@ export function ChartView({
   catalogStaleAfterDays,
   autoConvert,
   zoomControls,
+  onZoomControlsChange,
+  onCatalogStaleAfterDaysChange,
+  onAutoConvertChange,
   units,
   tides,
   overlays,
@@ -1303,6 +1312,10 @@ export function ChartView({
             },
             scaleLock: { enabled: scaleLock.enabled, zoomBand: zoomBandFor(active) },
             onScaleLockChange: toggleScaleLock,
+            staleAfterDays: catalogStaleAfterDays,
+            onStaleAfterDaysChange: onCatalogStaleAfterDaysChange,
+            conversionAuto: autoConvert,
+            onConversionAutoChange: onAutoConvertChange,
             overlays: overlayResolutions,
             onOverlayVisibilityChange: overlays.onVisibilityChange,
           }}
@@ -1310,6 +1323,8 @@ export function ChartView({
             onOpenSettings,
             onOpenDocs,
           }}
+          zoomControls={zoomControls}
+          onZoomControlsChange={onZoomControlsChange}
         />
 
         {/* The catalog-first chart manager: a dedicated dialog opened from the Charts section,

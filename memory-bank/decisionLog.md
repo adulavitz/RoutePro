@@ -3704,3 +3704,48 @@
   Report `tile-sandbox-eval/31-phase-d-slice-e2-review.md`.
 - **Not verified:** the interactive LOOP / Mississippi Delta seam pan (the operator's gesture) and
   `npm run tauri build`; still owed from Slice D: the Overlays group visual pass.
+
+## [2026-12-23] Setup Modal Cleanup & Units Menu Finish
+
+- **Decision:** the Settings window carries **app-level preferences only** (alerts, the vessel
+  record, tray & startup).  Its four remaining chart-operational controls were evicted:
+  `chart_zoom_controls` → the drawer's **Display** section, `chart_stale_after_days` and
+  `chart_conversion_auto` → the drawer's **Charts** section (`CatalogPreferences`), and the Day /
+  Dusk / Night `RadioGroup` was dropped outright (the drawer's Display section already owns it and
+  the scheme also sets the UI theme).  `AppearancePane` keeps `theme` as a read-only `DefRow`
+  (never a `Badge` — Rule 7 §7) and two pointer paragraphs.
+  - **Rationale:** one owner for every chart operation (the drawer) instead of two surfaces that
+    can disagree; `check:telemetry` and `check:catalog` now fail if a chart control reappears in
+    Appearance, and the Settings window no longer receives the zoom-controls preference at all.
+- **Decision:** the moved controls keep their persisted fields and their writers
+  (`App.tsx` `changeZoomControls` / `changeCatalogStaleAfterDays` / `changeAutoConvert`, threaded
+  `ChartView` → `SetupDrawer` → section) — **no settings field renamed, no migration**, the
+  Rust↔TS mirror checks untouched.
+- **Decision (Units control shape):** a **two-option** unit is a compact `Toggle` row (`Distance in
+  kilometres`, `Depth and soundings in feet`, `Speed in kilometres per hour`; the off state is the
+  other identifier, both names in the `info` popover); `round_soundings` stays a `Toggle`; a
+  vocabulary of **three or more** options is a `Combobox` select when one is presented — never a
+  radio row and never a toggle.  The rule is recorded in the section doc and the rules; the
+  reserved placeholders stay **read-only rows** (no picker that nothing reads).
+  - **Rationale:** the drawer's own density convention ("Switch 12" rows) — four large radio
+    blocks were the only radios left in the drawer and read heavier than their neighbours; the
+    gate now asserts no `RadioGroup` in the Units section.
+- **Decision:** the reserved rows print the stored identifier in words — `date_format` **US Format**
+  / **ISO**, `time_format` **AM/PM (12h)** / **24-hour**, `time_zone` **System (local)** / **UTC**.
+  The **identifiers, vocabularies and defaults are unchanged** (`iso`, `locale`; `24h`, `12h`;
+  `local`, `utc`), so `DEFAULT_SETTINGS` and the Rust↔TS mirror stay byte-identical.
+  - **Rationale:** the task asked the schema and rows to "reflect" those labels; renaming the
+    identifiers would normalise saved records to a different default (Rust `normalize_choice`
+    falls back to the first entry), so only the printed names moved.  Recorded as the deliberate
+    reading.
+- **Copy fix (surfaced by E2):** the Charts section still said "one archive is drawn at a time —
+  adjacent installed archives are not stitched"; it now says the active archive owns status /
+  auto-switch / inspect and same-band neighbours are composited beside it.
+- **Verification:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings (dev tree stopped first — mistake §24); `npx tsc --noEmit` 0;
+  `check:view` 414; `check:display` 359; `check:telemetry` OK; `check:palette` OK; `check:tokens`
+  148/4; `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 — 166
+  modules, CSS 113.95 kB, JS 1,587.27 kB; `git diff --check` clean.
+  Report `tile-sandbox-eval/32-settings-cleanup-units-review.md`.
+- **Not verified:** the visual pass in the dev tree (Settings → Appearance pointer pane; drawer →
+  Display zoom switch / Charts preferences / Units toggles) and `npm run tauri build`.

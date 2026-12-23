@@ -1,7 +1,39 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Phase D Slice E2: viewport-scoped same-band cell compositing wired (2026-12-23).**
+- **HEAD (this commit) — Setup modal cleanup + Units menu finish (2026-12-23).**
+  The Settings window carries app-level preferences only; the chart's setup drawer is the single
+  source of truth for chart operations.  `AppearancePane.tsx` is now a **pointer pane** — no
+  `onChange`, a `DefRow` stating the derived theme (was a `Badge`), and pointers to the drawer's
+  Display / Charts / Units sections — and the four chart controls it held moved into the drawer:
+  `chart_zoom_controls` (`Show zoom buttons` `Toggle` + `SetupInfoPopover`) → **Display**
+  (`SetupDisplaySection`, props threaded `SetupDrawer` → `ChartView` → `App`),
+  `chart_stale_after_days` (numeric draft committing on blur/Enter) and `chart_conversion_auto`
+  (`Convert downloaded bundles automatically` `Toggle`) → **Charts** (`SetupChartsSection`, new
+  `CatalogPreferences` sub-component); `App.tsx` gained `changeZoomControls`,
+  `changeCatalogStaleAfterDays`, `changeAutoConvert`.  The Charts scope note that still said
+  "one archive is drawn at a time … not stitched" now states the composited same-band behaviour
+  (E2 copy fix).  `SetupUnitsSection.tsx`: the three 2-option units are compact **`Toggle`** rows
+  ("Distance in kilometres" / "Depth and soundings in feet" / "Speed in kilometres per hour", the
+  off state the other identifier, both names in the `info` popover) with `Round soundings` staying
+  a `Toggle`; the 3+ option rule (a `Combobox` select when one is presented — never a radio row)
+  is recorded in the section doc and the rules; the reserved rows print `date_format` as
+  **US Format** / **ISO**, `time_format` as **AM/PM (12h)** / **24-hour** and `time_zone` as
+  **System (local)** / **UTC** (identifiers, vocabularies and defaults untouched — zero SQLite
+  migration, the Rust↔TS mirror checks unchanged).  Gates: `check:telemetry` (Units toggles +
+  no `RadioGroup`, the printed labels, compact-row checks, the drawer's Display/Charts controls,
+  an expanded AppearancePane negative list + pointer positives), `check:catalog` (staleness /
+  conversion / zoom moved from Appearance to Charts / Display with App + ChartView wiring, the
+  old Appearance/`SettingsWindow` zoom assertions inverted); `check:settings` unchanged (6 tabs).
+  Rules/docs: `ui-standards` §4c/§4d, `MASTER_GUARDRAILS` Rule 7, `tauri-standards` Rule 7,
+  `AGENTS.md`, the user-help getting-started page.  Gates: `cargo test --lib` **259 passed / 0
+  failed / 2 ignored**; `cargo check --all-targets` 0 warnings (dev tree stopped first); `tsc` 0;
+  `check:view` 414; `check:display` 359; `check:telemetry` / `check:palette` / `check:symbols` /
+  `check:catalog` OK; `check:tokens` 148/4; `check:settings` 6; `npm run build` OK (166 modules,
+  CSS 113.95 kB, JS 1,587.27 kB); `git diff --check` clean.  Report
+  `tile-sandbox-eval/32-settings-cleanup-units-review.md`.  Owed: the visual pass in the running
+  dev tree (Settings → Appearance, drawer → Display / Charts / Units) and `npm run tauri build`.
+- **Prior HEAD `948678b` — Phase D Slice E2: viewport-scoped same-band cell compositing wired (2026-12-23).**
   `chartComposite.selectCompositedCells` now drives the map.  `chartDisplayPlan.ts`:
   `DisplayInput.compositedCellIds` (the previous set — sticky slots + zoom deadband) →
   `DisplayPlan.compositedCellIds` in rank order, in `planKey`, in `diffDisplayPlan` (membership

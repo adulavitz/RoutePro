@@ -1,22 +1,32 @@
+import { useEffect, useState } from "react";
+
 import type { ZoomBand } from "../chartDisplayPlan";
 import type { ChartOverlayId, ChartOverlayResolution } from "../chartOverlays";
 import type { ChartDisplay } from "../chartPalette";
 import { coverageNotice, type ChartCoverageState } from "../chartTelemetry";
 import type { ChartArchiveInfo } from "../types";
 import { SetupInfoPopover } from "./SetupInfoPopover";
-import { Button, Toggle, ToggleList } from "./ui";
+import { Button, Input, Toggle, ToggleList } from "./ui";
 
 /**
  * SetupChartsSection.tsx — the wired **Charts** section of `SetupDrawer`.
  *
  * This is the home the retired in-flow chart bar and note moved into: the archive identity and
  * its full record (kind, datum, layers, palette, data source) as definition rows, the coverage
- * sentence, the single-active-chart scope note (one archive is drawn at a time; the others stay
- * as coverage outlines), the session scale lock, and the archive actions — `Chart catalog…`
- * (opens the catalog-first manager, `ChartCatalogModal`), `Install chart archive file…` (the
- * native picker — installs into the inventory and activates), and `Return to chart`.  The state
- * itself stays in `ChartView` — `ChartArchiveInfo` / coverage / busy are handed down as props, so
- * this section never moves the map and never decides what the chart shows (M1).
+ * sentence, the single-active-chart scope note (one archive owns status and auto-switch; the rest
+ * are coverage outlines, and same-band neighbours may be composited beside it), the session scale
+ * lock, the archive actions — `Chart catalog…` (opens the catalog-first manager,
+ * `ChartCatalogModal`), `Install chart archive file…` (the native picker — installs into the
+ * inventory and activates), and `Return to chart` — and the two **catalog / ENC preferences**:
+ * the catalog staleness threshold (days; 0 turns the stale flag off) and the automatic post-
+ * download conversion switch.  Those two are the controls the Settings window's Appearance pane
+ * used to carry: the drawer is the single source of truth for chart operations.  The state
+ * itself stays in `ChartView`/`App.tsx` — `ChartArchiveInfo` / coverage / busy are handed down as
+ * props, so this section never moves the map and never decides what the chart shows (M1).
+ *
+ * The only local state is the staleness **numeric draft** (the `SetupDepthsSection` precedent):
+ * the field never rewrites what is being typed, digits only, and it commits on blur or Enter —
+ * Rust clamps the authoritative value on save and the shell adopts the reply.
  *
  * What the chart *draws* (fairway highlight, cables, pipelines, Base utilities, light sectors) is
  * the separate **Chart Features** section (`SetupChartFeaturesSection`) — an archive record and a
@@ -46,6 +56,14 @@ export interface SetupChartArchive {
   scaleLock: { enabled: boolean; zoomBand: ZoomBand | null };
   /** Enables/disables the session scale lock (the toggle is disabled when no band is recorded). */
   onScaleLockChange: (next: boolean) => void;
+  /** Persisted `chart_stale_after_days`: days before a catalog entry is flagged stale; 0 = off. */
+  staleAfterDays: number;
+  /** Persists the next staleness threshold (Rust clamps; the reply is authoritative). */
+  onStaleAfterDaysChange: (next: number) => void;
+  /** Persisted `chart_conversion_auto`: start conversion right after a bundle download. */
+  conversionAuto: boolean;
+  /** Persists the next automatic-conversion switch. */
+  onConversionAutoChange: (next: boolean) => void;
   /**
    * The specialty overlays (`chartOverlays`) resolved against the installed inventory: one row per
    * adapter — `not-installed` (no archive of its kind is installed) or installed, with its
@@ -126,6 +144,71 @@ export interface SetupChartsSectionProps extends SetupChartArchive {
   display: ChartDisplay;
 }
 
+/**
+ * The catalog / ENC preferences: the staleness threshold as a controlled numeric draft (digits
+ * only, commits on blur or Enter — a typo restores the persisted value instead of saving a
+ * guess) and the automatic post-download conversion switch as a compact toggle row whose
+ * explanation lives in the `ⓘ` popover.
+ */
+function CatalogPreferences({
+  staleAfterDays,
+  onStaleAfterDaysChange,
+  conversionAuto,
+  onConversionAutoChange,
+}: Pick<
+  SetupChartArchive,
+  "staleAfterDays" | "onStaleAfterDaysChange" | "conversionAuto" | "onConversionAutoChange"
+>) {
+  const [staleDraft, setStaleDraft] = useState(String(staleAfterDays));
+  useEffect(() => {
+    setStaleDraft(String(staleAfterDays));
+  }, [staleAfterDays]);
+
+  function commitStale(): void {
+    const trimmed = staleDraft.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      // Digits only: "12abc" is a typo, not 12 days — the field restores the persisted value.
+      setStaleDraft(String(staleAfterDays));
+      return;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (parsed !== staleAfterDays) onStaleAfterDaysChange(parsed);
+  }
+
+  return (
+    <>
+      <Input
+        label="Catalog staleness (days)"
+        inputMode="numeric"
+        mono
+        value={staleDraft}
+        onChange={(event) => setStaleDraft(event.target.value)}
+        onBlur={commitStale}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commitStale();
+          }
+        }}
+        hint="Days before a catalog entry is flagged stale in the chart catalog. 0 turns the flag off; nothing checks it unless the catalog is opened."
+      />
+      <ToggleList label="ENC bundle conversion">
+        <Toggle
+          title="Convert downloaded bundles automatically"
+          info={
+            <SetupInfoPopover
+              title="Automatic conversion"
+              detail="Off: open the conversion modal manually and watch the live log. On: start conversion right after a bundle download (the log stays visible during bring-up). Installing the converted archive always stays a manual step."
+            />
+          }
+          checked={conversionAuto}
+          onChange={onConversionAutoChange}
+        />
+      </ToggleList>
+    </>
+  );
+}
+
 export function SetupChartsSection({
   active,
   activeKind,
@@ -138,6 +221,10 @@ export function SetupChartsSection({
   display,
   scaleLock,
   onScaleLockChange,
+  staleAfterDays,
+  onStaleAfterDaysChange,
+  conversionAuto,
+  onConversionAutoChange,
   overlays,
   onOverlayVisibilityChange,
 }: SetupChartsSectionProps) {
@@ -153,6 +240,12 @@ export function SetupChartsSection({
         <Button variant="primary" radius="lg" block disabled={busy} onClick={onInstall}>
           Install chart archive file…
         </Button>
+        <CatalogPreferences
+          staleAfterDays={staleAfterDays}
+          onStaleAfterDaysChange={onStaleAfterDaysChange}
+          conversionAuto={conversionAuto}
+          onConversionAutoChange={onConversionAutoChange}
+        />
         {overlayRows(overlays, onOverlayVisibilityChange)}
       </div>
     );
@@ -219,9 +312,10 @@ export function SetupChartsSection({
       {coverage !== "in" ? <p className="ui-hint">{coverageNotice(active, coverage)}</p> : null}
 
       <p className="ui-hint">
-        One chart archive is drawn at a time — the active archive. Adjacent installed archives are
-        not stitched: they stay on the map as coverage outlines, the view auto-switches to a
-        better-fitting one, and the chart catalog&apos;s Use switches the active chart.
+        The active archive is the one chart that owns status, auto-switch and click-to-inspect.
+        Installed archives of the same band that the view shows are composited beside it, so a
+        feature that crosses a cell edge draws continuously; charts of another band stay on the map
+        as coverage outlines.
       </p>
 
       <Toggle
@@ -245,6 +339,13 @@ export function SetupChartsSection({
           Install chart archive file…
         </Button>
       </div>
+
+      <CatalogPreferences
+        staleAfterDays={staleAfterDays}
+        onStaleAfterDaysChange={onStaleAfterDaysChange}
+        conversionAuto={conversionAuto}
+        onConversionAutoChange={onConversionAutoChange}
+      />
 
       {overlayRows(overlays, onOverlayVisibilityChange)}
     </div>

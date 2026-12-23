@@ -11,7 +11,9 @@
  *      only through `safeInvokeDetailed` in `src/chart.ts`; no direct `invoke` / `fetch` in src.
  *   4. **UI wiring.**  `ChartCatalogModal` composes the approved UI primitives (Modal, Combobox,
  *      Checkbox, RadioGroup, Spinner, Toast), with no inline style or raw colour; `ChartView`
- *      mounts it; `SetupChartsSection` opens it; App passes the threshold; Appearance edits it.
+ *      mounts it; `SetupChartsSection` opens it; App passes the threshold; the drawer's Charts
+ *      section edits the staleness threshold and the automatic-conversion switch, the drawer's
+ *      Display section the zoom-buttons switch (the Appearance pane keeps no chart control).
  *   5. **Style slots.**  `CHART_STYLE_SLOTS` names the four reserved anchors and `buildChartStyle`
  *      composes its layers through `CHART_STYLE_SLOT_ORDER`.
  *
@@ -874,25 +876,44 @@ if (!appTsx.includes("catalogStaleAfterDays={settings.chart_stale_after_days}"))
   fail("App.tsx must pass the persisted staleness threshold to ChartView");
 }
 const appearance = read("src/components/settings/AppearancePane.tsx");
-for (const needle of ["Catalog staleness (days)", "chart_stale_after_days"]) {
-  if (!appearance.includes(needle)) fail(`AppearancePane.tsx must provide ${needle}`);
+const chartsSection = read("src/components/SetupChartsSection.tsx");
+const displaySection = read("src/components/SetupDisplaySection.tsx");
+// The catalog / ENC preferences moved out of the Settings window into the drawer's Charts section
+// (the drawer is the single source of truth for chart operations); the Appearance pane keeps no
+// chart control and no longer receives the zoom-controls preference.
+for (const needle of ["Catalog staleness (days)", "staleAfterDays", "chart_stale_after_days"]) {
+  if (!chartsSection.includes(needle) && !appTsx.includes(needle)) {
+    fail(`the drawer's Charts section must own the catalog staleness control (${needle})`);
+  }
 }
-for (const needle of ["chart_conversion_auto", "Convert downloaded bundles automatically"]) {
-  if (!appearance.includes(needle)) fail(`AppearancePane.tsx must provide ${needle}`);
+for (const needle of ["Convert downloaded bundles automatically", "conversionAuto"]) {
+  if (!chartsSection.includes(needle)) {
+    fail(`SetupChartsSection.tsx must provide ${needle}`);
+  }
 }
 if (!appTsx.includes("autoConvert={settings.chart_conversion_auto}")) {
   fail("App.tsx must pass the persisted conversion preference to ChartView");
 }
+if (!appTsx.includes("onAutoConvertChange={changeAutoConvert}")) {
+  fail("App.tsx must hand the automatic-conversion writer to ChartView (drawer → Charts)");
+}
+if (!appTsx.includes("onCatalogStaleAfterDaysChange={changeCatalogStaleAfterDays}")) {
+  fail("App.tsx must hand the catalog staleness writer to ChartView (drawer → Charts)");
+}
 if (!appTsx.includes("zoomControls={settings.chart_zoom_controls}")) {
   fail("App.tsx must pass the persisted zoom-controls visibility to ChartView");
+}
+if (!appTsx.includes("onZoomControlsChange={changeZoomControls}")) {
+  fail("App.tsx must hand the zoom-buttons writer to ChartView (drawer → Display)");
 }
 if (!chartView.includes("autoConvert={autoConvert}")) {
   fail("ChartView.tsx must pass autoConvert to ChartCatalogModal");
 }
 // `chart_zoom_controls`: the persisted visibility switch for the bottom-right `+` / `−` buttons —
-// Rust field + default, the `src/types.ts` mirror, the Appearance toggle and the ChartView prop.
-for (const needle of ["chart_zoom_controls", "Show zoom buttons"]) {
-  if (!appearance.includes(needle)) fail(`AppearancePane.tsx must provide ${needle}`);
+// Rust field + default, the `src/types.ts` mirror, the drawer's Display toggle and the ChartView
+// prop.
+for (const needle of ["zoomControls", "Show zoom buttons"]) {
+  if (!displaySection.includes(needle)) fail(`SetupDisplaySection.tsx must provide ${needle}`);
 }
 for (const needle of ["pub chart_zoom_controls: bool", "chart_zoom_controls: true"]) {
   if (!read("src-tauri/src/settings.rs").includes(needle)) {
@@ -902,11 +923,31 @@ for (const needle of ["pub chart_zoom_controls: bool", "chart_zoom_controls: tru
 for (const needle of ["chart_zoom_controls: boolean;", "chart_zoom_controls: true,"]) {
   if (!typesTs.includes(needle)) fail(`src/types.ts is missing ${needle} (zoom-controls mirror)`);
 }
-if (!read("src/SettingsWindow.tsx").includes("zoomControls={settings.chart_zoom_controls}")) {
-  fail("SettingsWindow.tsx must pass the persisted zoom-controls visibility to AppearancePane");
-}
 if (!chartView.includes("zoomControls &&") || !chartView.includes("zoomBy(")) {
   fail("ChartView.tsx must gate the zoom buttons on the persisted visibility and zoom through the map");
+}
+for (const needle of [
+  "staleAfterDays: catalogStaleAfterDays",
+  "onStaleAfterDaysChange: onCatalogStaleAfterDaysChange",
+  "conversionAuto: autoConvert",
+  "onConversionAutoChange: onAutoConvertChange",
+]) {
+  if (!chartView.includes(needle)) {
+    fail(`ChartView.tsx must hand the catalog / ENC preferences to the drawer's Charts section (${needle})`);
+  }
+}
+for (const needle of ["zoomControls={zoomControls}", "onZoomControlsChange={onZoomControlsChange}"]) {
+  if (!chartView.includes(needle)) {
+    fail(`ChartView.tsx must hand the zoom-buttons switch to SetupDrawer (${needle})`);
+  }
+}
+for (const gone of ["chart_stale_after_days", "chart_conversion_auto", "chart_zoom_controls", "zoomControls"]) {
+  if (appearance.includes(gone)) {
+    fail(`AppearancePane.tsx must not carry the chart-operational control "${gone}" — the drawer owns it`);
+  }
+}
+if (read("src/SettingsWindow.tsx").includes("zoomControls=")) {
+  fail("SettingsWindow.tsx must not pass the zoom-controls preference to AppearancePane — the drawer owns the switch");
 }
 // `chart_conversion_auto` must reach the pipeline it claims to drive: the catalog has to
 // destructure the prop and forward it, and ChartPipelineModal has to read it — a bare interface

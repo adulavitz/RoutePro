@@ -2825,3 +2825,46 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Owed:** the interactive LOOP / Mississippi Delta seam pan (operator gesture) and
   `npm run tauri build`; `MAX_TILE_CACHE_SIZE` / `MAX_TILE_CACHE_ZOOM_LEVELS` raise stays an E3
   item (no eviction evidence yet).
+
+## What Works & Verified Gates — Setup modal cleanup + Units menu finish (2026-12-23)
+
+- [x] **Settings window → app-level preferences only.**  `AppearancePane.tsx` rewritten as a
+  pointer pane: props `{ theme }` only (no `onChange` / `saving`), a `DefRow` "Application theme"
+  (was a `Badge`), and pointers to the drawer's **Display** (scheme, brightness, category, zoom
+  buttons), **Charts** (archives, catalog, staleness, ENC conversion) and **Units** sections;
+  `SettingsWindow.tsx` renders `<AppearancePane theme={theme} />` and passes it no zoom-controls
+  preference.
+- [x] **Evicted controls found a drawer home.**  `SetupDisplaySection` — `Show zoom buttons`
+  (`Toggle` + `SetupInfoPopover`, `zoomControls` / `onZoomControlsChange` props threaded through
+  `SetupDrawer` and `ChartView`); `SetupChartsSection` — `CatalogPreferences` sub-component with
+  the `Catalog staleness (days)` numeric draft (digits only, commits on blur / Enter, a typo
+  restores the persisted value) and the `Convert downloaded bundles automatically` `Toggle`
+  (`staleAfterDays` / `conversionAuto` + writers, both branches of the section); `App.tsx` gained
+  `changeZoomControls`, `changeCatalogStaleAfterDays`, `changeAutoConvert` (each its own
+  acknowledgement, no-op when unchanged).
+- [x] **Charts copy fix:** the "one archive is drawn at a time … not stitched" note now describes
+  the active archive + composited same-band neighbours (E2 changed the behaviour, not the note
+  until now).
+- [x] **Units section finish:** `units_distance` / `units_depth` / `units_speed` are compact
+  `Toggle` rows (`Distance in kilometres`, `Depth and soundings in feet`, `Speed in kilometres per
+  hour`; off = the other identifier; both names in the `info` popover), `Round soundings` stays a
+  `Toggle`; the 3+ option rule (`Combobox` select when one is presented) is recorded in the
+  section doc; reserved rows print `US Format` / `ISO`, `AM/PM (12h)` / `24-hour`,
+  `System (local)` / `UTC`.  Identifiers, vocabularies and defaults unchanged — no migration, the
+  Rust↔TS mirror checks untouched.
+- [x] **Gates:** `check:telemetry` — Units needles (toggle titles, printed labels, no `RadioGroup`,
+  no inline `description` on a `Toggle`, the `Combobox` rule recorded), Display zoom-switch and
+  Charts staleness/conversion needles + compact-row checks, the AppearancePane negative list
+  extended to every evicted chart control with pointer positives; `check:catalog` — the staleness
+  / conversion / zoom assertions moved from Appearance to Charts / Display plus App and ChartView
+  wiring, the old `SettingsWindow` zoom assertion inverted; `check:settings` 6 (unchanged).
+- [x] **Rules / docs:** `ui-standards` §4c (app-level-only bullet) + §4d (Display / Charts / Units
+  rows, Switch note), `MASTER_GUARDRAILS` Rule 7, `tauri-standards` Rule 7, `AGENTS.md`
+  preferences row, `docs-site/docs/user-help/getting-started.md` §3.
+- **Gates:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (dev tree stopped first, mistake §24); `npx tsc --noEmit` 0; `check:view` **414**;
+  `check:display` **359**; `check:telemetry` OK; `check:palette` OK; `check:tokens` **148/4**;
+  `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 — 166 modules,
+  CSS 113.95 kB, JS 1,587.27 kB (docs rebuilt); `git diff --check` clean.
+- **Owed:** the visual pass in the restarted dev tree (Settings → Appearance; drawer → Display /
+  Charts / Units) and `npm run tauri build`.

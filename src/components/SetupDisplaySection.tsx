@@ -9,7 +9,8 @@ import {
 } from "../chartPalette";
 import type { ChartPreset } from "../chartPreset";
 import type { DisplayCategory } from "../types";
-import { RadioGroup, Slider, type RadioOption } from "./ui";
+import { SetupInfoPopover } from "./SetupInfoPopover";
+import { RadioGroup, Slider, Toggle, ToggleList, type RadioOption } from "./ui";
 
 /**
  * SetupDisplaySection.tsx — the wired **Display** section of `SetupDrawer`.
@@ -32,6 +33,12 @@ import { RadioGroup, Slider, type RadioOption } from "./ui";
  *
  * The display category is the S-52 Base / Standard / Other filter (`chartPreset`): Base is
  * always drawn — it is the chart's essentials — and Standard / Other add detail on top of it.
+ *
+ * The map-chrome switch — the bottom-right `+` / `−` zoom buttons (`chart_zoom_controls`) — also
+ * lives here: it is what the chart surface shows, not a chart's own data.  It is the control the
+ * Settings window's Appearance pane used to carry; the drawer is the single source of truth for
+ * chart operations.  The wheel, the keyboard `+`/`−` and the HUD readout stay available when the
+ * buttons are hidden.
  */
 
 const SCHEME_OPTIONS: ReadonlyArray<RadioOption<ColorScheme>> = [
@@ -52,6 +59,10 @@ export interface SetupDisplaySectionProps {
   /** The persisted S-52 preset — this section edits its display category only. */
   preset: ChartPreset;
   onPresetChange: (next: ChartPreset) => void;
+  /** Persisted `chart_zoom_controls`: show the bottom-right `+` / `−` buttons on the chart. */
+  zoomControls: boolean;
+  /** Persists the next zoom-buttons visibility. */
+  onZoomControlsChange: (next: boolean) => void;
 }
 
 export function SetupDisplaySection({
@@ -59,6 +70,8 @@ export function SetupDisplaySection({
   onDisplayChange,
   preset,
   onPresetChange,
+  zoomControls,
+  onZoomControlsChange,
 }: SetupDisplaySectionProps) {
   const range = brightnessRange(display.scheme);
   const brightnessLocked = range.min === range.max;
@@ -105,6 +118,19 @@ export function SetupDisplaySection({
         and chart text. Other adds the remaining detail. The chart rebuilds when the category
         changes.
       </p>
+      <ToggleList label="Map controls">
+        <Toggle
+          title="Show zoom buttons"
+          info={
+            <SetupInfoPopover
+              title="Show zoom buttons"
+              detail="Show the circular + and − buttons in the bottom-right corner of the chart. Off hides them; the wheel, keyboard +/− and the HUD zoom readout stay available."
+            />
+          }
+          checked={zoomControls}
+          onChange={onZoomControlsChange}
+        />
+      </ToggleList>
     </div>
   );
 }

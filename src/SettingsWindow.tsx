@@ -139,17 +139,7 @@ export default function SettingsWindow() {
   function renderPane(): ReactNode {
     switch (tab) {
       case "appearance":
-        return (
-          <AppearancePane
-            theme={theme}
-            chartScheme={settings.chart_scheme}
-            staleAfterDays={settings.chart_stale_after_days}
-            conversionAuto={settings.chart_conversion_auto}
-            zoomControls={settings.chart_zoom_controls}
-            onChange={(patch) => void applySettings(patch)}
-            saving={saving}
-          />
-        );
+        return <AppearancePane theme={theme} />;
       case "alerts":
         return (
           <AlertsPane settings={settings} onChange={(p) => void applySettings(p)} saving={saving} />
