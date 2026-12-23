@@ -47,6 +47,7 @@ export const CHART_TOKEN_ROLES = {
   symbolStarboard: "--chart-symbol-starboard",
   symbolSpecial: "--chart-symbol-special",
   area: "--chart-area",
+  fairwayHighlight: "--chart-fairway-highlight",
   text: "--chart-text",
   haloLight: "--chart-halo-light",
   haloDark: "--chart-halo-dark",
@@ -121,6 +122,7 @@ export const CONTRAST_FLOORS: Partial<Record<ChartColorRole, number>> = {
   symbolStarboard: 1.5,
   symbolSpecial: 1.5,
   area: 1.5,
+  fairwayHighlight: 1.5,
   land: 1.15,
   contour: 1.25,
 };
@@ -270,6 +272,7 @@ export function resolvePalette(base: ChartPalette, display: ChartDisplay): Chart
     "symbolStarboard",
     "symbolSpecial",
     "area",
+    "fairwayHighlight",
   ] as const) {
     const floor = target(role, CONTRAST_FLOORS[role] ?? 1);
     palette[role] = ensureContrast(dim(base[role], factor), sea, floor);

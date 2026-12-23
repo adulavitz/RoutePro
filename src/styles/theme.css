@@ -131,6 +131,13 @@
   --chart-symbol-starboard: #ea5471; /* S-52 CHRED — Region B starboard hand */
   --chart-symbol-special: #e1e139; /* S-52 CHYLW — special purpose marks */
   --chart-area: #a321a3; /* S-52 magenta — fairway / TSS / anchorage / pipeline areas */
+  /* The safety-fairway highlight (`highlight_safety_fairways`): the regulated-area magenta as a
+     line role, deeper at day so it reads over the area fill it sits on and lifted at dusk / night
+     — the `--chart-area` night value (#280828) is 1.16:1 against black and would make an
+     emphasised fairway invisible.  Measured against each scheme's sea: day 6.19:1, dusk 2.61:1,
+     night 1.68:1 (the 1.5 floor still holds when the dusk dimmer is at its 35% floor).  Neither
+     value is neon. */
+  --chart-fairway-highlight: #940f94;
   --chart-text: #000000; /* CHBLK */
   --chart-halo-light: rgba(255, 255, 255, 0.9); /* halo under dark ink */
   --chart-halo-dark: rgba(0, 0, 0, 0.85); /* halo under light ink */
@@ -225,6 +232,7 @@
   --chart-symbol-starboard: #9b3549;
   --chart-symbol-special: #8b8b1f;
   --chart-area: #6b156b;
+  --chart-fairway-highlight: #8a1c8a;
   --chart-text: #dde7ec;
   --chart-hud-surface: #0f1b21;
 }
@@ -245,6 +253,7 @@
   --chart-symbol-starboard: #390e16;
   --chart-symbol-special: #323206;
   --chart-area: #280828;
+  --chart-fairway-highlight: #5a145a;
   --chart-text: #aab7bf;
   --chart-hud-surface: #0e1519;
 }

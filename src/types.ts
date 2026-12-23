@@ -81,6 +81,10 @@ export interface AppSettings {
   text_other: boolean;
   /** Show the overscale notice when the view is zoomed past the active chart's native `max_zoom`. */
   show_overscale: boolean;
+  /** Highlight the safety fairway / TSS classes (`FAIRWY`, `TSSLPT`, `TSSBND`, `TSEZNE`, `DWRTPT`) as a bold dashed regulated-area line. */
+  highlight_safety_fairways: boolean;
+  /** Admit the utility classes (pipelines, cables) into Display Base, where the measured hide-list drops them by default. */
+  allow_base_utilities: boolean;
   /** Boundary symbolisation: `plain` (as charted) or `symbolized` (dash-dot on the measured `bnd` flag). */
   boundary_style: BoundaryStyle;
   /** Point-symbol presentation — persisted, a documented no-op until a second sprite set exists. */
@@ -122,6 +126,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   show_light_descriptions: true,
   text_other: true,
   show_overscale: true,
+  highlight_safety_fairways: false,
+  allow_base_utilities: false,
   boundary_style: "plain",
   point_symbol_style: "simplified",
   alerts_enabled: true,

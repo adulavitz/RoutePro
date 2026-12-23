@@ -1,7 +1,35 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (uncommitted) — Phase D Slice 3: mariner display toggles, separate pipeline/cable
+- **HEAD (this commit) — Phase D Slice A: Chart Features section + safety-fairway highlight
+  (2026-12-23).**  Two new persisted `AppSettings` toggles, both `false` (no SQLite migration, 2
+  Rust tests → `cargo test --lib` 252): `highlight_safety_fairways` and `allow_base_utilities`.
+  Measured first (14 installed MLT archives, 14 decoded tiles, 365 `lines` features): `FAIRWY` 7
+  lines + 2 text, `TSSLPT` / `TSSBND` / `TSEZNE` / `DWRTPT` 0 in the sample (`TSSLPT`/`TSSBND` are
+  in the earlier 90-archive pass; `TSEZNE`/`DWRTPT` are the S-57 TSS-zone and deep-water-route-part
+  classes the task names).  `MLT_FAIRWAY_CLASSES` + `MLT_FAIRWAY_HIGHLIGHT_DASH [4,2]` drive a new
+  `mlt-lines-fairway` layer (filter `["in", class, literal]`), painted with a **new palette role**
+  `--chart-fairway-highlight` (`#940f94` / `#8a1c8a` / `#5a145a`; measured 6.19 / 2.61 / 1.68 :1
+  against each sea — `--chart-area` night is 1.16:1 and would be invisible), drawn in every category
+  (an explicit emphasis) and mirrored by `mlt-backdrop-*`.  `baseClassHideList(toggles)` is the one
+  override that drops the four utility classes from the Base hide-list when
+  `allow_base_utilities` is on, and `buildChartStyle` admits the converted-NOAA `pipeline-*` layers
+  in Base through `isUtilityChartLayer`.  Both toggles enter `stylePresetKey` (reconcile rebuild) and
+  `stylePresetSettingsPatch` (16 → 18 fields).  Drawer: new `SetupChartFeaturesSection` as the sixth
+  wired section `chart-features` (three labelled `ToggleList` groups — Safety fairways / Cables and
+  pipelines / Light sectors); `SetupChartsSection` keeps the archive record, scale lock and actions.
+  **Review caught a blocking miss:** `App.tsx`'s `stylePresetFromSettings({…})` never mapped the two
+  new settings (a toggle that saves and does nothing); fixed, plus a new `check:view` round-trip
+  gate that asserts every patch key is mapped.  Gates: `cargo test --lib` **252 passed / 0 failed /
+  2 ignored**; `cargo check --all-targets` 0 warnings; `tsc` 0; `check:view` **366**; `check:display`
+  **308**; `check:telemetry`/`check:palette`/`check:symbols`/`check:catalog` OK; `check:tokens` 148/4;
+  `check:settings` 6; `npm run build` OK (162 modules, CSS 113.53 kB, JS 1,563.47 kB);
+  `git diff --check` clean.  Review: `ocr review` unavailable → `ocr delegate` + self-review, report
+  `tile-sandbox-eval/26-phase-d-slice-a-review.md`.  Remaining Phase D backlog: the Oil & Gas
+  lease-block transparent inspectable overlay + Weather view mode.  Owed: restart `npm run tauri:dev`
+  for the visual pass (the operator's session was stopped for the Cargo gates — mistake §24) +
+  `npm run tauri build`.
+- **Prior HEAD `d300a56` — Phase D Slice 3: mariner display toggles, separate pipeline/cable
   switches, boundary style, overscale notice (2026-12-22).**  Measured first (90 MLT archives,
   9,164 features): `bnd` is a boolean boundary flag on the route/area boundary classes;
   `ls_style` is a line-style id (not sectors); `display_category` 0/1/2 is unmappable (unused);

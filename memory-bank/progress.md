@@ -2508,3 +2508,60 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `tile-sandbox-eval/25-phase-d-slice3-review.md`.
 - **Not run:** `npm run tauri:dev` visual pass (pipelines/cables off, text groups, boundary style,
   overscale notice, the new drawer controls) and `npm run tauri build`.
+
+## What Works & Verified Gates — Phase D Slice A: Chart Features section + safety-fairway highlight (2026-12-23)
+
+- [x] **Settings (no SQLite migration):** `highlight_safety_fairways` and `allow_base_utilities`,
+  both `false` by default, on the container `#[serde(default)]` — an older `settings.json` still
+  loads with both off.  Constants `HIGHLIGHT_SAFETY_FAIRWAYS_DEFAULT` /
+  `ALLOW_BASE_UTILITIES_DEFAULT`; **2 new Rust tests** (`cargo test --lib` 250 → 252) pin the legacy
+  default and a true/false round-trip.  Mirrored in `src/types.ts` (`AppSettings` +
+  `DEFAULT_SETTINGS`).
+- [x] **Preset:** `ChartToggles` gains `highlightSafetyFairways` / `allowBaseUtilities`;
+  `stylePresetFromSettings` maps `highlight_safety_fairways` / `allow_base_utilities`;
+  `stylePresetKey` carries both bits (a flip is a `reconcile` rebuild — `check:display` asserts it);
+  `stylePresetSettingsPatch` is now an **18-field** patch and `App.tsx`'s
+  `stylePresetFromSettings({…})` call maps all 18 (a new `check:view` round-trip guard fails on an
+  unmapped patch key).
+- [x] **Safety-fairway highlight:** measured first — 14 installed MLT archives, 14 decoded tiles,
+  365 `lines` features: `FAIRWY` 7 lines + 2 text, `TSSLPT` / `TSSBND` / `TSEZNE` / `DWRTPT` 0 in
+  the sample (the Base hide-list pass measured `TSSLPT`/`TSSBND`; `TSEZNE`/`DWRTPT` are the S-57
+  TSS-zone and deep-water-route-part classes named by the task).  `MLT_FAIRWAY_CLASSES` = those
+  five; `MLT_FAIRWAY_HIGHLIGHT_DASH = [4, 2]`; `mlt-lines-fairway` sits after `lines-dashed` and
+  before `lines-boundary` / `lines-safety`, filter `["in", class, literal]`, paint
+  `palette.fairwayHighlight` (new role), width `10 → 2.4 / 14 → 4`, opacity 0.95 (0.55 underlay).
+  It is **not** `baseClassFiltered` — an explicit emphasis draws in Base too.  Registered
+  `display_base`; the `mlt-backdrop-*` tier mirrors it.
+- [x] **Palette:** new `--chart-fairway-highlight` role (`#940f94` day / `#8a1c8a` dusk / `#5a145a`
+  night) + docs mirror; `CONTRAST_FLOORS.fairwayHighlight = 1.5`, in the dimmer loop and the gate's
+  `FLOORED`.  Measured against each sea: day 6.19:1, dusk 2.61:1, night 1.68:1 (dusk at the 35 %
+  floor 1.51 ≥ 1.5); `--chart-area` night is 1.16:1, which is why the role is its own token and
+  not an alias.  No neon.
+- [x] **Base utilities override:** `baseClassHideList(toggles)` returns `MLT_BASE_HIDDEN_CLASSES`
+  untouched by default and drops exactly the four utility classes (`PIPSOL`/`PIPARE`/`CBLSUB`/
+  `CBLOHD`) when `allow_base_utilities` is on; `buildChartStyle` additionally admits the converted-
+  NOAA `pipeline-*` layers in Base (`isUtilityChartLayer`, prefix rule).  The pipeline / cable
+  switches still gate paint, so "inspect in Base" and "hide by switch" compose; Standard and Other
+  keep byte-identical layers.
+- [x] **Drawer UI:** new `SetupChartFeaturesSection` (three labelled `ToggleList` groups — *Safety
+  fairways*, *Cables and pipelines* (cables, pipelines, allow Base utilities), *Light sectors*),
+  mounted by `SetupDrawer` as the sixth wired section `chart-features` between Text & Symbols and
+  Charts; `SetupChartsSection` keeps the archive record, the scale lock and the actions and its
+  `preset` / `onPresetChange` props are gone.  Curated set only — no new CSS, no token, no inline
+  style.  Prose surfaces updated: `AGENTS.md` chart-preset row, `.cline/rules/ui-standards.md` §4d
+  (five → six sections), `.cline/rules/tauri-standards.md` Rule 7.
+- **Gates:** `cargo test --lib` **252 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (the operator's `tauri dev` tree — PID 59976 + cargo/tauri-cli/npm/vite nodes —
+  stopped first, mistake §24); `npx tsc --noEmit` 0; `check:view` **366** (was 355);
+  `check:display` **308** (was 306); `check:telemetry` OK (Chart Features section wiring + negative
+  assertion on Charts); `check:palette` OK (18 scheme roles + 4 fixed); `check:tokens` **148/4**;
+  `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 — 162 modules,
+  CSS 113.53 kB, JS 1,563.47 kB, docs 40 files / 0.89 MB; `git diff --check` clean.
+- **Review:** `ocr review` unavailable (OpenRouter not configured) → `ocr delegate preview`
+  (15 files, +573 / −87) + `ocr delegate rule` + manual pass; **1 blocking finding** — `App.tsx`
+  never mapped the two new settings (a toggle that saves and does nothing; `tsc` blind to it) —
+  fixed and covered by a new `check:view` round-trip gate.  Report
+  `tile-sandbox-eval/26-phase-d-slice-a-review.md`.
+- **Not run:** `npm run tauri:dev` visual pass (the Chart Features section, the highlight on a
+  fairway cell, legibility in Dusk/Night) and `npm run tauri build`.  The converted-NOAA tier gets
+  the Base admission but no fairway highlight layer (separate style layers, no `class` attribute).

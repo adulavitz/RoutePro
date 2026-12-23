@@ -64,11 +64,13 @@ import {
 import { CHART_FONT_STACK } from "./chartFonts.ts";
 import {
   DEFAULT_CHART_PRESET,
-  MLT_BASE_HIDDEN_CLASSES,
   MLT_BOUNDARY_DASH,
+  MLT_FAIRWAY_CLASSES,
+  MLT_FAIRWAY_HIGHLIGHT_DASH,
   MLT_TEXT_LIGHT_CLASSES,
   MLT_TEXT_NAME_CLASSES,
   MLT_TEXT_OTHER_CLASSES,
+  baseClassHideList,
   classHiddenFilter,
   depthLabelExpression,
   depthShadeStep,
@@ -367,11 +369,15 @@ export function textOffsetExpression(): unknown {
  * dashed contour linework.
  *
  * The same preset also carries the **display category** down to the class level: in `display_base`
- * the `lines` and `point_symbols` layers add `classHiddenFilter(MLT_BASE_HIDDEN_CLASSES)` (the
- * measured pipeline / cable / routeing / area / quality classes) to their filters — a hide-list,
- * so an unmeasured class or a feature with no `class` still draws — and `mlt-text` always drops
- * the measured `SEGMENT <digits>` pipeline-segment legends (`segmentLegendFilter`).  Standard and
- * Other draw every class.  The `mlt-backdrop-*` tier is the same builder, so it mirrors all of it.
+ * the `lines` and `point_symbols` layers add `classHiddenFilter(baseClassHideList(toggles))` (the
+ * measured pipeline / cable / routeing / area / quality classes; `allow_base_utilities` removes the
+ * four utility classes from that list so they can be inspected in Base) to their filters — a
+ * hide-list, so an unmeasured class or a feature with no `class` still draws — and `mlt-text`
+ * always drops the measured `SEGMENT <digits>` pipeline-segment legends (`segmentLegendFilter`).
+ * Standard and Other draw every class.  `highlight_safety_fairways` adds `lines-fairway`: the
+ * measured fairway / TSS classes (`MLT_FAIRWAY_CLASSES`) as a bold dashed regulated-area line,
+ * drawn in every category because it is an explicit operator emphasis.  The `mlt-backdrop-*` tier
+ * is the same builder, so it mirrors all of it.
  */
 export function mltChartLayers(
   archive: Pick<ChartArchiveInfo, "vector_layers"> & MltZoomLike,
@@ -404,10 +410,13 @@ export function mltChartLayers(
   // routeing and area boundaries, quality marks) through a hide-list, so a class the table does
   // not name — or a feature with no class — stays visible (fail-open).  Standard and Other add the
   // full linework and marks back, so the filter is Base-only.  Applies to the `mlt-*` group and the
-  // `mlt-backdrop-*` tier alike (one builder).
+  // `mlt-backdrop-*` tier alike (one builder).  `baseClassHideList` is the one place the
+  // `allow_base_utilities` override removes the four utility classes, so an operator can inspect a
+  // pipeline or cable in Base; the pipeline / cable switches still gate their paint below.
+  const baseHidden = baseClassHideList(preset.toggles);
   const baseClassFiltered = (filter: unknown): FilterSpecification =>
     (preset.category === "display_base"
-      ? ["all", filter, classHiddenFilter(MLT_BASE_HIDDEN_CLASSES)]
+      ? ["all", filter, classHiddenFilter(baseHidden)]
       : filter) as FilterSpecification;
   // The mariner toggles: pipelines / cables off hide their measured classes by PAINT OPACITY, so
   // the feature stays rendered and the click-to-inspect panel still reads its s57 bag.  The list is
@@ -531,6 +540,33 @@ export function mltChartLayers(
         paint: linePaint(true),
       },
     );
+    if (preset.toggles.highlightSafetyFairways) {
+      // Safety-fairway highlight: the measured fairway / TSS classes (`MLT_FAIRWAY_CLASSES`) drawn
+      // as a bold dashed regulated-area line above the ordinary linework.  Deliberately NOT
+      // `baseClassFiltered`: the operator asked for this emphasis explicitly, so it must be visible
+      // in every display category — including Base, where the hide-list drops FAIRWY / TSSLPT /
+      // TSSBND from the plain line layers.  Sits after the solid/dashed pair and before the
+      // symbolized boundary and the safety contour, so a boundary arc and the safety contour keep
+      // their place on top.
+      layers.push({
+        id: `${prefix}lines-fairway`,
+        type: "line",
+        source: sourceId,
+        "source-layer": MLT_SOURCE_LAYERS.lines,
+        minzoom: detailFloor,
+        filter: [
+          "in",
+          ["get", "class"],
+          ["literal", [...MLT_FAIRWAY_CLASSES]],
+        ] as FilterSpecification,
+        paint: {
+          "line-color": palette.fairwayHighlight,
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 2.4, 14, 4],
+          "line-opacity": underlay ? MLT_UNDERLAY_OPACITY.line : 0.95,
+          "line-dasharray": [...MLT_FAIRWAY_HIGHLIGHT_DASH],
+        },
+      });
+    }
     if (symbolizedBoundary) {
       // Symbolized boundaries: the measured `bnd` flag marks the boundary arc of a route / area
       // class; a dash-dot line draws it apart from the rest while keeping its own colour token and

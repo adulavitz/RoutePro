@@ -154,6 +154,7 @@ const FLOORED = [
   "symbolStarboard",
   "symbolSpecial",
   "area",
+  "fairwayHighlight",
   "text",
 ];
 const SLIDER_PERCENTS = [];

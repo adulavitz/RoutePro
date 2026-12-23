@@ -68,6 +68,12 @@ const DISPLAY_SECTION = path.join(
 const CHARTS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupChartsSection.tsx");
 const DEPTHS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupDepthsSection.tsx");
 const TEXT_SYMBOLS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupTextSymbolsSection.tsx");
+const CHART_FEATURES_SECTION = path.join(
+  REPO_ROOT,
+  "src",
+  "components",
+  "SetupChartFeaturesSection.tsx",
+);
 const WORKSPACE_SECTION = path.join(
   REPO_ROOT,
   "src",
@@ -937,8 +943,9 @@ if (depthsEntryStart === -1 || depthsEntryEnd === -1) {
 }
 
 // The mariner toggles: the Text & Symbols section is wired (text groups + boundary / symbol style)
-// and the Charts section carries the pipeline, cable and full-sector-line switches.  Pipelines and
-// cables are two separate, labelled switches; the no-op toggles say so in their copy.
+// and the Chart Features section carries the fairway highlight, the two independent cable /
+// pipeline switches, the Display Base utility override and the full-sector-line no-op.  Cables and
+// pipelines are two separate, labelled switches; the no-op toggle says so in its copy.
 const textSymbolsSection = read(TEXT_SYMBOLS_SECTION);
 for (const needle of [
   "Feature and aid names",
@@ -968,17 +975,46 @@ if (textSymbolsEntryStart === -1 || textSymbolsEntryEnd === -1) {
 } else if (setupDrawer.slice(textSymbolsEntryStart, textSymbolsEntryEnd).includes("stub:")) {
   fail("the text-symbols section must be wired — no stub text on its entry");
 }
+// The Chart Features section owns the chart-content switches: the safety-fairway highlight, the
+// two independent cable / pipeline switches, the Display Base utility override and the sector-line
+// no-op.  The Charts section keeps the archive record and its actions and must not carry them.
+const featuresSection = read(CHART_FEATURES_SECTION);
 for (const needle of [
-  "Show pipelines",
   "Show cables",
+  "Show pipelines",
+  "Highlight safety fairways",
+  "Allow utilities in Display Base",
   "Full light-sector lines",
   "ToggleList",
-  "preset.toggles.pipelines",
-  "preset.toggles.cables",
-  "preset.toggles.fullSectorLines",
+  "toggles.pipelines",
+  "toggles.cables",
+  "toggles.fullSectorLines",
+  "toggles.highlightSafetyFairways",
+  "toggles.allowBaseUtilities",
 ]) {
-  if (!chartsSection.includes(needle)) {
-    fail(`SetupChartsSection.tsx must provide the chart-layer toggles (${needle})`);
+  if (!featuresSection.includes(needle)) {
+    fail(`SetupChartFeaturesSection.tsx must provide the chart-feature toggles (${needle})`);
+  }
+}
+if (!setupDrawer.includes("SetupChartFeaturesSection")) {
+  fail("SetupDrawer.tsx must mount SetupChartFeaturesSection for the Chart Features section");
+}
+if (!/activeSection\.id === "chart-features"/.test(setupDrawer)) {
+  fail("SetupDrawer.tsx must route the chart-features section to SetupChartFeaturesSection");
+}
+const featuresEntryStart = setupDrawer.indexOf('id: "chart-features",');
+const featuresEntryEnd =
+  featuresEntryStart === -1 ? -1 : setupDrawer.indexOf("},", featuresEntryStart);
+if (featuresEntryStart === -1 || featuresEntryEnd === -1) {
+  fail("SetupDrawer.tsx must keep the chart-features entry in SETUP_SECTIONS");
+} else if (setupDrawer.slice(featuresEntryStart, featuresEntryEnd).includes("stub:")) {
+  fail("the chart-features section must be wired — no stub text on its entry");
+}
+for (const needle of ["Show cables", "Show pipelines", "Full light-sector lines"]) {
+  if (chartsSection.includes(needle)) {
+    fail(
+      `SetupChartsSection.tsx must not carry the chart-feature toggle "${needle}" — the archive record and the display toggles are separate sections`,
+    );
   }
 }
 
@@ -1000,6 +1036,7 @@ console.log(
     `sounding readouts (${formatSoundingDepth(12.3, METRES_ROUNDED)} / ${formatSoundingDepth(12.3, FEET_ROUNDED)}); ` +
     'retired header (app__topbar) gone; persisted display + derived UI theme; ' +
     "SetupDrawer Workspace section wired; " +
+    "Chart Features section wired (fairway highlight, cables, pipelines, Base utilities); " +
     '"Ready." / mode / Theme readouts retired.',
 );
 

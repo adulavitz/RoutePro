@@ -57,6 +57,13 @@ pub const TEXT_NAMES_DEFAULT: bool = true;
 pub const SHOW_LIGHT_DESCRIPTIONS_DEFAULT: bool = true;
 pub const TEXT_OTHER_DEFAULT: bool = true;
 pub const SHOW_OVERSCALE_DEFAULT: bool = true;
+/// Safety-fairway highlight — opt-in: off keeps the chart exactly as it drew before the toggle
+/// existed (`FAIRWY` / `TSSLPT` / `TSSBND` / `TSEZNE` / `DWRTPT` drawn with the ordinary
+/// linework).
+pub const HIGHLIGHT_SAFETY_FAIRWAYS_DEFAULT: bool = false;
+/// Admit the utility classes (pipelines `PIPSOL` / `PIPARE`, cables `CBLSUB` / `CBLOHD`) into
+/// Display Base — opt-in: Base drops them through the measured class hide-list by default.
+pub const ALLOW_BASE_UTILITIES_DEFAULT: bool = false;
 /// Boundary symbolisation vocabulary — mirrors `BOUNDARY_STYLES` in `src/chartPreset.ts`.
 pub const BOUNDARY_STYLES: [&str; 2] = ["plain", "symbolized"];
 pub const BOUNDARY_STYLE_DEFAULT: &str = "plain";
@@ -152,6 +159,14 @@ pub struct AppSettings {
     pub text_other: bool,
     /// Show the overscale notice when the view is zoomed past the active chart's native `max_zoom`.
     pub show_overscale: bool,
+    /// Highlight the measured safety fairway / TSS classes (`FAIRWY`, `TSSLPT`, `TSSBND`,
+    /// `TSEZNE`, `DWRTPT`) with a bold dashed regulated-area line.
+    pub highlight_safety_fairways: bool,
+    /// Admit the utility classes (pipelines `PIPSOL` / `PIPARE`, cables `CBLSUB` / `CBLOHD`) into
+    /// Display Base, where the measured class hide-list drops them by default.  The pipeline and
+    /// cable switches still gate their paint, so an operator can inspect them in Base and hide
+    /// either family from Standard and Base alike.
+    pub allow_base_utilities: bool,
     /// Boundary symbolisation: "plain" | "symbolized" (dash-dot on the measured `bnd` flag).
     pub boundary_style: String,
     /// Point-symbol presentation: "simplified" | "paper_chart" — persisted, a documented no-op
@@ -204,6 +219,8 @@ impl Default for AppSettings {
             show_light_descriptions: SHOW_LIGHT_DESCRIPTIONS_DEFAULT,
             text_other: TEXT_OTHER_DEFAULT,
             show_overscale: SHOW_OVERSCALE_DEFAULT,
+            highlight_safety_fairways: HIGHLIGHT_SAFETY_FAIRWAYS_DEFAULT,
+            allow_base_utilities: ALLOW_BASE_UTILITIES_DEFAULT,
             boundary_style: BOUNDARY_STYLE_DEFAULT.to_string(),
             point_symbol_style: POINT_SYMBOL_STYLE_DEFAULT.to_string(),
             alerts_enabled: true,
@@ -729,5 +746,61 @@ mod tests {
         assert!(!reparsed.show_overscale);
         assert_eq!(reparsed.boundary_style, "symbolized");
         assert_eq!(reparsed.point_symbol_style, "paper_chart");
+    }
+
+    #[test]
+    fn legacy_settings_keep_the_fairway_highlight_and_base_utilities_off() {
+        // An older settings.json predates both fields: serde's container default must give the
+        // documented off state instead of failing the load or inventing an on state.
+        let parsed: AppSettings =
+            serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy settings.json parses");
+        assert!(
+            !parsed.highlight_safety_fairways,
+            "the safety-fairway highlight is opt-in"
+        );
+        assert!(
+            !parsed.allow_base_utilities,
+            "Display Base keeps the measured utility hide-list by default"
+        );
+        let defaults = AppSettings::default();
+        assert!(!defaults.highlight_safety_fairways);
+        assert!(!defaults.allow_base_utilities);
+        assert_eq!(
+            defaults.highlight_safety_fairways, HIGHLIGHT_SAFETY_FAIRWAYS_DEFAULT,
+            "the default mirrors the constant the front end's preset reads"
+        );
+        assert_eq!(
+            defaults.allow_base_utilities, ALLOW_BASE_UTILITIES_DEFAULT,
+            "the default mirrors the constant the front end's preset reads"
+        );
+    }
+
+    #[test]
+    fn fairway_highlight_and_base_utilities_round_trip() {
+        let chosen = AppSettings {
+            highlight_safety_fairways: true,
+            allow_base_utilities: true,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert!(
+            chosen.highlight_safety_fairways && chosen.allow_base_utilities,
+            "normalisation leaves both switches as chosen"
+        );
+        let json = serde_json::to_string(&chosen).expect("settings serialize");
+        let reparsed: AppSettings = serde_json::from_str(&json).expect("settings reparse");
+        assert!(reparsed.highlight_safety_fairways);
+        assert!(reparsed.allow_base_utilities);
+        // Both off again round-trips too — the fields are not forced on by normalisation.
+        let off = AppSettings {
+            highlight_safety_fairways: false,
+            allow_base_utilities: false,
+            ..AppSettings::default()
+        }
+        .normalized();
+        let off_json = serde_json::to_string(&off).expect("settings serialize");
+        let off_reparsed: AppSettings = serde_json::from_str(&off_json).expect("settings reparse");
+        assert!(!off_reparsed.highlight_safety_fairways);
+        assert!(!off_reparsed.allow_base_utilities);
     }
 }

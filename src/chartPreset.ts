@@ -99,6 +99,17 @@ export interface ChartToggles {
   textOther: boolean;
   /** Show the overscale notice when the view is zoomed past the active chart's native `max_zoom`. */
   overscale: boolean;
+  /**
+   * Emphasise the safety fairway / TSS linework (`MLT_FAIRWAY_CLASSES`) with a bold dashed
+   * regulated-area line drawn above the ordinary linework.
+   */
+  highlightSafetyFairways: boolean;
+  /**
+   * Admit the utility classes (`MLT_PIPELINE_CLASSES` / `MLT_CABLE_CLASSES`) into Display Base,
+   * where `MLT_BASE_HIDDEN_CLASSES` drops them.  The two switches above still gate their paint, so
+   * an operator can inspect a pipeline or cable in Base and hide either family in every category.
+   */
+  allowBaseUtilities: boolean;
   /** Boundary symbolisation: `plain` as charted, or `symbolized` (dash-dot on the measured `bnd` flag). */
   boundaryStyle: BoundaryStyle;
   /** Point-symbol presentation — persisted, a documented no-op until a second sprite set exists. */
@@ -114,6 +125,8 @@ export const DEFAULT_CHART_TOGGLES: ChartToggles = {
   lightDescriptions: true,
   textOther: true,
   overscale: true,
+  highlightSafetyFairways: false,
+  allowBaseUtilities: false,
   boundaryStyle: "plain",
   pointSymbolStyle: "simplified",
 };
@@ -157,6 +170,8 @@ export interface StylePresetSettings {
   show_light_descriptions?: boolean | null;
   text_other?: boolean | null;
   show_overscale?: boolean | null;
+  highlight_safety_fairways?: boolean | null;
+  allow_base_utilities?: boolean | null;
   boundary_style?: string | null;
   point_symbol_style?: string | null;
 }
@@ -228,6 +243,11 @@ export function normalizeChartToggles(
     lightDescriptions: boolOr(raw?.lightDescriptions, DEFAULT_CHART_TOGGLES.lightDescriptions),
     textOther: boolOr(raw?.textOther, DEFAULT_CHART_TOGGLES.textOther),
     overscale: boolOr(raw?.overscale, DEFAULT_CHART_TOGGLES.overscale),
+    highlightSafetyFairways: boolOr(
+      raw?.highlightSafetyFairways,
+      DEFAULT_CHART_TOGGLES.highlightSafetyFairways,
+    ),
+    allowBaseUtilities: boolOr(raw?.allowBaseUtilities, DEFAULT_CHART_TOGGLES.allowBaseUtilities),
     boundaryStyle,
     pointSymbolStyle,
   };
@@ -274,6 +294,8 @@ export function stylePresetFromSettings(settings: StylePresetSettings): ChartPre
       lightDescriptions: settings.show_light_descriptions as boolean,
       textOther: settings.text_other as boolean,
       overscale: settings.show_overscale as boolean,
+      highlightSafetyFairways: settings.highlight_safety_fairways as boolean,
+      allowBaseUtilities: settings.allow_base_utilities as boolean,
       boundaryStyle: settings.boundary_style as BoundaryStyle,
       pointSymbolStyle: settings.point_symbol_style as PointSymbolStyle,
     },
@@ -296,6 +318,8 @@ export type ChartPresetSettingsPatch = {
   show_light_descriptions: boolean;
   text_other: boolean;
   show_overscale: boolean;
+  highlight_safety_fairways: boolean;
+  allow_base_utilities: boolean;
   boundary_style: BoundaryStyle;
   point_symbol_style: PointSymbolStyle;
 };
@@ -319,6 +343,8 @@ export function stylePresetSettingsPatch(preset: ChartPreset): ChartPresetSettin
     show_light_descriptions: toggles.lightDescriptions,
     text_other: toggles.textOther,
     show_overscale: toggles.overscale,
+    highlight_safety_fairways: toggles.highlightSafetyFairways,
+    allow_base_utilities: toggles.allowBaseUtilities,
     boundary_style: toggles.boundaryStyle,
     point_symbol_style: toggles.pointSymbolStyle,
   };
@@ -329,7 +355,17 @@ export function stylePresetKey(preset: ChartPreset): string {
   const { shallow, safety, deep } = preset.contours;
   const { unit, round } = preset.sounding;
   const t = preset.toggles;
-  const bits = [t.pipelines, t.cables, t.fullSectorLines, t.textNames, t.lightDescriptions, t.textOther, t.overscale]
+  const bits = [
+    t.pipelines,
+    t.cables,
+    t.fullSectorLines,
+    t.highlightSafetyFairways,
+    t.allowBaseUtilities,
+    t.textNames,
+    t.lightDescriptions,
+    t.textOther,
+    t.overscale,
+  ]
     .map((on) => (on ? "1" : "0"))
     .join("");
   return (
@@ -366,10 +402,14 @@ const CATEGORY_RANK: Readonly<Record<DisplayCategory, number>> = {
  * category: when `display_base` is selected, `mlt-lines-solid/dashed` and
  * `mlt-point-symbols(-icons)` add `classHiddenFilter(MLT_BASE_HIDDEN_CLASSES)` — the measured
  * pipeline / cable / routeing / area / quality classes — as a **hide-list** (an unmeasured class,
- * or a feature with no `class`, stays visible).  Standard and Other draw every class, so the
- * pipeline, TSS and area linework and marks come back exactly where the MVT layers put them.
- * `mlt-text` (Standard) drops the measured `SEGMENT <digits>` pipeline-segment legends
- * (`segmentLegendFilter`), keeping every navaid description, place name and pipeline name.
+ * or a feature with no `class`, stays visible).  `allow_base_utilities` swaps that list for
+ * `baseClassHideList(toggles)`, which drops the four utility classes so an operator can inspect a
+ * pipeline or cable in Base.  Standard and Other draw every class, so the pipeline, TSS and area
+ * linework and marks come back exactly where the MVT layers put them.  `mlt-text` (Standard) drops
+ * the measured `SEGMENT <digits>` pipeline-segment legends (`segmentLegendFilter`), keeping every
+ * navaid description, place name and pipeline name.  `mlt-lines-fairway` is the opt-in
+ * safety-fairway highlight — a bold dashed regulated-area line on `MLT_FAIRWAY_CLASSES`, drawn in
+ * every category when `highlight_safety_fairways` is on.
  */
 export const CHART_LAYER_DISPLAY_CATEGORIES: Readonly<Record<string, DisplayCategory>> = {
   // Converted NOAA (S-57) chart layers.
@@ -458,6 +498,7 @@ export const CHART_LAYER_DISPLAY_CATEGORIES: Readonly<Record<string, DisplayCate
   "mlt-lines-solid": "display_base",
   "mlt-lines-dashed": "display_base",
   "mlt-lines-boundary": "display_base",
+  "mlt-lines-fairway": "display_base",
   "mlt-lines-safety": "display_base",
   "mlt-point-symbols": "display_base",
   "mlt-point-symbols-icons": "display_base",
@@ -540,6 +581,10 @@ export function safetyContourRange(preset: ChartPreset): { min: number; max: num
  * `SLCONS`, `BRIDGE`, `DYKCON`, `DAMCON`, `LNDARE`, `RIVERS`, `LAKARE`, `CANALS`, `DRGARE`,
  * `BUAARE`, `DISMAR`, `SOUNDG`, `BCNLAT`, `BCNSPP`, `BOYLAT`, `BOYSPP`, `DAYMAR`, `LIGHTS`,
  * `OBSTRN`, `OFSPLF`, `WRECKS`, `UWTROC`, `PILPNT`, `FOGSIG`, `LNDMRK`, `RTPBCN`.
+ *
+ * This is the list `baseClassHideList(toggles)` starts from: with `allow_base_utilities` on, the
+ * four utility classes (`PIPSOL`, `PIPARE`, `CBLSUB`, `CBLOHD`) leave the emitted filter so an
+ * operator can inspect them in Base — the table itself stays the one measurement.
  */
 export const MLT_BASE_HIDDEN_CLASSES: ReadonlyArray<string> = [
   // Utilities (MVT: pipsol / pipohd / pipare are display_standard).
@@ -624,6 +669,62 @@ export const MLT_PIPELINE_CLASSES: ReadonlyArray<string> = ["PIPSOL", "PIPARE"];
  * same pass) is a separate class and stays under the display-category rules.
  */
 export const MLT_CABLE_CLASSES: ReadonlyArray<string> = ["CBLSUB", "CBLOHD"];
+
+/**
+ * The classes the **safety fairway highlight** emphasises, measured first on the installed MLT
+ * corpus:
+ *
+ *   • `FAIRWY` — safety fairway linework (7 lines on a 14-archive probe, and in the earlier
+ *     90-archive pass that built `MLT_BASE_HIDDEN_CLASSES`).
+ *   • `TSSLPT` (TSS lane part) and `TSSBND` (TSS boundary) — both in the same measured
+ *     Base hide-list (`mlt-lines-*` / `point_symbols`).
+ *   • `TSEZNE` (TSS zone) and `DWRTPT` (deep-water route part) — the two remaining S-57
+ *     routeing classes the highlight names; the 14-archive probe decoded 0 of either, so on a
+ *     chart that carries none the membership filter simply draws nothing (never a fabricated
+ *     line).
+ */
+export const MLT_FAIRWAY_CLASSES: ReadonlyArray<string> = [
+  "FAIRWY",
+  "TSSLPT",
+  "TSSBND",
+  "TSEZNE",
+  "DWRTPT",
+];
+
+/**
+ * The dash pattern the safety-fairway highlight is drawn with — long dashes at a heavier width
+ * than the measured `[3, 2]` chart linework (`MLT_DASHED_PATTERN`) and unlike the dash-dot
+ * boundary pattern (`MLT_BOUNDARY_DASH`), so an emphasised fairway reads as a highlight rather
+ * than as a boundary or as ordinary linework.
+ */
+export const MLT_FAIRWAY_HIGHLIGHT_DASH: ReadonlyArray<number> = [4, 2];
+
+/**
+ * The MLT classes the **Display Base hide-list** drops right now.
+ *
+ * `MLT_BASE_HIDDEN_CLASSES` by default; with `allow_base_utilities` on, the utility classes
+ * (`MLT_PIPELINE_CLASSES` + `MLT_CABLE_CLASSES` — all four measured and in the hide-list) are
+ * removed from it, so an operator can inspect a pipeline or cable in Base.  The pipeline and
+ * cable switches still gate their paint (`toggledOffClasses`), so the two mechanisms compose:
+ * admitted to Base, then painted at opacity 0 when its switch is off.  Order is preserved, so
+ * the emitted filter is stable for a given toggle state.
+ */
+export function baseClassHideList(toggles: ChartToggles): ReadonlyArray<string> {
+  if (!toggles.allowBaseUtilities) return MLT_BASE_HIDDEN_CLASSES;
+  const utilities = new Set<string>([...MLT_PIPELINE_CLASSES, ...MLT_CABLE_CLASSES]);
+  return MLT_BASE_HIDDEN_CLASSES.filter((name) => !utilities.has(name));
+}
+
+/**
+ * True when a converted-NOAA (MVT) chart layer is utility linework or an area — the `pipeline-*`
+ * family (`pipeline-active`, `pipeline-area-fill`, `pipeline-active-symbol`, …).  The converter's
+ * whitelist carries no cable layers, so pipelines are the whole utility set on that tier; the
+ * MLT tier's equivalent is `baseClassHideList`.  `allow_base_utilities` admits these layers in
+ * Display Base, where the category table puts them in Standard.
+ */
+export function isUtilityChartLayer(layerId: string): boolean {
+  return layerId.startsWith("pipeline-");
+}
 
 /** Measured MLT `text` classes whose label is a light description (`Fl G 2.5s`, `Fl R 6s`, …). */
 export const MLT_TEXT_LIGHT_CLASSES: ReadonlyArray<string> = ["LIGHTS"];

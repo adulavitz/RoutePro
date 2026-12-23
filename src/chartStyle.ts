@@ -55,6 +55,7 @@ import {
   DEFAULT_CHART_PRESET,
   depthLabelExpression,
   depthShadeStep,
+  isUtilityChartLayer,
   layerVisibleInCategory,
   normalizeChartPreset,
   safetyContourRange,
@@ -1056,14 +1057,19 @@ export function buildChartStyle(
     // The S-52 display category filters the chart layer group (both MLT tiers included): an MLT
     // backdrop layer carries the `mlt-backdrop-` prefix, so the prefix is stripped before the
     // category table is asked — one table covers the foreground and the underlay.
+    // `allow_base_utilities` admits the converted-NOAA pipeline layers in Base (its own half of
+    // the MLT `baseClassHideList` override), so an operator can inspect a pipeline in Base on
+    // either tier; the pipeline switch still hides it by paint on the MLT tier.
     slotLayers[CHART_STYLE_SLOTS.chartBase] = slotLayers[CHART_STYLE_SLOTS.chartBase].filter(
-      (layer) =>
-        layerVisibleInCategory(
-          layer.id.startsWith(MLT_BACKDROP_LAYER_PREFIX)
-            ? layer.id.slice(MLT_BACKDROP_LAYER_PREFIX.length)
-            : layer.id,
-          stylePreset.category,
-        ),
+      (layer) => {
+        const canonicalId = layer.id.startsWith(MLT_BACKDROP_LAYER_PREFIX)
+          ? layer.id.slice(MLT_BACKDROP_LAYER_PREFIX.length)
+          : layer.id;
+        return (
+          layerVisibleInCategory(canonicalId, stylePreset.category) ||
+          (stylePreset.toggles.allowBaseUtilities && isUtilityChartLayer(canonicalId))
+        );
+      },
     );
   }
 

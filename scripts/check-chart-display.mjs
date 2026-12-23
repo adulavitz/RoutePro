@@ -302,6 +302,8 @@ for (const [label, toggles] of [
   ["light descriptions", { lightDescriptions: false }],
   ["other text", { textOther: false }],
   ["overscale", { overscale: false }],
+  ["fairway highlight", { highlightSafetyFairways: true }],
+  ["base utilities", { allowBaseUtilities: true }],
   ["boundary style", { boundaryStyle: "symbolized" }],
   ["point symbol style", { pointSymbolStyle: "paper_chart" }],
 ]) {
@@ -323,6 +325,8 @@ expect(
     basePreset.toggles.lightDescriptions === true &&
     basePreset.toggles.textOther === true &&
     basePreset.toggles.overscale === true &&
+    basePreset.toggles.highlightSafetyFairways === false &&
+    basePreset.toggles.allowBaseUtilities === false &&
     basePreset.toggles.boundaryStyle === "plain" &&
     basePreset.toggles.pointSymbolStyle === "simplified",
   "an input without toggles plans the documented defaults (today's chart)",

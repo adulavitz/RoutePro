@@ -3376,3 +3376,67 @@
   exit 0 (161 modules, CSS 113.43 kB, JS 1,560.93 kB); `git diff --check` clean.  Not run:
   `npm run tauri:dev` visual pass (pipelines/cables off, text groups, boundary style, overscale
   notice, the two new drawer controls) and `npm run tauri build`.
+
+## [2026-12-23] Phase D Slice A — Chart Features section & safety-fairway highlight
+
+- **Decision:** the two new toggles are **persisted, opt-in booleans** on `AppSettings` —
+  `highlight_safety_fairways` and `allow_base_utilities`, both `false` — riding the struct's
+  existing container `#[serde(default)]`.  No SQLite migration (they are preferences, Rule 11) and
+  no `normalized()` branch (a bool has no invalid value), only two tests: a legacy
+  `{"theme":"dark"}` loads with both off, and a true/false round-trip survives serialize → parse →
+  normalise.
+- **Decision:** pick **`allow_base_utilities`** (the field the task offered as an alternative to an
+  explicit `show_pipelines` / `show_cables` override) rather than giving the two switches a third
+  display state.
+  - **Rationale:** the Base class hide-list (`MLT_BASE_HIDDEN_CLASSES`) is a *filter*, so a
+    pipeline or cable in Display Base is not rendered at all and therefore cannot be clicked —
+    while `show_pipelines` / `show_cables` already work in Standard and Other by **paint opacity**
+    (the feature stays a click target).  One boolean that removes the four utility classes from
+    the hide-list fixes the Base half without touching the opacity mechanism, and the two switches
+    keep deciding what is painted, so the two mechanisms compose instead of overlapping.
+  - **Scope:** `baseClassHideList(toggles)` is the single place the list is narrowed (default →
+    the measurement table untouched, order preserved); `buildChartStyle`'s category filter admits
+    the converted-NOAA `pipeline-*` layers in Base through `isUtilityChartLayer` (the converter
+    whitelist carries pipelines only, so there is no cable branch to invent).
+- **Decision:** the highlight is **its own palette role** (`fairwayHighlight` →
+  `--chart-fairway-highlight`, `#940f94` / `#8a1c8a` / `#5a145a`) rather than a reuse of
+  `--chart-area`, with `CONTRAST_FLOORS.fairwayHighlight = 1.5`, in the dimmer loop and the
+  palette gate's `FLOORED` list.
+  - **Rationale (measured):** `--chart-area` is 1.16:1 against the black night sea — an alias would
+    ship a highlight that is invisible at night.  The new role measures 6.19:1 (day), 2.61:1
+    (dusk), 1.68:1 (night), holds its 1.5 floor at the dusk dimmer's 35 % floor (1.51:1) and is
+    never neon; the day value is deeper than the area fill it is drawn over.
+- **Decision:** `mlt-lines-fairway` is **not** wrapped in the Base class hide-list — it draws in
+  every display category when `highlight_safety_fairways` is on.
+  - **Rationale:** `FAIRWY`, `TSSLPT` and `TSSBND` are in `MLT_BASE_HIDDEN_CLASSES`, so a filtered
+    highlight would silently do nothing in Base — exactly where an operator asks for it.  It is an
+    explicit emphasis, registered `display_base` with its siblings (`mlt-lines-boundary`,
+    `mlt-lines-safety`), ordered after `lines-dashed` and before the boundary and safety-contour
+    layers, and mirrored by the `mlt-backdrop-*` tier (same builder, muted line opacity).
+- **Decision (measured class list):** `MLT_FAIRWAY_CLASSES` is `FAIRWY`, `TSSLPT`, `TSSBND`,
+  `TSEZNE`, `DWRTPT`.  A 14-archive / 14-tile / 365-feature probe found `FAIRWY` on 7 lines and 2
+  text features and **zero** of the other four; `TSSLPT`/`TSSBND` come from the earlier 90-archive
+  pass that built the Base hide-list, and `TSEZNE` (TSS zone) / `DWRTPT` (deep-water route part) are
+  named by the task.  The filter is a membership test over `class`, so a class a chart does not
+  carry draws nothing — recorded rather than invented.
+- **Decision:** a **sixth drawer section** — `SetupChartFeaturesSection` in the `chart-features`
+  slot between Text & Symbols and Charts — owns the chart-content switches (safety fairways;
+  cables and pipelines + the Base utility override; light sectors), and `SetupChartsSection` keeps
+  only the archive record, the scale lock and its actions.
+  - **Rationale:** an archive record and "what the chart draws" are two concerns; the Charts pane
+    had grown to both.  The new section composes the curated set only (`Toggle` rows inside three
+    labelled `ToggleList`s, `ui-stack` / `ui-hint`), adds no CSS and no token, and `check:telemetry`
+    asserts the wiring plus a **negative** assertion that the Charts section no longer carries the
+    toggles.
+- **Review finding (blocking, fixed):** `App.tsx`'s `stylePresetFromSettings({…})` call enumerates
+  the settings explicitly and every key is optional, so the two new fields would have been
+  persisted and silently ignored — a switch that saves and does nothing, invisible to `tsc`.
+  Fixed, and `check:view` now asserts that every key of `stylePresetSettingsPatch` appears in that
+  call (a gate that fails before the fix).
+- **Verification:** `cargo test --lib` **252 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings (operator's `tauri dev` tree stopped first — mistake §24);
+  `npx tsc --noEmit` 0; `check:view` **366**; `check:display` **308**; `check:telemetry` OK;
+  `check:palette` OK; `check:tokens` 148/4; `check:symbols` OK; `check:catalog` OK; `check:settings`
+  6; `npm run build` exit 0 (162 modules, CSS 113.53 kB, JS 1,563.47 kB); `git diff --check` clean.
+  Not run: `npm run tauri:dev` visual pass (the new section, the highlight in Day/Dusk/Night) and
+  `npm run tauri build`.  Report `tile-sandbox-eval/26-phase-d-slice-a-review.md`.

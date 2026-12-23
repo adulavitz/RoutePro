@@ -93,15 +93,19 @@ import {
   MLT_BASE_HIDDEN_CLASSES,
   MLT_BOUNDARY_DASH,
   MLT_CABLE_CLASSES,
+  MLT_FAIRWAY_CLASSES,
+  MLT_FAIRWAY_HIGHLIGHT_DASH,
   MLT_PIPELINE_CLASSES,
   MLT_SEGMENT_LABEL_PREFIX,
   MLT_TEXT_LIGHT_CLASSES,
   MLT_TEXT_NAME_CLASSES,
   MLT_TEXT_OTHER_CLASSES,
   SAFETY_CONTOUR_TOLERANCE_M,
+  baseClassHideList,
   classHiddenFilter,
   depthLabelExpression,
   hiddenClassOpacity,
+  isUtilityChartLayer,
   layerVisibleInCategory,
   normalizeChartPreset,
   normalizeChartToggles,
@@ -1934,13 +1938,159 @@ expect(
 );
 const presetPatch = stylePresetSettingsPatch(DEFAULT_CHART_PRESET);
 expect(
-  Object.keys(presetPatch).length === 16 &&
+  Object.keys(presetPatch).length === 18 &&
     JSON.stringify(stylePresetFromSettings(presetPatch)) === JSON.stringify(DEFAULT_CHART_PRESET) &&
     normalizeChartToggles({ pipelines: "no" }).pipelines === DEFAULT_CHART_TOGGLES.pipelines &&
     JSON.stringify(
       normalizeChartPreset({ toggles: { boundaryStyle: "ornate", pointSymbolStyle: "x" } }).toggles,
     ) === JSON.stringify(DEFAULT_CHART_TOGGLES),
   "stylePresetSettingsPatch covers every preset field and round-trips; a bad toggle falls back to its default",
+);
+
+/* 11 — safety-fairway highlight and the Base utilities override ----------------------------- */
+
+expect(
+  JSON.stringify(MLT_FAIRWAY_CLASSES) ===
+    JSON.stringify(["FAIRWY", "TSSLPT", "TSSBND", "TSEZNE", "DWRTPT"]) &&
+    MLT_FAIRWAY_CLASSES.every((name) => /^[A-Z]+$/.test(name)) &&
+    JSON.stringify(MLT_FAIRWAY_HIGHLIGHT_DASH) !== JSON.stringify(MLT_BOUNDARY_DASH),
+  "the safety-fairway highlight owns the five named S-57 classes and its own dash pattern",
+);
+expect(
+  DEFAULT_CHART_TOGGLES.highlightSafetyFairways === false &&
+    DEFAULT_CHART_TOGGLES.allowBaseUtilities === false &&
+    JSON.stringify(baseClassHideList(DEFAULT_CHART_TOGGLES)) ===
+      JSON.stringify(MLT_BASE_HIDDEN_CLASSES),
+  "both new switches are off by default and the Base hide-list is the measurement table untouched",
+);
+const utilitiesAllowed = baseClassHideList({ ...DEFAULT_CHART_TOGGLES, allowBaseUtilities: true });
+expect(
+  utilitiesAllowed.length === MLT_BASE_HIDDEN_CLASSES.length - 4 &&
+    !utilitiesAllowed.some((name) =>
+      [...MLT_PIPELINE_CLASSES, ...MLT_CABLE_CLASSES].includes(name),
+    ) &&
+    ["FAIRWY", "TSSBND", "M_QUAL", "MAGVAR"].every((name) => utilitiesAllowed.includes(name)),
+  "allow_base_utilities drops exactly the four utility classes and keeps every other Base hide",
+);
+const highlightPreset = toggledPreset({ highlightSafetyFairways: true });
+const highlightLayers = mltChartLayers(fullMltArchive, palette, { preset: highlightPreset });
+const highlightIds = highlightLayers.map((layer) => layer.id);
+const fairwayLayer = layerById(highlightLayers, "mlt-lines-fairway");
+expect(
+  !mltLayerIds.includes("mlt-lines-fairway") &&
+    highlightIds.indexOf("mlt-lines-fairway") === highlightIds.indexOf("mlt-lines-dashed") + 1 &&
+    highlightIds.indexOf("mlt-lines-fairway") < highlightIds.indexOf("mlt-lines-safety") &&
+    highlightLayers.length === mltLayers.length + 1,
+  "the highlight adds mlt-lines-fairway after the dashed layer and before the safety contour; the default has none",
+);
+expect(
+  JSON.stringify(fairwayLayer.filter) ===
+    JSON.stringify(["in", ["get", "class"], ["literal", [...MLT_FAIRWAY_CLASSES]]]) &&
+    fairwayLayer.paint["line-color"] === palette.fairwayHighlight &&
+    JSON.stringify(fairwayLayer.paint["line-dasharray"]) ===
+      JSON.stringify([...MLT_FAIRWAY_HIGHLIGHT_DASH]) &&
+    fairwayLayer.paint["line-opacity"] === 0.95 &&
+    JSON.stringify(fairwayLayer.paint["line-width"]) ===
+      JSON.stringify(["interpolate", ["linear"], ["zoom"], 10, 2.4, 14, 4]),
+  "the highlight filters the five classes and paints the palette's fairway role bold and dashed",
+);
+const baseHighlightFilter = layerById(
+  mltChartLayers(fullMltArchive, palette, {
+    preset: { ...highlightPreset, category: "display_base" },
+  }),
+  "mlt-lines-fairway",
+).filter;
+expect(
+  JSON.stringify(baseHighlightFilter) ===
+    JSON.stringify(["in", ["get", "class"], ["literal", [...MLT_FAIRWAY_CLASSES]]]),
+  "the highlight is drawn in Base too — it is the operator's explicit emphasis, not a Base hide subject",
+);
+
+const underlayHighlight = mltChartLayers(fullMltArchive, palette, {
+  preset: toggledPreset({ highlightSafetyFairways: true, allowBaseUtilities: true }),
+  sourceId: "mlt-backdrop",
+  idPrefix: "mlt-backdrop-",
+  underlay: true,
+});
+expect(
+  layerById(underlayHighlight, "mlt-backdrop-lines-fairway").paint["line-opacity"] ===
+    MLT_UNDERLAY_OPACITY.line &&
+    layerById(underlayHighlight, "mlt-backdrop-lines-fairway").paint["line-color"] ===
+      palette.fairwayHighlight &&
+    Object.hasOwn(CHART_LAYER_DISPLAY_CATEGORIES, "mlt-lines-fairway") &&
+    layerVisibleInCategory("mlt-lines-fairway", "display_base") &&
+    layerVisibleInCategory("mlt-lines-fairway", "display_other"),
+  "the mlt-backdrop-* tier mirrors the highlight with its muted line opacity, and the layer is registered with its Base siblings",
+);
+const baseDefaultLayers = mltChartLayers(fullMltArchive, palette, {
+  preset: { ...DEFAULT_CHART_PRESET, category: "display_base" },
+});
+const baseUtilitiesLayers = mltChartLayers(fullMltArchive, palette, {
+  preset: {
+    ...DEFAULT_CHART_PRESET,
+    category: "display_base",
+    toggles: { ...DEFAULT_CHART_TOGGLES, allowBaseUtilities: true },
+  },
+});
+const baseDefaultFilter = JSON.stringify(layerById(baseDefaultLayers, "mlt-lines-solid").filter);
+const baseUtilitiesFilter = JSON.stringify(layerById(baseUtilitiesLayers, "mlt-lines-solid").filter);
+expect(
+  baseDefaultFilter ===
+    JSON.stringify([
+      "all",
+      ["!=", ["get", "dash"], "dashed"],
+      classHiddenFilter(MLT_BASE_HIDDEN_CLASSES),
+    ]) &&
+    baseUtilitiesFilter ===
+      JSON.stringify([
+        "all",
+        ["!=", ["get", "dash"], "dashed"],
+        classHiddenFilter(utilitiesAllowed),
+      ]) &&
+    baseUtilitiesFilter.includes('"FAIRWY"') &&
+    !baseUtilitiesFilter.includes('"PIPSOL"'),
+  "allow_base_utilities swaps the Base class hide-list on the linework while every other class stays hidden",
+);
+expect(
+  JSON.stringify(mltChartLayers(fullMltArchive, palette, { preset: toggledPreset({ allowBaseUtilities: true }) })) ===
+    JSON.stringify(defaultPresetLayers) &&
+    JSON.stringify(
+      layerById(
+        mltChartLayers(fullMltArchive, palette, {
+          preset: {
+            ...DEFAULT_CHART_PRESET,
+            category: "display_standard",
+            toggles: { ...DEFAULT_CHART_TOGGLES, allowBaseUtilities: true },
+          },
+        }),
+        "mlt-lines-solid",
+      ).filter,
+    ) === JSON.stringify(layerById(defaultPresetLayers, "mlt-lines-solid").filter),
+  "the Base override is Base-only — Standard and Other keep the filters they always had",
+);
+expect(
+  isUtilityChartLayer("pipeline-active") &&
+    isUtilityChartLayer("pipeline-area-symbol") &&
+    !isUtilityChartLayer("pipelined") &&
+    !isUtilityChartLayer("mlt-areas") &&
+    !isUtilityChartLayer("fairway-fill"),
+  "the converted-NOAA utility predicate matches the pipeline family and nothing else",
+);
+
+// The preset must round-trip into the view: every settings field the patch writes has to be read
+// back into the preset by `App.tsx` — a new toggle the view never maps is a switch that persists
+// and then does nothing.
+const appSource = read("src/App.tsx");
+const presetCallStart = appSource.indexOf("stylePresetFromSettings({");
+const presetCallEnd = presetCallStart === -1 ? -1 : appSource.indexOf("})", presetCallStart);
+const presetCall =
+  presetCallStart === -1 || presetCallEnd === -1
+    ? ""
+    : appSource.slice(presetCallStart, presetCallEnd);
+const unmappedSettings = Object.keys(presetPatch).filter((key) => !presetCall.includes(`${key}:`));
+expect(
+  presetCall.length > 0 && unmappedSettings.length === 0,
+  `App.tsx must map every preset setting into stylePresetFromSettings (unmapped: ${unmappedSettings.join(", ") || "none"})`,
 );
 
 if (problems.length > 0) {
