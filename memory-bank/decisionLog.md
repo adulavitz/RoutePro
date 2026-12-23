@@ -3440,3 +3440,58 @@
   6; `npm run build` exit 0 (162 modules, CSS 113.53 kB, JS 1,563.47 kB); `git diff --check` clean.
   Not run: `npm run tauri:dev` visual pass (the new section, the highlight in Day/Dusk/Night) and
   `npm run tauri build`.  Report `tile-sandbox-eval/26-phase-d-slice-a-review.md`.
+
+## [2026-12-23] Phase D Slice B — remaining chart-feature toggles, important text group, tide / current stubs
+
+- **Decision:** nine persisted `AppSettings` fields on the container `#[serde(default)]`, no SQLite
+  migration: `show_maritime_boundaries`, `show_restricted_areas`, `show_cautionary_notes`,
+  `show_seabed_features`, `show_data_accuracy_notes`, `text_important` (all **true** — the chart
+  drew them before the switches existed) and `show_tide_stations`, `show_current_stations` (**false**)
+  + `tide_current_source` (`none`).  `normalized()` validates the tide source against
+  `TIDE_CURRENT_SOURCES` (`none` | `local-file`).
+- **Decision:** the five feature switches are **fail-open class hide-lists** on the geometry layers
+  (`lines` solid/dashed, the symbolized `lines-boundary`, both `point_symbols` layers), in every
+  display category, composed inside the Base class hide-list — not paint opacity like the pipeline /
+  cable switches.
+  - **Rationale:** a hidden boundary, note or quality mark is not a feature the operator inspects by
+    clicking it (the reason pipelines use opacity), and a filter keeps the layer count and the
+    `mlt-backdrop-*` mirror unchanged.  `featureHiddenClasses(toggles)` is empty when every switch
+    is on, so the default filters and the default layer group stay byte-identical (gate).
+  - **Scope:** the measured `areas` source-layer carries none of these families (226 features:
+    DEPARE / LNDARE / LAKARE / CANALS / DRGARE / RIVERS / BUISGL / BUAARE / OBSTRN), so `mlt-areas`
+    is untouched; `mlt-lines-fairway` (explicit emphasis) and `mlt-lines-safety` (DEPCNT) stay
+    unfiltered.
+- **Decision (measured class lists, 40 archives / 40 tiles — 226 areas, 652 lines, 538 points, 140
+  text):** `MLT_MARITIME_BOUNDARY_CLASSES` = `ADMARE`/`TESARE`/`COSARE`/`EXEZNE`/`CONZNE`;
+  `MLT_RESTRICTED_AREA_CLASSES` = `RESARE`/`CTNARE`/`DMPGRD`/`CTSARE`/`MIPARE`;
+  `MLT_CAUTIONARY_NOTE_CLASSES` = `M_NPUB` (123 marks — the commonest point symbol in the corpus);
+  `MLT_SEABED_FEATURE_CLASSES` = `SBDARE`/`WEDKLP`/`MARCUL`/`SILTNK`;
+  `MLT_DATA_ACCURACY_CLASSES` = `M_QUAL`/`M_SDAT`.  `MIPARE` and `SILTNK` decoded 0 here (both in
+  the earlier 90-archive Base hide-list); `M_ACCY` / `M_SREL` were never observed and are
+  deliberately left unlisted rather than guessed into a hide-list.
+- **Decision:** **`text_important` is a fourth, pairwise-disjoint text group**
+  (`MLT_TEXT_IMPORTANT_CLASSES` = `CTNARE`/`MIPARE`/`DMPGRD`/`CTSARE`/`EXEZNE`/`CONZNE`/`TESARE`/
+  `COSARE`/`M_NPUB`), not an extension of "other".
+  - **Rationale:** the measured labels are regulatory / caution / limit text ("Gulfmex Number 2
+    Lightering Zone"), which a mariner switches separately from seabed nature and dredged-area
+    values.  `RESARE` ("Mississippi River Regulated Navigation Area") and `ADMARE` ("Edgard") stay
+    in the **names** group because every value sampled for them is a place / area name — a class
+    belongs to exactly one group, so the four switches never contradict each other (gate over every
+    pair).  Geometry switches do not hide text: the Text & Symbols hint and the Chart Features hint
+    both say the text is governed by its own groups (the same split the pipeline switches have).
+- **Decision:** the tide / current fields stay **outside** `ChartPreset`, and a **seventh drawer
+  section** (*Tides & Currents*) presents them as honest stubs.
+  - **Rationale:** a preset field would enter `stylePresetKey` and rebuild the whole style for a
+    switch that draws nothing; the `depthUnit` route (`App.tsx` → `ChartView` → `SetupDrawer`, as a
+    `SetupTidesCurrents` object like `SetupWorkspaceActions`) keeps them out of the style identity.
+    `tide_current_source` renders as a read-only `ui-defrow` (`none — no tide or current data
+    source is configured`) rather than a picker, because offering `local-file` while no reader
+    exists would be a control that does nothing; each switch's description says it persists for a
+    future local feed and the save acknowledgement says the chart is unchanged.
+- **Verification:** `cargo test --lib` **254 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings (operator's `tauri dev` tree stopped first — mistake §24);
+  `npx tsc --noEmit` 0; `check:view` **376**; `check:display` **314**; `check:telemetry` OK;
+  `check:palette` OK; `check:tokens` 148/4; `check:symbols` OK; `check:catalog` OK; `check:settings`
+  6; `npm run build` exit 0 (163 modules, CSS 113.53 kB, JS 1,569.96 kB); `git diff --check` clean.
+  Not run: `npm run tauri:dev` visual pass and `npm run tauri build`.  Report
+  `tile-sandbox-eval/27-phase-d-slice-b-review.md`.

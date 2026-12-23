@@ -70,6 +70,12 @@ function Dashboard() {
         show_overscale: settings.show_overscale,
         highlight_safety_fairways: settings.highlight_safety_fairways,
         allow_base_utilities: settings.allow_base_utilities,
+        show_maritime_boundaries: settings.show_maritime_boundaries,
+        show_restricted_areas: settings.show_restricted_areas,
+        show_cautionary_notes: settings.show_cautionary_notes,
+        show_seabed_features: settings.show_seabed_features,
+        show_data_accuracy_notes: settings.show_data_accuracy_notes,
+        text_important: settings.text_important,
         boundary_style: settings.boundary_style,
         point_symbol_style: settings.point_symbol_style,
       }),
@@ -90,6 +96,12 @@ function Dashboard() {
       settings.show_overscale,
       settings.highlight_safety_fairways,
       settings.allow_base_utilities,
+      settings.show_maritime_boundaries,
+      settings.show_restricted_areas,
+      settings.show_cautionary_notes,
+      settings.show_seabed_features,
+      settings.show_data_accuracy_notes,
+      settings.text_important,
       settings.boundary_style,
       settings.point_symbol_style,
     ],
@@ -253,6 +265,27 @@ function Dashboard() {
   }
 
   /**
+   * Persists a tide / current station switch (the Tides & Currents stubs).  No feed is wired, so
+   * the acknowledgement says so rather than implying the chart changed.
+   */
+  function changeTideStations(next: boolean): void {
+    if (next === settingsRef.current.show_tide_stations) return;
+    void saveSettings(
+      { show_tide_stations: next },
+      `Tide stations ${next ? "on" : "off"} — no tide feed is wired, so the chart is unchanged.`,
+    );
+  }
+
+  /** Persists the current-station switch — the current-feed sibling of `changeTideStations`. */
+  function changeCurrentStations(next: boolean): void {
+    if (next === settingsRef.current.show_current_stations) return;
+    void saveSettings(
+      { show_current_stations: next },
+      `Current stations ${next ? "on" : "off"} — no current feed is wired, so the chart is unchanged.`,
+    );
+  }
+
+  /**
    * Applies a chart display change immediately (the chart repaint is paint-only) and persists it
    * once the value settles — the brightness slider fires per step, so a per-step write would be a
    * queue of identical-file writes and a reply race.
@@ -342,6 +375,13 @@ function Dashboard() {
             zoomControls={settings.chart_zoom_controls}
             unitsDepth={settings.units_depth}
             onDepthUnitChange={changeDepthUnit}
+            tides={{
+              showTideStations: settings.show_tide_stations,
+              showCurrentStations: settings.show_current_stations,
+              source: settings.tide_current_source,
+              onShowTideStationsChange: changeTideStations,
+              onShowCurrentStationsChange: changeCurrentStations,
+            }}
             stylePreset={stylePreset}
             onStylePresetChange={changeStylePreset}
             onOpenSettings={openSettings}

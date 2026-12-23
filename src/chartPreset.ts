@@ -97,6 +97,8 @@ export interface ChartToggles {
   lightDescriptions: boolean;
   /** Chart text group: other text (seabed nature, dredged-area values, variation, …). */
   textOther: boolean;
+  /** Chart text group: important (regulatory / caution / limit) labels — `MLT_TEXT_IMPORTANT_CLASSES`. */
+  textImportant: boolean;
   /** Show the overscale notice when the view is zoomed past the active chart's native `max_zoom`. */
   overscale: boolean;
   /**
@@ -110,6 +112,16 @@ export interface ChartToggles {
    * an operator can inspect a pipeline or cable in Base and hide either family in every category.
    */
   allowBaseUtilities: boolean;
+  /** Maritime limits / boundaries (`MLT_MARITIME_BOUNDARY_CLASSES`) — off hides them by class filter. */
+  maritimeBoundaries: boolean;
+  /** Regulatory / restricted areas (`MLT_RESTRICTED_AREA_CLASSES`). */
+  restrictedAreas: boolean;
+  /** Cautionary-note marks (`MLT_CAUTIONARY_NOTE_CLASSES` — measured `M_NPUB`). */
+  cautionaryNotes: boolean;
+  /** Seabed features (`MLT_SEABED_FEATURE_CLASSES`). */
+  seabedFeatures: boolean;
+  /** Data-accuracy / quality classes (`MLT_DATA_ACCURACY_CLASSES`). */
+  dataAccuracyNotes: boolean;
   /** Boundary symbolisation: `plain` as charted, or `symbolized` (dash-dot on the measured `bnd` flag). */
   boundaryStyle: BoundaryStyle;
   /** Point-symbol presentation — persisted, a documented no-op until a second sprite set exists. */
@@ -124,9 +136,15 @@ export const DEFAULT_CHART_TOGGLES: ChartToggles = {
   textNames: true,
   lightDescriptions: true,
   textOther: true,
+  textImportant: true,
   overscale: true,
   highlightSafetyFairways: false,
   allowBaseUtilities: false,
+  maritimeBoundaries: true,
+  restrictedAreas: true,
+  cautionaryNotes: true,
+  seabedFeatures: true,
+  dataAccuracyNotes: true,
   boundaryStyle: "plain",
   pointSymbolStyle: "simplified",
 };
@@ -169,9 +187,15 @@ export interface StylePresetSettings {
   text_names?: boolean | null;
   show_light_descriptions?: boolean | null;
   text_other?: boolean | null;
+  text_important?: boolean | null;
   show_overscale?: boolean | null;
   highlight_safety_fairways?: boolean | null;
   allow_base_utilities?: boolean | null;
+  show_maritime_boundaries?: boolean | null;
+  show_restricted_areas?: boolean | null;
+  show_cautionary_notes?: boolean | null;
+  show_seabed_features?: boolean | null;
+  show_data_accuracy_notes?: boolean | null;
   boundary_style?: string | null;
   point_symbol_style?: string | null;
 }
@@ -242,12 +266,18 @@ export function normalizeChartToggles(
     textNames: boolOr(raw?.textNames, DEFAULT_CHART_TOGGLES.textNames),
     lightDescriptions: boolOr(raw?.lightDescriptions, DEFAULT_CHART_TOGGLES.lightDescriptions),
     textOther: boolOr(raw?.textOther, DEFAULT_CHART_TOGGLES.textOther),
+    textImportant: boolOr(raw?.textImportant, DEFAULT_CHART_TOGGLES.textImportant),
     overscale: boolOr(raw?.overscale, DEFAULT_CHART_TOGGLES.overscale),
     highlightSafetyFairways: boolOr(
       raw?.highlightSafetyFairways,
       DEFAULT_CHART_TOGGLES.highlightSafetyFairways,
     ),
     allowBaseUtilities: boolOr(raw?.allowBaseUtilities, DEFAULT_CHART_TOGGLES.allowBaseUtilities),
+    maritimeBoundaries: boolOr(raw?.maritimeBoundaries, DEFAULT_CHART_TOGGLES.maritimeBoundaries),
+    restrictedAreas: boolOr(raw?.restrictedAreas, DEFAULT_CHART_TOGGLES.restrictedAreas),
+    cautionaryNotes: boolOr(raw?.cautionaryNotes, DEFAULT_CHART_TOGGLES.cautionaryNotes),
+    seabedFeatures: boolOr(raw?.seabedFeatures, DEFAULT_CHART_TOGGLES.seabedFeatures),
+    dataAccuracyNotes: boolOr(raw?.dataAccuracyNotes, DEFAULT_CHART_TOGGLES.dataAccuracyNotes),
     boundaryStyle,
     pointSymbolStyle,
   };
@@ -293,9 +323,15 @@ export function stylePresetFromSettings(settings: StylePresetSettings): ChartPre
       textNames: settings.text_names as boolean,
       lightDescriptions: settings.show_light_descriptions as boolean,
       textOther: settings.text_other as boolean,
+      textImportant: settings.text_important as boolean,
       overscale: settings.show_overscale as boolean,
       highlightSafetyFairways: settings.highlight_safety_fairways as boolean,
       allowBaseUtilities: settings.allow_base_utilities as boolean,
+      maritimeBoundaries: settings.show_maritime_boundaries as boolean,
+      restrictedAreas: settings.show_restricted_areas as boolean,
+      cautionaryNotes: settings.show_cautionary_notes as boolean,
+      seabedFeatures: settings.show_seabed_features as boolean,
+      dataAccuracyNotes: settings.show_data_accuracy_notes as boolean,
       boundaryStyle: settings.boundary_style as BoundaryStyle,
       pointSymbolStyle: settings.point_symbol_style as PointSymbolStyle,
     },
@@ -317,9 +353,15 @@ export type ChartPresetSettingsPatch = {
   text_names: boolean;
   show_light_descriptions: boolean;
   text_other: boolean;
+  text_important: boolean;
   show_overscale: boolean;
   highlight_safety_fairways: boolean;
   allow_base_utilities: boolean;
+  show_maritime_boundaries: boolean;
+  show_restricted_areas: boolean;
+  show_cautionary_notes: boolean;
+  show_seabed_features: boolean;
+  show_data_accuracy_notes: boolean;
   boundary_style: BoundaryStyle;
   point_symbol_style: PointSymbolStyle;
 };
@@ -342,9 +384,15 @@ export function stylePresetSettingsPatch(preset: ChartPreset): ChartPresetSettin
     text_names: toggles.textNames,
     show_light_descriptions: toggles.lightDescriptions,
     text_other: toggles.textOther,
+    text_important: toggles.textImportant,
     show_overscale: toggles.overscale,
     highlight_safety_fairways: toggles.highlightSafetyFairways,
     allow_base_utilities: toggles.allowBaseUtilities,
+    show_maritime_boundaries: toggles.maritimeBoundaries,
+    show_restricted_areas: toggles.restrictedAreas,
+    show_cautionary_notes: toggles.cautionaryNotes,
+    show_seabed_features: toggles.seabedFeatures,
+    show_data_accuracy_notes: toggles.dataAccuracyNotes,
     boundary_style: toggles.boundaryStyle,
     point_symbol_style: toggles.pointSymbolStyle,
   };
@@ -361,7 +409,13 @@ export function stylePresetKey(preset: ChartPreset): string {
     t.fullSectorLines,
     t.highlightSafetyFairways,
     t.allowBaseUtilities,
+    t.maritimeBoundaries,
+    t.restrictedAreas,
+    t.cautionaryNotes,
+    t.seabedFeatures,
+    t.dataAccuracyNotes,
     t.textNames,
+    t.textImportant,
     t.lightDescriptions,
     t.textOther,
     t.overscale,
@@ -725,6 +779,118 @@ export function baseClassHideList(toggles: ChartToggles): ReadonlyArray<string> 
 export function isUtilityChartLayer(layerId: string): boolean {
   return layerId.startsWith("pipeline-");
 }
+
+/**
+ * The measured MLT class families the **chart-feature switches** govern (`show_maritime_boundaries`,
+ * `show_restricted_areas`, `show_cautionary_notes`, `show_seabed_features`,
+ * `show_data_accuracy_notes`), measured on the installed OpenWaters corpus (40 archives / 40
+ * decoded tiles: 226 `areas`, 652 `lines`, 538 `point_symbols`, 140 `text` features).  Counts in
+ * the 40-archive probe are in brackets; a class the corpus does not carry is named only when an
+ * earlier pass measured it.
+ *
+ * They are **hide-lists** (`featureHiddenClasses` → `classHiddenFilter`), so a class this table
+ * does not name — or a feature with no `class` — stays visible (fail-open), and the switches are
+ * drawn through a class filter rather than paint opacity: a hidden note or boundary mark is not a
+ * click target anyway.
+ */
+
+/**
+ * Maritime limits and boundaries: `ADMARE` administrative area [2 lines, 0 pts], `TESARE`
+ * territorial sea [2 / 2], `COSARE` continental shelf [3 / 10], `EXEZNE` exclusive economic zone
+ * [2 / 10], `CONZNE` contiguous zone [2 / 6].
+ */
+export const MLT_MARITIME_BOUNDARY_CLASSES: ReadonlyArray<string> = [
+  "ADMARE",
+  "TESARE",
+  "COSARE",
+  "EXEZNE",
+  "CONZNE",
+];
+
+/**
+ * Regulatory and restricted areas: `RESARE` restricted area [8 / 10], `CTNARE` caution area
+ * [30 / 25], `DMPGRD` dumping ground [8 / 2], `CTSARE` cargo transshipment area [0 lines, 5 pts,
+ * 2 text], `MIPARE` military practice area (0 in this probe; in the measured 90-archive Base
+ * hide-list).
+ */
+export const MLT_RESTRICTED_AREA_CLASSES: ReadonlyArray<string> = [
+  "RESARE",
+  "CTNARE",
+  "DMPGRD",
+  "CTSARE",
+  "MIPARE",
+];
+
+/**
+ * Cautionary notes: `M_NPUB` — S-57's "Cautionary Notes" meta object, 123 `point_symbols` in the
+ * probe (the most common point mark in the corpus) and the only class in this family observed.
+ */
+export const MLT_CAUTIONARY_NOTE_CLASSES: ReadonlyArray<string> = ["M_NPUB"];
+
+/**
+ * Seabed features: `SBDARE` seabed area (17 `text` labels — `mud`, `sand`, `mud sand`; no geometry
+ * in this probe), `WEDKLP` weed / kelp [2 lines, 1 pt], `MARCUL` marine farm / culture [1 pt],
+ * `SILTNK` silo / tank (0 in this probe; in the measured 90-archive Base hide-list).
+ */
+export const MLT_SEABED_FEATURE_CLASSES: ReadonlyArray<string> = [
+  "SBDARE",
+  "WEDKLP",
+  "MARCUL",
+  "SILTNK",
+];
+
+/**
+ * Data-accuracy / quality classes: `M_QUAL` quality of data [62 lines, 10 pts], `M_SDAT` sounding
+ * datum [2 pts].  S-57's `M_ACCY` (accuracy of data) and `M_SREL` (survey reliability) are the
+ * siblings a chart may carry; neither was observed in the probe, so neither is listed — a future
+ * measurement adds them here.
+ */
+export const MLT_DATA_ACCURACY_CLASSES: ReadonlyArray<string> = ["M_QUAL", "M_SDAT"];
+
+/**
+ * The classes the **chart-feature switches** hide right now: the union of the families whose
+ * switch is off, in a stable order (empty when every switch is on, so the default paint and
+ * filters are byte-identical to what the chart drew before the switches existed).
+ *
+ * Mirrors `toggledOffClasses` (the pipeline / cable switches), with one difference: these are
+ * **hide-lists** (a `classHiddenFilter` on the geometry layers) rather than paint opacity, because
+ * a hidden note, boundary or quality mark is not something the operator inspects by clicking it.
+ */
+export function featureHiddenClasses(toggles: ChartToggles): string[] {
+  const off: string[] = [];
+  if (!toggles.maritimeBoundaries) off.push(...MLT_MARITIME_BOUNDARY_CLASSES);
+  if (!toggles.restrictedAreas) off.push(...MLT_RESTRICTED_AREA_CLASSES);
+  if (!toggles.cautionaryNotes) off.push(...MLT_CAUTIONARY_NOTE_CLASSES);
+  if (!toggles.seabedFeatures) off.push(...MLT_SEABED_FEATURE_CLASSES);
+  if (!toggles.dataAccuracyNotes) off.push(...MLT_DATA_ACCURACY_CLASSES);
+  return off;
+}
+
+/**
+ * The measured MLT `text` classes whose label is an **important** regulatory, caution or limit
+ * label: the labels of the caution / restricted / dumping / transshipment / limit areas and of the
+ * cautionary notes (`CTNARE`, `MIPARE`, `DMPGRD`, `CTSARE`, `EXEZNE`, `CONZNE`, `TESARE`, `COSARE`,
+ * `M_NPUB`).  `CTSARE` was observed in the 40-archive probe [2 text: "Gulfmex Number 2 Lightering
+ * Zone"]; the rest are the same class codes the geometry switches use and were measured on
+ * `lines` / `point_symbols` rather than as text.
+ *
+ * **Disjoint from the other three text groups.**  `RESARE` ("Mississippi River Regulated Navigation
+ * Area") and `ADMARE` ("Edgard") stay in `MLT_TEXT_NAME_CLASSES` because every value sampled for
+ * them is a place / area name — a class belongs to exactly one group, so the four switches never
+ * contradict each other.  An unmeasured text class (e.g. `RECTRC`, whose values mix `347 deg` and
+ * `GIWW`) stays in no group and draws in every mode (fail-open).
+ */
+export const MLT_TEXT_IMPORTANT_CLASSES: ReadonlyArray<string> = [
+  "CTNARE",
+  "MIPARE",
+  "DMPGRD",
+  "CTSARE",
+  "EXEZNE",
+  "CONZNE",
+  "TESARE",
+  "COSARE",
+  "M_NPUB",
+];
 
 /** Measured MLT `text` classes whose label is a light description (`Fl G 2.5s`, `Fl R 6s`, …). */
 export const MLT_TEXT_LIGHT_CLASSES: ReadonlyArray<string> = ["LIGHTS"];

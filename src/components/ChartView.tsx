@@ -112,6 +112,7 @@ import { Button, Toast } from "./ui";
 import { ChartCatalogModal } from "./ChartCatalogModal";
 import { ChartFeatureInspector } from "./ChartFeatureInspector";
 import { SetupDrawer } from "./SetupDrawer";
+import type { SetupTidesCurrents } from "./SetupTidesCurrentsSection";
 
 // v6: the worker is a module file, so the bundler's `?url` asset has to be handed over explicitly.
 setWorkerUrl(workerUrl);
@@ -206,6 +207,11 @@ export interface ChartViewProps {
   /** Persists the next sounding unit (`m` | `ft`) — the Depths section's quick toggle. */
   onDepthUnitChange: (next: DepthUnit) => void;
   /**
+   * Tide / current preferences for the drawer's **Tides & Currents** section — persisted stubs:
+   * no tide or current feed is wired, so the switches draw nothing today.
+   */
+  tides: SetupTidesCurrents;
+  /**
    * The persisted S-52 preset (display category, depth shading, contour thresholds, sounding unit
    * and rounding).  A preset change rebuilds the style (`reconcile`).
    */
@@ -224,6 +230,7 @@ export function ChartView({
   zoomControls,
   unitsDepth,
   onDepthUnitChange,
+  tides,
   stylePreset,
   onStylePresetChange,
   onOpenSettings,
@@ -1194,8 +1201,10 @@ export function ChartView({
         {/* The left floating setup drawer (`ui-standards.md` §4d): a sibling of the MapLibre
             container, anchored to this frame so it overlays the map and never resizes the canvas.
             Its Display section edits the persisted `ChartDisplay` state (which also drives the UI
-            theme); Charts is the archive record and its two actions; Workspace carries the
-            Settings / Documentation / Support / About shortcuts the retired header used to hold. */}
+            theme); Charts is the archive record and its actions; Chart Features and Text & Symbols
+            edit the S-52 preset; Tides & Currents is an honest stub (no feed is wired); Workspace
+            carries the Settings / Documentation / Support / About shortcuts the retired header
+            used to hold. */}
         <SetupDrawer
           display={display}
           onDisplayChange={onDisplayChange}
@@ -1203,6 +1212,7 @@ export function ChartView({
           onStylePresetChange={onStylePresetChange}
           depthUnit={unitsDepth}
           onDepthUnitChange={onDepthUnitChange}
+          tides={tides}
           chart={{
             active,
             activeKind: status.active_kind,

@@ -74,6 +74,12 @@ const CHART_FEATURES_SECTION = path.join(
   "components",
   "SetupChartFeaturesSection.tsx",
 );
+const TIDES_CURRENTS_SECTION = path.join(
+  REPO_ROOT,
+  "src",
+  "components",
+  "SetupTidesCurrentsSection.tsx",
+);
 const WORKSPACE_SECTION = path.join(
   REPO_ROOT,
   "src",
@@ -729,7 +735,7 @@ if (!/\.observe\([^)]*frame/i.test(chartView)) {
   fail("the ResizeObserver must observe the .chart-view__map-frame element");
 }
 if (
-  !/<SetupDrawer\s+display=\{display\}\s+onDisplayChange=\{onDisplayChange\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{onStylePresetChange\}\s+depthUnit=\{unitsDepth\}\s+onDepthUnitChange=\{onDepthUnitChange\}\s+chart=\{\{[\s\S]*?workspace=\{\{/.test(
+  !/<SetupDrawer\s+display=\{display\}\s+onDisplayChange=\{onDisplayChange\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{onStylePresetChange\}\s+depthUnit=\{unitsDepth\}\s+onDepthUnitChange=\{onDepthUnitChange\}\s+tides=\{tides\}\s+chart=\{\{[\s\S]*?workspace=\{\{/.test(
     chartView,
   )
 ) {
@@ -840,7 +846,7 @@ if (!appTsx.includes("themeForScheme(")) {
   fail("App.tsx must derive the UI theme from the chart scheme (themeForScheme)");
 }
 if (
-  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+zoomControls=\{settings\.chart_zoom_controls\}\s+unitsDepth=\{settings\.units_depth\}\s+onDepthUnitChange=\{changeDepthUnit\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{changeStylePreset\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
+  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+zoomControls=\{settings\.chart_zoom_controls\}\s+unitsDepth=\{settings\.units_depth\}\s+onDepthUnitChange=\{changeDepthUnit\}\s+tides=\{\{[\s\S]*?\}\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{changeStylePreset\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
     appTsx,
   )
 ) {
@@ -951,6 +957,8 @@ for (const needle of [
   "Feature and aid names",
   "Light descriptions",
   "Other text",
+  "Important text",
+  "toggles.textImportant",
   "Boundary style",
   "Point symbol style",
   "paper_chart",
@@ -984,6 +992,11 @@ for (const needle of [
   "Show pipelines",
   "Highlight safety fairways",
   "Allow utilities in Display Base",
+  "Show maritime boundaries",
+  "Show restricted areas",
+  "Show cautionary notes",
+  "Show seabed features",
+  "Show data accuracy notes",
   "Full light-sector lines",
   "ToggleList",
   "toggles.pipelines",
@@ -991,6 +1004,11 @@ for (const needle of [
   "toggles.fullSectorLines",
   "toggles.highlightSafetyFairways",
   "toggles.allowBaseUtilities",
+  "toggles.maritimeBoundaries",
+  "toggles.restrictedAreas",
+  "toggles.cautionaryNotes",
+  "toggles.seabedFeatures",
+  "toggles.dataAccuracyNotes",
 ]) {
   if (!featuresSection.includes(needle)) {
     fail(`SetupChartFeaturesSection.tsx must provide the chart-feature toggles (${needle})`);
@@ -1018,6 +1036,44 @@ for (const needle of ["Show cables", "Show pipelines", "Full light-sector lines"
   }
 }
 
+// The Tides & Currents section is an honest stub: no tide or current feed is wired, so the section
+// must state that in plain text beside the two persisted switches, and the drawer must mount it.
+const tidesSection = read(TIDES_CURRENTS_SECTION);
+for (const needle of [
+  "Show tide stations",
+  "Show current stations",
+  "No tide or current data source is configured",
+  "showTideStations",
+  "showCurrentStations",
+  "ToggleList",
+]) {
+  if (!tidesSection.includes(needle)) {
+    fail(`SetupTidesCurrentsSection.tsx must provide the tide-stub controls (${needle})`);
+  }
+}
+if (!tidesSection.includes("tide_current_source") && !tidesSection.includes("source")) {
+  fail("SetupTidesCurrentsSection.tsx must show the persisted tide_current_source row");
+}
+if (!tidesSection.toLowerCase().includes("no tide or current")) {
+  fail(
+    "SetupTidesCurrentsSection.tsx must say that no tide or current data source is configured — the stubs are unbacked",
+  );
+}
+if (!setupDrawer.includes("SetupTidesCurrentsSection")) {
+  fail("SetupDrawer.tsx must mount SetupTidesCurrentsSection for the Tides & Currents section");
+}
+if (!/activeSection\.id === "tides-currents"/.test(setupDrawer)) {
+  fail("SetupDrawer.tsx must route the tides-currents section to SetupTidesCurrentsSection");
+}
+const tidesEntryStart = setupDrawer.indexOf('id: "tides-currents",');
+const tidesEntryEnd = tidesEntryStart === -1 ? -1 : setupDrawer.indexOf("},", tidesEntryStart);
+if (tidesEntryStart === -1 || tidesEntryEnd === -1) {
+  fail("SetupDrawer.tsx must keep the tides-currents entry in SETUP_SECTIONS");
+}
+if (!appTsx.includes("tides={{")) {
+  fail("App.tsx must hand the persisted tide / current settings to ChartView through the `tides` prop");
+}
+
 if (problems.length > 0) {
   console.error("Chart telemetry FAILED:");
   for (const problem of problems) console.error(`  • ${problem}`);
@@ -1036,7 +1092,8 @@ console.log(
     `sounding readouts (${formatSoundingDepth(12.3, METRES_ROUNDED)} / ${formatSoundingDepth(12.3, FEET_ROUNDED)}); ` +
     'retired header (app__topbar) gone; persisted display + derived UI theme; ' +
     "SetupDrawer Workspace section wired; " +
-    "Chart Features section wired (fairway highlight, cables, pipelines, Base utilities); " +
+    "Chart Features section wired (fairway highlight, boundaries, restricted areas, notes, cables, pipelines, Base utilities); " +
+    "Tides & Currents section wired as an honest stub (no data source configured); " +
     '"Ready." / mode / Theme readouts retired.',
 );
 

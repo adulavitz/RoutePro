@@ -68,12 +68,14 @@ import {
   MLT_FAIRWAY_CLASSES,
   MLT_FAIRWAY_HIGHLIGHT_DASH,
   MLT_TEXT_LIGHT_CLASSES,
+  MLT_TEXT_IMPORTANT_CLASSES,
   MLT_TEXT_NAME_CLASSES,
   MLT_TEXT_OTHER_CLASSES,
   baseClassHideList,
   classHiddenFilter,
   depthLabelExpression,
   depthShadeStep,
+  featureHiddenClasses,
   hiddenClassOpacity,
   normalizeChartPreset,
   safetyContourRange,
@@ -376,7 +378,15 @@ export function textOffsetExpression(): unknown {
  * always drops the measured `SEGMENT <digits>` pipeline-segment legends (`segmentLegendFilter`).
  * Standard and Other draw every class.  `highlight_safety_fairways` adds `lines-fairway`: the
  * measured fairway / TSS classes (`MLT_FAIRWAY_CLASSES`) as a bold dashed regulated-area line,
- * drawn in every category because it is an explicit operator emphasis.  The `mlt-backdrop-*` tier
+ * drawn in every category because it is an explicit operator emphasis.
+ *
+ * The **chart-feature switches** (`featureHiddenClasses`) add one more hide-list per family that is
+ * switched off — maritime boundaries, restricted areas, cautionary notes, seabed features, data
+ * accuracy — to the `lines` (solid, dashed, and the symbolized boundary) and `point_symbols`
+ * filters, in every display category; with every switch on the list is empty and the filters are
+ * byte-identical to the ones the chart drew before the switches existed.  `mlt-text` trims the
+ * measured `important` label classes (`MLT_TEXT_IMPORTANT_CLASSES`) when `text_important` is off,
+ * beside the other three text groups.  The `mlt-backdrop-*` tier
  * is the same builder, so it mirrors all of it.
  */
 export function mltChartLayers(
@@ -418,6 +428,17 @@ export function mltChartLayers(
     (preset.category === "display_base"
       ? ["all", filter, classHiddenFilter(baseHidden)]
       : filter) as FilterSpecification;
+  // The chart-feature switches: maritime boundaries, restricted areas, cautionary notes, seabed
+  // features and data-accuracy notes each hide their measured classes through the same fail-open
+  // hide-list, in EVERY display category (they are operator switches, not a display category).
+  // Empty when every switch is on, so the default filters are byte-identical to what the chart
+  // drew before the switches existed.  Applied to the geometry layers (`lines`, `point_symbols`)
+  // — the surface the Base class hide-list already covers; the measured `areas` source-layer
+  // carries none of these families in the 40-archive probe.
+  const featureHidden = featureHiddenClasses(preset.toggles);
+  const featureGated = featureHidden.length > 0;
+  const featureClassFiltered = (filter: unknown): FilterSpecification =>
+    (featureGated ? ["all", filter, classHiddenFilter(featureHidden)] : filter) as FilterSpecification;
   // The mariner toggles: pipelines / cables off hide their measured classes by PAINT OPACITY, so
   // the feature stays rendered and the click-to-inspect panel still reads its s57 bag.  The list is
   // empty when both switches are on, which keeps the default preset's paint as plain numbers.
@@ -428,14 +449,19 @@ export function mltChartLayers(
   const symbolizedBoundary = preset.toggles.boundaryStyle === "symbolized";
   const lineFilter = (dashed: boolean): FilterSpecification => {
     const dash = dashed ? ["==", ["get", "dash"], "dashed"] : ["!=", ["get", "dash"], "dashed"];
-    return baseClassFiltered(
-      symbolizedBoundary ? ["all", dash, ["!=", ["get", "bnd"], 1]] : dash,
+    return featureClassFiltered(
+      baseClassFiltered(
+        symbolizedBoundary ? ["all", dash, ["!=", ["get", "bnd"], 1]] : dash,
+      ),
     );
   };
   // The mariner text groups: each switch off hides its measured text classes through the same
   // negated-membership rule (`classHiddenFilter`); with every group on the filter is exactly
   // `segmentLegendFilter()`, which is what the default preset has always carried.
   const textGroupFilters: unknown[] = [segmentLegendFilter()];
+  if (!preset.toggles.textImportant) {
+    textGroupFilters.push(classHiddenFilter(MLT_TEXT_IMPORTANT_CLASSES));
+  }
   if (!preset.toggles.textNames) textGroupFilters.push(classHiddenFilter(MLT_TEXT_NAME_CLASSES));
   if (!preset.toggles.lightDescriptions) {
     textGroupFilters.push(classHiddenFilter(MLT_TEXT_LIGHT_CLASSES));
@@ -577,7 +603,7 @@ export function mltChartLayers(
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.lines,
         minzoom: detailFloor,
-        filter: baseClassFiltered(["==", ["get", "bnd"], 1]),
+        filter: featureClassFiltered(baseClassFiltered(["==", ["get", "bnd"], 1])),
         paint: {
           "line-color": colourByToken(layerFallbackRole(MLT_SOURCE_LAYERS.lines)) as LinePaint["line-color"],
           "line-width": lineWidthValue() as LinePaint["line-width"],
@@ -628,7 +654,7 @@ export function mltChartLayers(
         source: sourceId,
         "source-layer": MLT_SOURCE_LAYERS.pointSymbols,
         minzoom: detailFloor,
-        filter: baseClassFiltered(pointSymbolCircleFilter()),
+        filter: featureClassFiltered(baseClassFiltered(pointSymbolCircleFilter())),
         paint: {
           // A NEUTRAL fallback mark, never a symbol colour: `--chart-navaid` is CHYLW (the yellow
           // special-mark colour), so a co-located placeholder read as a yellow chart symbol over
@@ -659,7 +685,7 @@ export function mltChartLayers(
         // features into its z0 tile, and an unguarded icon layer drew them at 0.7 size across a few
         // hundred pixels at the opening zoom.
         minzoom: detailFloor,
-        filter: baseClassFiltered(pointSymbolIconFilter()),
+        filter: featureClassFiltered(baseClassFiltered(pointSymbolIconFilter())),
         layout: {
           "icon-image": pointSymbolIconExpression() as SymbolLayout["icon-image"],
           // The MVT sprite conventions (`chartSymbolLayer` in chartStyle): centred on the pivot,

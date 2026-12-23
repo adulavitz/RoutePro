@@ -1,7 +1,33 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Phase D Slice A: Chart Features section + safety-fairway highlight
+- **HEAD (this commit) — Phase D Slice B: remaining chart-feature toggles, important text group and
+  Tides/Currents stubs (2026-12-23).**  Nine new persisted `AppSettings` fields (no SQLite
+  migration; 2 Rust tests → `cargo test --lib` 254): six shown-by-default switches
+  (`show_maritime_boundaries`, `show_restricted_areas`, `show_cautionary_notes`,
+  `show_seabed_features`, `show_data_accuracy_notes`, `text_important`) and three stubs
+  (`show_tide_stations`, `show_current_stations`, `tide_current_source` = `none`).  Measured first
+  (40 archives / 40 tiles: 226 areas, 652 lines, 538 points, 140 text): `M_NPUB` 123 marks (the most
+  common point symbol), `CTNARE` 30/25, `M_QUAL` 62/10, `ADMARE`/`TESARE`/`COSARE`/`EXEZNE`/`CONZNE`
+  on lines and points, `CTSARE` text "Gulfmex Number 2 Lightering Zone"; `MIPARE`/`SILTNK` from the
+  earlier 90-archive pass; `M_ACCY`/`M_SREL` never observed and left unlisted.  Five new measured
+  class lists + `featureHiddenClasses` drive fail-open hide-lists on `lines` (solid/dashed and the
+  symbolized boundary) and both `point_symbols` layers, in every category, composed inside the Base
+  hide-list (defaults byte-identical); `mlt-backdrop-*` mirrors.  `MLT_TEXT_IMPORTANT_CLASSES` is the
+  fourth text group (disjoint from names/light/other; `SEGMENT <digits>` still suppressed).  The
+  tide fields stay **outside** `ChartPreset` (they change no style) and travel the `depthUnit` route
+  to a new seventh drawer section **Tides & Currents** — source row `none — no tide or current data
+  source is configured`, two stub switches, honest copy.  Drawer: Chart Features now five labelled
+  `ToggleList` groups; Text & Symbols four text groups.  Gates: `cargo test --lib` **254 passed /
+  0 failed / 2 ignored**; `cargo check --all-targets` 0 warnings; `tsc` 0; `check:view` **376**;
+  `check:display` **314**; `check:telemetry`/`check:palette`/`check:symbols`/`check:catalog` OK;
+  `check:tokens` 148/4; `check:settings` 6; `npm run build` OK (163 modules, CSS 113.53 kB,
+  JS 1,569.96 kB); `git diff --check` clean.  Review: `ocr review` unavailable → `ocr delegate` +
+  self-review, report `tile-sandbox-eval/27-phase-d-slice-b-review.md`.  Remaining Phase D backlog:
+  the Oil & Gas lease-block transparent inspectable overlay + Weather view mode (and a real local
+  tide/current feed).  Owed: restart `npm run tauri:dev` for the visual pass (the operator's
+  session was stopped for the Cargo gates — mistake §24) + `npm run tauri build`.
+- **Prior HEAD `9ea55e3` — Phase D Slice A: Chart Features section + safety-fairway highlight
   (2026-12-23).**  Two new persisted `AppSettings` toggles, both `false` (no SQLite migration, 2
   Rust tests → `cargo test --lib` 252): `highlight_safety_fairways` and `allow_base_utilities`.
   Measured first (14 installed MLT archives, 14 decoded tiles, 365 `lines` features): `FAIRWY` 7

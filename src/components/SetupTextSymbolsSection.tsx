@@ -5,17 +5,20 @@ import { RadioGroup, Toggle, ToggleList, type RadioOption } from "./ui";
 /**
  * SetupTextSymbolsSection.tsx — the wired **Text & Symbols** section of `SetupDrawer`.
  *
- * Two concerns, both persisted in `AppSettings` (no SQLite, Rule 11): the three mariner **text
- * groups** — feature and aid names, light descriptions, and other text — and the **boundary** and
- * **point-symbol** presentation.  The preset is owned by `App.tsx` and handed down as props, so
- * this section never moves the map and holds no state of its own beyond the radio choices.
+ * Two concerns, both persisted in `AppSettings` (no SQLite, Rule 11): the four mariner **text
+ * groups** — important labels, feature and aid names, light descriptions, and other text — and the
+ * **boundary** and **point-symbol** presentation.  The preset is owned by `App.tsx` and handed
+ * down as props, so this section never moves the map and holds no state of its own beyond the
+ * radio choices.
  *
- * The text groups hide measured MLT `text` classes (`MLT_TEXT_NAME_CLASSES`,
- * `MLT_TEXT_LIGHT_CLASSES`, `MLT_TEXT_OTHER_CLASSES`) through the negated-membership filter an
- * unmeasured class always passes — so a class outside the table keeps its label.  The boundary
- * style is wired to the measured `bnd` flag (symbolized = dash-dot boundary arcs); the point-symbol
- * style is persisted but a documented **no-op** today: the atlas carries one sprite set, and no
- * second (paper-chart) artwork exists to draw.
+ * The text groups hide measured MLT `text` classes (`MLT_TEXT_IMPORTANT_CLASSES`,
+ * `MLT_TEXT_NAME_CLASSES`, `MLT_TEXT_LIGHT_CLASSES`, `MLT_TEXT_OTHER_CLASSES`) through the
+ * negated-membership filter an unmeasured class always passes — so a class outside the table keeps
+ * its label, and the four groups are disjoint so no two switches contradict each other.  The
+ * pipeline `SEGMENT <digits>` legends stay suppressed in every mode (`segmentLegendFilter`).  The
+ * boundary style is wired to the measured `bnd` flag (symbolized = dash-dot boundary arcs); the
+ * point-symbol style is persisted but a documented **no-op** today: the atlas carries one sprite
+ * set, and no second (paper-chart) artwork exists to draw.
  */
 
 const BOUNDARY_OPTIONS: ReadonlyArray<RadioOption<BoundaryStyle>> = [
@@ -41,6 +44,12 @@ export function SetupTextSymbolsSection({ preset, onPresetChange }: SetupTextSym
   return (
     <div className="ui-stack">
       <ToggleList label="Chart text">
+        <Toggle
+          title="Important text"
+          description="Regulatory, caution and limit labels: restricted and caution areas, dumping grounds, limits and cautionary notes (CTNARE, DMPGRD, CTSARE, EXEZNE, CONZNE, M_NPUB, …)."
+          checked={toggles.textImportant}
+          onChange={(next) => setToggle("textImportant", next)}
+        />
         <Toggle
           title="Feature and aid names"
           description="Names of places, sea areas, aids to navigation, platforms and routes (SEAARE, BCNLAT, BOYLAT, OFSPLF, RIVERS, …)."

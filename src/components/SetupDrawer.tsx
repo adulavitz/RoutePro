@@ -16,6 +16,10 @@ import { SetupDepthsSection } from "./SetupDepthsSection";
 import { SetupDisplaySection } from "./SetupDisplaySection";
 import { SetupTextSymbolsSection } from "./SetupTextSymbolsSection";
 import {
+  SetupTidesCurrentsSection,
+  type SetupTidesCurrents,
+} from "./SetupTidesCurrentsSection";
+import {
   SetupWorkspaceSection,
   type SetupWorkspaceActions,
 } from "./SetupWorkspaceSection";
@@ -39,18 +43,21 @@ import { Button } from "./ui";
  * inside the panel, opening a section focuses its back chevron, and stepping back lands on the
  * rail entry the section came from.
  *
- * **Six wired sections, no stubs.**  The Display section renders the chart's real controls
+ * **Seven wired sections, no stubs.**  The Display section renders the chart's real controls
  * (`SetupDisplaySection`: Day / Dusk / Night, the brightness slider with the `Alt+Shift+B` bailout
  * note and the S-52 display category); the Depths section holds the depth shading (2 / 4 shades),
  * the three contour thresholds and the sounding-unit quick toggle (`SetupDepthsSection`); the
- * Text & Symbols section holds the three mariner text groups and the boundary / point-symbol
+ * Text & Symbols section holds the four mariner text groups and the boundary / point-symbol
  * presentation (`SetupTextSymbolsSection`); the Chart Features section holds what the active chart
- * draws — the safety-fairway highlight, the independent cable and pipeline switches, the Display
+ * draws — the safety-fairway highlight, maritime boundaries, restricted areas, cautionary notes,
+ * seabed features, data-accuracy notes, the independent cable and pipeline switches, the Display
  * Base utility override and the full-sector-line no-op (`SetupChartFeaturesSection`); the Charts
  * section is the archive record and its actions (`SetupChartsSection`: scale lock, install/swap,
- * return to chart — the home the retired chart bar and note moved into); the Workspace section
- * carries the Settings / Vessel / Support / About / Documentation shortcuts the retired top header
- * bar used to hold (`SetupWorkspaceSection`).  `ChartDisplay`, the S-52 preset (`ChartPreset`) and
+ * return to chart — the home the retired chart bar and note moved into); the Tides & Currents
+ * section is an honest stub — no tide or current feed is wired, so its two switches persist and
+ * draw nothing (`SetupTidesCurrentsSection`); the Workspace section carries the Settings / Vessel /
+ * Support / About / Documentation shortcuts the retired top header bar used to hold
+ * (`SetupWorkspaceSection`).  `ChartDisplay`, the S-52 preset (`ChartPreset`), the tide stubs and
  * the archive state are handed down as props — every section reads or edits the preset, never the
  * map (Rules 1/2/11).  WRT Settings and the Vessel Setup stub were trimmed earlier: the vessel
  * record lives in Settings → Setup → Vessel, and WRT integration belongs to its own testbed.
@@ -63,6 +70,7 @@ export type SetupSectionId =
   | "text-symbols"
   | "chart-features"
   | "charts"
+  | "tides-currents"
   | "workspace";
 
 interface SetupSection {
@@ -96,6 +104,11 @@ const SETUP_SECTIONS: ReadonlyArray<SetupSection> = [
     id: "charts",
     label: "Charts",
     glyph: "▦",
+  },
+  {
+    id: "tides-currents",
+    label: "Tides & Currents",
+    glyph: "∿",
   },
   {
     id: "workspace",
@@ -184,6 +197,8 @@ export interface SetupDrawerProps {
   depthUnit: DepthUnit;
   /** Persists the next sounding unit (`m` | `ft`). */
   onDepthUnitChange: (next: DepthUnit) => void;
+  /** Tide / current stubs for the Tides & Currents section — no feed is wired. */
+  tides: SetupTidesCurrents;
   /** The archive record and its actions for the wired Charts section — owned by `ChartView`. */
   chart: SetupChartArchive;
   /** The workspace shortcuts (Settings / Documentation / …) the retired header carried. */
@@ -197,6 +212,7 @@ export function SetupDrawer({
   onStylePresetChange,
   depthUnit,
   onDepthUnitChange,
+  tides,
   chart,
   workspace,
 }: SetupDrawerProps) {
@@ -341,10 +357,12 @@ export function SetupDrawer({
     );
   } else if (activeSection.id === "charts") {
     body = <SetupChartsSection display={display} {...chart} />;
+  } else if (activeSection.id === "tides-currents") {
+    body = <SetupTidesCurrentsSection {...tides} />;
   } else if (activeSection.id === "workspace") {
     body = <SetupWorkspaceSection {...workspace} />;
   } else {
-    // All six `SetupSectionId` values are handled above — this branch is unreachable.
+    // All seven `SetupSectionId` values are handled above — this branch is unreachable.
     body = null;
   }
 

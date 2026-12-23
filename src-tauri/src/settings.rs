@@ -64,6 +64,24 @@ pub const HIGHLIGHT_SAFETY_FAIRWAYS_DEFAULT: bool = false;
 /// Admit the utility classes (pipelines `PIPSOL` / `PIPARE`, cables `CBLSUB` / `CBLOHD`) into
 /// Display Base — opt-in: Base drops them through the measured class hide-list by default.
 pub const ALLOW_BASE_UTILITIES_DEFAULT: bool = false;
+/// The remaining chart-feature switches — mirrors `ChartToggles` in `src/chartPreset.ts`.  All
+/// default to `true` (shown): off hides the measured class family through a fail-open hide-list.
+pub const SHOW_MARITIME_BOUNDARIES_DEFAULT: bool = true;
+pub const SHOW_RESTRICTED_AREAS_DEFAULT: bool = true;
+pub const SHOW_CAUTIONARY_NOTES_DEFAULT: bool = true;
+pub const SHOW_SEABED_FEATURES_DEFAULT: bool = true;
+pub const SHOW_DATA_ACCURACY_NOTES_DEFAULT: bool = true;
+/// Chart text group: important (regulatory / caution / limit) labels — on like its siblings.
+pub const TEXT_IMPORTANT_DEFAULT: bool = true;
+/// Tide / current station switches — declared **stubs**: no tide or current feed is wired, so both
+/// default to `false` and draw nothing until a local feed exists.
+pub const SHOW_TIDE_STATIONS_DEFAULT: bool = false;
+pub const SHOW_CURRENT_STATIONS_DEFAULT: bool = false;
+/// Tide / current feed vocabulary — mirrors `TIDE_CURRENT_SOURCES` in `src/types.ts`.  `none` is
+/// the only wired value; `local-file` is the declared slot for a future offline feed and is
+/// persisted without drawing anything today.
+pub const TIDE_CURRENT_SOURCES: [&str; 2] = ["none", "local-file"];
+pub const TIDE_CURRENT_SOURCE_DEFAULT: &str = "none";
 /// Boundary symbolisation vocabulary — mirrors `BOUNDARY_STYLES` in `src/chartPreset.ts`.
 pub const BOUNDARY_STYLES: [&str; 2] = ["plain", "symbolized"];
 pub const BOUNDARY_STYLE_DEFAULT: &str = "plain";
@@ -157,6 +175,9 @@ pub struct AppSettings {
     pub show_light_descriptions: bool,
     /// Chart text group: other text (seabed nature, dredged-area values, variation, …).
     pub text_other: bool,
+    /// Chart text group: important labels — regulatory, caution and limit areas and notes
+    /// (`RESARE` / `CTNARE` / `DMPGRD` / `CTSARE` / `M_NPUB`, …).
+    pub text_important: bool,
     /// Show the overscale notice when the view is zoomed past the active chart's native `max_zoom`.
     pub show_overscale: bool,
     /// Highlight the measured safety fairway / TSS classes (`FAIRWY`, `TSSLPT`, `TSSBND`,
@@ -167,11 +188,29 @@ pub struct AppSettings {
     /// cable switches still gate their paint, so an operator can inspect them in Base and hide
     /// either family from Standard and Base alike.
     pub allow_base_utilities: bool,
+    /// Show the maritime limit / boundary classes (`ADMARE`, `TESARE`, `COSARE`, `EXEZNE`,
+    /// `CONZNE`) — off hides them through a fail-open MLT class hide-list.
+    pub show_maritime_boundaries: bool,
+    /// Show the regulatory / restricted area classes (`RESARE`, `CTNARE`, `MIPARE`, `DMPGRD`,
+    /// `CTSARE`) — off hides them through the same hide-list.
+    pub show_restricted_areas: bool,
+    /// Show the measured cautionary-note marks (`M_NPUB`) — S-57 "Cautionary Notes".
+    pub show_cautionary_notes: bool,
+    /// Show the seabed-feature classes (`SBDARE`, `WEDKLP`, `MARCUL`, `SILTNK`).
+    pub show_seabed_features: bool,
+    /// Show the data-accuracy / quality classes (`M_QUAL`, `M_SDAT`).
+    pub show_data_accuracy_notes: bool,
     /// Boundary symbolisation: "plain" | "symbolized" (dash-dot on the measured `bnd` flag).
     pub boundary_style: String,
     /// Point-symbol presentation: "simplified" | "paper_chart" — persisted, a documented no-op
     /// until a second sprite set exists.
     pub point_symbol_style: String,
+    /// Show tide stations — a persisted **stub**: no tide feed is wired, so this draws nothing yet.
+    pub show_tide_stations: bool,
+    /// Show current stations — a persisted **stub**: no current feed is wired.
+    pub show_current_stations: bool,
+    /// Tide / current feed source: "none" | "local-file" — `none` until a local feed exists.
+    pub tide_current_source: String,
     /// Master switch for every audible cue.
     pub alerts_enabled: bool,
     /// Cue on a provider swap.
@@ -218,11 +257,20 @@ impl Default for AppSettings {
             text_names: TEXT_NAMES_DEFAULT,
             show_light_descriptions: SHOW_LIGHT_DESCRIPTIONS_DEFAULT,
             text_other: TEXT_OTHER_DEFAULT,
+            text_important: TEXT_IMPORTANT_DEFAULT,
             show_overscale: SHOW_OVERSCALE_DEFAULT,
             highlight_safety_fairways: HIGHLIGHT_SAFETY_FAIRWAYS_DEFAULT,
             allow_base_utilities: ALLOW_BASE_UTILITIES_DEFAULT,
+            show_maritime_boundaries: SHOW_MARITIME_BOUNDARIES_DEFAULT,
+            show_restricted_areas: SHOW_RESTRICTED_AREAS_DEFAULT,
+            show_cautionary_notes: SHOW_CAUTIONARY_NOTES_DEFAULT,
+            show_seabed_features: SHOW_SEABED_FEATURES_DEFAULT,
+            show_data_accuracy_notes: SHOW_DATA_ACCURACY_NOTES_DEFAULT,
             boundary_style: BOUNDARY_STYLE_DEFAULT.to_string(),
             point_symbol_style: POINT_SYMBOL_STYLE_DEFAULT.to_string(),
+            show_tide_stations: SHOW_TIDE_STATIONS_DEFAULT,
+            show_current_stations: SHOW_CURRENT_STATIONS_DEFAULT,
+            tide_current_source: TIDE_CURRENT_SOURCE_DEFAULT.to_string(),
             alerts_enabled: true,
             alert_provider_switch: true,
             alert_link_loss: true,
@@ -331,6 +379,11 @@ impl AppSettings {
         }
         if !POINT_SYMBOL_STYLES.contains(&self.point_symbol_style.as_str()) {
             self.point_symbol_style = POINT_SYMBOL_STYLE_DEFAULT.to_string();
+        }
+        // Tide / current feed: an unknown identifier falls back to `none` (no feed configured).
+        // The two station switches are bools and need no validation — they persist as stubs.
+        if !TIDE_CURRENT_SOURCES.contains(&self.tide_current_source.as_str()) {
+            self.tide_current_source = TIDE_CURRENT_SOURCE_DEFAULT.to_string();
         }
         // The UI theme follows the chart scheme (Day → light, Dusk/Night → dark), so the two
         // persisted fields cannot disagree: dashboard, Settings window and native chrome follow
@@ -802,5 +855,89 @@ mod tests {
         let off_reparsed: AppSettings = serde_json::from_str(&off_json).expect("settings reparse");
         assert!(!off_reparsed.highlight_safety_fairways);
         assert!(!off_reparsed.allow_base_utilities);
+    }
+
+    #[test]
+    fn legacy_settings_show_every_remaining_feature_and_text_group_and_no_tide_feed() {
+        // An older settings.json predates the remaining feature toggles, the important text group
+        // and the tide / current stubs: serde's container default must give "shown" for the former
+        // and "off / none" for the stubs.
+        let parsed: AppSettings =
+            serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy settings.json parses");
+        for (name, value) in [
+            ("show_maritime_boundaries", parsed.show_maritime_boundaries),
+            ("show_restricted_areas", parsed.show_restricted_areas),
+            ("show_cautionary_notes", parsed.show_cautionary_notes),
+            ("show_seabed_features", parsed.show_seabed_features),
+            ("show_data_accuracy_notes", parsed.show_data_accuracy_notes),
+            ("text_important", parsed.text_important),
+        ] {
+            assert!(value, "{name} must default to shown for a legacy record");
+        }
+        assert!(!parsed.show_tide_stations, "the tide stub is off by default");
+        assert!(
+            !parsed.show_current_stations,
+            "the current stub is off by default"
+        );
+        assert_eq!(parsed.tide_current_source, TIDE_CURRENT_SOURCE_DEFAULT);
+        assert_eq!(parsed.tide_current_source, "none");
+
+        let defaults = AppSettings::default();
+        for (name, value) in [
+            ("show_maritime_boundaries", defaults.show_maritime_boundaries),
+            ("show_restricted_areas", defaults.show_restricted_areas),
+            ("show_cautionary_notes", defaults.show_cautionary_notes),
+            ("show_seabed_features", defaults.show_seabed_features),
+            ("show_data_accuracy_notes", defaults.show_data_accuracy_notes),
+            ("text_important", defaults.text_important),
+        ] {
+            assert!(value, "{name} default must be the documented `true`");
+        }
+        assert!(!defaults.show_tide_stations && !defaults.show_current_stations);
+        assert_eq!(defaults.tide_current_source, TIDE_CURRENT_SOURCE_DEFAULT);
+    }
+
+    #[test]
+    fn unknown_tide_source_falls_back_to_none_and_the_remaining_toggles_round_trip() {
+        let unknown = AppSettings {
+            tide_current_source: "grib-magic".to_string(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(unknown.tide_current_source, "none");
+        for source in TIDE_CURRENT_SOURCES {
+            let chosen = AppSettings {
+                tide_current_source: source.to_string(),
+                ..AppSettings::default()
+            }
+            .normalized();
+            assert_eq!(chosen.tide_current_source, source);
+        }
+
+        // The switches and the valid source survive serialize → parse.
+        let chosen = AppSettings {
+            show_maritime_boundaries: false,
+            show_restricted_areas: false,
+            show_cautionary_notes: false,
+            show_seabed_features: false,
+            show_data_accuracy_notes: false,
+            text_important: false,
+            show_tide_stations: true,
+            show_current_stations: true,
+            tide_current_source: "local-file".to_string(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        let json = serde_json::to_string(&chosen).expect("settings serialize");
+        let reparsed: AppSettings = serde_json::from_str(&json).expect("settings reparse");
+        assert!(!reparsed.show_maritime_boundaries);
+        assert!(!reparsed.show_restricted_areas);
+        assert!(!reparsed.show_cautionary_notes);
+        assert!(!reparsed.show_seabed_features);
+        assert!(!reparsed.show_data_accuracy_notes);
+        assert!(!reparsed.text_important);
+        assert!(reparsed.show_tide_stations);
+        assert!(reparsed.show_current_stations);
+        assert_eq!(reparsed.tide_current_source, "local-file");
     }
 }

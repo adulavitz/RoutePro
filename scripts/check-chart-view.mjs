@@ -93,10 +93,16 @@ import {
   MLT_BASE_HIDDEN_CLASSES,
   MLT_BOUNDARY_DASH,
   MLT_CABLE_CLASSES,
+  MLT_CAUTIONARY_NOTE_CLASSES,
+  MLT_DATA_ACCURACY_CLASSES,
   MLT_FAIRWAY_CLASSES,
   MLT_FAIRWAY_HIGHLIGHT_DASH,
+  MLT_MARITIME_BOUNDARY_CLASSES,
   MLT_PIPELINE_CLASSES,
+  MLT_RESTRICTED_AREA_CLASSES,
+  MLT_SEABED_FEATURE_CLASSES,
   MLT_SEGMENT_LABEL_PREFIX,
+  MLT_TEXT_IMPORTANT_CLASSES,
   MLT_TEXT_LIGHT_CLASSES,
   MLT_TEXT_NAME_CLASSES,
   MLT_TEXT_OTHER_CLASSES,
@@ -104,6 +110,7 @@ import {
   baseClassHideList,
   classHiddenFilter,
   depthLabelExpression,
+  featureHiddenClasses,
   hiddenClassOpacity,
   isUtilityChartLayer,
   layerVisibleInCategory,
@@ -1810,18 +1817,24 @@ expect(
     MLT_TEXT_NAME_CLASSES.includes("SEAARE") &&
     MLT_TEXT_NAME_CLASSES.includes("BCNLAT") &&
     MLT_TEXT_OTHER_CLASSES.includes("SBDARE") &&
-    MLT_TEXT_OTHER_CLASSES.includes("PIPSOL"),
-  "the three text groups carry their measured classes (light LIGHTS, names SEAARE/BCNLAT, other SBDARE/PIPSOL)",
+    MLT_TEXT_OTHER_CLASSES.includes("PIPSOL") &&
+    MLT_TEXT_IMPORTANT_CLASSES.includes("CTNARE") &&
+    MLT_TEXT_IMPORTANT_CLASSES.includes("M_NPUB"),
+  "the four text groups carry their measured classes (light LIGHTS, names SEAARE/BCNLAT, other SBDARE/PIPSOL, important CTNARE/M_NPUB)",
 );
-const textGroupOverlap = MLT_TEXT_NAME_CLASSES.filter(
-  (name) => MLT_TEXT_LIGHT_CLASSES.includes(name) || MLT_TEXT_OTHER_CLASSES.includes(name),
+const textGroups = [
+  MLT_TEXT_IMPORTANT_CLASSES,
+  MLT_TEXT_LIGHT_CLASSES,
+  MLT_TEXT_NAME_CLASSES,
+  MLT_TEXT_OTHER_CLASSES,
+];
+const textGroupOverlap = textGroups.flatMap((group, index) =>
+  group.filter((name) => textGroups.some((other, at) => at > index && other.includes(name))),
 );
 expect(
   textGroupOverlap.length === 0 &&
-    [MLT_TEXT_NAME_CLASSES, MLT_TEXT_LIGHT_CLASSES, MLT_TEXT_OTHER_CLASSES].every((group) =>
-      group.every((name) => /^[A-Z_]+$/.test(name)),
-    ),
-  "the text groups are disjoint uppercase S-57 class codes",
+    textGroups.every((group) => group.every((name) => /^[A-Z_]+$/.test(name))),
+  "the four text groups are pairwise-disjoint uppercase S-57 class codes",
 );
 expect(
   hiddenClassOpacity([], 0.9) === 0.9,
@@ -1938,7 +1951,7 @@ expect(
 );
 const presetPatch = stylePresetSettingsPatch(DEFAULT_CHART_PRESET);
 expect(
-  Object.keys(presetPatch).length === 18 &&
+  Object.keys(presetPatch).length === 24 &&
     JSON.stringify(stylePresetFromSettings(presetPatch)) === JSON.stringify(DEFAULT_CHART_PRESET) &&
     normalizeChartToggles({ pipelines: "no" }).pipelines === DEFAULT_CHART_TOGGLES.pipelines &&
     JSON.stringify(
@@ -2091,6 +2104,189 @@ const unmappedSettings = Object.keys(presetPatch).filter((key) => !presetCall.in
 expect(
   presetCall.length > 0 && unmappedSettings.length === 0,
   `App.tsx must map every preset setting into stylePresetFromSettings (unmapped: ${unmappedSettings.join(", ") || "none"})`,
+);
+
+/* 12 — remaining chart-feature classes and the important text group ---------------------- */
+
+expect(
+  JSON.stringify(MLT_MARITIME_BOUNDARY_CLASSES) ===
+    JSON.stringify(["ADMARE", "TESARE", "COSARE", "EXEZNE", "CONZNE"]) &&
+    JSON.stringify(MLT_RESTRICTED_AREA_CLASSES) ===
+      JSON.stringify(["RESARE", "CTNARE", "DMPGRD", "CTSARE", "MIPARE"]) &&
+    JSON.stringify(MLT_CAUTIONARY_NOTE_CLASSES) === JSON.stringify(["M_NPUB"]) &&
+    JSON.stringify(MLT_SEABED_FEATURE_CLASSES) ===
+      JSON.stringify(["SBDARE", "WEDKLP", "MARCUL", "SILTNK"]) &&
+    JSON.stringify(MLT_DATA_ACCURACY_CLASSES) === JSON.stringify(["M_QUAL", "M_SDAT"]),
+  "the five chart-feature families own the measured S-57 class codes",
+);
+expect(
+  DEFAULT_CHART_TOGGLES.maritimeBoundaries === true &&
+    DEFAULT_CHART_TOGGLES.restrictedAreas === true &&
+    DEFAULT_CHART_TOGGLES.cautionaryNotes === true &&
+    DEFAULT_CHART_TOGGLES.seabedFeatures === true &&
+    DEFAULT_CHART_TOGGLES.dataAccuracyNotes === true &&
+    DEFAULT_CHART_TOGGLES.textImportant === true &&
+    featureHiddenClasses(DEFAULT_CHART_TOGGLES).length === 0,
+  "every chart-feature switch and the important text group default to shown, so nothing is hidden by default",
+);
+expect(
+  JSON.stringify(featureHiddenClasses({ ...DEFAULT_CHART_TOGGLES, maritimeBoundaries: false })) ===
+    JSON.stringify(MLT_MARITIME_BOUNDARY_CLASSES) &&
+    JSON.stringify(featureHiddenClasses({ ...DEFAULT_CHART_TOGGLES, restrictedAreas: false })) ===
+      JSON.stringify(MLT_RESTRICTED_AREA_CLASSES) &&
+    JSON.stringify(featureHiddenClasses({ ...DEFAULT_CHART_TOGGLES, cautionaryNotes: false })) ===
+      JSON.stringify(MLT_CAUTIONARY_NOTE_CLASSES) &&
+    JSON.stringify(featureHiddenClasses({ ...DEFAULT_CHART_TOGGLES, seabedFeatures: false })) ===
+      JSON.stringify(MLT_SEABED_FEATURE_CLASSES) &&
+    JSON.stringify(featureHiddenClasses({ ...DEFAULT_CHART_TOGGLES, dataAccuracyNotes: false })) ===
+      JSON.stringify(MLT_DATA_ACCURACY_CLASSES) &&
+    featureHiddenClasses({
+      ...DEFAULT_CHART_TOGGLES,
+      maritimeBoundaries: false,
+      restrictedAreas: false,
+      cautionaryNotes: false,
+      seabedFeatures: false,
+      dataAccuracyNotes: false,
+    }).length ===
+      MLT_MARITIME_BOUNDARY_CLASSES.length +
+        MLT_RESTRICTED_AREA_CLASSES.length +
+        MLT_CAUTIONARY_NOTE_CLASSES.length +
+        MLT_SEABED_FEATURE_CLASSES.length +
+        MLT_DATA_ACCURACY_CLASSES.length,
+  "each chart-feature switch hides exactly its own family and the off-switches compose",
+);
+expect(
+  JSON.stringify(mltChartLayers(fullMltArchive, palette, { preset: toggledPreset({}) })) ===
+    JSON.stringify(defaultPresetLayers),
+  "with every chart-feature switch on the layer group is byte-identical to the default",
+);
+const noBoundaries = mltChartLayers(fullMltArchive, palette, {
+  preset: toggledPreset({ maritimeBoundaries: false, restrictedAreas: false, cautionaryNotes: false, seabedFeatures: false, dataAccuracyNotes: false }),
+});
+expect(
+  JSON.stringify(layerById(noBoundaries, "mlt-lines-solid").filter) ===
+    JSON.stringify([
+      "all",
+      ["!=", ["get", "dash"], "dashed"],
+      classHiddenFilter(featureHiddenClasses({ ...DEFAULT_CHART_TOGGLES, maritimeBoundaries: false, restrictedAreas: false, cautionaryNotes: false, seabedFeatures: false, dataAccuracyNotes: false })),
+    ]) &&
+    JSON.stringify(layerById(noBoundaries, "mlt-point-symbols").filter) ===
+      JSON.stringify([
+        "all",
+        pointSymbolCircleFilter(),
+        classHiddenFilter(
+          featureHiddenClasses({
+            ...DEFAULT_CHART_TOGGLES,
+            maritimeBoundaries: false,
+            restrictedAreas: false,
+            cautionaryNotes: false,
+            seabedFeatures: false,
+            dataAccuracyNotes: false,
+          }),
+        ),
+      ]) &&
+    JSON.stringify(layerById(defaultPresetLayers, "mlt-point-symbols").filter) ===
+      JSON.stringify(pointSymbolCircleFilter()),
+  "a chart-feature switch adds a fail-open class hide-list to the linework and the point marks; the default keeps the plain filters",
+);
+const baseBoundariesOff = layerById(
+  mltChartLayers(fullMltArchive, palette, {
+    preset: {
+      ...DEFAULT_CHART_PRESET,
+      category: "display_base",
+      toggles: { ...DEFAULT_CHART_TOGGLES, maritimeBoundaries: false },
+    },
+  }),
+  "mlt-lines-solid",
+);
+expect(
+  JSON.stringify(baseBoundariesOff.filter) ===
+    JSON.stringify([
+      "all",
+      ["all", ["!=", ["get", "dash"], "dashed"], classHiddenFilter(MLT_BASE_HIDDEN_CLASSES)],
+      classHiddenFilter(MLT_MARITIME_BOUNDARY_CLASSES),
+    ]),
+  "in Display Base the chart-feature hide-list composes with the Base class hide-list (both are applied)",
+);
+const importantOff = mltChartLayers(fullMltArchive, palette, {
+  preset: toggledPreset({ textImportant: false }),
+});
+expect(
+  JSON.stringify(layerById(importantOff, "mlt-text").filter) ===
+    JSON.stringify(["all", segmentLegendFilter(), classHiddenFilter(MLT_TEXT_IMPORTANT_CLASSES)]) &&
+    JSON.stringify(layerById(defaultPresetLayers, "mlt-text").filter) ===
+      JSON.stringify(segmentLegendFilter()),
+  "the important text group hides its measured classes beside the SEGMENT filter; the default carries the SEGMENT filter alone",
+);
+const allGroupsOff = mltChartLayers(fullMltArchive, palette, {
+  preset: toggledPreset({
+    textImportant: false,
+    textNames: false,
+    lightDescriptions: false,
+    textOther: false,
+  }),
+});
+const allGroupsFilter = JSON.parse(JSON.stringify(layerById(allGroupsOff, "mlt-text").filter));
+expect(
+  allGroupsFilter.length === 6 &&
+    allGroupsFilter[0] === "all" &&
+    JSON.stringify(allGroupsFilter).includes('"M_NPUB"') &&
+    JSON.stringify(allGroupsFilter).includes('"SEAARE"') &&
+    JSON.stringify(allGroupsFilter).includes('"LIGHTS"') &&
+    JSON.stringify(allGroupsFilter).includes('"SBDARE"'),
+  "all four text switches off yields one `all` over the SEGMENT filter and the four group hide-lists",
+);
+const plainUnderlay = mltChartLayers(fullMltArchive, palette, {
+  preset: DEFAULT_CHART_PRESET,
+  sourceId: "mlt-backdrop",
+  idPrefix: "mlt-backdrop-",
+  underlay: true,
+});
+const featuresOffUnderlay = mltChartLayers(fullMltArchive, palette, {
+  preset: toggledPreset({ maritimeBoundaries: false, cautionaryNotes: false }),
+  sourceId: "mlt-backdrop",
+  idPrefix: "mlt-backdrop-",
+  underlay: true,
+});
+expect(
+  JSON.stringify(featuresOffUnderlay.map((layer) => layer.id)) ===
+    JSON.stringify(plainUnderlay.map((layer) => layer.id)) &&
+    JSON.stringify(layerById(featuresOffUnderlay, "mlt-backdrop-lines-dashed").filter) ===
+      JSON.stringify([
+        "all",
+        ["==", ["get", "dash"], "dashed"],
+        classHiddenFilter([
+          ...MLT_MARITIME_BOUNDARY_CLASSES,
+          ...MLT_CAUTIONARY_NOTE_CLASSES,
+        ]),
+      ]) &&
+    JSON.stringify(
+      layerById(
+        mltChartLayers(fullMltArchive, palette, {
+          preset: toggledPreset({ restrictedAreas: false }),
+          sourceId: "mlt-backdrop",
+          idPrefix: "mlt-backdrop-",
+          underlay: true,
+        }),
+        "mlt-backdrop-point-symbols",
+      ).filter,
+    ) ===
+      JSON.stringify([
+        "all",
+        pointSymbolCircleFilter(),
+        classHiddenFilter(MLT_RESTRICTED_AREA_CLASSES),
+      ]),
+  "the mlt-backdrop-* tier mirrors the chart-feature hide-lists (one builder, same layer ids)",
+);
+expect(
+  JSON.stringify(
+    stylePresetKey({
+      ...DEFAULT_CHART_PRESET,
+      toggles: { ...DEFAULT_CHART_TOGGLES, maritimeBoundaries: false },
+    }),
+  ) !== JSON.stringify(stylePresetKey(DEFAULT_CHART_PRESET)) &&
+    stylePresetKey(DEFAULT_CHART_PRESET).split("/")[6].length === 15,
+  "every chart-feature and text toggle is one bit of the preset key (15 bits)",
 );
 
 if (problems.length > 0) {

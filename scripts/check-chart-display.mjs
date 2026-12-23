@@ -304,6 +304,12 @@ for (const [label, toggles] of [
   ["overscale", { overscale: false }],
   ["fairway highlight", { highlightSafetyFairways: true }],
   ["base utilities", { allowBaseUtilities: true }],
+  ["maritime boundaries", { maritimeBoundaries: false }],
+  ["restricted areas", { restrictedAreas: false }],
+  ["cautionary notes", { cautionaryNotes: false }],
+  ["seabed features", { seabedFeatures: false }],
+  ["data accuracy notes", { dataAccuracyNotes: false }],
+  ["important text", { textImportant: false }],
   ["boundary style", { boundaryStyle: "symbolized" }],
   ["point symbol style", { pointSymbolStyle: "paper_chart" }],
 ]) {
@@ -327,6 +333,12 @@ expect(
     basePreset.toggles.overscale === true &&
     basePreset.toggles.highlightSafetyFairways === false &&
     basePreset.toggles.allowBaseUtilities === false &&
+    basePreset.toggles.maritimeBoundaries === true &&
+    basePreset.toggles.restrictedAreas === true &&
+    basePreset.toggles.cautionaryNotes === true &&
+    basePreset.toggles.seabedFeatures === true &&
+    basePreset.toggles.dataAccuracyNotes === true &&
+    basePreset.toggles.textImportant === true &&
     basePreset.toggles.boundaryStyle === "plain" &&
     basePreset.toggles.pointSymbolStyle === "simplified",
   "an input without toggles plans the documented defaults (today's chart)",

@@ -2565,3 +2565,59 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run:** `npm run tauri:dev` visual pass (the Chart Features section, the highlight on a
   fairway cell, legibility in Dusk/Night) and `npm run tauri build`.  The converted-NOAA tier gets
   the Base admission but no fairway highlight layer (separate style layers, no `class` attribute).
+
+## What Works & Verified Gates — Phase D Slice B: remaining chart-feature toggles, important text group, Tides/Currents stubs (2026-12-23)
+
+- [x] **Settings (no SQLite migration):** `show_maritime_boundaries`, `show_restricted_areas`,
+  `show_cautionary_notes`, `show_seabed_features`, `show_data_accuracy_notes`, `text_important`
+  (all `true`) and `show_tide_stations`, `show_current_stations` (`false`), `tide_current_source`
+  (`none`), on the container `#[serde(default)]`; `TIDE_CURRENT_SOURCES` = `none` | `local-file`
+  validated in `normalized()` with a `none` fallback; **2 new Rust tests** (`cargo test --lib`
+  252 → 254).  Mirrored in `src/types.ts` (`TideCurrentSource`, `TIDE_CURRENT_SOURCES`, 9 fields +
+  defaults).
+- [x] **Preset:** `ChartToggles` gains six booleans (defaults true), `StylePresetSettings` six keys,
+  `stylePresetSettingsPatch` **24** fields, `stylePresetKey` **15** bits (every switch a `reconcile`
+  rebuild — `check:display` asserts each), and `App.tsx`'s `stylePresetFromSettings({…})` memo maps
+  all 24 (the `check:view` round-trip gate).
+- [x] **Measured first** (40 archives / 40 tiles: 226 areas, 652 lines, 538 points, 140 text):
+  `M_NPUB` 123 (the commonest point mark), `CTNARE` 30/25, `RESARE` 8/10, `M_QUAL` 62/10,
+  `ADMARE` 2, `TESARE` 2/2, `COSARE` 3/10, `EXEZNE` 2/10, `CONZNE` 2/6, `DMPGRD` 8/2, `CTSARE` 5 + 2
+  text, `M_SDAT` 2, `WEDKLP` 2/1, `MARCUL` 1; `SBDARE` 17 text ("mud", "sand"); `MIPARE` / `SILTNK`
+  0 here (90-archive pass); `M_ACCY` / `M_SREL` never observed → not listed.
+- [x] **Style wiring:** `MLT_MARITIME_BOUNDARY_CLASSES` (`ADMARE`/`TESARE`/`COSARE`/`EXEZNE`/
+  `CONZNE`), `MLT_RESTRICTED_AREA_CLASSES` (`RESARE`/`CTNARE`/`DMPGRD`/`CTSARE`/`MIPARE`),
+  `MLT_CAUTIONARY_NOTE_CLASSES` (`M_NPUB`), `MLT_SEABED_FEATURE_CLASSES` (`SBDARE`/`WEDKLP`/
+  `MARCUL`/`SILTNK`), `MLT_DATA_ACCURACY_CLASSES` (`M_QUAL`/`M_SDAT`) + `featureHiddenClasses`
+  → a fail-open `classHiddenFilter` on `lines` (solid/dashed), the symbolized `lines-boundary` and
+  both `point_symbols` layers, **in every category**, composed inside the Base class hide-list;
+  empty by default so the default layer group is byte-identical; `mlt-backdrop-*` mirrors (same
+  builder, same ids).  `mlt-areas`, `mlt-depare-depth`, `mlt-lines-fairway`, `mlt-lines-safety`
+  untouched; `CHART_INSPECT_SOURCE = "chart"` and MVT isolation preserved.
+- [x] **Text:** `MLT_TEXT_IMPORTANT_CLASSES` (`CTNARE`/`MIPARE`/`DMPGRD`/`CTSARE`/`EXEZNE`/`CONZNE`/
+  `TESARE`/`COSARE`/`M_NPUB`) = the fourth group, pairwise disjoint from names / light / other (gate
+  over every pair), `SEGMENT <digits>` still suppressed in every mode.
+- [x] **Tides / Currents stubs:** the three fields stay **outside** `ChartPreset` (they change no
+  style) and travel `App.tsx` → `ChartView` → `SetupDrawer` as a `SetupTidesCurrents` object (the
+  `depthUnit` / `SetupWorkspaceActions` pattern); new seventh drawer section `tides-currents`
+  (*Tides & Currents*) with the `none — no tide or current data source is configured` source row,
+  the two stub switches and "no tide or current data source is configured" copy; the save
+  acknowledgement says the chart is unchanged.
+- [x] **Drawer UI:** Chart Features is five labelled `ToggleList` groups (safety fairways; maritime
+  limits and regulatory areas; cautionary notes, seabed and data quality; cables and pipelines;
+  light sectors) with a hint that the switches gate the drawn marks while the text is governed by
+  the Text & Symbols groups; Text & Symbols gains **Important text** as its first of four groups.
+  Curated set only — no new CSS, no token, no inline style, no dependency.
+- **Gates:** `cargo test --lib` **254 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (the operator's `tauri dev` tree — PID 51464 + cargo/tauri-cli/npm/vite nodes —
+  stopped first, mistake §24); `npx tsc --noEmit` 0; `check:view` **376** (was 366);
+  `check:display` **314** (was 308); `check:telemetry` OK (five Chart Features groups, four text
+  groups, the Tides & Currents section and the `tides` prop); `check:palette` OK; `check:tokens`
+  **148/4**; `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 —
+  163 modules, CSS 113.53 kB, JS 1,569.96 kB, docs 40 files / 0.89 MB; `git diff --check` clean.
+- **Review:** `ocr review` unavailable → `ocr delegate preview` (13 files, +874 / −38) +
+  `ocr delegate rule` + manual pass; 0 code fixes, 3 prose surfaces updated (`AGENTS.md`,
+  `ui-standards.md` §4d, `tauri-standards.md` Rule 7).  Report
+  `tile-sandbox-eval/27-phase-d-slice-b-review.md`.
+- **Not run:** `npm run tauri:dev` visual pass (the new groups, the Important text switch, the Tides
+  & Currents stub section, `Show restricted areas` off in Standard) and `npm run tauri build`.  The
+  tide / current switches are persisted only — no layer, no feed, nothing to verify until one exists.

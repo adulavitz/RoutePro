@@ -33,6 +33,12 @@ export type BoundaryStyle = "plain" | "symbolized";
 /** Point-symbol presentation — mirrors `POINT_SYMBOL_STYLES` (`simplified` | `paper_chart`). */
 export type PointSymbolStyle = "simplified" | "paper_chart";
 
+/** Tide / current feed source — mirrors `TIDE_CURRENT_SOURCES` in `src-tauri/src/settings.rs`. */
+export type TideCurrentSource = "none" | "local-file";
+
+/** The tide / current feed vocabulary; the first entry is the default (`none`). */
+export const TIDE_CURRENT_SOURCES: ReadonlyArray<TideCurrentSource> = ["none", "local-file"];
+
 /** Every field the Settings window can change; timestamps are i64 epoch seconds (Rule 3). */
 export interface AppSettings {
   /** Derived from `chart_scheme` by Rust `normalized()` — Day → light, Dusk/Night → dark. */
@@ -79,16 +85,34 @@ export interface AppSettings {
   show_light_descriptions: boolean;
   /** Chart text group: other text (seabed nature, dredged-area values, variation, …). */
   text_other: boolean;
+  /** Chart text group: important (regulatory / caution / limit) labels — `RESARE`, `CTNARE`, `DMPGRD`, `CTSARE`, `M_NPUB`, … */
+  text_important: boolean;
   /** Show the overscale notice when the view is zoomed past the active chart's native `max_zoom`. */
   show_overscale: boolean;
   /** Highlight the safety fairway / TSS classes (`FAIRWY`, `TSSLPT`, `TSSBND`, `TSEZNE`, `DWRTPT`) as a bold dashed regulated-area line. */
   highlight_safety_fairways: boolean;
   /** Admit the utility classes (pipelines, cables) into Display Base, where the measured hide-list drops them by default. */
   allow_base_utilities: boolean;
+  /** Show the maritime limit / boundary classes (`ADMARE`, `TESARE`, `COSARE`, `EXEZNE`, `CONZNE`). */
+  show_maritime_boundaries: boolean;
+  /** Show the regulatory / restricted area classes (`RESARE`, `CTNARE`, `MIPARE`, `DMPGRD`, `CTSARE`). */
+  show_restricted_areas: boolean;
+  /** Show the measured cautionary-note marks (`M_NPUB` — S-57 "Cautionary Notes"). */
+  show_cautionary_notes: boolean;
+  /** Show the seabed-feature classes (`SBDARE`, `WEDKLP`, `MARCUL`, `SILTNK`). */
+  show_seabed_features: boolean;
+  /** Show the data-accuracy / quality classes (`M_QUAL`, `M_SDAT`). */
+  show_data_accuracy_notes: boolean;
   /** Boundary symbolisation: `plain` (as charted) or `symbolized` (dash-dot on the measured `bnd` flag). */
   boundary_style: BoundaryStyle;
   /** Point-symbol presentation — persisted, a documented no-op until a second sprite set exists. */
   point_symbol_style: PointSymbolStyle;
+  /** Show tide stations — a persisted stub: no tide feed is wired, so this draws nothing yet. */
+  show_tide_stations: boolean;
+  /** Show current stations — a persisted stub: no current feed is wired. */
+  show_current_stations: boolean;
+  /** Tide / current feed source (`none` | `local-file`) — `none` until a local feed exists. */
+  tide_current_source: TideCurrentSource;
   alerts_enabled: boolean;
   alert_provider_switch: boolean;
   alert_link_loss: boolean;
@@ -125,11 +149,20 @@ export const DEFAULT_SETTINGS: AppSettings = {
   text_names: true,
   show_light_descriptions: true,
   text_other: true,
+  text_important: true,
   show_overscale: true,
   highlight_safety_fairways: false,
   allow_base_utilities: false,
+  show_maritime_boundaries: true,
+  show_restricted_areas: true,
+  show_cautionary_notes: true,
+  show_seabed_features: true,
+  show_data_accuracy_notes: true,
   boundary_style: "plain",
   point_symbol_style: "simplified",
+  show_tide_stations: false,
+  show_current_stations: false,
+  tide_current_source: "none",
   alerts_enabled: true,
   alert_provider_switch: true,
   alert_link_loss: true,
