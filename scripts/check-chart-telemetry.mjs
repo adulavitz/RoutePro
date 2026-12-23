@@ -1133,21 +1133,37 @@ if (!appTsx.includes("tides={{")) {
   fail("App.tsx must hand the persisted tide / current settings to ChartView through the `tides` prop");
 }
 
-// The Units section is the single place units are set: the four active chart units first, then
-// the ten reserved placeholders read-only, labelled "Reserved / not yet wired" — never a picker
-// that nothing reads.  The drawer must mount it, and the Settings window must not repeat them.
+// The Units section is the single place units are set: the four active chart units first, then the
+// eleven saved-for-later preferences — 9 binary Toggle rows and 2 Combobox selects, all persisted
+// through the one `onReservedChange` writer.  No RadioGroup may return to the drawer.
 const unitsSection = read(UNITS_SECTION);
 for (const needle of [
   // The 2-option units are compact Toggle sliders (title = the on-state unit); the 3+ rule is a
-  // Combobox when one is presented — no radio row.
+  // Combobox — no radio row.
   "Distance in kilometres",
   "Depth and soundings in feet",
   "Speed in kilometres per hour",
   "Round soundings",
-  "Reserved / not yet wired",
+  // The saved-for-future-readouts group: heading, the nine binary titles, the two select labels.
+  "Saved for future readouts",
+  "RESERVED_TOGGLES",
+  "RESERVED_SELECTS",
+  "ReservedSelectField",
+  "Height in feet",
+  "Temperature in Fahrenheit",
+  "Pressure in inches of mercury",
+  "Fuel volume in gallons",
+  "US date format",
+  "12-hour AM/PM time",
+  "Display time in UTC",
+  "Magnetic bearings",
+  "Great-circle sailing",
+  "Wind speed",
+  "Position format",
   "Toggle",
   "ToggleList",
   "SetupInfoPopover",
+  "Combobox",
   "units_height",
   "units_wind_speed",
   "units_temperature",
@@ -1159,13 +1175,16 @@ for (const needle of [
   "bearing_mode",
   "sailing_calc",
   "meteorology_units",
-  // The reserved rows print the stored identifier's words (schema unchanged, identifiers kept).
+  // The option names the popovers / select lists print (identifiers and defaults unchanged).
   "US Format",
   "ISO",
   "AM/PM (12h)",
   "24-hour",
   "System (local)",
   "UTC",
+  // Read-out honesty: the controls persist and nothing consumes them yet.
+  "saved in settings",
+  "Nothing consumes them yet",
 ]) {
   if (!unitsSection.includes(needle)) {
     fail(`SetupUnitsSection.tsx must provide the Units controls (${needle})`);
@@ -1174,16 +1193,30 @@ for (const needle of [
 if (unitsSection.includes("RadioGroup")) {
   fail("SetupUnitsSection.tsx must use the compact Toggle rows for the 2-option units — no RadioGroup");
 }
-if (!unitsSection.includes("Combobox")) {
-  fail(
-    "SetupUnitsSection.tsx must record the 3+ option rule (a Combobox select, never a toggle or radio row)",
-  );
-}
 if (/<Toggle[\s\S]*?description=/.test(unitsSection)) {
   fail("SetupUnitsSection.tsx must carry toggle explanations in the info popover, not an inline description");
 }
-if (!unitsSection.includes("reserved[row.key]")) {
-  fail("SetupUnitsSection.tsx must render the persisted placeholder value, not a fabricated one");
+// The eleven controls read the saved record through their typed row accessors and write through
+// the one `onReservedChange` writer — no read-only `ui-defrow` rows survive.
+for (const needle of [
+  "checked={row.checked(reserved)}",
+  "onReservedChange(row.patch(next))",
+  "onReservedChange(row.patch(value))",
+  "selectedValue={saved}",
+  "onReservedChange: (patch: Partial<UnitPlaceholderSettings>) => void",
+]) {
+  if (!unitsSection.includes(needle)) {
+    fail(`SetupUnitsSection.tsx must wire the saved-for-later controls to the settings record (${needle})`);
+  }
+}
+if (unitsSection.includes("ui-defrow")) {
+  fail("SetupUnitsSection.tsx must not render the eleven preferences as read-only ui-defrow rows any more");
+}
+if (!appTsx.includes("onReservedChange: changeReservedUnit")) {
+  fail("App.tsx must hand the reserved-preference writer to ChartView in the `units` object");
+}
+if (!appTsx.includes("function changeReservedUnit(")) {
+  fail("App.tsx must own the reserved-preference writer (one-key patch through saveSettings)");
 }
 if (!setupDrawer.includes("SetupUnitsSection")) {
   fail("SetupDrawer.tsx must mount SetupUnitsSection for the Units section");
@@ -1353,7 +1386,7 @@ console.log(
     "SetupDrawer Workspace section wired; " +
     "Chart Features section wired (fairway highlight, boundaries, restricted areas, notes, cables, pipelines, Base utilities); " +
     "Tides & Currents section wired as an honest stub (no data source configured); " +
-    "Units section wired as the single Units surface (active units + 'Reserved / not yet wired' placeholders); " +
+    "Units section wired as the single Units surface (active units + the eleven saved-for-future-readouts controls: 9 Toggle rows, 2 Combobox selects); " +
     "compact toggle rows (info popovers, no inline descriptions); " +
     '"Ready." / mode / Theme readouts retired.',
 );

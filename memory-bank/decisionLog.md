@@ -3749,3 +3749,45 @@
   Report `tile-sandbox-eval/32-settings-cleanup-units-review.md`.
 - **Not verified:** the visual pass in the dev tree (Settings → Appearance pointer pane; drawer →
   Display zoom switch / Charts preferences / Units toggles) and `npm run tauri build`.
+
+## [2026-12-23] Eleven Saved-for-Future-Readouts Units Wired to Settings
+
+- **Decision:** the eleven previously read-only preferences are now **interactive controls** in
+  the drawer's Units section: nine compact `Toggle` rows (`units_height`, `units_temperature`,
+  `units_pressure`, `units_fuel`, `date_format`, `time_format`, `time_zone`, `bearing_mode`,
+  `sailing_calc`) and two `Combobox` selects (`units_wind_speed`, `position_format` — the
+  three-option vocabularies), under the heading **"Saved for future readouts"** with one note that
+  they are saved in settings and nothing consumes them yet.
+  - **Rationale:** the controls were persisted and validated but read-only; wiring them lets an
+    operator set them now and keeps the UI honest with the note and the heading (no readout is
+    implied).  The 3+ option rule from the previous slice is now realised: those two are
+    `Combobox` selects, never radios or toggles.
+- **Decision:** **one writer** — `SetupUnits.onReservedChange(patch: Partial<UnitPlaceholderSettings>)`
+  threaded App → ChartView → SetupDrawer (`units` object) → section; `App.tsx` `changeReservedUnit`
+  is a one-key patch through `saveSettings`, no-op on an unchanged value, acknowledging "Saved — no
+  readout consumes this preference yet."  No settings field renamed, no schema change, no
+  migration; vocabularies, identifiers, defaults and the Rust↔TS mirror checks are untouched.
+- **Decision:** typed `ReservedToggle` / `ReservedSelect` tables carry `checked` / `value` /
+  `patch` closures per row instead of a computed key — every identifier is checked by tsc, no
+  `as` cast; a select's `patch` falls back to the vocabulary's first entry on an unknown string,
+  mirroring Rust's `normalize_choice`.
+  - **Rationale:** a computed key over the field union widens to `string` in TypeScript; closures
+    keep the union types and the fallback explicit.
+- **Decision:** a select keeps a local **filter draft** (the `UnitConverterModal` pattern) that
+  re-seeds from the saved value, and writes **only on commit** (`onSelect`) — typing filters the
+  list, a half-typed fragment never saves settings.
+- **Gate (`check:telemetry`):** the Units block now demands the new heading, both tables, the nine
+  toggle titles, both select labels, `Combobox`, the wiring needles and the App writer, and asserts
+  **no** `RadioGroup`, no inline `description` on a `Toggle`, and **no** `ui-defrow` left; the
+  Rust↔TS vocabulary mirror checks are unchanged.  Rules/docs updated (`ui-standards` §4d,
+  `MASTER_GUARDRAILS` Rule 7, `tauri-standards` Rule 7, `AGENTS.md`, the `settings.rs` /
+  `types.ts` / `SetupDrawer.tsx` comments) — no "Reserved / not yet wired" string survives outside
+  the evaluation record.
+- **Verification:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings (dev tree stopped first — mistake §24); `npx tsc --noEmit` 0;
+  `check:view` 414; `check:display` 359; `check:telemetry` OK; `check:palette` OK; `check:tokens`
+  148/4; `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 — 166
+  modules, CSS 113.95 kB, JS 1,589.25 kB; `git diff --check` clean.
+  Report `tile-sandbox-eval/33-reserved-units-controls-review.md`.
+- **Not verified:** the visual pass in the restarted dev tree (flip a Units switch, confirm the
+  toast and that the value survives a restart) and `npm run tauri build`.

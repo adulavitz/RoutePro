@@ -16,7 +16,7 @@ import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
 import { stylePresetFromSettings, stylePresetSettingsPatch, type ChartPreset } from "./chartPreset";
 import { StatusProvider, statusMessage, useStatusActions } from "./status";
 import { applyTheme, loadTheme } from "./theme";
-import { DEFAULT_SETTINGS, type AppSettings, type DepthUnit, type DistanceUnit, type SpeedUnit, type Theme } from "./types";
+import { DEFAULT_SETTINGS, type AppSettings, type DepthUnit, type DistanceUnit, type SpeedUnit, type Theme, type UnitPlaceholderSettings } from "./types";
 
 /** Event Rust broadcasts after a successful save (see src-tauri/src/lib.rs). */
 const SETTINGS_EVENT = "settings:changed";
@@ -286,6 +286,20 @@ function Dashboard() {
     );
   }
 
+  /**
+   * Persists one of the eleven "Saved for future readouts" preferences (`units_height`,
+   * `position_format`, …).  One writer for the drawer's reserved controls: a one-key patch, a
+   * no-op when the value is already saved, and an acknowledgement that says no readout consumes
+   * it yet — the controls are interactive, but honest about having no reader.
+   */
+  function changeReservedUnit(patch: Partial<UnitPlaceholderSettings>): void {
+    const entry = Object.entries(patch)[0];
+    if (!entry) return;
+    const [key, value] = entry as [keyof UnitPlaceholderSettings, string];
+    if (settingsRef.current[key] === value) return;
+    void saveSettings(patch, "Saved — no readout consumes this preference yet.");
+  }
+
   /** Persists the catalog staleness threshold from the drawer's Charts section (0 turns it off). */
   function changeCatalogStaleAfterDays(next: number): void {
     if (!Number.isFinite(next) || next < 0) return;
@@ -460,6 +474,7 @@ function Dashboard() {
               onDepthChange: changeDepthUnit,
               onSpeedChange: changeSpeedUnit,
               onRoundSoundingsChange: changeRoundSoundings,
+              onReservedChange: changeReservedUnit,
             }}
             tides={{
               showTideStations: settings.show_tide_stations,

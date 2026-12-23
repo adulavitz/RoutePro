@@ -33,10 +33,10 @@ pub const DEPTH_UNITS: [&str; 2] = ["m", "ft"];
 pub const SPEED_UNITS: [&str; 2] = ["kt", "kmh"];
 /// Reserved unit / navigation vocabularies — each mirrors a union type in `src/types.ts`.  The
 /// first entry is the default (an unknown identifier falls back to it).  **Nothing in this build
-/// reads these fields yet**: they are persisted placeholders, validated so a future readout (a
+/// consumes these fields yet**: they are persisted preferences, validated so a future readout (a
 /// weather panel, a route calculator, a position formatter) already has its slot and its
-/// vocabulary, and the Units section labels them "Reserved / not yet wired" rather than showing a
-/// readout nobody computed.
+/// vocabulary, and the Units section wires them as interactive controls under "Saved for future
+/// readouts" with a note that changing one saves it and draws nothing.
 pub const HEIGHT_UNITS: [&str; 2] = ["m", "ft"];
 pub const WIND_SPEED_UNITS: [&str; 3] = ["kt", "mps", "kmh"];
 pub const TEMPERATURE_UNITS: [&str; 2] = ["c", "f"];

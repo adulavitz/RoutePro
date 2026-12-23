@@ -2868,3 +2868,34 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   CSS 113.95 kB, JS 1,587.27 kB (docs rebuilt); `git diff --check` clean.
 - **Owed:** the visual pass in the restarted dev tree (Settings → Appearance; drawer → Display /
   Charts / Units) and `npm run tauri build`.
+
+## What Works & Verified Gates — Eleven reserved units controls wired (2026-12-23)
+
+- [x] **`SetupUnitsSection.tsx`:** the eleven read-only `ui-defrow` rows replaced by interactive
+  controls under the heading **Saved for future readouts** — nine `Toggle` rows
+  (`Height in feet`, `Temperature in Fahrenheit`, `Pressure in inches of mercury`,
+  `Fuel volume in gallons`, `US date format`, `12-hour AM/PM time`, `Display time in UTC`,
+  `Magnetic bearings`, `Great-circle sailing`) with both options in the `ⓘ` popover, and two
+  `Combobox` selects (`Wind speed` kt/mps/kmh, `Position format` ddm/dd/dms) with the popover on
+  the label; one note states the eleven are saved in settings and nothing consumes them yet.
+  Typed `ReservedToggle` / `ReservedSelect` tables (`checked` / `value` / `patch` closures);
+  selects keep a filter draft and write only on commit; unknown ids fall back to the first entry.
+- [x] **Writer:** `SetupUnits.onReservedChange(patch: Partial<UnitPlaceholderSettings>)`, threaded
+  App → ChartView → SetupDrawer (`units` object) → section; `App.tsx` `changeReservedUnit` is a
+  one-key patch through `saveSettings` (no-op when unchanged, "Saved — no readout consumes this
+  preference yet.").  No schema change, no migration, identifiers/defaults/vocabularies untouched.
+- [x] **Gate (`check:telemetry`):** heading, both tables, nine toggle titles, two select labels,
+  `Combobox`, wiring needles (`checked={row.checked(reserved)}`, `row.patch(...)`,
+  `selectedValue={saved}`, `onReservedChange: (patch: …) => void`), App writer; negatives — no
+  `RadioGroup`, no inline `description` on a `Toggle`, no `ui-defrow`; Rust↔TS mirror checks
+  unchanged and green.
+- [x] **Rules / docs:** `ui-standards` §4d Units row, `MASTER_GUARDRAILS` Rule 7,
+  `tauri-standards` Rule 7, `AGENTS.md` Preferences row, `settings.rs` vocabulary comment,
+  `types.ts` `UnitPlaceholderSettings` + vocabulary comment, `SetupDrawer.tsx` doc.
+- **Gates:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (dev tree stopped first, mistake §24); `npx tsc --noEmit` 0; `check:view` **414**;
+  `check:display` **359**; `check:telemetry` OK; `check:palette` OK; `check:tokens` **148/4**;
+  `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 — 166 modules,
+  CSS 113.95 kB, JS 1,589.25 kB; `git diff --check` clean.
+- **Owed:** the visual pass in the restarted dev tree (flip a Units switch, confirm the toast and
+  persistence across a restart) and `npm run tauri build`.

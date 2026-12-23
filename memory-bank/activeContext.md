@@ -1,7 +1,38 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Setup modal cleanup + Units menu finish (2026-12-23).**
+- **HEAD (this commit) — Wire the eleven reserved units controls (2026-12-23).**
+  `SetupUnitsSection.tsx` replaced the eleven read-only `ui-defrow` rows with **interactive
+  controls**, all persisted through the existing settings writer (no schema change, no migration,
+  identifiers/defaults untouched): nine compact `Toggle` rows in a `ToggleList` under the group
+  heading "Saved for future readouts" — `units_height` (Height in feet), `units_temperature`
+  (Temperature in Fahrenheit), `units_pressure` (Pressure in inches of mercury), `units_fuel`
+  (Fuel volume in gallons), `date_format` (US date format: `locale`/`iso`), `time_format`
+  (12-hour AM/PM time: `12h`/`24h`), `time_zone` (Display time in UTC: `utc`/`local`),
+  `bearing_mode` (Magnetic bearings), `sailing_calc` (Great-circle sailing) — plus two `Combobox`
+  selects for the 3-option vocabularies (`units_wind_speed` kt/mps/kmh, `position_format`
+  ddm/dd/dms) with the `ⓘ` popover on the label (`help`); one note states the eleven are saved
+  in settings and nothing consumes them yet.  Typed `ReservedToggle` / `ReservedSelect` tables
+  (checked/`patch` closures, no computed-key cast); the selects hold a local filter draft re-seeded
+  from the saved value and write only on commit (`onSelect`), unknown ids fall back like Rust's
+  `normalize_choice`.  `SetupUnits.onReservedChange(patch)` is the one writer, threaded App →
+  ChartView → SetupDrawer (`units` object) → section; `App.tsx` `changeReservedUnit` no-ops on an
+  unchanged value and acknowledges "Saved — no readout consumes this preference yet."
+  `check:telemetry` updated: the Units block now demands the heading, both tables, all nine toggle
+  titles, both select labels, the two `Combobox` controls, the wiring needles
+  (`checked={row.checked(reserved)}`, `row.patch`, `selectedValue={saved}`, `onReservedChange`),
+  the App writer, and asserts **no** `RadioGroup`, no inline `description` on a `Toggle` and **no**
+  `ui-defrow` left; the Rust↔TS vocabulary mirror checks are untouched (still passing).
+  Rules/docs: `ui-standards` §4d, `MASTER_GUARDRAILS` Rule 7, `tauri-standards` Rule 7, `AGENTS.md`,
+  the `settings.rs` / `types.ts` / `SetupDrawer.tsx` comments.  Gates: `cargo test --lib` **259
+  passed / 0 failed / 2 ignored**; `cargo check --all-targets` 0 warnings (dev tree stopped first);
+  `tsc` 0; `check:view` 414; `check:display` 359; `check:telemetry` / `check:palette` /
+  `check:symbols` / `check:catalog` OK; `check:tokens` 148/4; `check:settings` 6; `npm run build`
+  OK (166 modules, CSS 113.95 kB, JS 1,589.25 kB); `git diff --check` clean.  Report
+  `tile-sandbox-eval/33-reserved-units-controls-review.md`.  Owed: the visual pass in the restarted
+  dev tree (drawer → Units, flip a switch, confirm the toast + persistence) and
+  `npm run tauri build`.
+- **Prior HEAD `6947d61` — Setup modal cleanup + Units menu finish (2026-12-23).**
   The Settings window carries app-level preferences only; the chart's setup drawer is the single
   source of truth for chart operations.  `AppearancePane.tsx` is now a **pointer pane** — no
   `onChange`, a `DefRow` stating the derived theme (was a `Badge`), and pointers to the drawer's

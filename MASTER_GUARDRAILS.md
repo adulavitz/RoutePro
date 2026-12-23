@@ -164,11 +164,12 @@
   groups and boundary/symbol style, Chart Features the feature / cable / pipeline / Base-utility /
   sector-line switches, Charts the archive actions plus the catalog staleness threshold and the
   automatic ENC conversion switch, Units the active chart units as compact `Toggle` rows (a
-  three-or-more-option vocabulary is a `Combobox` select when one is presented) and the eleven
-  "Reserved / not yet wired"
-  placeholders — `units_height`, `units_wind_speed`, `units_temperature`, `units_pressure`,
-  `units_fuel`, `position_format`, `date_format`, `time_format`, `time_zone`, `bearing_mode`,
-  `sailing_calc`, typed and validated in Rust, read by nothing yet — and Tides & Currents the two
+  three-or-more-option vocabulary is a `Combobox` select) and the eleven
+  "Saved for future readouts"
+  preferences as interactive controls — `units_height`, `units_temperature`, `units_pressure`,
+  `units_fuel`, `date_format`, `time_format`, `time_zone`, `bearing_mode`, `sailing_calc` as
+  `Toggle` rows and `units_wind_speed`, `position_format` as `Combobox` selects, typed and
+  validated in Rust, consumed by nothing yet (one note says so) — and Tides & Currents the two
   honest stubs; `npm run check:view` asserts every layer id is registered in the category table.
   The **specialty overlay** seam (`src/chartOverlays.ts`: `boem_blocks`, `usace_survey`) is a
   separate installed-archive path, not a chart layer: an archive of the reserved kind

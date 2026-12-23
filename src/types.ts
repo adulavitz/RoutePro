@@ -18,10 +18,10 @@ export type DepthUnit = "m" | "ft";
 /** Speed display unit — mirrors `SPEED_UNITS`. */
 export type SpeedUnit = "kt" | "kmh";
 
-/* ---- Reserved unit / navigation vocabularies (placeholders) -----------------------------------
-   Each mirrors a vocabulary in `src-tauri/src/settings.rs`.  Nothing in this build reads these
-   fields yet: they are persisted placeholders with a typed default, validated in Rust, shown in
-   the drawer's Units section as "Reserved / not yet wired" — never as a readout nobody computed. */
+/* ---- Reserved unit / navigation vocabularies ----------------------------------------------
+   Each mirrors a vocabulary in `src-tauri/src/settings.rs`.  Nothing in this build consumes these
+   fields yet: they are persisted preferences with a typed default, validated in Rust, and wired
+   as interactive controls in the drawer's Units section under "Saved for future readouts". */
 
 /** Reserved: height / elevation unit — mirrors `HEIGHT_UNITS`. */
 export type HeightUnit = "m" | "ft";
@@ -252,9 +252,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 /**
- * The ten reserved unit / navigation placeholders — a `Pick` of `AppSettings`, so the list cannot
- * drift from the record.  Persisted and validated in Rust, rendered read-only by the drawer's
- * Units section as "Reserved / not yet wired": nothing in this build reads them.
+ * The eleven reserved unit / navigation preferences — a `Pick` of `AppSettings`, so the list
+ * cannot drift from the record.  Persisted and validated in Rust and wired to controls in the
+ * drawer's Units section ("Saved for future readouts"): nothing in this build consumes them yet.
  */
 export type UnitPlaceholderSettings = Pick<
   AppSettings,
