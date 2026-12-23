@@ -3601,3 +3601,55 @@
   Not run: `npm run tauri:dev` visual pass and `npm run tauri build`; no overlay archive can be
   installed in this build, so the drawn path is gate-verified, not painted.  Report
   `tile-sandbox-eval/29-phase-d-slice-d-review.md`.
+
+## [2026-12-23] Reader Headroom & Viewport-Scoped Multi-Cell Selector (Phase D Slice E1)
+
+- **Decision:** `OPEN_READER_CAPACITY` 4 → **8** in `src-tauri/src/chart_store.rs`.  The Phase 1
+  spike budget of four was sized for one active archive plus one underlay; a composited same-band
+  set is the active chart + up to four cells + the coarser underlay, so four slots would evict on
+  every tile of a full set.  The 8-slot ceiling still bounds memory (≈ +131 KB private commit per
+  handle, measured) and the three constant-coupled LRU tests now assert against the constant
+  (`lru_capacity_evicts_in_access_order` asserts `8`, `store_keeps_at_most_the_capacity_and_evicts_the_oldest`
+  walks `OPEN_READER_CAPACITY + 1` activations).
+  - **Rationale:** the last operator session (`tauri-master-template.log`, 2026-12-23) logged **77
+    `evicted open reader`** lines with only two archives in play — the reader LRU was already the
+    first thing a composited set would thrash.  **No SQLite migration**: nothing new is persisted.
+- **Decision:** the compositing rule is a **pure module** (`src/chartComposite.ts`) mirroring
+  `chartMltBackdrop.ts`, not a branch in `ChartView` or `buildChartStyle`.
+  - **Rationale:** the rule is unit-testable through `npm run check:display` (added to its
+    `pureFiles` list) and the plan/style wiring of E2 reads one decision rather than re-deriving it.
+- **Decision:** **same-band only, anchored on the active archive's `band_priority`**; cross-band
+  stays the single `mlt-backdrop` tier.  MVT rows are counted, never composited; an unrecorded band
+  (`band_priority === null`) composites nothing.
+  - **Rationale (measured on the installed corpus: 341 archives, 331 MLT, 10 unbanded MVT):**
+    same-band cells are **disjoint** (0 overlapping pairs in any banded group) and clip features
+    **exactly at the cell edge** (a decoded z12 seam between US4LA1FI and US4LA1FJ carried 0
+    duplicate signatures in 1,873 features), so compositing them adds information and needs no
+    merge/dedup path.  Cross-band cells are different generalisations of the same coast (`oscl`
+    90,000 coastal vs 22,500 approach, 0 duplicate signatures), so compositing two bands would only
+    double-draw.  The ten MVT archives do overlap each other — they stay out entirely.
+- **Decision:** the **zoom deadband is a floor-band hysteresis** (`min_zoom <= zoom` to enter,
+  `zoom >= min_zoom - COMPOSITE_ZOOM_DEADBAND` to stay), not a caller-supplied previous zoom.
+  - **Rationale:** stateless and deterministic, and it targets the real thrash source: the band
+    policy's one-zoom `BAND_FLOOR_GRACE` makes two bands eligible across one zoom step, so a hover
+    at the floor would otherwise re-select on every settle.
+- **Decision:** **sticky slots** inside the viewport padded by `COMPOSITE_KEEP_MARGIN = 0.15` of
+  its own span; entering a seat also needs a **positive overlap area** (a cell merely touching the
+  edge adds no pixel).  Ranking: view overlap → smaller extent → archive id; cap
+  `MAX_COMPOSITED_CELLS = 4`; seated cells are always emitted in rank order.
+  - **Rationale:** four cells cover 0.90–1.00 of the frame at the nominal band zooms (60 sampled
+    views); the residual at the one-zoom grace edges stays the coarser underlay's job.  Sticky
+    slots keep a pan along a seam from rebuilding the style.
+- **Decision (deferred, deliberate):** `MAX_TILE_CACHE_SIZE` / `MAX_TILE_CACHE_ZOOM_LEVELS` are
+  **untouched** in E1.  They are pinned by `check:display` and nothing in this slice adds a source,
+  so raising them here would be a speculative change with no consumer; the raise lands in E3 with
+  the same gate literals when the composited sources are actually wired.
+- **Verification:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings (operator's `tauri dev` tree stopped first — mistake §24); `npx tsc
+  --noEmit` 0; `check:display` **342** (was 318 — 24 compositing assertions); `check:view` 388;
+  `check:telemetry` / `check:palette` / `check:symbols` / `check:catalog` OK; `check:tokens` 148/4;
+  `check:settings` 6; `npm run build` exit 0 — 166 modules, CSS 113.95 kB, JS 1,579.59 kB (bundle
+  unchanged: nothing imports the selector yet); `git diff --check` clean.
+  Report `tile-sandbox-eval/30-phase-d-slice-e1-review.md`.
+- **Not run:** `npm run tauri:dev` visual pass and `npm run tauri build`; the compositing feature is
+  not wired to the map until E2, so no frame changes in this slice.

@@ -15,6 +15,9 @@
  *   5. Static purity: no MapLibre value import, DOM, clock, logging, timers or `localeCompare` in
  *      the Sense/Decide modules; `setStyle`/`jumpTo` live only in Apply; ChartView owns no
  *      style-building call beyond the initial empty style.
+ *   6. The viewport-scoped compositing selector (`src/chartComposite.ts`, wired in E2) is pure and
+ *      answers a deterministic same-band cell set: sticky slots, zoom deadband, cap, tie-breaks and
+ *      a bounded per-candidate trace.
  *
  * Run directly: `npm run check:display`.  The TS modules are imported through Node's type
  * stripping (their runtime imports are extension-qualified for exactly that reason).
@@ -38,6 +41,17 @@ import {
   activeOverlays,
   resolveOverlays,
 } from "../src/chartOverlays.ts";
+import {
+  COMPOSITE_KEEP_MARGIN,
+  COMPOSITE_TRACE_LIMIT,
+  COMPOSITE_ZOOM_DEADBAND,
+  COMPOSITED_CELL_SOURCE_PREFIX,
+  MAX_COMPOSITED_CELLS,
+  compositedCellLayerPrefix,
+  compositedCellSourceId,
+  describeCompositedCells,
+  selectCompositedCells,
+} from "../src/chartComposite.ts";
 import {
   MLT_BACKDROP_TRACE_LIMIT,
   boundsFinite,
@@ -729,6 +743,281 @@ expect(
 );
 
 
+/* 3c — Decide: viewport-scoped multi-cell compositing ------------------------- */
+
+// Fixtures: one approach cell as the active chart, four same-band neighbours visible in the view
+// (west / east / north / south), one same-band corner cell (north-east), a disjoint cell, an MVT
+// row, a coarser and a finer band cell, plus a cell that only enters through the sticky margin and
+// one beyond it.  Viewport: lon -90.45…-89.9, lat 29.0…29.5 at z11.
+const compositeActive = archiveInfo("cell-active", {
+  tile_type: "mlt",
+  band: "approach",
+  min_zoom: 0,
+  max_zoom: 13,
+  bounds: bounds(-90.3, 29.1, -90.0, 29.4),
+});
+const approachCell = (id, boundsValue, overrides = {}) =>
+  coverage(id, {
+    tile_type: "mlt",
+    band: "approach",
+    band_priority: 3,
+    min_zoom: 11,
+    max_zoom: 13,
+    bounds: boundsValue,
+    ...overrides,
+  });
+const compositeView = (overrides = {}) =>
+  view({
+    zoom: 11,
+    center: { longitude: -90.2, latitude: 29.25 },
+    west: -90.45,
+    south: 29.0,
+    east: -89.9,
+    north: 29.5,
+    ...overrides,
+  });
+const activeCellRow = approachCell("cell-active", bounds(-90.3, 29.1, -90.0, 29.4), {
+  is_active: true,
+});
+const compositeArchives = [
+  activeCellRow,
+  approachCell("cell-west", bounds(-90.6, 29.1, -90.3, 29.4)),
+  approachCell("cell-1", bounds(-90.0, 29.1, -89.7, 29.4)),
+  approachCell("cell-2", bounds(-90.3, 29.4, -90.0, 29.7)),
+  approachCell("cell-3", bounds(-90.3, 28.8, -90.0, 29.1)),
+  approachCell("cell-ne", bounds(-90.0, 29.4, -89.7, 29.7)),
+  approachCell("cell-far", bounds(10, 10, 12, 12)),
+  approachCell("cell-mvt", bounds(-90.3, 29.1, -90.0, 29.4), { tile_type: "mvt" }),
+  approachCell("cell-coastal", bounds(-90.4, 29.0, -89.9, 29.6), {
+    band: "coastal",
+    band_priority: 2,
+  }),
+  approachCell("cell-finer", bounds(-90.2, 29.15, -90.1, 29.35), {
+    band: "harbour",
+    band_priority: 4,
+  }),
+  approachCell("cell-far-west", bounds(-90.75, 29.1, -90.45, 29.4)),
+  approachCell("cell-beyond", bounds(-91.2, 29.1, -90.9, 29.4)),
+];
+const compositeInput = (overrides = {}) => ({
+  active: compositeActive,
+  archives: compositeArchives,
+  view: compositeView(),
+  ...overrides,
+});
+
+expect(
+  MAX_COMPOSITED_CELLS === 4 &&
+    COMPOSITE_KEEP_MARGIN === 0.15 &&
+    COMPOSITE_ZOOM_DEADBAND === 0.25 &&
+    COMPOSITED_CELL_SOURCE_PREFIX === "mlt-cell-" &&
+    COMPOSITE_TRACE_LIMIT === 8,
+  "the compositing constants are the measured ones (4 cells, 0.15 keep margin, 0.25 zoom deadband, mlt-cell- prefix)",
+);
+expect(
+  compositedCellSourceId("abc") === "mlt-cell-abc" &&
+    compositedCellLayerPrefix("abc") === "mlt-cell-abc-" &&
+    compositedCellSourceId("abc") !== "abc" &&
+    !compositedCellLayerPrefix("abc").startsWith("mlt-backdrop-"),
+  "a composited cell is namespaced mlt-cell-<id> and its layer prefix can never collide with mlt- or mlt-backdrop-",
+);
+const compositePlan = selectCompositedCells(compositeInput());
+expect(
+  compositePlan.cells.map((cell) => cell.archive_id).join(",") === "cell-west,cell-3,cell-1,cell-2",
+  `the four highest-ranked same-band cells are composited in rank order (got ${compositePlan.cells
+    .map((cell) => cell.archive_id)
+    .join(",")})`,
+);
+expect(
+  compositePlan.cells.every((cell) => cell.archive_id !== "cell-active"),
+  "the active archive keeps the chart source and is never composited beside itself",
+);
+expect(compositePlan.nonMltRows === 1, "the MVT row is counted, never composited");
+expect(
+  compositePlan.reason.includes("beyond the 4-cell cap"),
+  `the reason names the cells held back by the cap (got ${compositePlan.reason})`,
+);
+const notSeatedCell = compositePlan.candidates.find((candidate) => candidate.archive_id === "cell-ne");
+expect(
+  notSeatedCell?.verdict === "eligible (not seated — 4-cell cap)",
+  `a cell that qualified but lost its seat says so in the trace (got ${notSeatedCell?.verdict})`,
+);
+expect(
+  compositePlan.candidates.find((candidate) => candidate.archive_id === "cell-far")?.verdict ===
+    "outside the view" &&
+    compositePlan.candidates.find((candidate) => candidate.archive_id === "cell-coastal")?.verdict ===
+      "not the same band (band coastal, priority 2)" &&
+    compositePlan.candidates.find((candidate) => candidate.archive_id === "cell-finer")?.verdict ===
+      "not the same band (band harbour, priority 4)",
+  "a rejected candidate names its measured reason (off-view, coarser band, finer band)",
+);
+expect(
+  !compositePlan.candidates.some((candidate) => candidate.archive_id === "cell-mvt") &&
+    compositePlan.cells.every((cell) => cell.tile_type === "mlt"),
+  "an MVT row is never a candidate and never composited",
+);
+// Determinism: identical inputs answer an identical set whatever order the inventory arrives in.
+const compositeReversed = selectCompositedCells(
+  compositeInput({ archives: [...compositeArchives].reverse() }),
+);
+expect(
+  compositeReversed.cells.map((cell) => cell.archive_id).join(",") ===
+    compositePlan.cells.map((cell) => cell.archive_id).join(","),
+  "the composited set and its order are deterministic across inventory order",
+);
+
+// Anchor refusals: no active archive, a non-MLT active archive, an unrecorded band, an unreadable
+// viewport or a non-finite zoom — nothing is guessed.
+const noActiveDecision = selectCompositedCells(compositeInput({ active: null }));
+expect(
+  noActiveDecision.cells.length === 0 && noActiveDecision.reason.includes("no active archive"),
+  "no active archive → nothing is composited",
+);
+const mvtActiveDecision = selectCompositedCells(
+  compositeInput({ active: archiveInfo("mvt-active") }),
+);
+expect(
+  mvtActiveDecision.cells.length === 0 && mvtActiveDecision.reason.includes("not MLT"),
+  "an MVT active archive gets no same-band cells",
+);
+const bandlessActive = archiveInfo("bandless", {
+  tile_type: "mlt",
+  band: "",
+  bounds: bounds(-90.3, 29.1, -90.0, 29.4),
+});
+const bandlessRow = approachCell("bandless", bounds(-90.3, 29.1, -90.0, 29.4), {
+  band: "",
+  band_priority: null,
+  is_active: true,
+});
+const bandlessDecision = selectCompositedCells(
+  compositeInput({ active: bandlessActive, archives: [bandlessRow, ...compositeArchives] }),
+);
+expect(
+  bandlessDecision.cells.length === 0 &&
+    bandlessDecision.reason.includes("records no usage band"),
+  "an active archive with no recorded band composites nothing — same-band cannot be proven",
+);
+expect(
+  selectCompositedCells(compositeInput({ view: { zoom: 11, bounds: null } })).reason.includes(
+    "not readable",
+  ) &&
+    selectCompositedCells(
+      compositeInput({ view: { zoom: 11, bounds: bounds(Number.NaN, 29, -89.9, 29.5) } }),
+    ).cells.length === 0 &&
+    selectCompositedCells(
+      compositeInput({ view: { zoom: Number.NaN, bounds: compositeView().bounds } }),
+    ).reason.includes("zoom is not finite"),
+  "an unreadable viewport or a non-finite zoom composites nothing",
+);
+
+// The floor gate and the zoom deadband across it: entering needs zoom >= floor, a seated cell stays
+// while the zoom is within the deadband of its floor and is dropped past it.
+const belowFloor = selectCompositedCells(compositeInput({ view: compositeView({ zoom: 10.5 }) }));
+expect(
+  belowFloor.cells.length === 0 &&
+    belowFloor.candidates.find((candidate) => candidate.archive_id === "cell-1")?.verdict ===
+      "floor z11 > view z10.5",
+  "a cell whose floor sits above the view zoom is not composited and names the floor rejection",
+);
+const inDeadband = selectCompositedCells(
+  compositeInput({ view: compositeView({ zoom: 10.85 }), current: ["cell-west"] }),
+);
+expect(
+  inDeadband.cells.map((cell) => cell.archive_id).join(",") === "cell-west" &&
+    (inDeadband.candidates.find((candidate) => candidate.archive_id === "cell-west")?.verdict ?? "")
+      .includes("kept within the zoom deadband"),
+  "a seated cell stays within the zoom deadband of its floor while a new cell cannot enter",
+);
+const pastDeadband = selectCompositedCells(
+  compositeInput({ view: compositeView({ zoom: 10.7 }), current: ["cell-west"] }),
+);
+expect(
+  pastDeadband.cells.length === 0 &&
+    pastDeadband.candidates.find((candidate) => candidate.archive_id === "cell-west")?.verdict ===
+      "floor z11 > view z10.7",
+  "a seated cell is dropped once the zoom falls past the deadband below its floor",
+);
+
+// Sticky slots: a cell in the padded box keeps its seat; one outside it is dropped even when it was
+// current; the two sticky cells displace the two lowest-ranked newcomers and the cap still holds.
+const stickyDecision = selectCompositedCells(
+  compositeInput({ current: ["cell-far-west", "cell-beyond", "cell-ne", "cell-active"] }),
+);
+expect(
+  stickyDecision.cells.map((cell) => cell.archive_id).join(",") ===
+    "cell-west,cell-3,cell-ne,cell-far-west",
+  `sticky cells hold their seats ahead of higher-ranked newcomers, emitted in canonical rank order (got ${stickyDecision.cells
+    .map((cell) => cell.archive_id)
+    .join(",")})`,
+);
+expect(
+  !stickyDecision.cells.some((cell) => cell.archive_id === "cell-beyond") &&
+    !stickyDecision.reason.includes("cell-beyond"),
+  "a seated cell beyond the padded view is dropped even when it was current",
+);
+expect(
+  !stickyDecision.cells.some((cell) => cell.archive_id === "cell-active") &&
+    stickyDecision.cells.length === MAX_COMPOSITED_CELLS,
+  "the active archive is never seated through `current`, and the cap still holds",
+);
+
+// Tie-breaks: identical view overlap → the smaller extent wins; identical extent → the archive id.
+const extentTie = selectCompositedCells(
+  compositeInput({
+    archives: [
+      activeCellRow,
+      approachCell("cell-t1", bounds(-90.2, 29.0, -90.0, 29.5)),
+      approachCell("cell-t2", bounds(-90.2, 28.9, -90.0, 29.6)),
+    ],
+  }),
+);
+expect(
+  extentTie.cells.map((cell) => cell.archive_id).join(",") === "cell-t1,cell-t2",
+  "with identical view overlap the smaller extent is seated first",
+);
+const idTie = selectCompositedCells(
+  compositeInput({
+    archives: [
+      activeCellRow,
+      approachCell("cell-zz", bounds(-90.25, 29.15, -90.05, 29.35)),
+      approachCell("cell-aa", bounds(-90.25, 29.15, -90.05, 29.35)),
+    ],
+  }),
+);
+expect(
+  idTie.cells.map((cell) => cell.archive_id).join(",") === "cell-aa,cell-zz",
+  "identical extent and overlap tie-break on the archive id (code-unit order)",
+);
+
+// The trace is bounded and lists eligible rows first; the describe line names inputs and verdicts.
+const manyApproach = Array.from({ length: COMPOSITE_TRACE_LIMIT + 4 }, (_value, index) =>
+  approachCell(
+    `cell-${String(index).padStart(2, "0")}`,
+    bounds(-90.3 + index * 0.01, 29.1, -89.9 + index * 0.01, 29.4),
+  ),
+);
+const boundedComposite = selectCompositedCells(
+  compositeInput({ archives: [activeCellRow, ...manyApproach] }),
+);
+expect(
+  boundedComposite.candidates.length === COMPOSITE_TRACE_LIMIT &&
+    boundedComposite.cells.length === MAX_COMPOSITED_CELLS &&
+    boundedComposite.candidates
+      .slice(0, MAX_COMPOSITED_CELLS)
+      .every((candidate) => candidate.verdict.startsWith("eligible")),
+  `the compositing trace is bounded to ${COMPOSITE_TRACE_LIMIT} rows with eligible rows first (got ${boundedComposite.candidates.length})`,
+);
+const compositeLine = describeCompositedCells(compositeInput());
+expect(
+  compositeLine.includes("active cell-active(approach, z0-13)") &&
+    compositeLine.includes("view z11") &&
+    compositeLine.includes("→ cell-west,cell-3,cell-1,cell-2") &&
+    compositeLine.includes("cell-ne[eligible (not seated — 4-cell cap)]") &&
+    compositeLine.includes("non-MLT rows 1"),
+  `the compositing trace line names the inputs, the seated cells and each verdict (got ${compositeLine})`,
+);
+
 /* 4 — Decide: switch decision precedence, guards and tie-break ---------------- */
 
 const single = planDisplay(baseInput());
@@ -1164,7 +1453,7 @@ expect(
 
 /* 6 — Static purity and wiring ------------------------------------------------ */
 
-const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts", "src/chartMltBackdrop.ts", "src/chartPreset.ts"];
+const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts", "src/chartMltBackdrop.ts", "src/chartComposite.ts", "src/chartPreset.ts"];
 const forbiddenPure = [
   /from "maplibre-gl"/,
   /\bdocument\./,
@@ -1274,7 +1563,9 @@ console.log(
     "diff minimal-op (paintOnly brightness, scheme/archive/reconcile rebuilds); switch precedence/guards/keep-view; " +
     "I1–I10 invariants; Sense/Decide purity; Apply owns setStyle/jumpTo; single chart source preserved " +
     "(+ optional mlt-backdrop 2-tier MLT underlay: coarser-only, fills-viewport gate, NaN/inverted guards, " +
-    "deterministic pick, bounded decision trace with per-candidate verdicts); opening zoom = active band floor.",
+    "deterministic pick, bounded decision trace with per-candidate verdicts); opening zoom = active band floor; " +
+    "multi-cell compositing selector (same-band MLT only, viewport-ranked, sticky slots with keep margin, " +
+    "zoom deadband at the floor, 4-cell cap, deterministic tie-breaks, bounded trace).",
 );
 
 

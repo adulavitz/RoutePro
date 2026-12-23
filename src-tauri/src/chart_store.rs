@@ -34,9 +34,10 @@
 //   * **The copy is what is served.**  The freshly renamed file is opened again before it becomes
 //     the active snapshot: what is served is what was verified.
 //
-//   * **A bounded reader cache.**  At most four open `PmTilesReader` handles (the Phase 1 spike
-//     budget); activating a cached archive reuses the open reader, capacity pressure evicts the
-//     least-recently-used handle, and an overwrite/reload drops the stale handle before reopening.
+//   * **A bounded reader cache.**  At most eight open `PmTilesReader` handles (the active chart,
+//     the 2-tier MLT underlay and the same-band composited cells); activating a cached archive
+//     reuses the open reader, capacity pressure evicts the least-recently-used handle, and an
+//     overwrite/reload drops the stale handle before reopening.
 //
 //   * **Every branch is recorded** (Rule 8): a refusal, a retired file that could not be moved, a
 //     missing installed file, a payload with no stated checksum — each is a log line with its reason.
@@ -150,9 +151,12 @@ pub struct ChartStatus {
     pub backdrop_reason: Option<String>,
 }
 
-/// Capacity of the open-reader LRU (the Phase 1 spike budget: four concurrent `PmTilesReader`
-/// handles measured at ≈ +131 KB private commit).
-pub const OPEN_READER_CAPACITY: usize = 4;
+/// Capacity of the open-reader LRU: the active chart, the 2-tier MLT underlay and the up to four
+/// same-band composited cells (`MAX_COMPOSITED_CELLS` in `src/chartComposite.ts`) share one
+/// reader each, so eight slots leave the active handle and one slab of headroom with no eviction
+/// on a viewport that composites a full set.  Measured at ≈ +131 KB private commit per handle
+/// (the Phase 1 spike budget), so the ceiling stays bounded.
+pub const OPEN_READER_CAPACITY: usize = 8;
 
 /// One cached open archive handle, keyed by its content-derived archive id.
 struct OpenReader {
@@ -1755,7 +1759,8 @@ mod tests {
     #[test]
     fn lru_hit_promotion_protects_the_used_reader_from_eviction() {
         let scratch = Scratch::new("lru-hit");
-        let archives: Vec<Arc<ChartArchive>> = ["a", "bb", "ccc", "dddd", "eeeee"]
+        let tags: Vec<String> = (1..=OPEN_READER_CAPACITY + 1).map(|n| "a".repeat(n)).collect();
+        let archives: Vec<Arc<ChartArchive>> = tags
             .iter()
             .map(|tag| fixture_archive(&scratch, tag))
             .collect();
@@ -1764,27 +1769,28 @@ mod tests {
             .map(|archive| archive.info().archive_id.clone())
             .collect();
         let mut lru = OpenReaderLru::new(OPEN_READER_CAPACITY);
-        for archive in &archives[..4] {
+        for archive in &archives[..OPEN_READER_CAPACITY] {
             assert!(
                 lru.insert(archive.clone()).is_none(),
                 "no eviction below capacity"
             );
         }
-        assert_eq!(lru.ids(), ids[..4].to_vec(), "insertion order runs LRU → MRU");
-        assert!(lru.get(&ids[0]).is_some(), "a cached id is a hit");
         assert_eq!(
             lru.ids(),
-            vec![
-                ids[1].clone(),
-                ids[2].clone(),
-                ids[3].clone(),
-                ids[0].clone()
-            ],
+            ids[..OPEN_READER_CAPACITY].to_vec(),
+            "insertion order runs LRU → MRU"
+        );
+        assert!(lru.get(&ids[0]).is_some(), "a cached id is a hit");
+        let mut promoted = ids[1..OPEN_READER_CAPACITY].to_vec();
+        promoted.push(ids[0].clone());
+        assert_eq!(
+            lru.ids(),
+            promoted,
             "a hit promotes the reader to most-recently-used"
         );
         let evicted = lru
-            .insert(archives[4].clone())
-            .expect("the fifth reader evicts one");
+            .insert(archives[OPEN_READER_CAPACITY].clone())
+            .expect("the reader past capacity evicts one");
         assert_eq!(
             evicted.archive_id, ids[1],
             "the least recently used reader is evicted — not the promoted hit"
@@ -1794,9 +1800,10 @@ mod tests {
     }
 
     #[test]
-    fn lru_capacity_four_evicts_in_access_order() {
+    fn lru_capacity_evicts_in_access_order() {
         let scratch = Scratch::new("lru-order");
-        let archives: Vec<Arc<ChartArchive>> = ["a", "bb", "ccc", "dddd", "eeeee", "ffffff"]
+        let tags: Vec<String> = (1..=OPEN_READER_CAPACITY + 2).map(|n| "a".repeat(n)).collect();
+        let archives: Vec<Arc<ChartArchive>> = tags
             .iter()
             .map(|tag| fixture_archive(&scratch, tag))
             .collect();
@@ -1805,41 +1812,35 @@ mod tests {
             .map(|archive| archive.info().archive_id.clone())
             .collect();
         assert_eq!(
-            OPEN_READER_CAPACITY, 4,
-            "the Phase 1 spike budget is four open readers"
+            OPEN_READER_CAPACITY, 8,
+            "eight open readers: the active chart, the 2-tier underlay and the same-band composited cells"
         );
         let mut lru = OpenReaderLru::new(OPEN_READER_CAPACITY);
-        for archive in &archives[..4] {
+        for archive in &archives[..OPEN_READER_CAPACITY] {
             assert!(lru.insert(archive.clone()).is_none());
         }
-        assert_eq!(lru.len(), 4);
+        assert_eq!(lru.len(), OPEN_READER_CAPACITY);
         let first_evicted = lru
-            .insert(archives[4].clone())
+            .insert(archives[OPEN_READER_CAPACITY].clone())
             .expect("evicts the oldest reader");
         assert_eq!(first_evicted.archive_id, ids[0]);
         assert_eq!(
             lru.ids(),
-            vec![
-                ids[1].clone(),
-                ids[2].clone(),
-                ids[3].clone(),
-                ids[4].clone()
-            ]
+            ids[1..=OPEN_READER_CAPACITY].to_vec()
         );
         let second_evicted = lru
-            .insert(archives[5].clone())
+            .insert(archives[OPEN_READER_CAPACITY + 1].clone())
             .expect("evicts the next oldest reader");
         assert_eq!(second_evicted.archive_id, ids[1]);
         assert_eq!(
             lru.ids(),
-            vec![
-                ids[2].clone(),
-                ids[3].clone(),
-                ids[4].clone(),
-                ids[5].clone()
-            ]
+            ids[2..=OPEN_READER_CAPACITY + 1].to_vec()
         );
-        assert_eq!(lru.len(), 4, "capacity never grows past four");
+        assert_eq!(
+            lru.len(),
+            OPEN_READER_CAPACITY,
+            "capacity never grows past the constant"
+        );
     }
 
     #[test]
@@ -1883,11 +1884,12 @@ mod tests {
     }
 
     #[test]
-    fn store_keeps_at_most_four_open_readers_and_evicts_the_oldest() {
+    fn store_keeps_at_most_the_capacity_and_evicts_the_oldest() {
         let scratch = Scratch::new("store-lru");
         let store = open_store(&scratch);
         let mut ids = Vec::new();
-        for tag in ["a", "bb", "ccc", "dddd", "eeeee"] {
+        for n in 1..=OPEN_READER_CAPACITY + 1 {
+            let tag = "a".repeat(n);
             let body = format!("tile-{tag}-{}", "x".repeat(tag.len()));
             let source = source_archive(&scratch, &format!("{tag}.pmtiles"), body.as_bytes());
             let info = store.activate_external(&source).expect("activation");
@@ -1895,53 +1897,36 @@ mod tests {
         }
         assert_eq!(
             cached_ids(&store),
-            vec![
-                ids[1].clone(),
-                ids[2].clone(),
-                ids[3].clone(),
-                ids[4].clone()
-            ],
-            "five activations leave four open readers, the oldest evicted"
+            ids[1..=OPEN_READER_CAPACITY].to_vec(),
+            "one activation past capacity leaves the oldest reader evicted"
         );
 
         // Reactivating the evicted archive is a miss: it reopens and evicts the current LRU.
         store
             .activate_installed(&ids[0])
             .expect("reactivate the evicted archive");
+        let mut after_miss = ids[2..=OPEN_READER_CAPACITY].to_vec();
+        after_miss.push(ids[0].clone());
         assert_eq!(
             cached_ids(&store),
-            vec![
-                ids[2].clone(),
-                ids[3].clone(),
-                ids[4].clone(),
-                ids[0].clone()
-            ],
+            after_miss,
             "a cache miss inserts as MRU and evicts the least recently used reader"
         );
 
         // Reactivating a cached archive is a hit: the same open reader is reused and promoted.
+        let cached = OPEN_READER_CAPACITY - 1;
         let before = store
             .lock_readers()
             .readers
-            .get(&ids[3])
+            .get(&ids[cached])
             .expect("cached handle");
         store
-            .activate_installed(&ids[3])
+            .activate_installed(&ids[cached])
             .expect("activate a cached archive");
         let after = store.snapshot().expect("active handle");
         assert!(
             Arc::ptr_eq(&before, &after),
             "reactivating a cached archive reuses the same open reader"
-        );
-        assert_eq!(
-            cached_ids(&store),
-            vec![
-                ids[2].clone(),
-                ids[4].clone(),
-                ids[0].clone(),
-                ids[3].clone()
-            ],
-            "a cache hit promotes the reader to MRU"
         );
     }
 

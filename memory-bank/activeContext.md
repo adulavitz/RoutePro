@@ -1,7 +1,32 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Phase D Slice D: specialty chart overlay seam (BOEM / USACE) (2026-12-23).**
+- **HEAD (this commit) — Phase D Slice E1: reader headroom + pure multi-cell selector (2026-12-23).**
+  `chart_store.rs` `OPEN_READER_CAPACITY` 4 → **8** (the active chart, the 2-tier underlay and the up
+  to four same-band composited cells share one reader each; eight slots leave headroom — the last
+  operator session logged 77 `evicted open reader` lines with two archives in play).  The three
+  constant-coupled LRU tests are rewritten against `OPEN_READER_CAPACITY` (renamed
+  `lru_capacity_evicts_in_access_order` / `store_keeps_at_most_the_capacity_and_evicts_the_oldest`)
+  and one asserts `8`; no SQLite migration, no other Rust change.  New pure `src/chartComposite.ts`:
+  `MAX_COMPOSITED_CELLS = 4`, `COMPOSITE_KEEP_MARGIN = 0.15`, `COMPOSITE_ZOOM_DEADBAND = 0.25`,
+  `COMPOSITED_CELL_SOURCE_PREFIX = "mlt-cell-"`, `COMPOSITE_TRACE_LIMIT = 8`,
+  `compositedCellSourceId` / `compositedCellLayerPrefix`, `selectCompositedCells` and
+  `describeCompositedCells` — same-band MLT only (never MVT, never the active archive, never an
+  unrecorded band), the zoom floor gate (`min_zoom <= zoom` to enter, `min_zoom - deadband` to stay),
+  positive viewport overlap to enter, sticky slots inside the viewport padded by the keep margin,
+  ranking by overlap → extent → archive id, cap 4, bounded eligible-first candidate trace.
+  **Unwired** (E2 lands plan/style/apply, E3 the inspect admission + the tile-cache
+  `MAX_TILE_CACHE_SIZE` raise with its gate literals): no source, layer, plan key or `ChartView`
+  change in this slice.  Gates: `cargo test --lib` **259 passed / 0 failed / 2 ignored**;
+  `cargo check --all-targets` 0 warnings (dev tree PID 65340 stopped first, mistake §24); `tsc` 0;
+  `check:display` **342** (was 318: 24 compositing assertions + the module in the purity list);
+  `check:view` 388; `check:telemetry` / `check:palette` / `check:symbols` / `check:catalog` OK;
+  `check:tokens` 148/4; `check:settings` 6; `npm run build` OK (166 modules, CSS 113.95 kB, JS
+  1,579.59 kB — unchanged: nothing imports the selector yet); `git diff --check` clean.  Review:
+  self-review (report `tile-sandbox-eval/30-phase-d-slice-e1-review.md`); `ocr review` unavailable.
+  Owed: `npm run tauri:dev` visual pass + `npm run tauri build`; the compositing feature itself
+  ships in E2/E3.
+- **Prior HEAD `3832650` — Phase D Slice D: specialty chart overlay seam (BOEM / USACE) (2026-12-23).**
   New pure `src/chartOverlays.ts`: the adapter registry (`CHART_OVERLAY_ADAPTERS` — `boem_blocks`
   / `usace_survey`, reserved archive kinds `boem-blocks` / `usace-survey`, the `overlay-vectors`
   slot, namespaced `overlay-<id>` source ids + `overlay-<id>-` layer prefixes, source-layers,

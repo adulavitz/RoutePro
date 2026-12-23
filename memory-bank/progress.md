@@ -2724,3 +2724,53 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run:** `npm run tauri:dev` visual pass (the Overlays group in the Charts section) and
   `npm run tauri build`.  No overlay archive can be installed in this build, so the drawn overlay
   path is verified by the pure gates and fixture plans, not by a painted frame.
+
+## What Works & Verified Gates — Phase D Slice E1: reader headroom & pure multi-cell selector (2026-12-23)
+
+- [x] **Reader headroom (Rust, no SQLite migration):** `src-tauri/src/chart_store.rs`
+  `OPEN_READER_CAPACITY` 4 → **8** — the active chart, the 2-tier MLT underlay and the up-to-four
+  same-band composited cells share one reader each; the 8-slot ceiling still bounds memory
+  (≈ +131 KB private commit per handle).  Header comment + constant doc updated.  The three
+  constant-coupled LRU tests now assert against the constant: `lru_capacity_evicts_in_access_order`
+  (renamed from `lru_capacity_four_evicts_in_access_order`) asserts `8` and walks
+  `OPEN_READER_CAPACITY + 2` archives; `lru_hit_promotion_protects_the_used_reader_from_eviction`
+  and `store_keeps_at_most_the_capacity_and_evicts_the_oldest` (renamed) build
+  `OPEN_READER_CAPACITY + 1` fixtures.  `cargo test --lib` **259 passed / 0 failed / 2 ignored**.
+- [x] **Compositing selector** (`src/chartComposite.ts`, new, pure — no MapLibre, DOM, clock,
+  logging, timers or `localeCompare`): `MAX_COMPOSITED_CELLS = 4`, `COMPOSITE_KEEP_MARGIN = 0.15`,
+  `COMPOSITE_ZOOM_DEADBAND = 0.25`, `COMPOSITED_CELL_SOURCE_PREFIX = "mlt-cell-"`,
+  `COMPOSITE_TRACE_LIMIT = 8`, `compositedCellSourceId(id)` → `mlt-cell-<id>`,
+  `compositedCellLayerPrefix(id)` → `mlt-cell-<id>-`, `CompositeInput` (`active`, `archives`, `view`,
+  optional `current`), `CompositeDecision` (`cells`, `reason`, `candidates`, `nonMltRows`),
+  `selectCompositedCells`, `describeCompositedCells`.
+- [x] **The rule:** anchors on the active archive's `band_priority`; MVT rows counted in
+  `nonMltRows` and never composited; the active archive is never a candidate; `usableMltCoverageRow`
+  + `min_zoom <= zoom` to enter; **positive** viewport overlap to enter; sticky slots for cells in
+  `current` that still qualify and intersect the viewport padded by `COMPOSITE_KEEP_MARGIN`; zoom
+  deadband `min_zoom - COMPOSITE_ZOOM_DEADBAND` for a seated cell; ranking overlap → extent →
+  archive id; cap 4; seated cells emitted in canonical rank order; trace bounded to 8 with eligible
+  rows first and per-row measured verdicts (`floor z11 > view z10.5`, `not the same band (band
+  coastal, priority 2)`, `outside the view`, `eligible (not seated — 4-cell cap)`, `eligible (kept
+  within the zoom deadband: …)`).  Unwired: no source, layer, plan key or `ChartView` edit.
+- [x] **Gate (`scripts/check-chart-display.mjs`):** import block, purity `pureFiles` entry, header
+  item 6, report line; 24 new checks (constants, id helpers, rank order, active-excluded, MVT
+  exclusion + `nonMltRows`, cap verdict, measured rejection verdicts, inventory-order determinism,
+  anchor refusals — null active / MVT active / unrecorded band / unreadable viewport / NaN zoom,
+  floor gate + both deadband directions, sticky seats + dropped beyond the padded view + cap still
+  holds, extent tie-break, archive-id tie-break, bounded trace, describe line).
+- [x] **Deliberately deferred:** `MAX_TILE_CACHE_SIZE` / `MAX_TILE_CACHE_ZOOM_LEVELS` stay 512 / 4
+  (`check:display` pins the literals).  They are raised in E3 together with the gate update, when
+  the composited sources actually exist.
+- **Gates:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (dev tree PID 65340 stopped first, mistake §24); `npx tsc --noEmit` 0; `check:view`
+  **388**; `check:display` **342** (was 318); `check:telemetry` OK; `check:palette` OK; `check:tokens`
+  **148/4**; `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 —
+  166 modules, CSS 113.95 kB, JS 1,579.59 kB (bundle unchanged — nothing imports the selector yet);
+  `git diff --check` clean.
+- **Review:** self-review (no `ocr` run — provider not configured); one gate-caught test fix
+  recorded (the `cell-beyond` verdict assertion assumed the bounded trace still listed a far
+  rejection — it does not, by design, exactly like `chartMltBackdrop.boundTrace`).  Report
+  `tile-sandbox-eval/30-phase-d-slice-e1-review.md`.
+- **Not run:** `npm run tauri:dev` visual pass and `npm run tauri build` — the feature is not wired
+  to the map until E2, so no frame changes in this slice.  Still owed from Slice D: the Overlays
+  group visual pass and `npm run tauri build`.
