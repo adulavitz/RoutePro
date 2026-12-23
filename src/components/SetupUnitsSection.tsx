@@ -19,12 +19,15 @@ import { Combobox, Toggle, ToggleList } from "./ui";
  * `units_speed` and `round_soundings`.
  *
  * **Control shape (2 options → toggle, 3+ → select).**  A two-option unit is a compact `Toggle`
- * row — the same "Switch 12" slider every other drawer preference uses: the title names what the
- * switch turns on ("Distance in kilometres"), the off state is the other identifier, and the
- * `info` popover spells both names out.  A vocabulary of **three or more** options is a `Combobox`
- * (the curated select) — never a radio row and never a toggle; the two three-option vocabularies
- * (`units_wind_speed`, `position_format`) are selects below.  `round_soundings` stays a `Toggle`
- * because it is a boolean, not a choice of unit.
+ * row — the same "Switch 12" slider every other drawer preference uses — titled `<Setting>` with
+ * the **value in effect** in the `state` slot right beside it: `Distance (nm)` / `Distance (km)`,
+ * `Height (m)` / `Height (ft)`, `Time format (24h)` / `Time format (AM/PM)`.  The parenthetical
+ * takes the accent text role while the switch is on and the muted role while it is off
+ * (`ui-toggle__state` in `ui.css`), so the row states what is active without opening its popover,
+ * and the `info` popover still spells both options out.  A vocabulary of **three or more** options
+ * is a `Combobox` (the curated select) — never a radio row and never a toggle; the two
+ * three-option vocabularies (`units_wind_speed`, `position_format`) are selects below.
+ * `round_soundings` stays a plain `Toggle` (a boolean, not a choice of unit — no state slot).
  *
  * **Saved for future readouts.**  The eleven fields under the active units — `units_height`,
  * `units_temperature`, `units_pressure`, `units_fuel`, `date_format`, `time_format`, `time_zone`,
@@ -44,9 +47,21 @@ import { Combobox, Toggle, ToggleList } from "./ui";
  */
 
 /**
+ * The printed form of each speed identifier — the row's parenthetical reads `(km/h)`, not
+ * `(kmh)`, because the state slot is the operator-facing text, not the stored identifier.
+ */
+const SPEED_STATE_TEXT: Readonly<Record<SpeedUnit, string>> = { kt: "kt", kmh: "km/h" };
+
+/** The parenthetical beside a row title — the value in effect right now (`(km)`, `(ft)`). */
+function activeState(value: string): string {
+  return `(${value})`;
+}
+
+/**
  * One binary saved-for-later preference: the persisted field (the React key and the gate's
- * anchor), the row title (what the switch turns on), the popover's explanation and the two halves
- * of the control — `checked` reads the saved identifier, `patch` builds the one-key write.
+ * anchor), the row label (the value in effect is printed beside it), the printed form of each
+ * identifier, the popover's explanation and the two halves of the control — `checked` reads the
+ * saved identifier, `patch` builds the one-key write.
  *
  * The identifiers come from the Rust vocabularies (`HEIGHT_UNITS`, `TEMPERATURE_UNITS`,
  * `PRESSURE_UNITS`, `FUEL_UNITS`, `DATE_FORMATS`, `TIME_FORMATS`, `TIME_ZONES`, `BEARING_MODES`,
@@ -55,7 +70,9 @@ import { Combobox, Toggle, ToggleList } from "./ui";
  */
 interface ReservedToggle {
   key: keyof UnitPlaceholderSettings;
-  title: string;
+  label: string;
+  /** Printed form of each vocabulary identifier — the parenthetical after the label. */
+  names: Readonly<Record<string, string>>;
   detail: string;
   checked: (reserved: UnitPlaceholderSettings) => boolean;
   patch: (next: boolean) => Partial<UnitPlaceholderSettings>;
@@ -64,63 +81,72 @@ interface ReservedToggle {
 const RESERVED_TOGGLES: ReadonlyArray<ReservedToggle> = [
   {
     key: "units_height",
-    title: "Height in feet",
+    label: "Height",
+    names: { m: "m", ft: "ft" },
     detail: "On: feet (ft). Off: metres (m).",
     checked: (reserved) => reserved.units_height === "ft",
     patch: (next) => ({ units_height: next ? "ft" : "m" }),
   },
   {
     key: "units_temperature",
-    title: "Temperature in Fahrenheit",
+    label: "Temperature",
+    names: { c: "°C", f: "°F" },
     detail: "On: Fahrenheit (°F). Off: Celsius (°C).",
     checked: (reserved) => reserved.units_temperature === "f",
     patch: (next) => ({ units_temperature: next ? "f" : "c" }),
   },
   {
     key: "units_pressure",
-    title: "Pressure in inches of mercury",
+    label: "Pressure",
+    names: { hpa: "hPa", inhg: "inHg" },
     detail: "On: inches of mercury (inHg). Off: hectopascals (hPa).",
     checked: (reserved) => reserved.units_pressure === "inhg",
     patch: (next) => ({ units_pressure: next ? "inhg" : "hpa" }),
   },
   {
     key: "units_fuel",
-    title: "Fuel volume in gallons",
+    label: "Fuel volume",
+    names: { l: "L", gal: "gal" },
     detail: "On: gallons (gal). Off: litres (L).",
     checked: (reserved) => reserved.units_fuel === "gal",
     patch: (next) => ({ units_fuel: next ? "gal" : "l" }),
   },
   {
     key: "date_format",
-    title: "US date format",
+    label: "Date format",
+    names: { iso: "ISO", locale: "US" },
     detail: "On: US Format (month/day/year). Off: ISO 8601 (YYYY-MM-DD).",
     checked: (reserved) => reserved.date_format === "locale",
     patch: (next) => ({ date_format: next ? "locale" : "iso" }),
   },
   {
     key: "time_format",
-    title: "12-hour AM/PM time",
+    label: "Time format",
+    names: { "24h": "24h", "12h": "AM/PM" },
     detail: "On: AM/PM (12h). Off: 24-hour.",
     checked: (reserved) => reserved.time_format === "12h",
     patch: (next) => ({ time_format: next ? "12h" : "24h" }),
   },
   {
     key: "time_zone",
-    title: "Display time in UTC",
+    label: "Time zone",
+    names: { local: "Local", utc: "UTC" },
     detail: "On: UTC. Off: System (local).",
     checked: (reserved) => reserved.time_zone === "utc",
     patch: (next) => ({ time_zone: next ? "utc" : "local" }),
   },
   {
     key: "bearing_mode",
-    title: "Magnetic bearings",
+    label: "Bearings",
+    names: { true: "True", magnetic: "Magnetic" },
     detail: "On: magnetic. Off: true (true north).",
     checked: (reserved) => reserved.bearing_mode === "magnetic",
     patch: (next) => ({ bearing_mode: next ? "magnetic" : "true" }),
   },
   {
     key: "sailing_calc",
-    title: "Great-circle sailing",
+    label: "Sailing",
+    names: { rhumb: "Rhumb line", great_circle: "Great circle" },
     detail: "On: great circle. Off: rhumb line.",
     checked: (reserved) => reserved.sailing_calc === "great_circle",
     patch: (next) => ({ sailing_calc: next ? "great_circle" : "rhumb" }),
@@ -243,7 +269,8 @@ export function SetupUnitsSection({
     <div className="ui-stack">
       <ToggleList label="Display units">
         <Toggle
-          title="Distance in kilometres"
+          title="Distance"
+          state={activeState(distance)}
           info={
             <SetupInfoPopover
               title="Distance"
@@ -254,10 +281,11 @@ export function SetupUnitsSection({
           onChange={(next) => onDistanceChange(next ? "km" : "nm")}
         />
         <Toggle
-          title="Depth and soundings in feet"
+          title="Depth & soundings"
+          state={activeState(depth)}
           info={
             <SetupInfoPopover
-              title="Depth and soundings"
+              title="Depth & soundings"
               detail="On: feet (ft). Off: metres (m). The depth unit converts the chart's own sounding and contour labels, the status bar's unit and the click-to-inspect depths (S-57 encodes chart depths in metres)."
             />
           }
@@ -265,7 +293,8 @@ export function SetupUnitsSection({
           onChange={(next) => onDepthChange(next ? "ft" : "m")}
         />
         <Toggle
-          title="Speed in kilometres per hour"
+          title="Speed"
+          state={activeState(SPEED_STATE_TEXT[speed])}
           info={
             <SetupInfoPopover
               title="Speed"
@@ -290,23 +319,28 @@ export function SetupUnitsSection({
         />
       </ToggleList>
       <p className="ui-hint">
-        Each switch turns the alternate unit on; the off state is the other unit. The depth unit
-        converts the chart&apos;s own sounding and contour labels, the status bar&apos;s unit and
-        the click-to-inspect depths (S-57 encodes chart depths in metres). These are the only unit
-        controls in the application — the Settings window carries app-level preferences only.
+        Each row shows the unit in effect in parentheses; the switch turns the alternate unit on.
+        The depth unit converts the chart&apos;s own sounding and contour labels, the status
+        bar&apos;s unit and the click-to-inspect depths (S-57 encodes chart depths in metres). These
+        are the only unit controls in the application — the Settings window carries app-level
+        preferences only.
       </p>
 
       <span className="ui-label">Saved for future readouts</span>
       <ToggleList label="Height, weather and navigation formats">
-        {RESERVED_TOGGLES.map((row) => (
-          <Toggle
-            key={row.key}
-            title={row.title}
-            info={<SetupInfoPopover title={row.title} detail={row.detail} />}
-            checked={row.checked(reserved)}
-            onChange={(next) => onReservedChange(row.patch(next))}
-          />
-        ))}
+        {RESERVED_TOGGLES.map((row) => {
+          const value = reserved[row.key];
+          return (
+            <Toggle
+              key={row.key}
+              title={row.label}
+              state={activeState(row.names[value] ?? value)}
+              info={<SetupInfoPopover title={row.label} detail={row.detail} />}
+              checked={row.checked(reserved)}
+              onChange={(next) => onReservedChange(row.patch(next))}
+            />
+          );
+        })}
       </ToggleList>
       <div className="ui-stack ui-stack--tight">
         {RESERVED_SELECTS.map((row) => (

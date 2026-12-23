@@ -1,7 +1,31 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Wire the eleven reserved units controls (2026-12-23).**
+- **HEAD (this commit) — Units toggle rows show the active value (2026-12-23).**
+  Every binary unit toggle is now titled `<Setting>` with the **value in effect** beside it in a
+  new optional `Toggle` `state` slot: `Distance (nm)` / `Distance (km)`, `Depth & soundings (m)` /
+  `(ft)`, `Speed (kt)` / `(km/h)` (display map `SPEED_STATE_TEXT`), and the nine saved-for-
+  readout rows `Height (m)`/`(ft)`, `Temperature (°C)`/`(°F)`, `Pressure (hPa)`/`(inHg)`,
+  `Fuel volume (L)`/`(gal)`, `Date format (ISO)`/`(US)`, `Time format (24h)`/`(AM/PM)`,
+  `Time zone (Local)`/`(UTC)`, `Bearings (True)`/`(Magnetic)`, `Sailing (Rhumb line)`/
+  `(Great circle)`; `Round soundings` stays a plain `Toggle` (no state slot).  `Toggle.tsx` gains
+  `state?: ReactNode` rendered inside `ui-toggle__title` as `ui-toggle__state` (+
+  `ui-toggle__state--on` while checked); `ui.css` colours it `var(--text-faint)` off and
+  `var(--accent-bright)` on — existing tokens only, no new token, no theme.css edit.  The two
+  `Combobox` selects and every field identifier, default and Rust↔TS mirror are unchanged.
+  `check:telemetry` updated: the Units needles now demand the setting+state titles, the state
+  call sites (`state={activeState(...)}`, `row.names[value] ?? value`), the printed value names,
+  the `Toggle` `state` slot and the two-token colouring of `.ui-toggle__state` (with a no-raw-
+  colour check), keeping the `RadioGroup` absence and compact-row checks.  Rules: `ui-standards`
+  §4 `Toggle` inventory row + §4d Units row.  Gates: `cargo test --lib` **259 passed / 0 failed /
+  2 ignored**; `cargo check --all-targets` 0 warnings (dev tree stopped first); `tsc` 0;
+  `check:view` 414; `check:display` 359; `check:telemetry` / `check:palette` / `check:symbols` /
+  `check:catalog` OK; `check:tokens` 148/4; `check:settings` 6; `npm run build` OK (166 modules,
+  CSS 114.14 kB, JS 1,589.69 kB); `git diff --check` clean.  Report
+  `tile-sandbox-eval/34-units-active-state-labels-review.md`.  Owed: the visual pass in the
+  restarted dev tree (toggle Units rows, watch the parenthetical flip value + colour) and
+  `npm run tauri build`.
+- **Prior HEAD `be39983` — Wire the eleven reserved units controls (2026-12-23).**
   `SetupUnitsSection.tsx` replaced the eleven read-only `ui-defrow` rows with **interactive
   controls**, all persisted through the existing settings writer (no schema change, no migration,
   identifiers/defaults untouched): nine compact `Toggle` rows in a `ToggleList` under the group

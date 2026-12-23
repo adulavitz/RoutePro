@@ -3791,3 +3791,39 @@
   Report `tile-sandbox-eval/33-reserved-units-controls-review.md`.
 - **Not verified:** the visual pass in the restarted dev tree (flip a Units switch, confirm the
   toast and that the value survives a restart) and `npm run tauri build`.
+
+## [2026-12-23] Units Toggle Rows Show the Active Value
+
+- **Decision:** every binary unit toggle is titled with the **setting** and shows the **value in
+  effect** in a new optional `Toggle` `state` slot — `Distance (nm)` / `Distance (km)`,
+  `Depth & soundings (m)` / `(ft)`, `Speed (kt)` / `(km/h)`, `Height (m)` / `(ft)`, `Temperature
+  (°C)` / `(°F)`, `Pressure (hPa)` / `(inHg)`, `Fuel volume (L)` / `(gal)`, `Date format (ISO)` /
+  `(US)`, `Time format (24h)` / `(AM/PM)`, `Time zone (Local)` / `(UTC)`, `Bearings (True)` /
+  `(Magnetic)`, `Sailing (Rhumb line)` / `(Great circle)`; `Round soundings` stays a plain
+  `Toggle`.  The parenthetical is the *display* text (`km/h`, `°C`, `US`), never the stored
+  identifier (`kmh`, `f`, `locale`) — `SPEED_STATE_TEXT` and each row's `names` map hold the
+  operator-facing form.
+  - **Rationale:** the row said what flipping the switch *would* do ("Distance in kilometres");
+    the operator wants to read what is active without opening the popover, and the old title went
+    stale the moment the value changed.
+- **Decision:** the accent/muted colour is a `ui-toggle__state` class flipped by the switch's own
+  `checked` state (`ui-toggle__state--on`): `var(--text-faint)` off, `var(--accent-bright)` on —
+  the switch's "on" colour as readable text on a dark surface.  **No new token**, no `theme.css`
+  edit (`check:tokens` stays 148/4); the `Toggle` primitive gains one optional `state?: ReactNode`
+  prop rendered inside `ui-toggle__title` (a sibling of the switch, so the label stays one click
+  target).
+- **Decision:** identifiers, defaults, vocabularies and the Rust↔TS mirrors are **unchanged** —
+  this is presentation only (no `settings.rs` edit, no migration).  The two `Combobox` selects
+  (`units_wind_speed`, `position_format`) already print their label and are untouched.
+- **Gate (`check:telemetry`):** the Units block now demands `title="Distance"` + `activeState`
+  call sites, the nine `label: "…"` rows, the printed value names, `row.names[value] ?? value`,
+  the `Toggle` `state` slot and the two-token `.ui-toggle__state` rule (plus a no-raw-colour
+  assertion over that rule slice); `RadioGroup`-absence and compact-row checks kept.
+- **Verification:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings (dev tree stopped first — mistake §24); `npx tsc --noEmit` 0;
+  `check:view` 414; `check:display` 359; `check:telemetry` OK; `check:palette` OK; `check:tokens`
+  148/4; `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 — 166
+  modules, CSS 114.14 kB, JS 1,589.69 kB; `git diff --check` clean.
+  Report `tile-sandbox-eval/34-units-active-state-labels-review.md`.
+- **Not verified:** the visual pass (toggle a row, watch the parenthetical flip value and colour)
+  and `npm run tauri build`.

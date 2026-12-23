@@ -2899,3 +2899,29 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   CSS 113.95 kB, JS 1,589.25 kB; `git diff --check` clean.
 - **Owed:** the visual pass in the restarted dev tree (flip a Units switch, confirm the toast and
   persistence across a restart) and `npm run tauri build`.
+
+## What Works & Verified Gates — Units toggle rows show the active value (2026-12-23)
+
+- [x] **`Toggle` `state` slot** (`src/components/ui/Toggle.tsx`): optional `state?: ReactNode`
+  rendered inside `ui-toggle__title` as `ui-toggle__state`, with `ui-toggle__state--on` while
+  checked — one label click target, no extra control.
+- [x] **`ui.css`:** `.ui-toggle__state` `var(--text-faint)` off / `var(--accent-bright)` on
+  (existing tokens, no `theme.css` change, no new token; `white-space: nowrap`, tokenised margin).
+- [x] **`SetupUnitsSection.tsx`:** all twelve binary rows retitled `<Setting>` + `state`
+  parenthetical — `Distance (nm|km)`, `Depth & soundings (m|ft)`, `Speed (kt|km/h)` (via
+  `SPEED_STATE_TEXT`), `Height (m|ft)`, `Temperature (°C|°F)`, `Pressure (hPa|inHg)`,
+  `Fuel volume (L|gal)`, `Date format (ISO|US)`, `Time format (24h|AM/PM)`, `Time zone
+  (Local|UTC)`, `Bearings (True|Magnetic)`, `Sailing (Rhumb line|Great circle)`; `Round
+  soundings` a plain toggle; the two `Combobox` selects unchanged; identifiers/defaults/mirrors
+  untouched.
+- [x] **Gate (`check:telemetry`):** Units needles rewritten to the setting+state shape, printed
+  value names, `row.names[value] ?? value`, `Toggle` state slot and the two-token state rule
+  (no raw colour); `RadioGroup` absence and compact-row checks kept.
+- [x] **Rules:** `ui-standards` §4 `Toggle` inventory row (adds `state`) + §4d Units row.
+- **Gates:** `cargo test --lib` **259 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (dev tree stopped first, mistake §24); `npx tsc --noEmit` 0; `check:view` **414**;
+  `check:display` **359**; `check:telemetry` OK; `check:palette` OK; `check:tokens` **148/4**;
+  `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build` exit 0 — 166 modules,
+  CSS 114.14 kB, JS 1,589.69 kB; `git diff --check` clean.
+- **Owed:** the visual pass in the restarted dev tree (toggle a Units row, watch the parenthetical
+  flip value + colour) and `npm run tauri build`.

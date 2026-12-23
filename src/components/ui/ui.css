@@ -476,6 +476,20 @@
   color: var(--text);
 }
 
+/* The active-state token beside a title — "Distance (km)".  The value is muted while the switch
+   is off and takes the accent text role (the switch's own "on" colour, readable on a dark
+   surface) while it is on: one fact, coloured by the control that owns it, existing tokens only. */
+.ui-toggle__state {
+  margin-inline-start: var(--space-1);
+  color: var(--text-faint);
+  white-space: nowrap;
+  transition: color var(--transition-fast);
+}
+
+.ui-toggle__state--on {
+  color: var(--accent-bright);
+}
+
 .ui-toggle__desc {
   font-size: var(--text-xs);
   color: var(--text-faint);

@@ -1138,26 +1138,29 @@ if (!appTsx.includes("tides={{")) {
 // through the one `onReservedChange` writer.  No RadioGroup may return to the drawer.
 const unitsSection = read(UNITS_SECTION);
 for (const needle of [
-  // The 2-option units are compact Toggle sliders (title = the on-state unit); the 3+ rule is a
-  // Combobox — no radio row.
-  "Distance in kilometres",
-  "Depth and soundings in feet",
-  "Speed in kilometres per hour",
+  // The 2-option units are compact Toggle sliders titled <Setting> with the value in effect in the
+  // `state` slot — "Distance (km)" — and the 3+ rule is a Combobox; no radio row.
+  'title="Distance"',
+  "state={activeState(distance)}",
+  'title="Depth & soundings"',
+  "state={activeState(depth)}",
+  'title="Speed"',
+  "state={activeState(SPEED_STATE_TEXT[speed])}",
   "Round soundings",
-  // The saved-for-future-readouts group: heading, the nine binary titles, the two select labels.
+  // The saved-for-future-readouts group: heading, the nine binary labels, the two select labels.
   "Saved for future readouts",
   "RESERVED_TOGGLES",
   "RESERVED_SELECTS",
   "ReservedSelectField",
-  "Height in feet",
-  "Temperature in Fahrenheit",
-  "Pressure in inches of mercury",
-  "Fuel volume in gallons",
-  "US date format",
-  "12-hour AM/PM time",
-  "Display time in UTC",
-  "Magnetic bearings",
-  "Great-circle sailing",
+  "label: \"Height\"",
+  "label: \"Temperature\"",
+  "label: \"Pressure\"",
+  "label: \"Fuel volume\"",
+  "label: \"Date format\"",
+  "label: \"Time format\"",
+  "label: \"Time zone\"",
+  "label: \"Bearings\"",
+  "label: \"Sailing\"",
   "Wind speed",
   "Position format",
   "Toggle",
@@ -1175,13 +1178,27 @@ for (const needle of [
   "bearing_mode",
   "sailing_calc",
   "meteorology_units",
-  // The option names the popovers / select lists print (identifiers and defaults unchanged).
-  "US Format",
+  // The option names the rows' parentheticals, popovers and select lists print.
+  "SPEED_STATE_TEXT",
+  "km/h",
+  "nm",
+  "km",
+  "kt",
+  "ft",
+  "gal",
+  "°C",
+  "°F",
+  "hPa",
+  "inHg",
   "ISO",
-  "AM/PM (12h)",
-  "24-hour",
-  "System (local)",
+  "24h",
+  "AM/PM",
+  "Local",
   "UTC",
+  "True",
+  "Magnetic",
+  "Rhumb line",
+  "Great circle",
   // Read-out honesty: the controls persist and nothing consumes them yet.
   "saved in settings",
   "Nothing consumes them yet",
@@ -1197,9 +1214,11 @@ if (/<Toggle[\s\S]*?description=/.test(unitsSection)) {
   fail("SetupUnitsSection.tsx must carry toggle explanations in the info popover, not an inline description");
 }
 // The eleven controls read the saved record through their typed row accessors and write through
-// the one `onReservedChange` writer — no read-only `ui-defrow` rows survive.
+// the one `onReservedChange` writer — no read-only `ui-defrow` rows survive — and every binary
+// row states the value in effect through the `state` slot (never a static "in <alternate>" title).
 for (const needle of [
   "checked={row.checked(reserved)}",
+  "state={activeState(row.names[value] ?? value)}",
   "onReservedChange(row.patch(next))",
   "onReservedChange(row.patch(value))",
   "selectedValue={saved}",
@@ -1211,6 +1230,26 @@ for (const needle of [
 }
 if (unitsSection.includes("ui-defrow")) {
   fail("SetupUnitsSection.tsx must not render the eleven preferences as read-only ui-defrow rows any more");
+}
+// The active-state token: the Toggle primitive's optional `state` slot, flipped to the accent
+// text role while the switch is on and muted while it is off — existing tokens, no new colour.
+const togglePrimitive = read(path.join(REPO_ROOT, "src", "components", "ui", "Toggle.tsx"));
+const uiSheet = read(path.join(REPO_ROOT, "src", "components", "ui", "ui.css"));
+for (const needle of ["state?: ReactNode", "ui-toggle__state", 'checked && "ui-toggle__state--on"']) {
+  if (!togglePrimitive.includes(needle)) {
+    fail(`Toggle.tsx must provide the active-state slot (${needle})`);
+  }
+}
+const stateRuleStart = uiSheet.indexOf(".ui-toggle__state {");
+const stateRuleEnd = uiSheet.indexOf(".ui-toggle__desc");
+const stateRule = stateRuleStart === -1 || stateRuleEnd === -1 ? "" : uiSheet.slice(stateRuleStart, stateRuleEnd);
+if (!stateRule.includes("var(--text-faint)") || !stateRule.includes("var(--accent-bright)")) {
+  fail(
+    "ui.css must colour .ui-toggle__state with the existing muted role and .ui-toggle__state--on with the accent text role",
+  );
+}
+if (/#[0-9a-fA-F]{3,8}|rgba?\(/.test(stateRule)) {
+  fail("the toggle state token must use design tokens only — no raw colour literal (Rule 7)");
 }
 if (!appTsx.includes("onReservedChange: changeReservedUnit")) {
   fail("App.tsx must hand the reserved-preference writer to ChartView in the `units` object");
