@@ -146,10 +146,6 @@ export default function SettingsWindow() {
             staleAfterDays={settings.chart_stale_after_days}
             conversionAuto={settings.chart_conversion_auto}
             zoomControls={settings.chart_zoom_controls}
-            distanceUnit={settings.units_distance}
-            depthUnit={settings.units_depth}
-            speedUnit={settings.units_speed}
-            roundSoundings={settings.round_soundings}
             onChange={(patch) => void applySettings(patch)}
             saving={saving}
           />

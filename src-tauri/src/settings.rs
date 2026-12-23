@@ -31,8 +31,27 @@ pub const STALE_DAYS_DEFAULT: i64 = 180;
 pub const DISTANCE_UNITS: [&str; 2] = ["nm", "km"];
 pub const DEPTH_UNITS: [&str; 2] = ["m", "ft"];
 pub const SPEED_UNITS: [&str; 2] = ["kt", "kmh"];
-/// Reserved placeholder for the meteorological units preference: no vocabulary exists yet, so
-/// nothing validates or reads it — the field exists so the persisted record already has its slot.
+/// Reserved unit / navigation vocabularies — each mirrors a union type in `src/types.ts`.  The
+/// first entry is the default (an unknown identifier falls back to it).  **Nothing in this build
+/// reads these fields yet**: they are persisted placeholders, validated so a future readout (a
+/// weather panel, a route calculator, a position formatter) already has its slot and its
+/// vocabulary, and the Units section labels them "Reserved / not yet wired" rather than showing a
+/// readout nobody computed.
+pub const HEIGHT_UNITS: [&str; 2] = ["m", "ft"];
+pub const WIND_SPEED_UNITS: [&str; 3] = ["kt", "mps", "kmh"];
+pub const TEMPERATURE_UNITS: [&str; 2] = ["c", "f"];
+pub const PRESSURE_UNITS: [&str; 2] = ["hpa", "inhg"];
+pub const FUEL_UNITS: [&str; 2] = ["l", "gal"];
+/// Position format — `ddm` first: the cursor HUD already prints degrees and decimal minutes
+/// (`33°17.4′N`), so the default reproduces today's readout the day a formatter reads this field.
+pub const POSITION_FORMATS: [&str; 3] = ["ddm", "dd", "dms"];
+pub const DATE_FORMATS: [&str; 2] = ["iso", "locale"];
+pub const TIME_FORMATS: [&str; 2] = ["24h", "12h"];
+pub const BEARING_MODES: [&str; 2] = ["true", "magnetic"];
+pub const SAILING_CALCS: [&str; 2] = ["rhumb", "great_circle"];
+/// Legacy free-text slot kept for compatibility: the typed `units_wind_speed`,
+/// `units_temperature` and `units_pressure` above supersede it.  No vocabulary, no reader — the
+/// record still parses an existing `settings.json` that carries it.
 pub const METEOROLOGY_UNITS_PLACEHOLDER: &str = "";
 /// S-52 display categories — mirrors `DISPLAY_CATEGORIES` in `src/chartPreset.ts`.  Base is
 /// always drawn; Standard adds routeing/areas/text; Other adds the remaining detail.  The default
@@ -118,6 +137,15 @@ fn clamp_contour(value: f64, fallback: f64) -> f64 {
     }
 }
 
+/// One vocabulary-checked identifier: an unknown (or empty) value falls back to the vocabulary's
+/// first entry — the single fallback rule every unit / format / mode field in this record shares,
+/// so a hand-edited `settings.json` can never hold an identifier the front end does not know.
+fn normalize_choice(value: &mut String, vocabulary: &[&str]) {
+    if !vocabulary.contains(&value.as_str()) {
+        *value = vocabulary[0].to_string();
+    }
+}
+
 /// Everything the Settings window can change.
 ///
 /// Container-level `#[serde(default)]` means an older or partial `settings.json` still
@@ -149,8 +177,30 @@ pub struct AppSettings {
     /// Round sounding depths to whole display units.  A readout preference — the chart's own
     /// tile labels are untouched (their unit is the archive's encoding).
     pub round_soundings: bool,
-    /// Reserved placeholder for the meteorological units preference (no vocabulary yet).
+    /// Reserved placeholder: legacy free-text meteorological slot, kept for compatibility.  The
+    /// typed `units_wind_speed` / `units_temperature` / `units_pressure` supersede it; nothing
+    /// reads it.
     pub meteorology_units: String,
+    /// Reserved placeholder: height / elevation unit — nothing reads it yet.
+    pub units_height: String,
+    /// Reserved placeholder: wind-speed unit — nothing reads it yet.
+    pub units_wind_speed: String,
+    /// Reserved placeholder: temperature unit — nothing reads it yet.
+    pub units_temperature: String,
+    /// Reserved placeholder: pressure unit — nothing reads it yet.
+    pub units_pressure: String,
+    /// Reserved placeholder: fuel-volume unit — nothing reads it yet.
+    pub units_fuel: String,
+    /// Reserved placeholder: position format (`ddm` | `dd` | `dms`) — nothing reads it yet.
+    pub position_format: String,
+    /// Reserved placeholder: date format (`iso` | `locale`) — nothing reads it yet.
+    pub date_format: String,
+    /// Reserved placeholder: clock format (`24h` | `12h`) — nothing reads it yet.
+    pub time_format: String,
+    /// Reserved placeholder: bearing reference (`true` | `magnetic`) — nothing reads it yet.
+    pub bearing_mode: String,
+    /// Reserved placeholder: sailing calculation (`rhumb` | `great_circle`) — nothing reads it yet.
+    pub sailing_calc: String,
     /// S-52 display category: "display_base" | "display_standard" | "display_other".
     pub display_category: String,
     /// Depth shading: 2 or 4 shades of water.
@@ -246,6 +296,16 @@ impl Default for AppSettings {
             units_speed: SPEED_UNITS[0].to_string(),
             round_soundings: false,
             meteorology_units: METEOROLOGY_UNITS_PLACEHOLDER.to_string(),
+            units_height: HEIGHT_UNITS[0].to_string(),
+            units_wind_speed: WIND_SPEED_UNITS[0].to_string(),
+            units_temperature: TEMPERATURE_UNITS[0].to_string(),
+            units_pressure: PRESSURE_UNITS[0].to_string(),
+            units_fuel: FUEL_UNITS[0].to_string(),
+            position_format: POSITION_FORMATS[0].to_string(),
+            date_format: DATE_FORMATS[0].to_string(),
+            time_format: TIME_FORMATS[0].to_string(),
+            bearing_mode: BEARING_MODES[0].to_string(),
+            sailing_calc: SAILING_CALCS[0].to_string(),
             display_category: DISPLAY_CATEGORY_DEFAULT.to_string(),
             depth_shades: DEPTH_SHADES_DEFAULT,
             shallow_contour: CONTOUR_DEFAULTS[0],
@@ -343,17 +403,22 @@ impl AppSettings {
             .chart_stale_after_days
             .clamp(STALE_DAYS_MIN, STALE_DAYS_MAX);
         // An unknown unit identifier falls back to the first entry (the chart's own convention:
-        // nm / m / kt).  `meteorology_units` is a placeholder with no vocabulary to validate
-        // against, so it is carried through untouched and nothing reads it yet.
-        if !DISTANCE_UNITS.contains(&self.units_distance.as_str()) {
-            self.units_distance = DISTANCE_UNITS[0].to_string();
-        }
-        if !DEPTH_UNITS.contains(&self.units_depth.as_str()) {
-            self.units_depth = DEPTH_UNITS[0].to_string();
-        }
-        if !SPEED_UNITS.contains(&self.units_speed.as_str()) {
-            self.units_speed = SPEED_UNITS[0].to_string();
-        }
+        // nm / m / kt).  The reserved placeholders follow the same rule, so a future reader can
+        // trust every identifier it finds; `meteorology_units` is the legacy free-text slot and is
+        // carried through untouched because it has no vocabulary.
+        normalize_choice(&mut self.units_distance, &DISTANCE_UNITS);
+        normalize_choice(&mut self.units_depth, &DEPTH_UNITS);
+        normalize_choice(&mut self.units_speed, &SPEED_UNITS);
+        normalize_choice(&mut self.units_height, &HEIGHT_UNITS);
+        normalize_choice(&mut self.units_wind_speed, &WIND_SPEED_UNITS);
+        normalize_choice(&mut self.units_temperature, &TEMPERATURE_UNITS);
+        normalize_choice(&mut self.units_pressure, &PRESSURE_UNITS);
+        normalize_choice(&mut self.units_fuel, &FUEL_UNITS);
+        normalize_choice(&mut self.position_format, &POSITION_FORMATS);
+        normalize_choice(&mut self.date_format, &DATE_FORMATS);
+        normalize_choice(&mut self.time_format, &TIME_FORMATS);
+        normalize_choice(&mut self.bearing_mode, &BEARING_MODES);
+        normalize_choice(&mut self.sailing_calc, &SAILING_CALCS);
         // Display category / depth shading / contours: an unknown identifier or shade count falls
         // back to the default (Other, four shades), each threshold clamps into the accepted range,
         // and shallow <= safety <= deep is enforced so the style's `step` stops are never inverted.
@@ -939,5 +1004,168 @@ mod tests {
         assert!(reparsed.show_tide_stations);
         assert!(reparsed.show_current_stations);
         assert_eq!(reparsed.tide_current_source, "local-file");
+    }
+
+    #[test]
+    fn legacy_settings_get_the_default_units_and_placeholders() {
+        // An older settings.json predates the reserved units / navigation fields: serde's
+        // container default must give each placeholder its vocabulary's first entry, and the
+        // active units their documented defaults.
+        let parsed: AppSettings =
+            serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy settings.json parses");
+        assert_eq!(parsed.units_distance, "nm");
+        assert_eq!(parsed.units_depth, "m");
+        assert_eq!(parsed.units_speed, "kt");
+        assert!(!parsed.round_soundings);
+        for (name, value, expected) in [
+            ("units_height", &parsed.units_height, "m"),
+            ("units_wind_speed", &parsed.units_wind_speed, "kt"),
+            ("units_temperature", &parsed.units_temperature, "c"),
+            ("units_pressure", &parsed.units_pressure, "hpa"),
+            ("units_fuel", &parsed.units_fuel, "l"),
+            ("position_format", &parsed.position_format, "ddm"),
+            ("date_format", &parsed.date_format, "iso"),
+            ("time_format", &parsed.time_format, "24h"),
+            ("bearing_mode", &parsed.bearing_mode, "true"),
+            ("sailing_calc", &parsed.sailing_calc, "rhumb"),
+        ] {
+            assert_eq!(value, expected, "{name} must default to its first vocabulary entry");
+        }
+        assert_eq!(parsed.meteorology_units, METEOROLOGY_UNITS_PLACEHOLDER);
+
+        // `AppSettings::default()` agrees with the legacy parse — the offline preview and a
+        // first-run backend render the same record.
+        let defaults = AppSettings::default();
+        assert_eq!(defaults.units_distance, parsed.units_distance);
+        assert_eq!(defaults.units_height, parsed.units_height);
+        assert_eq!(defaults.units_wind_speed, parsed.units_wind_speed);
+        assert_eq!(defaults.units_temperature, parsed.units_temperature);
+        assert_eq!(defaults.units_pressure, parsed.units_pressure);
+        assert_eq!(defaults.units_fuel, parsed.units_fuel);
+        assert_eq!(defaults.position_format, parsed.position_format);
+        assert_eq!(defaults.date_format, parsed.date_format);
+        assert_eq!(defaults.time_format, parsed.time_format);
+        assert_eq!(defaults.bearing_mode, parsed.bearing_mode);
+        assert_eq!(defaults.sailing_calc, parsed.sailing_calc);
+        assert_eq!(defaults.meteorology_units, parsed.meteorology_units);
+    }
+
+    #[test]
+    fn unknown_unit_identifiers_fall_back_to_their_first_entry() {
+        // One bogus value per vocabulary: `normalized()` answers the first entry, never the typo.
+        let bogus = AppSettings {
+            units_distance: "furlong".to_string(),
+            units_depth: "cubit".to_string(),
+            units_speed: "warp".to_string(),
+            units_height: "hands".to_string(),
+            units_wind_speed: "beaufort".to_string(),
+            units_temperature: "kelvin".to_string(),
+            units_pressure: "torr".to_string(),
+            units_fuel: "barrels".to_string(),
+            position_format: "utm".to_string(),
+            date_format: "epoch".to_string(),
+            time_format: "binary".to_string(),
+            bearing_mode: "grid".to_string(),
+            sailing_calc: "loxodrome".to_string(),
+            // The legacy free-text slot has no vocabulary and is carried through untouched.
+            meteorology_units: "whatever the operator typed".to_string(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(bogus.units_distance, DISTANCE_UNITS[0]);
+        assert_eq!(bogus.units_depth, DEPTH_UNITS[0]);
+        assert_eq!(bogus.units_speed, SPEED_UNITS[0]);
+        assert_eq!(bogus.units_height, HEIGHT_UNITS[0]);
+        assert_eq!(bogus.units_wind_speed, WIND_SPEED_UNITS[0]);
+        assert_eq!(bogus.units_temperature, TEMPERATURE_UNITS[0]);
+        assert_eq!(bogus.units_pressure, PRESSURE_UNITS[0]);
+        assert_eq!(bogus.units_fuel, FUEL_UNITS[0]);
+        assert_eq!(bogus.position_format, POSITION_FORMATS[0]);
+        assert_eq!(bogus.date_format, DATE_FORMATS[0]);
+        assert_eq!(bogus.time_format, TIME_FORMATS[0]);
+        assert_eq!(bogus.bearing_mode, BEARING_MODES[0]);
+        assert_eq!(bogus.sailing_calc, SAILING_CALCS[0]);
+        assert_eq!(bogus.meteorology_units, "whatever the operator typed");
+
+        // Every accepted identifier survives `normalized()` — the vocabulary is the contract.
+        for value in WIND_SPEED_UNITS {
+            let chosen = AppSettings {
+                units_wind_speed: value.to_string(),
+                ..AppSettings::default()
+            }
+            .normalized();
+            assert_eq!(chosen.units_wind_speed, value);
+        }
+        for value in POSITION_FORMATS {
+            let chosen = AppSettings {
+                position_format: value.to_string(),
+                ..AppSettings::default()
+            }
+            .normalized();
+            assert_eq!(chosen.position_format, value);
+        }
+        for value in TEMPERATURE_UNITS {
+            let chosen = AppSettings {
+                units_temperature: value.to_string(),
+                ..AppSettings::default()
+            }
+            .normalized();
+            assert_eq!(chosen.units_temperature, value);
+        }
+        for value in PRESSURE_UNITS {
+            let chosen = AppSettings {
+                units_pressure: value.to_string(),
+                ..AppSettings::default()
+            }
+            .normalized();
+            assert_eq!(chosen.units_pressure, value);
+        }
+        for value in SAILING_CALCS {
+            let chosen = AppSettings {
+                sailing_calc: value.to_string(),
+                ..AppSettings::default()
+            }
+            .normalized();
+            assert_eq!(chosen.sailing_calc, value);
+        }
+    }
+
+    #[test]
+    fn units_and_navigation_placeholders_round_trip() {
+        // Non-default, valid identifiers for all ten placeholders survive serialize → parse.
+        let chosen = AppSettings {
+            units_distance: "km".to_string(),
+            units_depth: "ft".to_string(),
+            units_speed: "kmh".to_string(),
+            round_soundings: true,
+            units_height: "ft".to_string(),
+            units_wind_speed: "mps".to_string(),
+            units_temperature: "f".to_string(),
+            units_pressure: "inhg".to_string(),
+            units_fuel: "gal".to_string(),
+            position_format: "dms".to_string(),
+            date_format: "locale".to_string(),
+            time_format: "12h".to_string(),
+            bearing_mode: "magnetic".to_string(),
+            sailing_calc: "great_circle".to_string(),
+            ..AppSettings::default()
+        }
+        .normalized();
+        let json = serde_json::to_string(&chosen).expect("settings serialize");
+        let reparsed: AppSettings = serde_json::from_str(&json).expect("settings reparse");
+        assert_eq!(reparsed.units_distance, "km");
+        assert_eq!(reparsed.units_depth, "ft");
+        assert_eq!(reparsed.units_speed, "kmh");
+        assert!(reparsed.round_soundings);
+        assert_eq!(reparsed.units_height, "ft");
+        assert_eq!(reparsed.units_wind_speed, "mps");
+        assert_eq!(reparsed.units_temperature, "f");
+        assert_eq!(reparsed.units_pressure, "inhg");
+        assert_eq!(reparsed.units_fuel, "gal");
+        assert_eq!(reparsed.position_format, "dms");
+        assert_eq!(reparsed.date_format, "locale");
+        assert_eq!(reparsed.time_format, "12h");
+        assert_eq!(reparsed.bearing_mode, "magnetic");
+        assert_eq!(reparsed.sailing_calc, "great_circle");
     }
 }

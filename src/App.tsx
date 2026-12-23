@@ -15,7 +15,7 @@ import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
 import { stylePresetFromSettings, stylePresetSettingsPatch, type ChartPreset } from "./chartPreset";
 import { StatusProvider, statusMessage, useStatusActions } from "./status";
 import { applyTheme, loadTheme } from "./theme";
-import { DEFAULT_SETTINGS, type AppSettings, type DepthUnit, type Theme } from "./types";
+import { DEFAULT_SETTINGS, type AppSettings, type DepthUnit, type DistanceUnit, type SpeedUnit, type Theme } from "./types";
 
 /** Event Rust broadcasts after a successful save (see src-tauri/src/lib.rs). */
 const SETTINGS_EVENT = "settings:changed";
@@ -258,10 +258,31 @@ function Dashboard() {
     );
   }
 
-  /** Persists the sounding unit from the Depths section's quick toggle (`m` | `ft`). */
+  /** Persists the sounding unit from the Units section (`m` | `ft`). */
   function changeDepthUnit(next: DepthUnit): void {
     if (next === settingsRef.current.units_depth) return;
     void saveSettings({ units_depth: next }, `Soundings in ${next}.`);
+  }
+
+  /** Persists the distance unit from the Units section (`nm` | `km`). */
+  function changeDistanceUnit(next: DistanceUnit): void {
+    if (next === settingsRef.current.units_distance) return;
+    void saveSettings({ units_distance: next }, `Distance in ${next}.`);
+  }
+
+  /** Persists the speed unit from the Units section (`kt` | `kmh`). */
+  function changeSpeedUnit(next: SpeedUnit): void {
+    if (next === settingsRef.current.units_speed) return;
+    void saveSettings({ units_speed: next }, `Speed in ${next}.`);
+  }
+
+  /** Persists the whole-unit sounding rounding from the Units section. */
+  function changeRoundSoundings(next: boolean): void {
+    if (next === settingsRef.current.round_soundings) return;
+    void saveSettings(
+      { round_soundings: next },
+      `Soundings ${next ? "rounded to whole units" : "at chart precision"}.`,
+    );
   }
 
   /**
@@ -373,8 +394,19 @@ function Dashboard() {
             catalogStaleAfterDays={settings.chart_stale_after_days}
             autoConvert={settings.chart_conversion_auto}
             zoomControls={settings.chart_zoom_controls}
-            unitsDepth={settings.units_depth}
-            onDepthUnitChange={changeDepthUnit}
+            units={{
+              distance: settings.units_distance,
+              depth: settings.units_depth,
+              speed: settings.units_speed,
+              roundSoundings: settings.round_soundings,
+              // The section types this as the ten-field `Pick`; the record is handed over whole
+              // (the AlertsPane precedent), so a new placeholder needs no edit here.
+              reserved: settings,
+              onDistanceChange: changeDistanceUnit,
+              onDepthChange: changeDepthUnit,
+              onSpeedChange: changeSpeedUnit,
+              onRoundSoundingsChange: changeRoundSoundings,
+            }}
             tides={{
               showTideStations: settings.show_tide_stations,
               showCurrentStations: settings.show_current_stations,

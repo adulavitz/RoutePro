@@ -1,7 +1,35 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Phase D Slice B: remaining chart-feature toggles, important text group and
+- **HEAD (this commit) — Phase D Slice C: units schema expansion (placeholders first) & drawer
+  density polish (2026-12-23).**  Ten reserved unit / navigation fields on the container
+  `#[serde(default)]` (no SQLite migration; 3 Rust tests → `cargo test --lib` 257): `units_height`,
+  `units_wind_speed`, `units_temperature`, `units_pressure`, `units_fuel`, `position_format`,
+  `date_format`, `time_format`, `bearing_mode`, `sailing_calc`, each with a vocabulary in
+  `settings.rs` + a union in `src/types.ts`, one shared `normalize_choice` fallback (first entry)
+  that the three existing unit checks now use too, and the legacy `meteorology_units` free-text slot
+  documented as superseded.  **Single Units surface:** a new eighth drawer section `units`
+  (`SetupUnitsSection`) shows the four active chart units first (`Distance`, `Depth and soundings`,
+  `Speed`, `Round soundings`), then the ten placeholders as read-only `ui-defrow` rows labelled
+  **"Reserved / not yet wired"**; the unit controls left Settings → Appearance (a pointer hint
+  remains) and the Depths section (no *Soundings in feet*).  **Drawer density:** `Toggle` gained an
+  `info` slot rendered as a sibling of the `<label>` in a `.ui-toggle-row` wrapper, a new
+  `SetupInfoPopover` mounts the curated `Popover` for the first time (`ⓘ`, `triggerMode="hover"`,
+  opens on hover *or* focus), every drawer toggle row is title-only, and the Chart Features hint
+  states geometry-only gating vs `mud`/`sand`/`clay` → `text_other`.  Component-sheet fixes with no
+  new token: `.ui-popover` 340 → 280 px (fits the 320 px drawer), `.ui-toggle-list` `overflow:
+  visible` + row corner rounding.  Gates: `cargo test --lib` **257 passed / 0 failed / 2 ignored**;
+  `cargo check --all-targets` 0 warnings (dev tree PID 48280 stopped first); `tsc` 0; `check:view`
+  **376**; `check:display` **314**; `check:telemetry` OK (Units section, single-surface negatives,
+  compact-row negatives, Rust↔TS vocabulary mirror); `check:palette` OK; `check:tokens` **148/4**
+  (unchanged); `check:symbols`/`check:catalog` OK; `check:settings` 6; `npm run build` OK (165
+  modules, CSS 113.95 kB, JS 1,575.40 kB); `git diff --check` clean.  Review: `ocr review`
+  unavailable → `ocr delegate` + self-review, report
+  `tile-sandbox-eval/28-phase-d-slice-c-review.md`.  Remaining Phase D backlog: the Oil & Gas
+  lease-block overlay + Weather view mode (and real readers for the reserved units / a local
+  tide-current feed).  Owed: restart `npm run tauri:dev` for the visual pass (the operator's
+  session was stopped for the Cargo gates — mistake §24) + `npm run tauri build`.
+- **Prior HEAD `f171247` — Phase D Slice B: remaining chart-feature toggles, important text group and
   Tides/Currents stubs (2026-12-23).**  Nine new persisted `AppSettings` fields (no SQLite
   migration; 2 Rust tests → `cargo test --lib` 254): six shown-by-default switches
   (`show_maritime_boundaries`, `show_restricted_areas`, `show_cautionary_notes`,

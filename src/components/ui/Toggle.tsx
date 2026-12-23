@@ -12,27 +12,42 @@ import { SwitchControl } from "./Switch";
  * follows) therefore read as one tight list instead of a stack of loose blocks —
  * the row itself carries no border or background of its own.
  *
- * The row is a single native `<label>`, so the title, the description and the
- * switch are one click target, and the switch is the shared `SwitchControl` from
+ * The row's `<label>` is a single native label, so the title, the description and
+ * the switch are one click target, and the switch is the shared `SwitchControl` from
  * `Switch.tsx` — the same markup the standalone switch uses, which keeps the
  * visual implemented exactly once in `ui.css`.
+ *
+ * **The `info` slot (compact density).**  A row may hand a `ReactNode` — a `Popover`
+ * trigger — through `info`; it is rendered as a **sibling** of the `<label>` inside the
+ * `.ui-toggle-row` wrapper, at the row's trailing edge.  It is deliberately not rendered
+ * inside the label: a `<button>` nested in a `<label>` is activated together with the
+ * labelled control, so a click on the info button would flip the switch as well.  A row
+ * that carries its explanation in `info` shows the title alone (no `description` line),
+ * which is what lets a drawer section hold a dozen switches without a wall of prose.
  */
 
 export interface ToggleProps {
   title: ReactNode;
   /** One-line explanation rendered under the title. */
   description?: ReactNode;
+  /**
+   * An optional info affordance drawn beside the row's label (the compact-row `Popover`
+   * trigger).  Rendered outside the `<label>` on purpose — see the module comment.
+   */
+  info?: ReactNode;
   checked: boolean;
   onChange: (next: boolean) => void;
   disabled?: boolean;
   /** Explicit id — only needed when something else labels this switch. */
   id?: string;
+  /** Class for the row wrapper (not the label). */
   className?: string;
 }
 
 export function Toggle({
   title,
   description,
+  info,
   checked,
   onChange,
   disabled = false,
@@ -40,14 +55,17 @@ export function Toggle({
   className,
 }: ToggleProps) {
   return (
-    <label className={cx("ui-toggle", className)}>
-      {/* Copy first: the row lays out left-to-right, the switch lands on the right. */}
-      <span className="ui-toggle__text">
-        <span className="ui-toggle__title">{title}</span>
-        {description ? <span className="ui-toggle__desc">{description}</span> : null}
-      </span>
-      <SwitchControl checked={checked} onChange={onChange} disabled={disabled} id={id} />
-    </label>
+    <div className={cx("ui-toggle-row", className)}>
+      <label className="ui-toggle">
+        {/* Copy first: the row lays out left-to-right, the switch lands on the right. */}
+        <span className="ui-toggle__text">
+          <span className="ui-toggle__title">{title}</span>
+          {description ? <span className="ui-toggle__desc">{description}</span> : null}
+        </span>
+        <SwitchControl checked={checked} onChange={onChange} disabled={disabled} id={id} />
+      </label>
+      {info ? <span className="ui-toggle__info">{info}</span> : null}
+    </div>
   );
 }
 

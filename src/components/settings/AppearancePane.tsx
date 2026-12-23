@@ -1,17 +1,16 @@
 /**
- * Appearance — the chart display scheme (which also sets the application theme), the map-chrome
- * preferences and the mariner display units.
+ * Appearance — the chart display scheme (which also sets the application theme) and the map-chrome
+ * preferences.
  *
  * The scheme (Day / Dusk / Night) is the one persisted display preference: Rust derives `theme`
  * from `chart_scheme` (Day → light, Dusk/Night → dark), and the hint beside the control states
- * that mapping.  The unit choices are readouts only — a chart depth is encoded in metres and the
- * soundings readouts convert; the unit identifiers are validated in Rust (`DISTANCE_UNITS`,
- * `DEPTH_UNITS`, `SPEED_UNITS`).  One of the panes under `src/components/settings/`, reached
- * through the section barrel.
+ * that mapping.  Units live in the drawer's **Units** section — the one Units surface — so this
+ * pane no longer repeats them.  One of the panes under `src/components/settings/`, reached through
+ * the section barrel.
  */
 
 import type { ColorScheme } from "../../chartPalette";
-import type { DepthUnit, DistanceUnit, SpeedUnit, Theme } from "../../types";
+import type { Theme } from "../../types";
 import { useEffect, useState } from "react";
 import { Badge, Input, RadioGroup, Toggle, ToggleList, type RadioOption } from "../ui";
 import { PaneHead, type PaneProps } from "./parts";
@@ -22,31 +21,12 @@ const SCHEME_OPTIONS: ReadonlyArray<RadioOption<ColorScheme>> = [
   { value: "night", label: "Night" },
 ];
 
-const DISTANCE_OPTIONS: ReadonlyArray<RadioOption<DistanceUnit>> = [
-  { value: "nm", label: "Nautical miles (nm)" },
-  { value: "km", label: "Kilometres (km)" },
-];
-
-const DEPTH_OPTIONS: ReadonlyArray<RadioOption<DepthUnit>> = [
-  { value: "m", label: "Metres (m)" },
-  { value: "ft", label: "Feet (ft)" },
-];
-
-const SPEED_OPTIONS: ReadonlyArray<RadioOption<SpeedUnit>> = [
-  { value: "kt", label: "Knots (kt)" },
-  { value: "kmh", label: "Kilometres per hour (km/h)" },
-];
-
 export function AppearancePane({
   theme,
   chartScheme,
   staleAfterDays,
   conversionAuto,
   zoomControls,
-  distanceUnit,
-  depthUnit,
-  speedUnit,
-  roundSoundings,
   onChange,
   saving,
 }: {
@@ -58,14 +38,6 @@ export function AppearancePane({
   conversionAuto: boolean;
   /** The persisted `chart_zoom_controls` preference (show the bottom-right `+` / `−` buttons). */
   zoomControls: boolean;
-  /** The persisted `units_distance` preference. */
-  distanceUnit: DistanceUnit;
-  /** The persisted `units_depth` preference — the unit the sounding readouts speak. */
-  depthUnit: DepthUnit;
-  /** The persisted `units_speed` preference. */
-  speedUnit: SpeedUnit;
-  /** The persisted `round_soundings` preference. */
-  roundSoundings: boolean;
   onChange: PaneProps["onChange"];
   saving: boolean;
 }) {
@@ -159,47 +131,11 @@ export function AppearancePane({
       </div>
       <div className="ui-field">
         <span className="ui-label">Display units</span>
-        <RadioGroup<DistanceUnit>
-          name="settings-units-distance"
-          label="Distance unit"
-          value={distanceUnit}
-          options={DISTANCE_OPTIONS}
-          disabled={saving}
-          onChange={(next) => onChange({ units_distance: next })}
-        />
-        <RadioGroup<DepthUnit>
-          name="settings-units-depth"
-          label="Depth and sounding unit"
-          value={depthUnit}
-          options={DEPTH_OPTIONS}
-          disabled={saving}
-          onChange={(next) => onChange({ units_depth: next })}
-        />
-        <RadioGroup<SpeedUnit>
-          name="settings-units-speed"
-          label="Speed unit"
-          value={speedUnit}
-          options={SPEED_OPTIONS}
-          disabled={saving}
-          onChange={(next) => onChange({ units_speed: next })}
-        />
         <p className="ui-hint">
-          The depth unit converts the chart&apos;s own sounding and contour labels, the status
-          bar&apos;s unit and the chart feature inspector&apos;s depths (S-57 encodes chart depths in
-          metres). Distance and speed are persisted for the readouts that use them.
+          Distance, depth, speed and sounding rounding are set in the chart&apos;s setup drawer —
+          open <strong>Units</strong> from the chart rail. This window keeps the display scheme and
+          the map-chrome preferences.
         </p>
-      </div>
-      <div className="ui-field">
-        <span className="ui-label">Sounding readouts</span>
-        <ToggleList label="Sounding readouts">
-          <Toggle
-            title="Round soundings"
-            description="Round each sounding readout to a whole display unit — for example 12.3 m becomes 12 m, or 40.4 ft becomes 40 ft. Off keeps the chart's own precision (feet are trimmed to one decimal)."
-            checked={roundSoundings}
-            disabled={saving}
-            onChange={(next) => onChange({ round_soundings: next })}
-          />
-        </ToggleList>
       </div>
     </>
   );

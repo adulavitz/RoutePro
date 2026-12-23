@@ -3495,3 +3495,56 @@
   6; `npm run build` exit 0 (163 modules, CSS 113.53 kB, JS 1,569.96 kB); `git diff --check` clean.
   Not run: `npm run tauri:dev` visual pass and `npm run tauri build`.  Report
   `tile-sandbox-eval/27-phase-d-slice-b-review.md`.
+
+## [2026-12-23] Phase D Slice C — units schema expansion (placeholders first) & drawer density polish
+
+- **Decision:** ten reserved unit / navigation preferences enter `AppSettings` now, with a typed
+  default and a vocabulary each, while **nothing reads them**: `units_height` (`m`/`ft`),
+  `units_wind_speed` (`kt`/`mps`/`kmh`), `units_temperature` (`c`/`f`), `units_pressure`
+  (`hpa`/`inhg`), `units_fuel` (`l`/`gal`), `position_format` (`ddm`/`dd`/`dms`), `date_format`
+  (`iso`/`locale`), `time_format` (`24h`/`12h`), `bearing_mode` (`true`/`magnetic`), `sailing_calc`
+  (`rhumb`/`great_circle`).
+  - **Rationale (placeholders first):** the record is the contract a future weather panel, route
+    calculator or position formatter will read; landing the slot and its vocabulary now means the
+    reader arrives as one change instead of a schema migration (there is no SQLite migration here
+    — these are preferences, Rule 11).  `position_format` defaults to `ddm` because the cursor HUD
+    already prints `33°17.4′N`, so the default reproduces today's readout the day a formatter lands.
+  - One fallback rule: `normalize_choice(&mut value, &VOCAB)` answers the vocabulary's first entry
+    for an unknown or empty identifier; the three pre-existing unit checks were folded onto it so
+    every unit / format / mode field in the record shares one rule.
+  - `meteorology_units` stays as the **legacy free-text slot** (no vocabulary, no reader, carried
+    through untouched) and is documented as superseded by the three typed meteorology fields — an
+    existing `settings.json` still parses.
+- **Decision:** the drawer gains an eighth section, **Units**, and it is the **single** place units
+  are set; the unit controls leave Settings → Appearance (a pointer hint stays) and the Depths
+  section loses *Soundings in feet*.
+  - **Rationale:** three surfaces edited the same fields (Appearance pane, Depths quick toggle, and
+    a second path via the S-52 preset).  One section shows the four active chart units first and
+    then the ten placeholders as **read-only** `ui-defrow` rows labelled "Reserved / not yet wired"
+    — no picker for a field nothing reads (the `tide_current_source` precedent) and no readout
+    anybody would mistake for a measurement.  `units_depth` remains the preset's sounding unit, so
+    one write still drives the canvas labels, the status strip and the inspector.
+  - `check:telemetry` fails if `AppearancePane` or `SetupDepthsSection` regains a unit control, and
+    mirrors all 13 vocabularies Rust ↔ TypeScript.
+- **Decision:** a drawer `Toggle` may carry an `info` slot rendered as a **sibling** of its
+  `<label>` (inside a new `.ui-toggle-row` wrapper), and the verbose class-list copy moves into a
+  `Popover` (`SetupInfoPopover`, `triggerMode="hover"`, `ⓘ`, `triggerLabel="About <title>"`).
+  - **Rationale:** a button nested in a `<label>` is activated together with the labelled control,
+    so the trigger cannot live inside the row's label; the wrapper owns the separator and the hover
+    fill instead.  Hover mode opens on pointer-hover **and** keyboard focus and closes on leave,
+    blur or Escape, which is the accessible click/focus behaviour the density change needed.  This
+    is `Popover`'s first mount, so `ui-standards.md` §4 moves it out of the unmounted list.
+  - **Geometry, measured:** the drawer section is 320 px wide and `overflow: hidden`;
+    `.ui-toggle-list` was `overflow: hidden` and `.ui-popover` was 340 px, so the panel could not
+    fit.  `.ui-popover` is now `min(280px, 82vw)` and `.ui-toggle-list` is `overflow: visible` with
+    `:first-child` / `:last-child` row corner rounding — component-sheet rules only, **no new
+    token** (`check:tokens` stays 148/4).
+  - The Chart Features hint now says the switches gate **geometry only** while the `mud` / `sand` /
+    `clay` seabed labels stay under Text & Symbols (`text_other`); the gate asserts the words.
+- **Verification:** `cargo test --lib` **257 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` 0 warnings (operator's `tauri dev` tree stopped first — mistake §24);
+  `npx tsc --noEmit` 0; `check:view` 376; `check:display` 314; `check:telemetry` OK;
+  `check:palette` OK; `check:tokens` 148/4; `check:symbols` OK; `check:catalog` OK; `check:settings`
+  6; `npm run build` exit 0 (165 modules, CSS 113.95 kB, JS 1,575.40 kB); `git diff --check` clean.
+  Not run: `npm run tauri:dev` visual pass and `npm run tauri build`.  Report
+  `tile-sandbox-eval/28-phase-d-slice-c-review.md`.

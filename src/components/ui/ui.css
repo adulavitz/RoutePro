@@ -435,10 +435,18 @@
 
 /* ------------------------------------------------------------- toggle ----- */
 /* "Switch 12" — the stacked-list row: copy on the left, the shared switch on the
-   right.  Rows carry no frame of their own; `ToggleList` below supplies the group
-   surface, the hairline separators and the rounded container. */
+   right, and an optional info trigger (`ui-toggle__info`) beside the label.  Rows carry
+   no frame of their own; `ToggleList` below supplies the group surface, the hairline
+   separators and the rounded container. */
+.ui-toggle-row {
+  display: flex;
+  align-items: center;
+}
+
 .ui-toggle {
   position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -447,11 +455,11 @@
   transition: background var(--transition-fast);
 }
 
-.ui-toggle + .ui-toggle {
+.ui-toggle-row + .ui-toggle-row {
   border-top: 1px solid var(--border-subtle);
 }
 
-.ui-toggle:hover {
+.ui-toggle-row:hover {
   background: var(--surface-raised);
 }
 
@@ -473,25 +481,46 @@
   color: var(--text-faint);
 }
 
-.ui-toggle:has(.ui-switch__input:disabled) {
+/* The info affordance beside the row's label — a sibling of the `<label>`, never inside it:
+   a button nested in a label would be activated together with the switch. */
+.ui-toggle__info {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding-right: var(--space-3);
+}
+
+.ui-toggle-row:has(.ui-switch__input:disabled) {
   opacity: 0.55;
   cursor: default;
 }
 
 /* A disabled row must not light up under the pointer. */
-.ui-toggle:has(.ui-switch__input:disabled):hover {
+.ui-toggle-row:has(.ui-switch__input:disabled):hover {
   background: transparent;
 }
 
 /* -------------------------------------------------------- toggle list ----- */
-/* The framed group that makes a multi-item set of switches read as one list. */
+/* The framed group that makes a multi-item set of switches read as one list.
+   `overflow: visible` (not `hidden`): a compact row's `ⓘ` popover panel is rendered in-tree
+   inside the list, and a clipping list would cut it off.  The rounded corners are kept on the
+   rows themselves (`:first-child` / `:last-child`) so the hover fill still follows the frame. */
 .ui-toggle-list {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
   background: var(--surface-sunken);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
+}
+
+.ui-toggle-list > .ui-toggle-row:first-child {
+  border-top-left-radius: var(--radius-md);
+  border-top-right-radius: var(--radius-md);
+}
+
+.ui-toggle-list > .ui-toggle-row:last-child {
+  border-bottom-left-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
 }
 
 /* -------------------------------------------------------------- radio ----- */
@@ -1231,7 +1260,10 @@
   position: absolute;
   top: calc(100% + var(--space-2));
   z-index: 300;
-  width: min(340px, 82vw);
+  /* 280px, not 340px: the setup drawer's section is 320px wide (296px inside its padding) and the
+     row-level `ⓘ` panel is anchored at the row's trailing edge, so a wider panel would be clipped
+     by the drawer's own overflow.  280px still holds a two-line reference paragraph comfortably. */
+  width: min(280px, 82vw);
   padding: var(--space-3);
   color: var(--text);
   background: var(--surface-card);

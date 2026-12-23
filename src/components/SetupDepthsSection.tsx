@@ -7,24 +7,21 @@ import {
   type ChartPreset,
   type DepthContours,
 } from "../chartPreset";
-import type { DepthUnit } from "../types";
-import { Input, RadioGroup, Toggle, ToggleList, type RadioOption } from "./ui";
+import { Input, RadioGroup, type RadioOption } from "./ui";
 
 /**
  * SetupDepthsSection.tsx — the wired **Depths** section of `SetupDrawer`.
  *
- * The S-52 depth options: the **depth shading** (2 or 4 shades of water), the three **contour
- * thresholds** (shallow, safety, deep — metres) and the **sounding unit** quick toggle (metres or
- * feet, the same persisted `units_depth` the Settings window's Appearance pane edits).
+ * The S-52 depth options: the **depth shading** (2 or 4 shades of water) and the three **contour
+ * thresholds** (shallow, safety, deep — metres).  The sounding **unit** is not here: `units_depth`
+ * (which is also the preset's sounding unit) is set in the drawer's **Units** section, the one
+ * place units live, so it is not repeated as a second control.
  *
  * The preset is owned by `App.tsx` (derived from the persisted settings record) and handed down as
  * props, so this section never moves the map and never holds state of its own beyond the contour
  * drafts: each threshold is a controlled numeric draft that commits on blur or Enter, `normalize`
  * keeps the shallow ≤ safety ≤ deep order, and Rust clamps the authoritative value on save — the
  * save reply is adopted by the shell, so the fields show what really persisted.
- *
- * The sounding unit affects the chart's own sounding and contour labels as well as the operator
- * readouts (the status strip's unit and the click-to-inspect depths) — one preset field, one unit.
  */
 
 /** Radio values are strings; the setting is the number 2 or 4 (`DepthShades`). */
@@ -52,16 +49,9 @@ function parseContourText(raw: string): number | null {
 export interface SetupDepthsSectionProps {
   preset: ChartPreset;
   onPresetChange: (next: ChartPreset) => void;
-  depthUnit: DepthUnit;
-  onDepthUnitChange: (next: DepthUnit) => void;
 }
 
-export function SetupDepthsSection({
-  preset,
-  onPresetChange,
-  depthUnit,
-  onDepthUnitChange,
-}: SetupDepthsSectionProps) {
+export function SetupDepthsSection({ preset, onPresetChange }: SetupDepthsSectionProps) {
   const [drafts, setDrafts] = useState<Record<keyof DepthContours, string>>({
     shallow: String(preset.contours.shallow),
     safety: String(preset.contours.safety),
@@ -134,14 +124,6 @@ export function SetupDepthsSection({
         always keep shallow ≤ safety ≤ deep — a deeper shallow contour raises the safety contour
         with it. The contour at the safety threshold is drawn solid and heavier.
       </p>
-      <ToggleList label="Sounding readouts">
-        <Toggle
-          title="Soundings in feet"
-          description="On: the chart's soundings and contours — and the readouts — convert chart metres to feet. Off: they stay in metres."
-          checked={depthUnit === "ft"}
-          onChange={(next) => onDepthUnitChange(next ? "ft" : "m")}
-        />
-      </ToggleList>
     </div>
   );
 }

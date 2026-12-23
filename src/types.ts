@@ -18,6 +18,41 @@ export type DepthUnit = "m" | "ft";
 /** Speed display unit — mirrors `SPEED_UNITS`. */
 export type SpeedUnit = "kt" | "kmh";
 
+/* ---- Reserved unit / navigation vocabularies (placeholders) -----------------------------------
+   Each mirrors a vocabulary in `src-tauri/src/settings.rs`.  Nothing in this build reads these
+   fields yet: they are persisted placeholders with a typed default, validated in Rust, shown in
+   the drawer's Units section as "Reserved / not yet wired" — never as a readout nobody computed. */
+
+/** Reserved: height / elevation unit — mirrors `HEIGHT_UNITS`. */
+export type HeightUnit = "m" | "ft";
+
+/** Reserved: wind-speed unit — mirrors `WIND_SPEED_UNITS` (`mps` = metres per second). */
+export type WindSpeedUnit = "kt" | "mps" | "kmh";
+
+/** Reserved: temperature unit — mirrors `TEMPERATURE_UNITS`. */
+export type TemperatureUnit = "c" | "f";
+
+/** Reserved: pressure unit — mirrors `PRESSURE_UNITS`. */
+export type PressureUnit = "hpa" | "inhg";
+
+/** Reserved: fuel-volume unit — mirrors `FUEL_UNITS`. */
+export type FuelUnit = "l" | "gal";
+
+/** Reserved: position format — mirrors `POSITION_FORMATS` (`ddm` first: the HUD's own format). */
+export type PositionFormat = "ddm" | "dd" | "dms";
+
+/** Reserved: date format — mirrors `DATE_FORMATS`. */
+export type DateFormat = "iso" | "locale";
+
+/** Reserved: clock format — mirrors `TIME_FORMATS`. */
+export type TimeFormat = "24h" | "12h";
+
+/** Reserved: bearing reference — mirrors `BEARING_MODES`. */
+export type BearingMode = "true" | "magnetic";
+
+/** Reserved: sailing calculation — mirrors `SAILING_CALCS`. */
+export type SailingCalc = "rhumb" | "great_circle";
+
 /**
  * S-52 display category — mirrors `DISPLAY_CATEGORIES` in `src-tauri/src/settings.rs`.
  * Base is always drawn; Standard adds routeing/areas/chart text; Other adds the remaining detail.
@@ -61,8 +96,28 @@ export interface AppSettings {
   units_speed: SpeedUnit;
   /** Round sounding depths to whole display units (the chart's own labels follow the same rounding). */
   round_soundings: boolean;
-  /** Reserved placeholder for meteorological units — no vocabulary yet, nothing reads it. */
+  /** Reserved placeholder (legacy): free-text meteorological slot kept for compatibility — the typed `units_wind_speed` / `units_temperature` / `units_pressure` supersede it; nothing reads it. */
   meteorology_units: string;
+  /** Reserved placeholder: height / elevation unit — nothing reads it yet. */
+  units_height: HeightUnit;
+  /** Reserved placeholder: wind-speed unit — nothing reads it yet. */
+  units_wind_speed: WindSpeedUnit;
+  /** Reserved placeholder: temperature unit — nothing reads it yet. */
+  units_temperature: TemperatureUnit;
+  /** Reserved placeholder: pressure unit — nothing reads it yet. */
+  units_pressure: PressureUnit;
+  /** Reserved placeholder: fuel-volume unit — nothing reads it yet. */
+  units_fuel: FuelUnit;
+  /** Reserved placeholder: position format (`ddm` | `dd` | `dms`) — nothing reads it yet. */
+  position_format: PositionFormat;
+  /** Reserved placeholder: date format (`iso` | `locale`) — nothing reads it yet. */
+  date_format: DateFormat;
+  /** Reserved placeholder: clock format (`24h` | `12h`) — nothing reads it yet. */
+  time_format: TimeFormat;
+  /** Reserved placeholder: bearing reference (`true` | `magnetic`) — nothing reads it yet. */
+  bearing_mode: BearingMode;
+  /** Reserved placeholder: sailing calculation (`rhumb` | `great_circle`) — nothing reads it yet. */
+  sailing_calc: SailingCalc;
   /** S-52 display category (Base is always active; Standard/Other add detail). */
   display_category: DisplayCategory;
   /** Depth shading: 2 or 4 shades of water. */
@@ -138,6 +193,16 @@ export const DEFAULT_SETTINGS: AppSettings = {
   units_speed: "kt",
   round_soundings: false,
   meteorology_units: "",
+  units_height: "m",
+  units_wind_speed: "kt",
+  units_temperature: "c",
+  units_pressure: "hpa",
+  units_fuel: "l",
+  position_format: "ddm",
+  date_format: "iso",
+  time_format: "24h",
+  bearing_mode: "true",
+  sailing_calc: "rhumb",
   display_category: "display_other",
   depth_shades: 4,
   shallow_contour: 5,
@@ -173,6 +238,25 @@ export const DEFAULT_SETTINGS: AppSettings = {
   launch_on_startup: true,
   updated_epoch_secs: 0,
 };
+
+/**
+ * The ten reserved unit / navigation placeholders — a `Pick` of `AppSettings`, so the list cannot
+ * drift from the record.  Persisted and validated in Rust, rendered read-only by the drawer's
+ * Units section as "Reserved / not yet wired": nothing in this build reads them.
+ */
+export type UnitPlaceholderSettings = Pick<
+  AppSettings,
+  | "units_height"
+  | "units_wind_speed"
+  | "units_temperature"
+  | "units_pressure"
+  | "units_fuel"
+  | "position_format"
+  | "date_format"
+  | "time_format"
+  | "bearing_mode"
+  | "sailing_calc"
+>;
 
 /**
  * Outcome of one guarded user action — a disk operation, a window request, a

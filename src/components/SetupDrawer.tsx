@@ -8,7 +8,6 @@ import {
 
 import type { ChartDisplay } from "../chartPalette";
 import type { ChartPreset } from "../chartPreset";
-import type { DepthUnit } from "../types";
 import { ContextDrawer, type DrawerWidth } from "./ContextDrawer";
 import { SetupChartFeaturesSection } from "./SetupChartFeaturesSection";
 import { SetupChartsSection, type SetupChartArchive } from "./SetupChartsSection";
@@ -19,6 +18,7 @@ import {
   SetupTidesCurrentsSection,
   type SetupTidesCurrents,
 } from "./SetupTidesCurrentsSection";
+import { SetupUnitsSection, type SetupUnits } from "./SetupUnitsSection";
 import {
   SetupWorkspaceSection,
   type SetupWorkspaceActions,
@@ -43,24 +43,29 @@ import { Button } from "./ui";
  * inside the panel, opening a section focuses its back chevron, and stepping back lands on the
  * rail entry the section came from.
  *
- * **Seven wired sections, no stubs.**  The Display section renders the chart's real controls
+ * **Eight wired sections, no stubs.**  The Display section renders the chart's real controls
  * (`SetupDisplaySection`: Day / Dusk / Night, the brightness slider with the `Alt+Shift+B` bailout
- * note and the S-52 display category); the Depths section holds the depth shading (2 / 4 shades),
- * the three contour thresholds and the sounding-unit quick toggle (`SetupDepthsSection`); the
- * Text & Symbols section holds the four mariner text groups and the boundary / point-symbol
- * presentation (`SetupTextSymbolsSection`); the Chart Features section holds what the active chart
+ * note and the S-52 display category); the Depths section holds the depth shading (2 / 4 shades)
+ * and the three contour thresholds (`SetupDepthsSection`); the Text & Symbols section holds the
+ * four mariner text groups and the boundary / point-symbol presentation
+ * (`SetupTextSymbolsSection`); the Chart Features section holds what the active chart
  * draws — the safety-fairway highlight, maritime boundaries, restricted areas, cautionary notes,
  * seabed features, data-accuracy notes, the independent cable and pipeline switches, the Display
  * Base utility override and the full-sector-line no-op (`SetupChartFeaturesSection`); the Charts
  * section is the archive record and its actions (`SetupChartsSection`: scale lock, install/swap,
- * return to chart — the home the retired chart bar and note moved into); the Tides & Currents
+ * return to chart — the home the retired chart bar and note moved into); the **Units** section is
+ * the one place units are set — the four active chart units first, then the ten reserved
+ * placeholders labelled "Reserved / not yet wired" (`SetupUnitsSection`); the Tides & Currents
  * section is an honest stub — no tide or current feed is wired, so its two switches persist and
  * draw nothing (`SetupTidesCurrentsSection`); the Workspace section carries the Settings / Vessel /
  * Support / About / Documentation shortcuts the retired top header bar used to hold
- * (`SetupWorkspaceSection`).  `ChartDisplay`, the S-52 preset (`ChartPreset`), the tide stubs and
- * the archive state are handed down as props — every section reads or edits the preset, never the
- * map (Rules 1/2/11).  WRT Settings and the Vessel Setup stub were trimmed earlier: the vessel
- * record lives in Settings → Setup → Vessel, and WRT integration belongs to its own testbed.
+ * (`SetupWorkspaceSection`).  `ChartDisplay`, the S-52 preset (`ChartPreset`), the units, the tide
+ * stubs and the archive state are handed down as props — every section reads or edits the preset,
+ * never the map (Rules 1/2/11).  WRT Settings and the Vessel Setup stub were trimmed earlier: the
+ * vessel record lives in Settings → Setup → Vessel, and WRT integration belongs to its own testbed.
+ *
+ * **Compact rows.**  A drawer `Toggle` shows its title and moves the class-list explanation behind
+ * an `ⓘ` `SetupInfoPopover` (`Toggle`'s `info` slot) — see `SetupInfoPopover`.
  */
 
 /** The setup sections, in rail order. */
@@ -70,6 +75,7 @@ export type SetupSectionId =
   | "text-symbols"
   | "chart-features"
   | "charts"
+  | "units"
   | "tides-currents"
   | "workspace";
 
@@ -104,6 +110,11 @@ const SETUP_SECTIONS: ReadonlyArray<SetupSection> = [
     id: "charts",
     label: "Charts",
     glyph: "▦",
+  },
+  {
+    id: "units",
+    label: "Units",
+    glyph: "↔",
   },
   {
     id: "tides-currents",
@@ -193,10 +204,9 @@ export interface SetupDrawerProps {
   stylePreset: ChartPreset;
   /** Persists the next preset — the Display section edits the category, Depths the rest. */
   onStylePresetChange: (next: ChartPreset) => void;
-  /** Persisted `units_depth` — the Depths section's sounding-unit quick toggle reads it. */
-  depthUnit: DepthUnit;
-  /** Persists the next sounding unit (`m` | `ft`). */
-  onDepthUnitChange: (next: DepthUnit) => void;
+  /** Persisted `units_distance` / `units_depth` / `units_speed` / `round_soundings` and the ten
+   *  reserved placeholders — the Units section, the one place units are set. */
+  units: SetupUnits;
   /** Tide / current stubs for the Tides & Currents section — no feed is wired. */
   tides: SetupTidesCurrents;
   /** The archive record and its actions for the wired Charts section — owned by `ChartView`. */
@@ -210,8 +220,7 @@ export function SetupDrawer({
   onDisplayChange,
   stylePreset,
   onStylePresetChange,
-  depthUnit,
-  onDepthUnitChange,
+  units,
   tides,
   chart,
   workspace,
@@ -339,14 +348,7 @@ export function SetupDrawer({
       />
     );
   } else if (activeSection.id === "depths") {
-    body = (
-      <SetupDepthsSection
-        preset={stylePreset}
-        onPresetChange={onStylePresetChange}
-        depthUnit={depthUnit}
-        onDepthUnitChange={onDepthUnitChange}
-      />
-    );
+    body = <SetupDepthsSection preset={stylePreset} onPresetChange={onStylePresetChange} />;
   } else if (activeSection.id === "text-symbols") {
     body = (
       <SetupTextSymbolsSection preset={stylePreset} onPresetChange={onStylePresetChange} />
@@ -357,12 +359,14 @@ export function SetupDrawer({
     );
   } else if (activeSection.id === "charts") {
     body = <SetupChartsSection display={display} {...chart} />;
+  } else if (activeSection.id === "units") {
+    body = <SetupUnitsSection {...units} />;
   } else if (activeSection.id === "tides-currents") {
     body = <SetupTidesCurrentsSection {...tides} />;
   } else if (activeSection.id === "workspace") {
     body = <SetupWorkspaceSection {...workspace} />;
   } else {
-    // All seven `SetupSectionId` values are handled above — this branch is unreachable.
+    // All eight `SetupSectionId` values are handled above — this branch is unreachable.
     body = null;
   }
 

@@ -1,4 +1,5 @@
 import type { TideCurrentSource } from "../types";
+import { SetupInfoPopover } from "./SetupInfoPopover";
 import { Toggle, ToggleList } from "./ui";
 
 /**
@@ -63,13 +64,23 @@ export function SetupTidesCurrentsSection({
       <ToggleList label="Tide and current stations">
         <Toggle
           title="Show tide stations"
-          description="Persisted preference for a future local tide feed. No tide feed is wired, so nothing is drawn — the switch has no effect on the chart yet."
+          info={
+            <SetupInfoPopover
+              title="Show tide stations"
+              detail="Persisted preference for a future local tide feed. No tide feed is wired, so nothing is drawn — the switch has no effect on the chart yet."
+            />
+          }
           checked={showTideStations}
           onChange={onShowTideStationsChange}
         />
         <Toggle
           title="Show current stations"
-          description="Persisted preference for a future local current feed. No current feed is wired, so nothing is drawn — the switch has no effect on the chart yet."
+          info={
+            <SetupInfoPopover
+              title="Show current stations"
+              detail="Persisted preference for a future local current feed. No current feed is wired, so nothing is drawn — the switch has no effect on the chart yet."
+            />
+          }
           checked={showCurrentStations}
           onChange={onShowCurrentStationsChange}
         />

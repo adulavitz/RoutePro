@@ -2621,3 +2621,50 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run:** `npm run tauri:dev` visual pass (the new groups, the Important text switch, the Tides
   & Currents stub section, `Show restricted areas` off in Standard) and `npm run tauri build`.  The
   tide / current switches are persisted only — no layer, no feed, nothing to verify until one exists.
+
+## What Works & Verified Gates — Phase D Slice C: units schema expansion (placeholders first) & drawer density polish (2026-12-23)
+
+- [x] **Units schema (no SQLite migration):** ten reserved `AppSettings` fields on the container
+  `#[serde(default)]` — `units_height` (m·ft), `units_wind_speed` (kt·mps·kmh), `units_temperature`
+  (c·f), `units_pressure` (hpa·inhg), `units_fuel` (l·gal), `position_format` (ddm·dd·dms — ddm
+  first, the HUD's own format), `date_format` (iso·locale), `time_format` (24h·12h), `bearing_mode`
+  (true·magnetic), `sailing_calc` (rhumb·great_circle); one `normalize_choice` helper (unknown →
+  first entry) now shared by the three pre-existing unit checks; `meteorology_units` kept as the
+  documented legacy free-text slot.  **3 new Rust tests** (`cargo test --lib` 254 → 257): legacy
+  defaults, bogus-value fallbacks + every valid identifier preserved, full non-default round-trip.
+  Mirrored in `src/types.ts` (10 unions, 10 fields + defaults, `UnitPlaceholderSettings`).
+- [x] **Single Units surface:** eighth drawer section `units` (`SetupUnitsSection`) — the four
+  active chart units first (`Distance`, `Depth and soundings`, `Speed` radios + compact
+  `Round soundings`), then the ten placeholders as read-only `ui-defrow` rows reading
+  `<value> · Reserved / not yet wired`.  Unit controls removed from Settings → Appearance (pointer
+  hint left) and the Depths section (no *Soundings in feet*); `units_depth` stays the preset's
+  sounding unit, written through `changeDepthUnit`.  Props: one `units: SetupUnits` object
+  (App → ChartView → SetupDrawer); `unitsDepth` / `onDepthUnitChange` deleted.
+- [x] **Drawer density:** `Toggle` gains an `info` slot rendered as a **sibling** of its `<label>`
+  inside a `.ui-toggle-row` wrapper (never nested — a button in a label fires with the switch);
+  `SetupInfoPopover` mounts the curated `Popover` for the first time (`ⓘ`, `triggerMode="hover"`,
+  opens on hover *or* keyboard focus, Escape closes and returns focus); every drawer toggle row is
+  title-only with its class list in the popover.  Component-sheet rules (no new token):
+  `.ui-popover` `min(280px, 82vw)` (the drawer is 320 px and clips), `.ui-toggle-list`
+  `overflow: visible` with `:first-child` / `:last-child` row corner rounding, `.ui-toggle__info`.
+  Chart Features hint now says the switches gate **geometry only** and names `Other text` /
+  `text_other` for the `mud` / `sand` / `clay` seabed labels.
+- [x] **Gates moved with the code:** `check:telemetry` adds the Units-section needles + wiring, a
+  negative check that `AppearancePane` / `SetupDepthsSection` carry no unit control, a negative
+  check that no drawer toggle row keeps an inline `description`, the `geometry only` / `text_other`
+  hint assertions, and a Rust↔TS vocabulary mirror for all 13 unit vocabularies + 10 placeholder
+  defaults.  `check:settings` still 6 sections.
+- **Gates:** `cargo test --lib` **257 passed / 0 failed / 2 ignored**; `cargo check --all-targets`
+  **0 warnings** (dev tree PID 48280 stopped first, mistake §24); `npx tsc --noEmit` 0; `check:view`
+  **376**; `check:display` **314**; `check:telemetry` OK; `check:palette` OK; `check:tokens`
+  **148/4** (unchanged); `check:symbols` OK; `check:catalog` OK; `check:settings` 6; `npm run build`
+  exit 0 — 165 modules, CSS 113.95 kB, JS 1,575.40 kB, docs 40 files / 0.89 MB; `git diff --check`
+  clean.
+- **Review:** `ocr review` unavailable → `ocr delegate preview` (16 files, +978 / −233) +
+  `ocr delegate rule` + manual pass; no further code fix was needed after the gates (two design
+  catches were made while implementing: the 340 px panel could not fit the 320 px drawer, and the
+  trigger cannot nest in the label); 4 prose surfaces brought back in step (`MASTER_GUARDRAILS.md`
+  Rule 7 was stale since Slices A/B).  Report `tile-sandbox-eval/28-phase-d-slice-c-review.md`.
+- **Not run:** `npm run tauri:dev` visual pass (compact rows + `ⓘ` panels inside the drawer on
+  hover and focus, the new Units section, the trimmed Appearance pane) and `npm run tauri build`.
+  The ten placeholders are persisted only — no reader, no formatter, no readout until one lands.

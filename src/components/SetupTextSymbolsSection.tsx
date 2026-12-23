@@ -1,5 +1,6 @@
 import type { ChartPreset } from "../chartPreset";
 import type { BoundaryStyle, PointSymbolStyle } from "../types";
+import { SetupInfoPopover } from "./SetupInfoPopover";
 import { RadioGroup, Toggle, ToggleList, type RadioOption } from "./ui";
 
 /**
@@ -46,25 +47,45 @@ export function SetupTextSymbolsSection({ preset, onPresetChange }: SetupTextSym
       <ToggleList label="Chart text">
         <Toggle
           title="Important text"
-          description="Regulatory, caution and limit labels: restricted and caution areas, dumping grounds, limits and cautionary notes (CTNARE, DMPGRD, CTSARE, EXEZNE, CONZNE, M_NPUB, …)."
+          info={
+            <SetupInfoPopover
+              title="Important text"
+              detail="Regulatory, caution and limit labels: restricted and caution areas, dumping grounds, limits and cautionary notes (CTNARE, DMPGRD, CTSARE, EXEZNE, CONZNE, M_NPUB, …)."
+            />
+          }
           checked={toggles.textImportant}
           onChange={(next) => setToggle("textImportant", next)}
         />
         <Toggle
           title="Feature and aid names"
-          description="Names of places, sea areas, aids to navigation, platforms and routes (SEAARE, BCNLAT, BOYLAT, OFSPLF, RIVERS, …)."
+          info={
+            <SetupInfoPopover
+              title="Feature and aid names"
+              detail="Names of places, sea areas, aids to navigation, platforms and routes (SEAARE, BCNLAT, BOYLAT, OFSPLF, RIVERS, …)."
+            />
+          }
           checked={toggles.textNames}
           onChange={(next) => setToggle("textNames", next)}
         />
         <Toggle
           title="Light descriptions"
-          description="Light characteristics such as Fl G 2.5s or Fl R 6s."
+          info={
+            <SetupInfoPopover
+              title="Light descriptions"
+              detail="Light characteristics such as Fl G 2.5s or Fl R 6s (LIGHTS)."
+            />
+          }
           checked={toggles.lightDescriptions}
           onChange={(next) => setToggle("lightDescriptions", next)}
         />
         <Toggle
           title="Other text"
-          description="Seabed nature (mud, sand), dredged-area values, magnetic variation and cable clearance labels."
+          info={
+            <SetupInfoPopover
+              title="Other text"
+              detail="Seabed nature (mud, sand, clay — SBDARE), dredged-area values (DRGARE), magnetic variation (MAGVAR) and cable clearance labels (CBLOHD). The Chart Features switches never touch this text: they gate geometry only."
+            />
+          }
           checked={toggles.textOther}
           onChange={(next) => setToggle("textOther", next)}
         />

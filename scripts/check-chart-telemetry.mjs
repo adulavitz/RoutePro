@@ -80,6 +80,7 @@ const TIDES_CURRENTS_SECTION = path.join(
   "components",
   "SetupTidesCurrentsSection.tsx",
 );
+const UNITS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupUnitsSection.tsx");
 const WORKSPACE_SECTION = path.join(
   REPO_ROOT,
   "src",
@@ -735,7 +736,7 @@ if (!/\.observe\([^)]*frame/i.test(chartView)) {
   fail("the ResizeObserver must observe the .chart-view__map-frame element");
 }
 if (
-  !/<SetupDrawer\s+display=\{display\}\s+onDisplayChange=\{onDisplayChange\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{onStylePresetChange\}\s+depthUnit=\{unitsDepth\}\s+onDepthUnitChange=\{onDepthUnitChange\}\s+tides=\{tides\}\s+chart=\{\{[\s\S]*?workspace=\{\{/.test(
+  !/<SetupDrawer\s+display=\{display\}\s+onDisplayChange=\{onDisplayChange\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{onStylePresetChange\}\s+units=\{units\}\s+tides=\{tides\}\s+chart=\{\{[\s\S]*?workspace=\{\{/.test(
     chartView,
   )
 ) {
@@ -803,12 +804,19 @@ for (const needle of [
   "shallow",
   "safety",
   "deep",
-  "Soundings in feet",
-  "onDepthUnitChange",
   "DEPTH_CONTOUR_LIMITS",
 ]) {
   if (!depthsSection.includes(needle)) {
     fail(`SetupDepthsSection.tsx must provide the depth controls (${needle})`);
+  }
+}
+// The sounding unit is set in the Units section only — the Depths section must not carry a
+// second `units_depth` control (single Units surface, Phase D Slice C).
+for (const gone of ["Soundings in feet", "onDepthUnitChange", "depthUnit"]) {
+  if (depthsSection.includes(gone)) {
+    fail(
+      `SetupDepthsSection.tsx must not carry the unit control "${gone}" — units are set in the Units section`,
+    );
   }
 }
 
@@ -846,7 +854,7 @@ if (!appTsx.includes("themeForScheme(")) {
   fail("App.tsx must derive the UI theme from the chart scheme (themeForScheme)");
 }
 if (
-  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+zoomControls=\{settings\.chart_zoom_controls\}\s+unitsDepth=\{settings\.units_depth\}\s+onDepthUnitChange=\{changeDepthUnit\}\s+tides=\{\{[\s\S]*?\}\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{changeStylePreset\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
+  !/<ChartView\s+display=\{display\}\s+onDisplayChange=\{changeDisplay\}\s+catalogStaleAfterDays=\{settings\.chart_stale_after_days\}\s+autoConvert=\{settings\.chart_conversion_auto\}\s+zoomControls=\{settings\.chart_zoom_controls\}\s+units=\{\{[\s\S]*?\}\}\s+tides=\{\{[\s\S]*?\}\}\s+stylePreset=\{stylePreset\}\s+onStylePresetChange=\{changeStylePreset\}\s+onOpenSettings=\{openSettings\}\s+onOpenDocs=\{openDocs\}/.test(
     appTsx,
   )
 ) {
@@ -964,10 +972,18 @@ for (const needle of [
   "paper_chart",
   "no-op",
   "ToggleList",
+  "SetupInfoPopover",
 ]) {
   if (!textSymbolsSection.includes(needle)) {
     fail(`SetupTextSymbolsSection.tsx must provide the mariner text/symbol controls (${needle})`);
   }
+}
+// The compact-row rule: a drawer toggle carries its explanation in the `info` slot, never as an
+// inline `description` paragraph, so the section reads as titles.
+if (/<Toggle[\s\S]*?description=/.test(textSymbolsSection)) {
+  fail(
+    "SetupTextSymbolsSection.tsx must carry toggle explanations in the info popover, not an inline description",
+  );
 }
 if (!setupDrawer.includes("SetupTextSymbolsSection")) {
   fail("SetupDrawer.tsx must mount SetupTextSymbolsSection for the Text & Symbols section");
@@ -1009,10 +1025,26 @@ for (const needle of [
   "toggles.cautionaryNotes",
   "toggles.seabedFeatures",
   "toggles.dataAccuracyNotes",
+  "SetupInfoPopover",
+  "geometry only",
+  "text_other",
+  "mud",
 ]) {
   if (!featuresSection.includes(needle)) {
     fail(`SetupChartFeaturesSection.tsx must provide the chart-feature toggles (${needle})`);
   }
+}
+// The compact rows: the class-list copy lives in the `info` popovers, and the hint must say that
+// the switches gate geometry while seabed-nature text follows `text_other`.
+if (/<Toggle[\s\S]*?description=/.test(featuresSection)) {
+  fail(
+    "SetupChartFeaturesSection.tsx must carry toggle explanations in the info popover, not an inline description",
+  );
+}
+if (!/<code>text_other<\/code>/.test(featuresSection)) {
+  fail(
+    "SetupChartFeaturesSection.tsx must name text_other as the home of the mud / sand / clay seabed labels",
+  );
 }
 if (!setupDrawer.includes("SetupChartFeaturesSection")) {
   fail("SetupDrawer.tsx must mount SetupChartFeaturesSection for the Chart Features section");
@@ -1074,6 +1106,109 @@ if (!appTsx.includes("tides={{")) {
   fail("App.tsx must hand the persisted tide / current settings to ChartView through the `tides` prop");
 }
 
+// The Units section is the single place units are set: the four active chart units first, then
+// the ten reserved placeholders read-only, labelled "Reserved / not yet wired" — never a picker
+// that nothing reads.  The drawer must mount it, and the Settings window must not repeat them.
+const unitsSection = read(UNITS_SECTION);
+for (const needle of [
+  "Distance",
+  "Depth and soundings",
+  "Speed",
+  "Round soundings",
+  "Reserved / not yet wired",
+  "RadioGroup",
+  "ToggleList",
+  "SetupInfoPopover",
+  "units_height",
+  "units_wind_speed",
+  "units_temperature",
+  "units_pressure",
+  "units_fuel",
+  "position_format",
+  "date_format",
+  "time_format",
+  "bearing_mode",
+  "sailing_calc",
+  "meteorology_units",
+]) {
+  if (!unitsSection.includes(needle)) {
+    fail(`SetupUnitsSection.tsx must provide the Units controls (${needle})`);
+  }
+}
+if (!unitsSection.includes("reserved[row.key]")) {
+  fail("SetupUnitsSection.tsx must render the persisted placeholder value, not a fabricated one");
+}
+if (!setupDrawer.includes("SetupUnitsSection")) {
+  fail("SetupDrawer.tsx must mount SetupUnitsSection for the Units section");
+}
+if (!/activeSection\.id === "units"/.test(setupDrawer)) {
+  fail("SetupDrawer.tsx must route the units section to SetupUnitsSection");
+}
+const unitsEntryStart = setupDrawer.indexOf('id: "units",');
+const unitsEntryEnd = unitsEntryStart === -1 ? -1 : setupDrawer.indexOf("},", unitsEntryStart);
+if (unitsEntryStart === -1 || unitsEntryEnd === -1) {
+  fail("SetupDrawer.tsx must keep the units entry in SETUP_SECTIONS");
+}
+if (!appTsx.includes("units={{")) {
+  fail("App.tsx must hand the persisted units to ChartView through the `units` prop");
+}
+const appearancePane = read(path.join(REPO_ROOT, "src", "components", "settings", "AppearancePane.tsx"));
+for (const gone of ["units_distance", "units_depth", "units_speed", "round_soundings", "DISTANCE_OPTIONS"]) {
+  if (appearancePane.includes(gone)) {
+    fail(
+      `AppearancePane.tsx must not repeat the unit control "${gone}" — the drawer's Units section is the single Units surface`,
+    );
+  }
+}
+
+// The reserved vocabularies are a mirror: every constant in `settings.rs` has its union in
+// `src/types.ts` with the same identifiers and the same first entry (the default), so a reader
+// written against one side cannot meet an identifier the other side rejects.
+const settingsRs = read(path.join(REPO_ROOT, "src-tauri", "src", "settings.rs"));
+const typesTs = read(path.join(REPO_ROOT, "src", "types.ts"));
+for (const [constant, union] of [
+  ["DISTANCE_UNITS", 'DistanceUnit = "nm" | "km"'],
+  ["DEPTH_UNITS", 'DepthUnit = "m" | "ft"'],
+  ["SPEED_UNITS", 'SpeedUnit = "kt" | "kmh"'],
+  ["HEIGHT_UNITS", 'HeightUnit = "m" | "ft"'],
+  ["WIND_SPEED_UNITS", 'WindSpeedUnit = "kt" | "mps" | "kmh"'],
+  ["TEMPERATURE_UNITS", 'TemperatureUnit = "c" | "f"'],
+  ["PRESSURE_UNITS", 'PressureUnit = "hpa" | "inhg"'],
+  ["FUEL_UNITS", 'FuelUnit = "l" | "gal"'],
+  ["POSITION_FORMATS", 'PositionFormat = "ddm" | "dd" | "dms"'],
+  ["DATE_FORMATS", 'DateFormat = "iso" | "locale"'],
+  ["TIME_FORMATS", 'TimeFormat = "24h" | "12h"'],
+  ["BEARING_MODES", 'BearingMode = "true" | "magnetic"'],
+  ["SAILING_CALCS", 'SailingCalc = "rhumb" | "great_circle"'],
+]) {
+  if (!new RegExp(`pub const ${constant}: \\[&str; \\d+\\] = \\[`).test(settingsRs)) {
+    fail(`settings.rs must declare the ${constant} vocabulary`);
+  }
+  if (!typesTs.includes(union)) {
+    fail(`src/types.ts must mirror ${constant} as \`export type ${union}\``);
+  }
+}
+// The placeholder fields themselves must exist on both records with the first vocabulary value.
+for (const [field, value] of [
+  ["units_height", '"m"'],
+  ["units_wind_speed", '"kt"'],
+  ["units_temperature", '"c"'],
+  ["units_pressure", '"hpa"'],
+  ["units_fuel", '"l"'],
+  ["position_format", '"ddm"'],
+  ["date_format", '"iso"'],
+  ["time_format", '"24h"'],
+  ["bearing_mode", '"true"'],
+  ["sailing_calc", '"rhumb"'],
+]) {
+  if (!new RegExp(`pub ${field}: String,`).test(settingsRs)) {
+    fail(`settings.rs must declare the ${field} placeholder field`);
+  }
+  if (!typesTs.includes(`${field}: ${value},`)) {
+    fail(`src/types.ts DEFAULT_SETTINGS must default ${field} to ${value}`);
+  }
+}
+
 if (problems.length > 0) {
   console.error("Chart telemetry FAILED:");
   for (const problem of problems) console.error(`  • ${problem}`);
@@ -1094,6 +1229,8 @@ console.log(
     "SetupDrawer Workspace section wired; " +
     "Chart Features section wired (fairway highlight, boundaries, restricted areas, notes, cables, pipelines, Base utilities); " +
     "Tides & Currents section wired as an honest stub (no data source configured); " +
+    "Units section wired as the single Units surface (active units + 'Reserved / not yet wired' placeholders); " +
+    "compact toggle rows (info popovers, no inline descriptions); " +
     '"Ready." / mode / Theme readouts retired.',
 );
 

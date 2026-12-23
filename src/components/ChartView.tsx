@@ -105,7 +105,6 @@ import {
   type ChartArchiveInfo,
   type ChartBounds,
   type ChartStatus,
-  type DepthUnit,
 } from "../types";
 import type { SettingsTab } from "./settings";
 import { Button, Toast } from "./ui";
@@ -113,6 +112,7 @@ import { ChartCatalogModal } from "./ChartCatalogModal";
 import { ChartFeatureInspector } from "./ChartFeatureInspector";
 import { SetupDrawer } from "./SetupDrawer";
 import type { SetupTidesCurrents } from "./SetupTidesCurrentsSection";
+import type { SetupUnits } from "./SetupUnitsSection";
 
 // v6: the worker is a module file, so the bundler's `?url` asset has to be handed over explicitly.
 setWorkerUrl(workerUrl);
@@ -202,10 +202,12 @@ export interface ChartViewProps {
   autoConvert: boolean;
   /** Persisted `chart_zoom_controls`: show the bottom-right `+` / `−` zoom buttons on the chart. */
   zoomControls: boolean;
-  /** Persisted `units_depth`: the unit the sounding readouts speak (`m` or `ft`). */
-  unitsDepth: DepthUnit;
-  /** Persists the next sounding unit (`m` | `ft`) — the Depths section's quick toggle. */
-  onDepthUnitChange: (next: DepthUnit) => void;
+  /**
+   * Units for the drawer's **Units** section — the four active unit preferences plus the ten
+   * reserved placeholders, and their handlers.  `depth` is also the S-52 preset's sounding unit
+   * (`units_depth`), so the section edits one setting, not two.
+   */
+  units: SetupUnits;
   /**
    * Tide / current preferences for the drawer's **Tides & Currents** section — persisted stubs:
    * no tide or current feed is wired, so the switches draw nothing today.
@@ -228,8 +230,7 @@ export function ChartView({
   catalogStaleAfterDays,
   autoConvert,
   zoomControls,
-  unitsDepth,
-  onDepthUnitChange,
+  units,
   tides,
   stylePreset,
   onStylePresetChange,
@@ -1202,16 +1203,15 @@ export function ChartView({
             container, anchored to this frame so it overlays the map and never resizes the canvas.
             Its Display section edits the persisted `ChartDisplay` state (which also drives the UI
             theme); Charts is the archive record and its actions; Chart Features and Text & Symbols
-            edit the S-52 preset; Tides & Currents is an honest stub (no feed is wired); Workspace
-            carries the Settings / Documentation / Support / About shortcuts the retired header
-            used to hold. */}
+            edit the S-52 preset; Units is the single place units are set; Tides & Currents is an
+            honest stub (no feed is wired); Workspace carries the Settings / Documentation /
+            Support / About shortcuts the retired header used to hold. */}
         <SetupDrawer
           display={display}
           onDisplayChange={onDisplayChange}
           stylePreset={stylePreset}
           onStylePresetChange={onStylePresetChange}
-          depthUnit={unitsDepth}
-          onDepthUnitChange={onDepthUnitChange}
+          units={units}
           tides={tides}
           chart={{
             active,
