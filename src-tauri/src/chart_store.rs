@@ -103,6 +103,11 @@ pub struct ChartCoverage {
     pub title: String,
     /// The catalog/inventory discriminator — `s57-pmtiles` today (mirrors `KNOWN_KINDS`).
     pub kind: String,
+    /// What the archive IS to the map — `"navigation"` | `"overlay"`, derived once in Rust from
+    /// `kind` (`chart_manifest::chart_role_for`, never stored).  A navigation chart owns framing,
+    /// zoom bounds, the scale lock and the viewport auto-switch; an overlay archive is drawn above
+    /// it and never takes part in viewport control.  Guards key off this field only.
+    pub role: String,
     /// The tier the archive stores its tiles as, read from its own header: `"mlt"` | `"mvt"`
     /// (a reserved type's content type), empty when the header could not be read.  The 2-tier
     /// MLT underlay selects a coarser MLT backdrop from these rows.
@@ -145,6 +150,10 @@ pub struct ChartStatus {
     pub coverage: Vec<ChartCoverage>,
     /// The kind recorded for the active archive, when one is active.
     pub active_kind: Option<String>,
+    /// The role of the active archive (`chart_manifest::chart_role_for(active_kind)`): `"navigation"`
+    /// for a chart, `None` when nothing is active.  Published beside `active_kind` — the kind stays
+    /// the display text, the role is what the guards read.
+    pub active_role: Option<String>,
     /// The app-owned low-zoom land backdrop, when it loaded (`chart_api` fills this in).
     pub backdrop: Option<ChartArchiveInfo>,
     /// Why the backdrop is unavailable, when it is.
@@ -637,6 +646,11 @@ impl ChartStore {
             .iter()
             .find(|row| row.is_active)
             .map(|row| row.kind.clone());
+        // The role is derived once from the active row's kind — the kind stays the display text.
+        let active_role = active_kind
+            .as_deref()
+            .map(chart_manifest::chart_role_for)
+            .map(str::to_string);
         let reason = if active.is_some() {
             None
         } else {
@@ -684,6 +698,7 @@ impl ChartStore {
                 archive_id: row.archive_id.clone(),
                 title: row.title.clone(),
                 kind: row.kind.clone(),
+                role: chart_manifest::chart_role_for(&row.kind).to_string(),
                 tile_type,
                 bounds: row.bounds.clone(),
                 min_zoom: chart_band::effective_min_zoom(&band, row.min_zoom, row.max_zoom),
@@ -704,6 +719,7 @@ impl ChartStore {
             archives_on_disk: self.archives_on_disk(),
             coverage,
             active_kind,
+            active_role,
             backdrop: None,
             backdrop_reason: None,
         }
@@ -989,12 +1005,40 @@ impl ChartStore {
     ///
     /// The picker path stays a single-file "install and show": the file is validated, copied into
     /// staging, verified and committed; other installed archives stay in the inventory (inactive).
+    ///
+    /// A file that proves itself a **specialty overlay** archive (`boem-blocks` / `usace-survey` —
+    /// its own metadata or `vector_layers`, classified exactly as the specialty sniffer does) is
+    /// refused here with **zero writes**: an overlay is drawn above the chart and never becomes the
+    /// active chart, so it is installed through the Chart catalog… specialty drop zone instead.
     pub fn activate_external(&self, source: &Path) -> Result<ChartArchiveInfo, String> {
         let _busy = self.begin_install()?;
         if !source.is_file() {
             return Err("the chosen path is not a readable file".to_string());
         }
         let incoming = ChartArchive::open(source)?.info().clone();
+
+        // One classification, shared with the specialty sniffer: an archive whose own evidence
+        // names an overlay kind is an overlay — this path only installs navigation charts.
+        let metadata_json = crate::chart::read_metadata(source).unwrap_or_default();
+        let metadata_overlay_kind =
+            crate::chart_specialty::metadata_text(&metadata_json, "overlay_kind");
+        let metadata_kind = crate::chart_specialty::metadata_text(&metadata_json, "kind");
+        if let Ok(classification) = crate::chart_specialty::classify_overlay_kind(
+            None,
+            metadata_overlay_kind.as_deref(),
+            metadata_kind.as_deref(),
+            &incoming.vector_layers,
+        ) {
+            log::warn!(
+                "chart: refused to activate the picked specialty overlay archive {} ({})",
+                incoming.archive_id,
+                classification.kind
+            );
+            return Err(format!(
+                "this is a {} specialty overlay archive — it is drawn above the chart and never becomes the active chart; install it through the Chart catalog… specialty drop zone",
+                classification.kind
+            ));
+        }
 
         // Already installed and readable? Switch to it (or say it is already active) — no copy.
         if let Some(existing) = chart_inventory::read_archive(&self.db, &incoming.archive_id)? {
@@ -2218,6 +2262,7 @@ mod tests {
         assert_eq!(status.archives_on_disk, 0);
         assert!(status.coverage.is_empty());
         assert!(status.active_kind.is_none());
+        assert!(status.active_role.is_none(), "no active archive has no role");
         assert!(status.charts_directory.ends_with("charts"));
 
         let err = tile(&store, 1, 1, 1).expect_err("no archive to read");
@@ -2238,10 +2283,16 @@ mod tests {
         );
         assert!(status.reason.is_none());
         assert_eq!(status.active_kind.as_deref(), Some("s57-pmtiles"));
+        assert_eq!(
+            status.active_role.as_deref(),
+            Some("navigation"),
+            "a chart archive's role is navigation"
+        );
         assert_eq!(status.archives_on_disk, 1);
         assert_eq!(status.coverage.len(), 1);
         assert!(status.coverage[0].is_active);
         assert_eq!(status.coverage[0].kind, "s57-pmtiles");
+        assert_eq!(status.coverage[0].role, "navigation", "a picked chart is a navigation archive");
         assert!(
             !store.root().join(ACTIVE_FILE_NAME).exists(),
             "the legacy pointer must never be written by new activations"
@@ -2256,6 +2307,36 @@ mod tests {
         assert!(store.root().join(&row.file_name).exists());
 
         assert_eq!(found_bytes(tile(&store, 1, 1, 1).expect("tile")), CENTRE_TILE);
+    }
+
+    #[test]
+    fn a_picked_specialty_overlay_archive_is_refused_without_writing_anything() {
+        let scratch = Scratch::new("overlay-pick");
+        let source = scratch.join("boem_blocks.pmtiles");
+        let metadata = r#"{"name":"BOEM leases","vector_layers":[{"id":"boem_blocks","minzoom":0,"maxzoom":2}]}"#;
+        write_fixture(&source, TileType::Mvt, metadata, &[(1, 1, 1, CENTRE_TILE)], None);
+        let store = open_store(&scratch);
+
+        // The picked file evidences an overlay kind: the "install and show" path refuses it with
+        // the specialty-drop-zone sentence instead of making it the active chart.
+        let err = store
+            .activate_external(&source)
+            .expect_err("a picked overlay archive is never the active chart");
+        assert!(err.contains("boem-blocks"), "{err}");
+        assert!(err.contains("specialty overlay archive"), "{err}");
+        assert!(err.contains("specialty drop zone"), "{err}");
+
+        // Zero writes: no inventory row, no archive file, nothing staged, nothing active.
+        let status = store.status();
+        assert!(status.active.is_none());
+        assert!(status.active_role.is_none());
+        assert!(status.coverage.is_empty());
+        assert_eq!(status.archives_on_disk, 0);
+        assert!(chart_inventory::list_archives(&store.db).expect("rows").is_empty());
+        let staged: Vec<_> = fs::read_dir(store.root().join(STAGING_DIR))
+            .map(|entries| entries.flatten().collect())
+            .unwrap_or_default();
+        assert!(staged.is_empty(), "nothing was staged for the refused file");
     }
 
     #[test]
@@ -2402,6 +2483,11 @@ mod tests {
             Some(info.archive_id.clone())
         );
         assert_eq!(status.active_kind.as_deref(), Some("s57-pmtiles"));
+        assert_eq!(
+            status.active_role.as_deref(),
+            Some("navigation"),
+            "a chart archive's role is navigation"
+        );
         assert_eq!(status.coverage.len(), 1);
         assert!(status.coverage[0].is_active);
         assert_eq!(
@@ -2622,6 +2708,10 @@ mod tests {
         assert!(status.active.is_none(), "the active chart is still unset");
         assert_eq!(status.coverage.len(), 1);
         assert_eq!(status.coverage[0].kind, "boem-blocks");
+        assert_eq!(
+            status.coverage[0].role, "overlay",
+            "the coverage row publishes the role its kind derives"
+        );
         assert!(
             !status.coverage[0].is_active,
             "the overlay row is a coverage row, never the active archive"
@@ -2643,6 +2733,7 @@ mod tests {
         );
         let status = store.status();
         assert_eq!(status.active.as_ref().expect("active").title, "Chart chart");
+        assert_eq!(status.active_role.as_deref(), Some("navigation"));
         assert_eq!(status.coverage.len(), 2);
         let overlay_row = status
             .coverage

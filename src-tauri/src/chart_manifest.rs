@@ -54,6 +54,14 @@ pub const INSTALLABLE_KINDS: [&str; 3] = ["s57-pmtiles", "boem-blocks", "usace-s
 /// is drawn above the chart through the overlay adapter seam and is **never** the active chart
 /// archive — the store refuses to activate one and the store never marks one active on install.
 pub const OVERLAY_KINDS: [&str; 2] = ["boem-blocks", "usace-survey"];
+/// The two roles an installed archive can play.  Mirrored as `ChartRole` in `src/types.ts`.
+///
+/// A **navigation** chart owns the map: framing, zoom bounds, the scale lock and the viewport
+/// auto-switch are its alone.  An **overlay** archive (BOEM lease blocks, USACE survey) is drawn
+/// above the navigation chart and never takes part in viewport control.  The role is derived once
+/// from the archive's `kind` (`chart_role_for`) and published on `ChartCoverage.role` /
+/// `ChartStatus.active_role` — every guard keys off that field, never off a kind or an id.
+pub const CHART_ROLES: [&str; 2] = ["navigation", "overlay"];
 /// Default when a manifest entry omits `kind`.
 pub const DEFAULT_KIND: &str = "s57-pmtiles";
 /// Every catalog source kind this build recognises (mirrored as `ChartSourceId` in `src/types.ts`).
@@ -169,6 +177,18 @@ pub fn installability(kind: &str) -> Result<(), String> {
 /// drawn above the chart by the overlay adapter seam and never becomes the active chart archive.
 pub fn is_overlay_kind(kind: &str) -> bool {
     OVERLAY_KINDS.contains(&kind)
+}
+
+/// The role an installed archive of `kind` plays — the single derivation behind
+/// `ChartCoverage.role` and `ChartStatus.active_role` (`CHART_ROLES`).  An overlay kind is
+/// `"overlay"`; every other kind (a chart, a reserved tier, an unknown string) is `"navigation"`,
+/// so an unrecognised kind is never mistaken for an overlay.
+pub fn chart_role_for(kind: &str) -> &'static str {
+    if is_overlay_kind(kind) {
+        CHART_ROLES[1]
+    } else {
+        CHART_ROLES[0]
+    }
 }
 
 /// Whether a source kind can be acquired by this build.  `url` is a reserved schema value only.
@@ -467,6 +487,21 @@ mod tests {
         let err = installability("radar").expect_err("reserved display tiers are refused");
         assert!(err.contains("radar") && err.contains("reserved"), "{err}");
         assert!(err.contains("boem-blocks"), "the refusal names the installable kinds: {err}");
+    }
+
+    #[test]
+    fn the_chart_role_is_derived_from_the_kind_alone() {
+        // One derivation: the overlay kinds are `"overlay"` and every other kind is
+        // `"navigation"` — an unknown string is never mistaken for an overlay.
+        assert_eq!(CHART_ROLES, ["navigation", "overlay"]);
+        for kind in OVERLAY_KINDS {
+            assert_eq!(chart_role_for(kind), "overlay", "{kind} is drawn above the chart");
+        }
+        for kind in KNOWN_KINDS.iter().filter(|kind| !OVERLAY_KINDS.contains(kind)) {
+            assert_eq!(chart_role_for(kind), "navigation", "{kind} is a navigation chart");
+        }
+        assert_eq!(chart_role_for("s57-pmtiles"), "navigation");
+        assert_eq!(chart_role_for("not-a-kind"), "navigation", "an unknown kind is never an overlay");
     }
 
     #[test]

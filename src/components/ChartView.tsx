@@ -58,7 +58,7 @@ import {
   type InspectFeatureLike,
 } from "../chartInspect";
 import {
-  activeOverlays,
+  installedOverlays,
   resolveOverlays,
   type ChartOverlayControls,
 } from "../chartOverlays";
@@ -364,16 +364,20 @@ export function ChartView({
 
   /**
    * The specialty overlays (`chartOverlays`) resolved against the installed inventory: one row per
-   * adapter — `not-installed` (no archive of its kind is installed), `hidden` or `visible`.  The
-   * overlay *drawn* list is the only one the plan and the style ever see.
+   * adapter — `not-installed` (no archive of its kind is installed), `hidden` or `visible`.
    */
   const overlayResolutions = resolveOverlays(status.coverage, overlays.visibility);
   /**
-   * The drawn overlays as one string, so the style effect can key on it: `overlays.visibility` is a
-   * fresh object per render, and an object identity in the deps would re-plan on every render.
+   * The installed overlays (visible or hidden) with their visibility as one string, so the style
+   * effect can key on it: `overlays.visibility` is a fresh object per render, and an object
+   * identity in the deps would re-plan on every render.  A visibility change re-runs the effect so
+   * the layout-only op (`setLayoutProperty`) can land — the plan key itself stays structural.
    */
-  const overlayKey = activeOverlays(overlayResolutions)
-    .map((entry) => `${entry.adapter.id}:${entry.archive.archive_id}`)
+  const overlayKey = installedOverlays(overlayResolutions)
+    .map(
+      (entry) =>
+        `${entry.adapter.id}:${entry.archive.archive_id}:${entry.visible ? "visible" : "hidden"}`,
+    )
     .join(",");
 
   useLayoutEffect(() => {
@@ -410,7 +414,7 @@ export function ChartView({
       },
       noArchiveReason: status.reason,
       backdropReason: status.backdrop_reason,
-      overlays: activeOverlays(overlayResolutions),
+      overlays: installedOverlays(overlayResolutions),
       // The cells the live map already carries are the selector's sticky slots, so a pan along a
       // seam keeps its set and the zoom deadband holds.
       compositedCellIds: appliedRef.current?.compositedCellIds ?? [],
@@ -678,7 +682,10 @@ export function ChartView({
     const plan = planFor(map, currentDisplay);
     const applied = readAppliedDisplay(map, appliedRef.current);
     const diff = diffDisplayPlan(applied, plan);
-    if (!diff.needsStyleRebuild) return;
+    // Two operations this effect carries: a style rebuild and an overlay-visibility layout switch
+    // (`layoutOnly` — `setLayoutProperty` on layers the style already carries).  Apply decides
+    // which one the diff names; anything else is a no-op.
+    if (!diff.needsStyleRebuild && !diff.layoutOnly) return;
     const palette = resolvePalette(readChartPalette(), currentDisplay);
     let cancelled = false;
     const apply = () => {

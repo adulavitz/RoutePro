@@ -385,8 +385,9 @@ fn sniff_container(path: &Path) -> Result<&'static str, String> {
     Ok("unknown")
 }
 
-/// One string field of the archive metadata JSON, when it is a non-empty string.
-fn metadata_text(metadata_json: &str, key: &str) -> Option<String> {
+/// One string field of the archive metadata JSON, when it is a non-empty string.  Shared with the
+/// store, whose picked-file path classifies an archive before it may become the active chart.
+pub(crate) fn metadata_text(metadata_json: &str, key: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(metadata_json).ok()?;
     let text = value.get(key)?.as_str()?.trim();
     if text.is_empty() {

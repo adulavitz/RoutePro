@@ -39,6 +39,7 @@ import {
   CHART_OVERLAY_ADAPTERS,
   DEFAULT_OVERLAY_VISIBILITY,
   activeOverlays,
+  installedOverlays,
   isOverlayArchiveKind,
   resolveOverlays,
 } from "../src/chartOverlays.ts";
@@ -177,6 +178,7 @@ const appliedOf = (plan) => ({
   coverageArchiveIds: plan.coverageArchiveIds,
   display: plan.display,
   sourceIds: plan.sources,
+  overlayVisibility: plan.overlayVisibility,
 });
 
 /* 2 — Sense: clamping and coverage state --------------------------------------- */
@@ -365,42 +367,64 @@ expect(
     basePreset.toggles.pointSymbolStyle === "simplified",
   "an input without toggles plans the documented defaults (today's chart)",
 );
-// Specialty overlays (`chartOverlays`): an installed, visible overlay adds its own namespaced
-// source after the chart's four and enters the plan key — so installing or showing one is a
-// `reconcile` rebuild.  A hidden overlay, or one whose archive kind is not installed, leaves the
-// plan exactly as it was.
+// Specialty overlays (`chartOverlays`): an **installed** overlay adds its own namespaced source
+// after the chart's four and enters the plan key — so installing one is a `reconcile` rebuild.
+// Visibility is NOT structural: a hidden overlay keeps its source and its layers
+// (`layout.visibility: "none"`), so hiding one is a `layoutOnly` switch on layers the style already
+// carries — no `setStyle`, no symbol re-registration, no camera move.  An adapter with no archive of
+// its kind adds nothing at all.
 const boemRow = coverage("ov-boem", { kind: "boem-blocks" });
 const overlayPlan = planDisplay(
-  baseInput({ overlays: activeOverlays(resolveOverlays([boemRow], DEFAULT_OVERLAY_VISIBILITY)) }),
+  baseInput({ overlays: installedOverlays(resolveOverlays([boemRow], DEFAULT_OVERLAY_VISIBILITY)) }),
 );
 expect(
   overlayPlan.overlays.length === 1 &&
     overlayPlan.overlays[0].adapter.id === "boem_blocks" &&
+    overlayPlan.overlays[0].visible === true &&
     CHART_OVERLAY_ADAPTERS.some((adapter) => adapter.id === overlayPlan.overlays[0].adapter.id) &&
     JSON.stringify(overlayPlan.sources) ===
       JSON.stringify(["chart", "chart-coverage", "overlay-boem_blocks"]) &&
+    overlayPlan.overlayVisibility === "boem_blocks=1" &&
     overlayPlan.planKey !== planA.planKey,
-  "an installed, visible overlay adds its namespaced source after chart-coverage and moves the plan key",
+  "an installed overlay adds its namespaced source after chart-coverage, states boem_blocks=1 and moves the plan key",
 );
 const overlayRebuild = diffDisplayPlan(appliedOf(planA), overlayPlan);
 expect(
   overlayRebuild.needsStyleRebuild &&
     overlayRebuild.rebuildReason === "reconcile" &&
-    !overlayRebuild.paintOnly,
-  "showing an overlay asks for a reconcile style rebuild (it adds a source and two layers)",
+    !overlayRebuild.paintOnly &&
+    !overlayRebuild.layoutOnly,
+  "installing an overlay asks for a reconcile style rebuild (it adds a source and two layers)",
 );
 const hiddenOverlayPlan = planDisplay(
   baseInput({
-    overlays: activeOverlays(
+    overlays: installedOverlays(
       resolveOverlays([boemRow], { boem_blocks: false, usace_survey: true }),
     ),
   }),
 );
 expect(
-  hiddenOverlayPlan.overlays.length === 0 &&
-    hiddenOverlayPlan.planKey === planA.planKey &&
-    !hiddenOverlayPlan.sources.some((id) => id.startsWith("overlay-")),
-  "a hidden overlay leaves the plan exactly as it was (no overlay source, same key)",
+  hiddenOverlayPlan.overlays.length === 1 &&
+    hiddenOverlayPlan.overlays[0].visible === false &&
+    hiddenOverlayPlan.overlayVisibility === "boem_blocks=0" &&
+    JSON.stringify(hiddenOverlayPlan.sources) ===
+      JSON.stringify(["chart", "chart-coverage", "overlay-boem_blocks"]) &&
+    hiddenOverlayPlan.planKey === overlayPlan.planKey,
+  "a hidden overlay keeps its source and its structural plan key — only its visibility flag differs",
+);
+const hideToggle = diffDisplayPlan(appliedOf(overlayPlan), hiddenOverlayPlan);
+expect(
+  !hideToggle.needsStyleRebuild &&
+    hideToggle.rebuildReason === null &&
+    hideToggle.layoutOnly &&
+    !hideToggle.paintOnly &&
+    !hideToggle.planKeyChanged,
+  "hiding an installed overlay is a layoutOnly switch (setLayoutProperty on the layers already in the style) — never a rebuild",
+);
+const showToggle = diffDisplayPlan(appliedOf(hiddenOverlayPlan), overlayPlan);
+expect(
+  !showToggle.needsStyleRebuild && showToggle.layoutOnly && !showToggle.planKeyChanged,
+  "showing it again is the same layoutOnly switch in the other direction",
 );
 // An installed overlay archive resolves `not-installed` → `visible` / `hidden` by its kind, and it
 // is never a candidate for the active chart: the store refuses to activate one and the viewport
@@ -429,7 +453,11 @@ expect(
 expect(
   planDisplay(baseInput({ overlays: [] })).planKey === planA.planKey &&
     planDisplay(baseInput()).planKey === planA.planKey &&
-    activeOverlays(resolveOverlays([], DEFAULT_OVERLAY_VISIBILITY)).length === 0,
+    activeOverlays(resolveOverlays([], DEFAULT_OVERLAY_VISIBILITY)).length === 0 &&
+    installedOverlays(resolveOverlays([], DEFAULT_OVERLAY_VISIBILITY)).length === 0 &&
+    planDisplay(
+      baseInput({ overlays: installedOverlays(resolveOverlays([], DEFAULT_OVERLAY_VISIBILITY)) }),
+    ).planKey === planA.planKey,
   "an input without overlays (or with none installed) plans today's map",
 );
 
@@ -468,24 +496,39 @@ expect(
 );
 const sameApplied = diffDisplayPlan(appliedOf(planA), planA);
 expect(
-  !sameApplied.planKeyChanged && !sameApplied.needsStyleRebuild && !sameApplied.paintOnly,
-  "an unchanged plan must be a no-op",
+  !sameApplied.planKeyChanged &&
+    !sameApplied.needsStyleRebuild &&
+    !sameApplied.paintOnly &&
+    !sameApplied.layoutOnly,
+  "an unchanged plan must be a no-op (no rebuild, no paint, no layout switch)",
 );
 const dimmedPlan = planDisplay(baseInput({ display: display({ brightness: 0.6 }) }));
 const dimDiff = diffDisplayPlan(appliedOf(planA), dimmedPlan);
-expect(dimDiff.paintOnly && !dimDiff.needsStyleRebuild && dimDiff.rebuildReason === null, "brightness alone must be paintOnly");
+expect(
+  dimDiff.paintOnly &&
+    !dimDiff.needsStyleRebuild &&
+    dimDiff.rebuildReason === null &&
+    !dimDiff.layoutOnly,
+  "brightness alone must be paintOnly (and never a layout switch)",
+);
 expect(!dimDiff.planKeyChanged, "a brightness change does not change the structural plan key");
 const duskPlan = planDisplay(baseInput({ display: display({ scheme: "dusk" }) }));
 const duskDiff = diffDisplayPlan(appliedOf(planA), duskPlan);
 expect(
-  duskDiff.needsStyleRebuild && duskDiff.rebuildReason === "scheme" && !duskDiff.paintOnly,
+  duskDiff.needsStyleRebuild &&
+    duskDiff.rebuildReason === "scheme" &&
+    !duskDiff.paintOnly &&
+    !duskDiff.layoutOnly,
   "a scheme change must ask for a scheme rebuild",
 );
 const otherArchivePlan = planDisplay(
   baseInput({ archives: [coverage("a", { is_active: true }), coverage("b")], active: archiveInfo("b") }),
 );
 const archiveDiff = diffDisplayPlan(appliedOf(planA), otherArchivePlan);
-expect(archiveDiff.needsStyleRebuild && archiveDiff.rebuildReason === "archive", "an archive change must ask for an archive rebuild");
+expect(
+  archiveDiff.needsStyleRebuild && archiveDiff.rebuildReason === "archive" && !archiveDiff.layoutOnly,
+  "an archive change must ask for an archive rebuild",
+);
 const driftDiff = diffDisplayPlan({ ...appliedOf(planA), planKey: "" }, planA);
 expect(driftDiff.needsStyleRebuild && driftDiff.rebuildReason === "reconcile", "a missing/drifted plan key must ask for a reconcile rebuild");
 const sourceDrift = diffDisplayPlan({ ...appliedOf(planA), sourceIds: [] }, planA);
@@ -1570,6 +1613,10 @@ for (const needle of [
   "diffDisplayPlan(applied, plan)",
   "readAppliedDisplay(map, appliedRef.current)",
   "applyDisplayPlan(map,",
+  // Overlay visibility is a layout switch on layers the style already carries — the effect runs
+  // for it, Apply owns it, and the view never touches a layer or a layout property itself.
+  "if (!diff.needsStyleRebuild && !diff.layoutOnly) return;",
+  "overlays: installedOverlays(overlayResolutions)",
   "coverageStateForView(readViewSnapshot(",
   "chartPlanNotices(",
   "scaleLockViolationFor(readViewSnapshot(",
@@ -1621,8 +1668,25 @@ for (const needle of [
   "readAppliedDisplay(",
   "readViewSnapshot(",
   'logInfo(`[chart] auto-switched to archive ${current.archive_id} (view kept)`)',
+  // R4: an overlay visibility toggle is a layout-only op — `setLayoutProperty` on the layers the
+  // style already carries, measured back through `getLayoutProperty`, never a `setStyle`.
+  "export function applyOverlayVisibility(",
+  'map.setLayoutProperty(layerId, "visibility", visibility)',
+  'const visibility = overlay.visible ? "visible" : "none";',
+  "overlayLayerIds(overlay.adapter)",
+  "applyOverlayVisibility(map, plan.overlays)",
+  "overlayVisibilityFromMap(map, sources)",
+  "overlayVisibility: overlayVisibilityKey(plan.overlays),",
+  "tracked.overlayVisibility === overlayVisibility",
 ]) {
   if (!applyTs.includes(needle)) fail(`chartDisplayApply.ts must own the map mutation (${needle})`);
+}
+for (const needle of [
+  "export function overlayVisibilityKey(",
+  "const overlayVisibility = overlayVisibilityKey(overlays);",
+  "layoutOnly: !needsStyleRebuild && overlayVisibilityChanged,",
+]) {
+  if (!planTs.includes(needle)) fail(`chartDisplayPlan.ts must provide the overlay-visibility plan (${needle})`);
 }
 for (const forbidden of ["pickChartForView", "planDisplay(", "diffDisplayPlan("]) {
   if (applyCode.includes(forbidden)) fail(`chartDisplayApply.ts must not decide (${forbidden})`);

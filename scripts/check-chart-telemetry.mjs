@@ -1372,6 +1372,7 @@ for (const needle of [
   "not-installed",
   "resolveOverlays",
   "activeOverlays",
+  "installedOverlays",
   "isOverlayArchiveKind",
 ]) {
   if (!overlaysModule.includes(needle)) {
@@ -1399,7 +1400,7 @@ if (chartsSection.includes("installs S-57 chart archives only")) {
     "SetupChartsSection.tsx must not claim the build installs S-57 chart archives only — overlay kinds are installable",
   );
 }
-if (!chartView.includes("resolveOverlays(") || !chartView.includes("activeOverlays(")) {
+if (!chartView.includes("resolveOverlays(") || !chartView.includes("installedOverlays(")) {
   fail("ChartView.tsx must resolve the specialty overlays against the installed inventory");
 }
 if (!chartView.includes("overlays: overlayResolutions")) {

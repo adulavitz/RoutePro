@@ -10,16 +10,19 @@
  *   • `applyDisplayPlan` — performs the operation `diffDisplayPlan` asked for:
  *       `setStyle(..., { diff: false })` **only** for `archive` / `scheme` / `reconcile` rebuilds
  *       (the style rebuild is also where the symbol pack is re-registered and the camera is
- *       framed for an explicit activation), and a paint-only `setPaintProperty` pass for a
- *       brightness change (A5/A6).  Nothing else is touched.
+ *       framed for an explicit activation), a paint-only `setPaintProperty` pass for a brightness
+ *       change, and a layout-only `setLayoutProperty` pass for an overlay visibility toggle
+ *       (`applyOverlayVisibility` — the source and the layers stay, no `setStyle`, no camera
+ *       move).  Nothing else is touched.
  */
 import type { Map as MapLibreMap } from "maplibre-gl";
 
-import { applyStylePaint, buildChartStyle } from "./chartStyle";
+import { applyStylePaint, buildChartStyle, overlayLayerIds } from "./chartStyle";
 import { applyChartSymbolImages } from "./chartSymbols";
 import { COMPOSITED_CELL_SOURCE_PREFIX } from "./chartComposite";
+import { CHART_OVERLAY_ADAPTERS, type ChartOverlayLayer } from "./chartOverlays";
 import { senseView, type ViewSnapshot } from "./chartViewState";
-import type { AppliedDisplay, DisplayDiff, DisplayPlan } from "./chartDisplayPlan";
+import { overlayVisibilityKey, type AppliedDisplay, type DisplayDiff, type DisplayPlan } from "./chartDisplayPlan";
 import type { ChartPalette } from "./chartPalette";
 import type { ChartArchiveInfo, ChartCoverage } from "./types";
 import { logInfo } from "./logging";
@@ -102,6 +105,47 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return left.every((value, index) => value === right[index]);
 }
 
+/**
+ * The installed overlays' `layout.visibility`, measured from the live style: one entry per overlay
+ * source the style carries (`installedOverlays` order — adapter-id order), `1` when the overlay's
+ * fill layer is visible, `0` when it carries `"none"`.  A source with no layer yet (a rebuild in
+ * flight) is skipped rather than guessed.
+ */
+function overlayVisibilityFromMap(map: MapLibreMap, sources: Record<string, unknown>): string {
+  const installed = [...CHART_OVERLAY_ADAPTERS]
+    .filter((adapter) => adapter.sourceId in sources)
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const parts: string[] = [];
+  for (const adapter of installed) {
+    const [fillId] = overlayLayerIds(adapter);
+    if (!map.getLayer(fillId)) continue;
+    const visibility = map.getLayoutProperty(fillId, "visibility");
+    parts.push(`${adapter.id}=${visibility === "none" ? "0" : "1"}`);
+  }
+  return parts.join(",");
+}
+
+/**
+ * Flips each installed overlay's layers through `setLayoutProperty` — the layout-only op.  The
+ * source, the tiles, the glyph atlas and the camera are untouched, so showing or hiding an overlay
+ * is no more expensive than a brightness change (A5/A6's layout sibling).  The layer ids come from
+ * `overlayLayerIds`, the same list `overlaySourceAndLayers` built, so the two can never disagree;
+ * a layer the style does not carry yet (an overlay installed a moment ago) is skipped here and the
+ * reconcile rebuild that follows brings it in.
+ */
+export function applyOverlayVisibility(
+  map: MapLibreMap,
+  overlays: ReadonlyArray<ChartOverlayLayer>,
+): void {
+  for (const overlay of overlays) {
+    const visibility = overlay.visible ? "visible" : "none";
+    for (const layerId of overlayLayerIds(overlay.adapter)) {
+      if (!map.getLayer(layerId)) continue;
+      map.setLayoutProperty(layerId, "visibility", visibility);
+    }
+  }
+}
+
 const UNTRACKED: AppliedDisplay = {
   planKey: "",
   archiveId: null,
@@ -111,6 +155,7 @@ const UNTRACKED: AppliedDisplay = {
   coverageArchiveIds: [],
   display: { scheme: "day", brightness: 1 },
   sourceIds: [],
+  overlayVisibility: "",
 };
 
 /**
@@ -129,6 +174,7 @@ export function readAppliedDisplay(
   let compositedCellIds: string[] = [];
   let backdropArchiveId: string | null = null;
   let coverageArchiveIds: string[] = [];
+  let overlayVisibility = "";
   let readable = false;
   try {
     const style = map.getStyle();
@@ -153,6 +199,8 @@ export function readAppliedDisplay(
       (sources.backdrop as { tiles?: unknown } | undefined)?.tiles,
     );
     coverageArchiveIds = coverageIdsFromSource(sources["chart-coverage"]);
+    // The overlays' measured `layout.visibility` — the same canonical key the plan carries.
+    overlayVisibility = overlayVisibilityFromMap(map, sources);
     readable = true;
   } catch {
     // A map that is mid-teardown or has no style yet has nothing measurable; the tracked identity
@@ -167,7 +215,8 @@ export function readAppliedDisplay(
     sameIds(tracked.compositedCellIds, compositedCellIds) &&
     tracked.backdropArchiveId === backdropArchiveId &&
     sameIds(tracked.coverageArchiveIds, coverageArchiveIds) &&
-    sameIds(tracked.sourceIds, sourceIds);
+    sameIds(tracked.sourceIds, sourceIds) &&
+    tracked.overlayVisibility === overlayVisibility;
   return {
     planKey: consistent && tracked ? tracked.planKey : "",
     archiveId,
@@ -177,6 +226,7 @@ export function readAppliedDisplay(
     coverageArchiveIds,
     display: tracked?.display ?? UNTRACKED.display,
     sourceIds,
+    overlayVisibility,
   };
 }
 
@@ -191,6 +241,7 @@ export function appliedFromPlan(plan: DisplayPlan): AppliedDisplay {
     coverageArchiveIds: [...plan.coverageArchiveIds],
     display: { scheme: plan.display.scheme, brightness: plan.display.brightness },
     sourceIds: [...plan.sources],
+    overlayVisibility: overlayVisibilityKey(plan.overlays),
   };
 }
 
@@ -283,26 +334,33 @@ export function applyDisplayPlan(
       jumpedToArchiveId,
     };
   }
-  if (diff.paintOnly) {
-    applyStylePaint(
-      map,
-      buildChartStyle(
-        data.active,
-        data.backdrop,
-        data.coverage,
-        palette,
-        plan.mltBackdropArchiveId,
-        plan.stylePreset,
-        plan.overlays,
-        plan.compositedCellIds,
-      ),
-    );
-    // The dimmer multiplies the sprite colours too: the pack is re-rasterized from the resolved
-    // palette when the fingerprint moves, and a no-op palette returns before touching the map.
-    void applyChartSymbolImages(map, palette);
-    logInfo(
-      `[chart] palette applied scheme=${plan.display.scheme} brightness=${plan.display.brightness}`,
-    );
+  if (diff.paintOnly || diff.layoutOnly) {
+    if (diff.paintOnly) {
+      applyStylePaint(
+        map,
+        buildChartStyle(
+          data.active,
+          data.backdrop,
+          data.coverage,
+          palette,
+          plan.mltBackdropArchiveId,
+          plan.stylePreset,
+          plan.overlays,
+          plan.compositedCellIds,
+        ),
+      );
+      // The dimmer multiplies the sprite colours too: the pack is re-rasterized from the resolved
+      // palette when the fingerprint moves, and a no-op palette returns before touching the map.
+      void applyChartSymbolImages(map, palette);
+      logInfo(
+        `[chart] palette applied scheme=${plan.display.scheme} brightness=${plan.display.brightness}`,
+      );
+    }
+    if (diff.layoutOnly) {
+      // Overlay visibility alone: flip `layout.visibility` on the layers the style already carries.
+      applyOverlayVisibility(map, plan.overlays);
+      logInfo(`[chart] overlay visibility applied ${plan.overlayVisibility || "none"}`);
+    }
     return {
       applied: appliedFromPlan(plan),
       rebuilt: false,

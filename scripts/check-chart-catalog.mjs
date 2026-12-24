@@ -192,6 +192,17 @@ for (const needle of [
     fail(`chart_manifest.rs must mark the overlay kinds (${needle})`);
   }
 }
+// The chart role: one Rust derivation from the kind (`CHART_ROLES` / `chart_role_for`), published on
+// the coverage row and the active status — the field every guard reads instead of a kind or an id.
+for (const needle of [
+  'pub const CHART_ROLES: [&str; 2] = ["navigation", "overlay"]',
+  "pub fn chart_role_for(kind: &str) -> &'static str",
+  "fn the_chart_role_is_derived_from_the_kind_alone()",
+]) {
+  if (!manifestRs.includes(needle)) {
+    fail(`chart_manifest.rs must derive the chart role from the kind (${needle})`);
+  }
+}
 const catalogStoreRs = read("src-tauri/src/chart_store.rs");
 for (const needle of [
   "let activated = !overlay && (force_active || previous_was_active || active_now.is_none());",
@@ -203,6 +214,24 @@ for (const needle of [
 }
 if (!/fn an_overlay_archive_installs_from_the_catalog_and_is_never_the_active_chart/.test(catalogStoreRs)) {
   fail("chart_store.rs must carry the overlay-install store test");
+}
+// The picked-file path (`activate_external`) classifies the archive before it may become the
+// active chart: an overlay archive is refused with the specialty-drop-zone sentence and zero
+// writes — it never becomes a navigation chart.
+for (const needle of [
+  "pub role: String,",
+  "pub active_role: Option<String>,",
+  "role: chart_manifest::chart_role_for(&row.kind).to_string(),",
+  "if let Ok(classification) = crate::chart_specialty::classify_overlay_kind(",
+  "install it through the Chart catalog… specialty drop zone",
+  "fn a_picked_specialty_overlay_archive_is_refused_without_writing_anything()",
+]) {
+  if (!catalogStoreRs.includes(needle)) {
+    fail(`chart_store.rs must publish the chart role and refuse a picked overlay archive (${needle})`);
+  }
+}
+if (!read("src-tauri/src/chart_specialty.rs").includes("pub(crate) fn metadata_text(")) {
+  fail("chart_specialty.rs must share its metadata reader with the store's picked-file classification");
 }
 const tsSourcesMatch = /export type ChartSourceId = ([^;]+);/.exec(typesTs);
 if (!sourcesMatch || !tsSourcesMatch) {
@@ -1651,10 +1680,38 @@ const coverageTs = /export interface ChartCoverage \{([\s\S]*?)\n\}/.exec(typesT
 if (!coverageTs) {
   fail("src/types.ts must declare the ChartCoverage mirror");
 } else {
-  for (const needle of ["catalog_entry_id: string;", "source_revision: string;", "tile_type: string;"]) {
+  for (const needle of [
+    "catalog_entry_id: string;",
+    "source_revision: string;",
+    "tile_type: string;",
+    "role: ChartRole;",
+  ]) {
     if (!coverageTs[1].includes(needle)) {
       fail(`src/types.ts ChartCoverage is missing the ${needle} mirror`);
     }
+  }
+}
+// The role mirror: `ChartRole` matches `CHART_ROLES`, and the status publishes `active_role`
+// beside `active_kind` (the kind is display text, the role is what the guards read).
+{
+  const roleMatch = /export type ChartRole = ([^;]+);/.exec(typesTs);
+  const rustRoles = /pub const CHART_ROLES: \[&str; \d+\] = \[([^\]]+)\];/.exec(manifestRs);
+  if (!roleMatch || !rustRoles) {
+    fail("the CHART_ROLES / ChartRole mirror is missing");
+  } else {
+    const rustList = [...rustRoles[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const tsList = [...roleMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    if (JSON.stringify(rustList) !== JSON.stringify(tsList)) {
+      fail(`CHART_ROLES ${rustList.join(",")} and ChartRole ${tsList.join(",")} disagree`);
+    }
+  }
+  const statusTs = /export interface ChartStatus \{([\s\S]*?)\n\}/.exec(typesTs);
+  if (!statusTs || !statusTs[1].includes("active_role: ChartRole | null;")) {
+    fail("src/types.ts ChartStatus must mirror the Rust `active_role: ChartRole | null`");
+  }
+  const emptyTs = /export const EMPTY_CHART_STATUS: ChartStatus = \{([\s\S]*?)\n\};/.exec(typesTs);
+  if (!emptyTs || !emptyTs[1].includes("active_role: null,")) {
+    fail("src/types.ts EMPTY_CHART_STATUS must default active_role to null");
   }
 }
 const entryTs = /export interface ChartCatalogEntryInfo \{([\s\S]*?)\n\}/.exec(typesTs);

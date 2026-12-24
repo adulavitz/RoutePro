@@ -133,10 +133,11 @@ export interface DisplayInput {
   guards: SwitchGuards;
   intent: DisplayIntent;
   /**
-   * The installed, **visible** specialty overlays (`chartOverlays.activeOverlays`) — BOEM lease
-   * blocks, USACE survey.  Optional: a caller that predates the seam draws no overlay.  Each
-   * contributes its own source id to `sources` and its archive id to the plan key, so installing
-   * or hiding an overlay is a `reconcile` rebuild.
+   * The **installed** specialty overlays (`chartOverlays.installedOverlays`) — BOEM lease blocks,
+   * USACE survey — visible or not.  Optional: a caller that predates the seam draws no overlay.
+   * Each contributes its own source id to `sources` (so installing one is a `reconcile` rebuild)
+   * and its `visible` flag to `overlayVisibility` (so showing or hiding one is a layout switch on
+   * layers the style already carries — never a rebuild).
    */
   overlays?: ReadonlyArray<ChartOverlayLayer>;
   /**
@@ -178,10 +179,17 @@ export interface DisplayPlan {
    */
   sources: string[];
   /**
-   * The installed, visible specialty overlays the style draws (`chartOverlays`), sorted by adapter
-   * id — carried so Apply builds the style from the plan it was given, never from a re-derivation.
+   * The installed specialty overlays the style carries (`chartOverlays`), sorted by adapter id —
+   * visible or hidden (`layout.visibility` on their layers) — carried so Apply builds the style
+   * from the plan it was given, never from a re-derivation.
    */
   overlays: ChartOverlayLayer[];
+  /**
+   * `overlayVisibilityKey(overlays)` — the canonical visibility of the installed overlays, e.g.
+   * `"boem_blocks=1,usace_survey=0"`.  Compared by `diffDisplayPlan` and measured back from the
+   * map by Apply, so a visibility toggle alone is a `layoutOnly` operation.
+   */
+  overlayVisibility: string;
   display: ChartDisplay;
   /** The normalised S-52 preset the style is built with — carried so Apply never re-derives it. */
   stylePreset: ChartPreset;
@@ -204,6 +212,8 @@ export interface AppliedDisplay {
   coverageArchiveIds: string[];
   display: ChartDisplay;
   sourceIds: string[];
+  /** The measured `layout.visibility` of every installed overlay source (`overlayVisibilityKey`). */
+  overlayVisibility: string;
 }
 
 export interface DisplayDiff {
@@ -212,6 +222,12 @@ export interface DisplayDiff {
   rebuildReason: "archive" | "scheme" | "reconcile" | null;
   /** Structural state matches and only brightness moved — Apply may paint without rebuilding. */
   paintOnly: boolean;
+  /**
+   * Structural state matches (`planKey`, sources, archive) and only an overlay's visibility moved —
+   * Apply flips `layout.visibility` on layers the style already carries: no `setStyle`, no symbol
+   * re-registration, no camera move.
+   */
+  layoutOnly: boolean;
 }
 
 export interface NoticeInput {
@@ -502,6 +518,23 @@ function compareOverlayIds(a: string, b: string): number {
   return 0;
 }
 
+/**
+ * The canonical visibility of the installed specialty overlays: `adapterId=1|0` in adapter-id
+ * order (`"boem_blocks=1,usace_survey=0"`), `""` when none is installed.  This is what makes an
+ * overlay visibility toggle a `layoutOnly` operation: the plan carries it, `diffDisplayPlan`
+ * compares it, and Apply measures it back from the map's `layout.visibility`.  It is deliberately
+ * NOT part of `planKey` — the structural key names which overlays are carried (`overlayKey`), not
+ * which of them are shown.
+ */
+export function overlayVisibilityKey(
+  overlays: ReadonlyArray<Pick<ChartOverlayLayer, "adapter" | "visible">>,
+): string {
+  return [...overlays]
+    .sort((a, b) => compareOverlayIds(a.adapter.id, b.adapter.id))
+    .map((overlay) => `${overlay.adapter.id}=${overlay.visible ? "1" : "0"}`)
+    .join(",");
+}
+
 /** Builds the plan for one view/settings/guard state — deterministic and idempotent. */
 export function planDisplay(input: DisplayInput): DisplayPlan {
   const activeArchiveId = input.active?.archive_id ?? null;
@@ -555,9 +588,12 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
     coverageState,
     scaleLockViolation,
   });
+  // Structural: which overlays the style carries (adapter + archive id).  Visibility is NOT part
+  // of this key — a hidden overlay keeps its source and its layers; see `overlayVisibility`.
   const overlayKey = overlays
     .map((overlay) => `${overlay.adapter.id}:${overlay.archive.archive_id}`)
     .join(",");
+  const overlayVisibility = overlayVisibilityKey(overlays);
   return {
     planKey: planKeyFor(
       activeArchiveId,
@@ -577,6 +613,7 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
     coverageArchiveIds,
     sources,
     overlays,
+    overlayVisibility,
     display: { scheme, brightness: input.display.brightness },
     stylePreset,
     coverageState,
@@ -623,10 +660,12 @@ export function diffDisplayPlan(applied: AppliedDisplay, next: DisplayPlan): Dis
   else if (planKeyChanged || sourcesDrifted) rebuildReason = "reconcile";
   const needsStyleRebuild = rebuildReason !== null;
   const brightnessChanged = applied.display.brightness !== next.display.brightness;
+  const overlayVisibilityChanged = applied.overlayVisibility !== next.overlayVisibility;
   return {
     planKeyChanged,
     needsStyleRebuild,
     rebuildReason,
     paintOnly: !needsStyleRebuild && brightnessChanged,
+    layoutOnly: !needsStyleRebuild && overlayVisibilityChanged,
   };
 }

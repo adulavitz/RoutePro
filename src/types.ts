@@ -474,6 +474,13 @@ export interface ChartCoverage {
   /** The catalog/inventory discriminator — `s57-pmtiles` today. */
   kind: ChartKind;
   /**
+   * What the archive IS to the map — `"navigation"` | `"overlay"`, derived once in Rust from
+   * `kind` (`chart_manifest::chart_role_for`, never stored).  A navigation chart owns framing, zoom
+   * bounds, the scale lock and the viewport auto-switch; an overlay archive is drawn above it and
+   * never takes part in viewport control.  Guards key off this field only.
+   */
+  role: ChartRole;
+  /**
    * The tier the archive stores its tiles as, read from its own header: `"mlt"`, `"mvt"`, or
    * empty when the header could not be read.  The 2-tier MLT underlay selects its coarser
    * backdrop from these rows.
@@ -510,6 +517,15 @@ export interface ChartCoverage {
  */
 export type ChartKind = "s57-pmtiles" | "raster-tiles" | "bathymetry" | "radar" | "boem-blocks" | "usace-survey";
 
+/**
+ * The two roles an installed archive can play — mirrors `CHART_ROLES` in
+ * `src-tauri/src/chart_manifest.rs`.  `navigation` charts own the map (framing, zoom bounds, the
+ * scale lock, the viewport auto-switch); `overlay` archives (BOEM lease blocks, USACE survey) are
+ * drawn above them and never control the viewport.  Derived from the kind in Rust — never stored,
+ * never parsed from a file name or an id.
+ */
+export type ChartRole = "navigation" | "overlay";
+
 /** The archive status — `ChartStatus` in `src-tauri/src/chart_store.rs`. */
 export interface ChartStatus {
   active: ChartArchiveInfo | null;
@@ -521,6 +537,8 @@ export interface ChartStatus {
   coverage: ChartCoverage[];
   /** The kind recorded for the active archive (`ChartKind`), or null when none is active. */
   active_kind: ChartKind | null;
+  /** The role of the active archive (`ChartRole`), or null when none is active. */
+  active_role: ChartRole | null;
   /** The app-owned low-zoom land backdrop (`chart_backdrop.rs`), when it loaded. */
   backdrop: ChartArchiveInfo | null;
   /** Why the backdrop is unavailable, when it is — never a silent `null`. */
@@ -538,6 +556,7 @@ export const EMPTY_CHART_STATUS: ChartStatus = {
   archives_on_disk: 0,
   coverage: [],
   active_kind: null,
+  active_role: null,
   backdrop: null,
   backdrop_reason: null,
 };

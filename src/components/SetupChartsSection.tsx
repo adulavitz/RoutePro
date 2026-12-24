@@ -16,8 +16,9 @@ import { Button, Input, Toggle, ToggleList } from "./ui";
  * sentence, the single-active-chart scope note (one archive owns status and auto-switch; the rest
  * are coverage outlines, and same-band neighbours may be composited beside it), the session scale
  * lock, the archive actions — `Chart catalog…` (opens the catalog-first manager,
- * `ChartCatalogModal`), `Install chart archive file…` (the native picker — installs into the
- * inventory and activates), and `Return to chart` — and the two **catalog / ENC preferences**:
+ * `ChartCatalogModal`), `Install chart archive file…` (the native picker — installs a navigation
+ * chart archive into the inventory and activates it; a picked specialty overlay archive is refused
+ * by name), and `Return to chart` — and the two **catalog / ENC preferences**:
  * the catalog staleness threshold (days; 0 turns the stale flag off) and the automatic post-
  * download conversion switch.  Those two are the controls the Settings window's Appearance pane
  * used to carry: the drawer is the single source of truth for chart operations.  The state
@@ -96,7 +97,7 @@ function overlayRows(
               info={
                 <SetupInfoPopover
                   title={`${entry.adapter.label} — not installed`}
-                  detail={`${entry.adapter.detail} No ${entry.adapter.kind} archive is installed yet — add one through the Chart catalog… specialty drop zone (Specialty overlay archives) or Install chart archive file…; the overlay stays inactive and draws nothing until then.`}
+                  detail={`${entry.adapter.detail} No ${entry.adapter.kind} archive is installed yet — add one through the Chart catalog… specialty drop zone (Specialty overlay archives); the overlay stays inactive and draws nothing until then, and Install chart archive file… refuses an overlay archive by name.`}
                 />
               }
               checked={false}
@@ -123,7 +124,8 @@ function overlayRows(
         Overlays are separate installed archives drawn above the chart and inspected on click. A
         row reads <em>not installed</em> until an archive of its kind is installed — add one
         through the <strong>Chart catalog…</strong> specialty drop zone (<strong>Specialty
-        overlay archives</strong>) or <strong>Install chart archive file…</strong>.
+        overlay archives</strong>). <strong>Install chart archive file…</strong> installs a
+        navigation chart only and refuses a picked overlay archive.
       </p>
     </>
   );
@@ -339,6 +341,11 @@ export function SetupChartsSection({
         <Button variant="primary" radius="lg" block disabled={busy} onClick={onInstall}>
           Install chart archive file…
         </Button>
+        <span className="ui-hint">
+          Installs a navigation chart archive. A picked specialty overlay archive (BOEM lease
+          blocks, USACE survey) is refused — add those through the Chart catalog… specialty drop
+          zone.
+        </span>
       </div>
 
       <CatalogPreferences

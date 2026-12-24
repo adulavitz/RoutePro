@@ -55,7 +55,11 @@ import {
 } from "./chartMltStyle";
 import { compositedCellLayerPrefix, compositedCellSourceId } from "./chartComposite";
 import { usableMltCoverageRow } from "./chartMltBackdrop";
-import { OVERLAY_FILL_OPACITY, type ChartOverlayLayer } from "./chartOverlays";
+import {
+  OVERLAY_FILL_OPACITY,
+  type ChartOverlayAdapter,
+  type ChartOverlayLayer,
+} from "./chartOverlays";
 import {
   DEFAULT_CHART_PRESET,
   depthLabelExpression,
@@ -1240,6 +1244,15 @@ export function buildChartStyle(
 }
 
 /**
+ * The MapLibre layer ids one overlay adapter draws: its translucent fill and its outline.  The one
+ * list `overlaySourceAndLayers` builds and `chartDisplayApply.applyOverlayVisibility` flips through
+ * `setLayoutProperty` — so the builder and the visibility switch can never name a different set.
+ */
+export function overlayLayerIds(adapter: ChartOverlayAdapter): string[] {
+  return [`${adapter.layerPrefix}fill`, `${adapter.layerPrefix}outline`];
+}
+
+/**
  * One installed overlay archive → its MapLibre source and the two layers that draw it (the
  * specialty overlay seam, `chartOverlays.ts`).
  *
@@ -1250,6 +1263,11 @@ export function buildChartStyle(
  * and the backdrop use).  The two layers are a translucent fill (the chart reads through) and an
  * outline, both on the adapter's declared source-layer, both in the adapter's palette roles.
  *
+ * **Visibility is `layout.visibility`, not presence.**  Every installed overlay keeps its source
+ * and its layers in the style; a hidden one carries `"none"`, so showing or hiding it is a
+ * `setLayoutProperty` on these layers (`chartDisplayApply.applyOverlayVisibility`) — no `setStyle`,
+ * no tile reload, no camera move.
+ *
  * The source is `overlay-<id>` and the layers are `overlay-<id>-fill` / `overlay-<id>-outline`,
  * so nothing here can collide with `chart`, `mlt-backdrop`, `backdrop`, `chart-coverage` or any
  * `mlt-*` layer.
@@ -1259,6 +1277,8 @@ function overlaySourceAndLayers(
   palette: ChartPalette,
 ): { source: ChartStyle["sources"]; layers: ChartStyle["layers"] } {
   const { adapter, archive } = overlay;
+  const [fillId, outlineId] = overlayLayerIds(adapter);
+  const visibility = overlay.visible ? "visible" : "none";
   const source: ChartStyle["sources"] = {
     [adapter.sourceId]: {
       type: "vector",
@@ -1271,10 +1291,11 @@ function overlaySourceAndLayers(
   };
   const layers: ChartStyle["layers"] = [
     {
-      id: `${adapter.layerPrefix}fill`,
+      id: fillId,
       type: "fill",
       source: adapter.sourceId,
       "source-layer": adapter.sourceLayer,
+      layout: { visibility },
       paint: {
         "fill-color": palette[adapter.fillRole],
         "fill-opacity": OVERLAY_FILL_OPACITY,
@@ -1282,10 +1303,11 @@ function overlaySourceAndLayers(
       },
     },
     {
-      id: `${adapter.layerPrefix}outline`,
+      id: outlineId,
       type: "line",
       source: adapter.sourceId,
       "source-layer": adapter.sourceLayer,
+      layout: { visibility },
       paint: {
         "line-color": palette[adapter.lineRole],
         "line-width": 1.4,

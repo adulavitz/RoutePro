@@ -96,6 +96,7 @@ import {
   OVERLAY_FILL_OPACITY,
   OVERLAY_INSPECT_SOURCES,
   activeOverlays,
+  installedOverlays,
   isOverlayArchiveKind,
   isOverlaySourceId,
   overlayAdapter,
@@ -2557,8 +2558,18 @@ const boemHidden = resolveOverlays([boemCoverage], { boem_blocks: false, usace_s
 expect(
   boemHidden[0].state === "hidden" &&
     boemHidden[0].archive?.archive_id === "boem-0001" &&
-    activeOverlays(boemHidden).length === 0,
-  "hiding an installed overlay keeps its archive known but drops it from what the style draws",
+    activeOverlays(boemHidden).length === 0 &&
+    // R4: the style and the plan carry EVERY installed overlay with its visibility flag — a hidden
+    // one keeps its source and layers (`layout.visibility: "none"`), so hiding it is a layout
+    // switch, not a style rebuild.
+    installedOverlays(boemHidden).length === 1 &&
+    installedOverlays(boemHidden)[0].adapter.id === "boem_blocks" &&
+    installedOverlays(boemHidden)[0].archive.archive_id === "boem-0001" &&
+    installedOverlays(boemHidden)[0].visible === false &&
+    installedOverlays(boemInstalled).length === 1 &&
+    installedOverlays(boemInstalled)[0].visible === true &&
+    installedOverlays(resolveOverlays([], DEFAULT_OVERLAY_VISIBILITY)).length === 0,
+  "hiding an installed overlay keeps its archive, source and layers known (visible=false) — the style carries it with layout.visibility none",
 );
 const twoBoem = resolveOverlays(
   [overlayCoverage("boem-0002", "boem-blocks"), boemCoverage],
@@ -2590,11 +2601,20 @@ expect(
   styleModule.includes("overlaySourceAndLayers(") &&
     styleModule.includes("OVERLAY_FILL_OPACITY") &&
     styleModule.includes("slotLayers[CHART_STYLE_SLOTS.overlayVectors].push(...built.layers)") &&
-    styleModule.includes("id: `${adapter.layerPrefix}fill`") &&
-    styleModule.includes("id: `${adapter.layerPrefix}outline`") &&
+    styleModule.includes("export function overlayLayerIds(adapter: ChartOverlayAdapter): string[]") &&
+    styleModule.includes("const [fillId, outlineId] = overlayLayerIds(adapter);") &&
     styleModule.includes("...vectorSourceEncoding({ tile_type: archive.tile_type })") &&
-    styleModule.includes("overlays: ReadonlyArray<ChartOverlayLayer> = []"),
-  "buildChartStyle composes the overlays into the overlay-vectors slot from namespaced ids with the archive's own tile encoding",
+    styleModule.includes("overlays: ReadonlyArray<ChartOverlayLayer> = []") &&
+    // R4: visibility is `layout.visibility` on both layers — the source stays in the style either
+    // way and the ids come from the one `overlayLayerIds` list the apply step flips.
+    styleModule.includes('const visibility = overlay.visible ? "visible" : "none";') &&
+    (styleModule.match(/layout: { visibility }/g) ?? []).length === 2,
+  "buildChartStyle composes the overlays into the overlay-vectors slot from namespaced ids with the archive's own tile encoding, and visibility is layout.visibility on both layers",
+);
+expect(
+  chartView.includes("installedOverlays(overlayResolutions)") &&
+    !chartView.includes("activeOverlays("),
+  "ChartView hands the plan every installed overlay (visible flag included) — never only the visible subset",
 );
 
 if (problems.length > 0) {

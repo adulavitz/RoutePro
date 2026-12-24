@@ -16,16 +16,20 @@
  *     `backdrop`, `chart-coverage` or an `mlt-*` / `mlt-backdrop-*` layer.
  *   • **Installable kinds, no second installer.**  `boem-blocks` and `usace-survey` are in
  *     `KNOWN_KINDS` and `INSTALLABLE_KINDS` (`src-tauri/src/chart_manifest.rs`), so the ordinary
- *     catalog / `Install chart archive file…` flow installs an overlay archive — this seam
- *     deliberately ships **no second installer UI**.  An installed overlay resolves against the
- *     inventory to `visible` / `hidden`; an overlay archive is never the active chart archive
- *     (`is_overlay_kind` refuses it as the active chart, and installing one never sets `is_active`).
- *     A catalog entry carries the kind; a file picked outside a catalog installs as the default
- *     chart kind.
+ *     catalog flow and the pipeline's **specialty drop zone** (`SpecialtyIngestPanel`) install an
+ *     overlay archive — this seam deliberately ships **no second installer UI**.  An installed
+ *     overlay resolves against the inventory to `visible` / `hidden`; an overlay archive is never
+ *     the active chart archive (`is_overlay_kind` refuses it as the active chart, installing one
+ *     never sets `is_active`, and the picked-file `Install chart archive file…` path refuses an
+ *     archive whose own evidence names an overlay kind, by name, with zero writes).  A catalog
+ *     entry carries the kind; a file picked outside a catalog that proves itself an overlay
+ *     archive is refused rather than recorded as the default chart kind.
  *   • **Visibility is a preference, drawing is derived.**  `show_boem_blocks` /
  *     `show_usace_survey` persist the operator's choice; `resolveOverlays` turns inventory +
- *     visibility into `not-installed` | `hidden` | `visible`, and `activeOverlays` is the only
- *     list the style and the plan ever see.
+ *     visibility into `not-installed` | `hidden` | `visible`.  `installedOverlays` is the list the
+ *     style and the plan carry — every installed overlay, with its `visible` flag — so hiding one
+ *     is a `layout.visibility` switch on layers that stay in the style (`setLayoutProperty`),
+ *     never a style rebuild; `activeOverlays` is the visible subset.
  *
  * Pure: no MapLibre import, no DOM, no I/O — asserted by `npm run check:view` and
  * `npm run check:display`.
@@ -201,25 +205,47 @@ export interface ChartOverlayControls {
   onVisibilityChange: (id: ChartOverlayId, next: boolean) => void;
 }
 
-/** One overlay the map draws: its adapter and the installed archive behind it. */
+/** One overlay the map carries: its adapter, the installed archive behind it, and whether it is shown. */
 export interface ChartOverlayLayer {
   adapter: ChartOverlayAdapter;
   archive: ChartCoverage;
+  /**
+   * The operator's visibility switch for this overlay.  It becomes `layout.visibility` on the
+   * overlay's layers — the source and the layers stay in the style either way, so toggling is a
+   * `setLayoutProperty`, never a `setStyle`.
+   */
+  visible: boolean;
 }
 
 /**
- * The overlays the style and the plan see: installed **and** visible, in registry order.  This is
- * the only list `buildChartStyle` and `planDisplay` accept — a hidden or missing overlay cannot
- * leak into the style.
+ * Every **installed** overlay — visible or not — in registry order: the list the style and the plan
+ * always carry.  A hidden overlay keeps its source and its layers (with `layout.visibility: "none"`),
+ * so installing is structural while showing/hiding is a layout switch; an adapter with no archive
+ * of its kind is absent (nothing to draw).
+ */
+export function installedOverlays(
+  resolutions: ReadonlyArray<ChartOverlayResolution>,
+): ChartOverlayLayer[] {
+  const installed: ChartOverlayLayer[] = [];
+  for (const resolution of resolutions) {
+    if (resolution.archive !== null) {
+      installed.push({
+        adapter: resolution.adapter,
+        archive: resolution.archive,
+        visible: resolution.state === "visible",
+      });
+    }
+  }
+  return installed;
+}
+
+/**
+ * The overlays that are installed **and** visible, in registry order — the subset of
+ * `installedOverlays` the operator actually sees.  Kept for copy and diagnostics; the style and
+ * the plan take `installedOverlays`.
  */
 export function activeOverlays(
   resolutions: ReadonlyArray<ChartOverlayResolution>,
 ): ChartOverlayLayer[] {
-  const active: ChartOverlayLayer[] = [];
-  for (const resolution of resolutions) {
-    if (resolution.state === "visible" && resolution.archive !== null) {
-      active.push({ adapter: resolution.adapter, archive: resolution.archive });
-    }
-  }
-  return active;
+  return installedOverlays(resolutions).filter((overlay) => overlay.visible);
 }
