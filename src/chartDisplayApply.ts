@@ -25,7 +25,7 @@ import { senseView, type ViewSnapshot } from "./chartViewState";
 import { overlayVisibilityKey, type AppliedDisplay, type DisplayDiff, type DisplayPlan } from "./chartDisplayPlan";
 import type { ChartPalette } from "./chartPalette";
 import type { ChartArchiveInfo, ChartCoverage } from "./types";
-import { logInfo } from "./logging";
+import { logDebug, logInfo } from "./logging";
 
 /** The chart data the style is built from — the active archive, the backdrop and the coverage rows. */
 export interface DisplayData {
@@ -177,8 +177,18 @@ export function readAppliedDisplay(
   let overlayVisibility = "";
   let readable = false;
   try {
+    // MapLibre's `Style.serialize()` returns `undefined` while the style is loading between
+    // `setStyle` and `style.load` (it early-returns when `!_loaded`).  An absent style is **not**
+    // an empty measurement: reading it would report `archiveId null` / `sources []` / an empty
+    // overlay visibility, disagree with the tracked identity and ask for a rebuild of a style that
+    // is already on its way in — the false "reconcile" that doubles a flash.  Keep the tracked
+    // identity instead, exactly as the `catch` does for a style that threw.
     const style = map.getStyle();
-    const sources = (style?.sources ?? {}) as Record<string, unknown>;
+    if (!style) {
+      logDebug("[chart] readAppliedDisplay style not loaded yet — keeping the tracked identity");
+      return tracked ?? UNTRACKED;
+    }
+    const sources = (style.sources ?? {}) as Record<string, unknown>;
     sourceIds = Object.keys(sources).sort();
     archiveId = archiveIdFromTiles((sources.chart as { tiles?: unknown } | undefined)?.tiles);
     mltBackdropArchiveId = archiveIdFromTiles(
@@ -203,11 +213,16 @@ export function readAppliedDisplay(
     overlayVisibility = overlayVisibilityFromMap(map, sources);
     readable = true;
   } catch {
-    // A map that is mid-teardown or has no style yet has nothing measurable; the tracked identity
-    // stands as-is rather than reporting an invented empty structure.
+    // A map that is mid-teardown has nothing measurable; the tracked identity stands as-is rather
+    // than reporting an invented empty structure.
     readable = false;
   }
-  if (!readable) return tracked ?? UNTRACKED;
+  if (!readable) {
+    logDebug(
+      `[chart] readAppliedDisplay unreadable (style threw) — keeping tracked planKey ${tracked?.planKey ? "present" : "(none)"}`,
+    );
+    return tracked ?? UNTRACKED;
+  }
   const consistent =
     tracked !== null &&
     tracked.archiveId === archiveId &&
@@ -217,6 +232,38 @@ export function readAppliedDisplay(
     sameIds(tracked.coverageArchiveIds, coverageArchiveIds) &&
     sameIds(tracked.sourceIds, sourceIds) &&
     tracked.overlayVisibility === overlayVisibility;
+  if (!consistent) {
+    // Name the field(s) that disagreed with the bookkeeping — the whole flash report hangs on
+    // whether a rebuild was real (a structural change) or a measurement artefact.
+    const drift: string[] = [];
+    if (tracked === null) {
+      drift.push("no tracked identity");
+    } else {
+      if (tracked.archiveId !== archiveId) drift.push(`archiveId ${tracked.archiveId}→${archiveId}`);
+      if (tracked.mltBackdropArchiveId !== mltBackdropArchiveId) {
+        drift.push(`mltBackdrop ${tracked.mltBackdropArchiveId}→${mltBackdropArchiveId}`);
+      }
+      if (!sameIds(tracked.compositedCellIds, compositedCellIds)) {
+        drift.push(
+          `cells [${tracked.compositedCellIds.join(",")}]→[${compositedCellIds.join(",")}]`,
+        );
+      }
+      if (tracked.backdropArchiveId !== backdropArchiveId) {
+        drift.push(`backdrop ${tracked.backdropArchiveId}→${backdropArchiveId}`);
+      }
+      if (!sameIds(tracked.coverageArchiveIds, coverageArchiveIds)) {
+        drift.push(`coverage [${tracked.coverageArchiveIds.join(",")}]→[${coverageArchiveIds.join(",")}]`);
+      }
+      if (!sameIds(tracked.sourceIds, sourceIds)) {
+        drift.push(`sources [${tracked.sourceIds.join(",")}]→[${sourceIds.join(",")}]`);
+      }
+      if (tracked.overlayVisibility !== overlayVisibility) {
+        drift.push(`overlayVisibility "${tracked.overlayVisibility}"→"${overlayVisibility}"`);
+      }
+      if (drift.length === 0) drift.push("planKey only");
+    }
+    logDebug(`[chart] readAppliedDisplay inconsistent — ${drift.join("; ")}`);
+  }
   return {
     planKey: consistent && tracked ? tracked.planKey : "",
     archiveId,
@@ -257,6 +304,17 @@ export function applyDisplayPlan(
   const { plan, applied, diff, data, palette, hooks } = request;
   if (diff.needsStyleRebuild) {
     const archiveChanged = applied.archiveId !== plan.activeArchiveId;
+    // Rebuild trace (`logDebug` — dev builds only): the reason the diff named and the structure
+    // that moved.  Deliberately no planKey text: the key embeds every installed coverage archive
+    // id (hundreds on a full MLT inventory), so only its verdict is stated.
+    logDebug(
+      `[chart] setStyle reason=${diff.rebuildReason} ` +
+        `key=${applied.planKey ? "tracked" : "inconsistent"} ` +
+        `active ${applied.archiveId ?? "null"}→${plan.activeArchiveId ?? "null"} ` +
+        `underlay ${applied.mltBackdropArchiveId ?? "null"}→${plan.mltBackdropArchiveId ?? "null"} ` +
+        `cells [${applied.compositedCellIds.join(",")}]→[${plan.compositedCellIds.join(",")}] ` +
+        `backdrop ${applied.backdropArchiveId ?? "null"}→${plan.backdropArchiveId ?? "null"}`,
+    );
     const current = data.active;
     // The 2-tier MLT underlay is part of the style's structural identity: the rebuild carries the
     // plan's backdrop archive id (null when the active cell fills the viewport), so a view that
@@ -290,6 +348,9 @@ export function applyDisplayPlan(
     });
     // `setStyle` rebuilds the style without the in-process sprite images, so the pack is
     // re-registered for the new palette (the palette fingerprint skips an unchanged one).
+    logDebug(
+      `[chart] symbol refresh after setStyle scheme=${plan.display.scheme} brightness=${plan.display.brightness}`,
+    );
     void applyChartSymbolImages(map, palette, { refresh: true });
     let jumpedToArchiveId: string | null = null;
     if (current) {

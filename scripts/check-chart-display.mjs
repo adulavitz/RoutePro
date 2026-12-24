@@ -34,7 +34,7 @@ import {
   scaleLockViolationFor,
   zoomBandFor,
 } from "../src/chartDisplayPlan.ts";
-import { zoomFitsArchive } from "../src/chartViewSwitch.ts";
+import { pickChartForView, zoomFitsArchive } from "../src/chartViewSwitch.ts";
 import {
   CHART_OVERLAY_ADAPTERS,
   DEFAULT_OVERLAY_VISIBILITY,
@@ -129,6 +129,7 @@ const coverage = (id, overrides = {}) => ({
   archive_id: id,
   title: `Chart ${id}`,
   kind: "s57-pmtiles",
+  role: "navigation",
   tile_type: "mvt",
   bounds: bounds(-93.6, 29.4, -93.3, 29.7),
   min_zoom: 9,
@@ -373,7 +374,7 @@ expect(
 // (`layout.visibility: "none"`), so hiding one is a `layoutOnly` switch on layers the style already
 // carries — no `setStyle`, no symbol re-registration, no camera move.  An adapter with no archive of
 // its kind adds nothing at all.
-const boemRow = coverage("ov-boem", { kind: "boem-blocks" });
+const boemRow = coverage("ov-boem", { kind: "boem-blocks", role: "overlay" });
 const overlayPlan = planDisplay(
   baseInput({ overlays: installedOverlays(resolveOverlays([boemRow], DEFAULT_OVERLAY_VISIBILITY)) }),
 );
@@ -440,7 +441,7 @@ expect(
 );
 const overlayOnlyPlan = planDisplay(
   baseInput({
-    archives: [coverage("ov-only", { kind: "boem-blocks", bounds: bounds(-94, 29, -93, 30) })],
+    archives: [coverage("ov-only", { kind: "boem-blocks", role: "overlay", bounds: bounds(-94, 29, -93, 30) })],
     active: archiveInfo("a"),
   }),
 );
@@ -449,6 +450,114 @@ expect(
     overlayOnlyPlan.switchDecision.reason === "no installed archives to choose from" &&
     overlayOnlyPlan.switchDecision.blockedBy === null,
   "an installed overlay archive is never a viewport-switch candidate (it is not a chart)",
+);
+// R2 — the chart role is the one discriminator: `ChartCoverage.role === "overlay"` excludes a row
+// from every viewport calculation (switch, compositing, underlay, coverage outline), whatever its
+// `kind` string says; and only the role does.
+const overlayRoleRow = coverage("ov-role", {
+  kind: "s57-pmtiles",
+  role: "overlay",
+  tile_type: "mlt",
+  band: "harbour",
+  band_priority: 4,
+  min_zoom: 12,
+  max_zoom: 16,
+  bounds: bounds(-94.5, 28.5, -92.5, 30.5),
+});
+expect(
+  pickChartForView([overlayRoleRow], { longitude: -93.45, latitude: 29.55 }, 13) === null &&
+    pickChartForView(
+      [overlayRoleRow, coverage("nav-chart", { min_zoom: 9, max_zoom: 15 })],
+      { longitude: -93.45, latitude: 29.55 },
+      13,
+    )?.archive_id === "nav-chart",
+  "pickChartForView refuses every role=overlay row (even one whose kind says s57-pmtiles) and still picks the navigation chart",
+);
+const overlayRoleOnlyPlan = planDisplay(
+  baseInput({ archives: [overlayRoleRow], active: archiveInfo("a") }),
+);
+expect(
+  overlayRoleOnlyPlan.switchDecision.reason === "no installed archives to choose from",
+  "decideSwitch filters on role: a role=overlay row is not a switch candidate even when its kind string says s57-pmtiles",
+);
+expect(
+  !planDisplay(
+    baseInput({ archives: [coverage("a", { is_active: true }), overlayRoleRow], active: archiveInfo("a") }),
+  ).coverageArchiveIds.includes("ov-role"),
+  "a role=overlay row is never a chart-coverage outline id in the plan",
+);
+const overlayCellDecision = selectCompositedCells({
+  active: archiveInfo("harbour-mlt", {
+    tile_type: "mlt",
+    band: "general",
+    min_zoom: 0,
+    max_zoom: 16,
+    bounds: bounds(-93.5, 29.5, -93.35, 29.6),
+  }),
+  archives: [
+    coverage("harbour-mlt", {
+      tile_type: "mlt",
+      band: "harbour",
+      band_priority: 4,
+      min_zoom: 13,
+      max_zoom: 16,
+      bounds: bounds(-93.5, 29.5, -93.35, 29.6),
+      is_active: true,
+    }),
+    overlayRoleRow,
+  ],
+  view: view({ zoom: 13 }),
+});
+expect(
+  overlayCellDecision.cells.length === 0 &&
+    overlayCellDecision.candidates.some(
+      (candidate) =>
+        candidate.archive_id === "ov-role" && candidate.verdict.includes("overlay archive"),
+    ),
+  "a role=overlay MLT row with the same band is never a composited chart cell (the trace names it)",
+);
+const overlayUnderlayDecision = decideMltBackdrop({
+  active: archiveInfo("harbour-mlt", {
+    tile_type: "mlt",
+    band: "general",
+    min_zoom: 0,
+    max_zoom: 16,
+    bounds: bounds(-93.5, 29.5, -93.35, 29.6),
+  }),
+  archives: [
+    coverage("harbour-mlt", {
+      tile_type: "mlt",
+      band: "harbour",
+      band_priority: 4,
+      min_zoom: 13,
+      max_zoom: 16,
+      bounds: bounds(-93.5, 29.5, -93.35, 29.6),
+      is_active: true,
+    }),
+    overlayRoleRow,
+  ],
+  view: view({ zoom: 11 }),
+});
+expect(
+  overlayUnderlayDecision.archive === null &&
+    overlayUnderlayDecision.candidates.some(
+      (candidate) =>
+        candidate.archive_id === "ov-role" && candidate.verdict.includes("overlay archive"),
+    ),
+  "a role=overlay MLT row is never the MLT underlay (the trace names it)",
+);
+expect(
+  CHART_OVERLAY_ADAPTERS.every(
+    (adapter) =>
+      Number.isFinite(adapter.minZoom) &&
+      adapter.minZoom < adapter.labelMinZoom &&
+      adapter.labelRole &&
+      (adapter.labelField === null || typeof adapter.labelField === "string"),
+  ) &&
+    CHART_OVERLAY_ADAPTERS.find((adapter) => adapter.id === "boem_blocks")?.labelField ===
+      "ac_label" &&
+    CHART_OVERLAY_ADAPTERS.find((adapter) => adapter.id === "usace_survey")?.labelField === null,
+  "every overlay adapter declares its draw floor, a label field (BOEM ac_label, USACE none) and a label role",
 );
 expect(
   planDisplay(baseInput({ overlays: [] })).planKey === planA.planKey &&

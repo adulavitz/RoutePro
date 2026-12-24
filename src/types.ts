@@ -167,6 +167,12 @@ export interface AppSettings {
   show_boem_blocks: boolean;
   /** Show the USACE survey overlay when a `usace-survey` archive is installed (inert until one is). */
   show_usace_survey: boolean;
+  /**
+   * Include installed specialty overlays in click-to-inspect — **off** by default.  The chart's own
+   * rows come first and an overlay never shadows the S-57 inspection underneath unless the operator
+   * opts in with this switch.
+   */
+  overlay_inspect: boolean;
   /** Boundary symbolisation: `plain` (as charted) or `symbolized` (dash-dot on the measured `bnd` flag). */
   boundary_style: BoundaryStyle;
   /** Point-symbol presentation — persisted, a documented no-op until a second sprite set exists. */
@@ -235,6 +241,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   show_data_accuracy_notes: true,
   show_boem_blocks: true,
   show_usace_survey: true,
+  overlay_inspect: false,
   boundary_style: "plain",
   point_symbol_style: "simplified",
   show_tide_stations: false,

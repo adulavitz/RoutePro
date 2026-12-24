@@ -99,6 +99,10 @@ pub const SHOW_DATA_ACCURACY_NOTES_DEFAULT: bool = true;
 /// decides whether that installed overlay draws.
 pub const SHOW_BOEM_BLOCKS_DEFAULT: bool = true;
 pub const SHOW_USACE_SURVEY_DEFAULT: bool = true;
+/// Click-to-inspect on specialty overlays — **off** by default.  The chart's own rows come first
+/// and an installed overlay never shadows the S-57 inspection underneath; the operator opts in to
+/// the overlay's own properties with this switch.
+pub const OVERLAY_INSPECT_DEFAULT: bool = false;
 /// Chart text group: important (regulatory / caution / limit) labels — on like its siblings.
 pub const TEXT_IMPORTANT_DEFAULT: bool = true;
 /// Tide / current station switches — declared **stubs**: no tide or current feed is wired, so both
@@ -267,6 +271,9 @@ pub struct AppSettings {
     /// Show the USACE survey overlay when a `usace-survey` archive is installed (inert until one
     /// is installed).
     pub show_usace_survey: bool,
+    /// Include installed specialty overlays in click-to-inspect (off by default: overlay features
+    /// never shadow or clutter the chart's own inspection unless the operator opts in).
+    pub overlay_inspect: bool,
     /// Boundary symbolisation: "plain" | "symbolized" (dash-dot on the measured `bnd` flag).
     pub boundary_style: String,
     /// Point-symbol presentation: "simplified" | "paper_chart" — persisted, a documented no-op
@@ -346,6 +353,7 @@ impl Default for AppSettings {
             show_data_accuracy_notes: SHOW_DATA_ACCURACY_NOTES_DEFAULT,
             show_boem_blocks: SHOW_BOEM_BLOCKS_DEFAULT,
             show_usace_survey: SHOW_USACE_SURVEY_DEFAULT,
+            overlay_inspect: OVERLAY_INSPECT_DEFAULT,
             boundary_style: BOUNDARY_STYLE_DEFAULT.to_string(),
             point_symbol_style: POINT_SYMBOL_STYLE_DEFAULT.to_string(),
             show_tide_stations: SHOW_TIDE_STATIONS_DEFAULT,
@@ -1213,13 +1221,17 @@ mod tests {
             serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy settings.json parses");
         assert!(parsed.show_boem_blocks, "the BOEM overlay is shown by default");
         assert!(parsed.show_usace_survey, "the USACE overlay is shown by default");
+        assert!(!parsed.overlay_inspect, "overlay inspection is off by default");
         let defaults = AppSettings::default();
         assert_eq!(defaults.show_boem_blocks, SHOW_BOEM_BLOCKS_DEFAULT);
         assert_eq!(defaults.show_usace_survey, SHOW_USACE_SURVEY_DEFAULT);
+        assert_eq!(defaults.overlay_inspect, OVERLAY_INSPECT_DEFAULT);
+        assert!(!OVERLAY_INSPECT_DEFAULT, "the default is off");
 
         let hidden = AppSettings {
             show_boem_blocks: false,
             show_usace_survey: false,
+            overlay_inspect: true,
             ..AppSettings::default()
         }
         .normalized();
@@ -1227,5 +1239,6 @@ mod tests {
         let reparsed: AppSettings = serde_json::from_str(&json).expect("settings reparse");
         assert!(!reparsed.show_boem_blocks);
         assert!(!reparsed.show_usace_survey);
+        assert!(reparsed.overlay_inspect, "the inspection switch round-trips");
     }
 }

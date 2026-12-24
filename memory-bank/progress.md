@@ -3007,3 +3007,19 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
       `git diff --check` clean.  No Rust change in this slice (Cargo green at `12101a5`).
 - **Owed:** the live drop/pick pass on the catalog modal, a real BOEM / USACE archive,
       `npm run tauri build`.
+
+- [x] **Chart role separation — Pass 2 + pan/zoom flash fixes (2026-12-23, on top of Pass 1 `b550463`).**
+      R2 role guards (`decideSwitch`, `pickChartForView`, `selectCompositedCells`, `decideMltBackdrop`,
+      `coverageFeatureCollection` / `buildChartStyle` / `planDisplay.coverageArchiveIds`,
+      `resolveOverlays` role+kind); R5 `overlay_inspect` (Rust/TS/settings mirror, toggle,
+      `includeOverlays` default off, `overlayControlsRef`); R6 adapter `minZoom` / `labelField` /
+      `labelMinZoom` / `labelRole`, `minzoom` + opacity ramps, `symbol` label layer,
+      `overlayLayerIds` / `overlayLabelLayerId`; Fix A/B/C + M1 (mid-load `getStyle()` undefined is
+      not drift; unchanged status not re-set; tier bump held in flight and re-bumped on failure);
+      M2/L1–L5/N1–N3 review fixes; scaffolding stripped, `readAppliedDisplay inconsistent` trace kept.
+- **Gates:** `cargo test --lib` 268 / 0 / 2; `cargo check --all-targets` 0 warnings; `tsc` 0;
+      `npm run build` exit 0 (166 modules, CSS 114.14 kB, JS 1,608.03 kB); `check:catalog` /
+      `check:display` / `check:view` / `check:telemetry` / `check:palette` / `check:tokens` 148/4 /
+      `check:symbols` / `check:settings` OK; `git diff --check` clean.
+- **Owed:** live `tauri:dev` seam check (overlays hidden, pan across a band/cell seam; inspect
+      toggle) and `npm run tauri build`.

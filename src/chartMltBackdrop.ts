@@ -203,7 +203,10 @@ export function decideMltBackdrop(input: MltBackdropInput): MltBackdropDecision 
   for (const row of archives) {
     if (row.archive_id === active.archive_id || row.tile_type !== "mlt") continue;
     let verdict: string | null = null;
-    if (!usableMltCoverageRow(row)) {
+    if (row.role === "overlay") {
+      // A specialty overlay (`ChartCoverage.role === "overlay"`) is never an underlay.
+      verdict = "overlay archive — never an underlay";
+    } else if (!usableMltCoverageRow(row)) {
       verdict = "bounds/zoom not finite";
     } else if (!coarserThan(row, active, activePriority)) {
       verdict = `not coarser (band ${row.band || "none"}, priority ${row.band_priority ?? "none"}, max z${row.max_zoom})`;

@@ -15,15 +15,16 @@
  *
  * Five rules:
  *
- *   1. **Chart source, composited same-band cells and installed overlays only.**  A hit on the
+ *   1. **Chart source and composited same-band cells only — overlays on request.**  A hit on the
  *      shipped `backdrop`, the 2-tier `mlt-backdrop` underlay or the coverage outline is not chart
  *      content this panel describes.  The active archive's `chart` source and the same-band cells
  *      composited beside it (`mlt-cell-<id>` — `chartComposite`) are the chart the operator is
  *      looking at; the foreground archive stays the one archive status and auto-switch follow.  An
- *      installed **specialty overlay** (BOEM lease blocks, USACE survey — `chartOverlays`) is
- *      inspected too: it is a separate installed archive drawn above the chart, so its features are
- *      real chart content the operator clicked; its source id is `overlay-<id>` and its rows carry
- *      the overlay's own source-layer.
+ *      installed **specialty overlay** (BOEM lease blocks, USACE survey — `chartOverlays`, source
+ *      id `overlay-<id>`) is admitted **only when the operator opts in** (`includeOverlays`, the
+ *      persisted `overlay_inspect` switch, off by default): by default overlay layers never shadow
+ *      or clutter the S-57 inspection underneath.  With the opt-in its rows carry the overlay's own
+ *      source-layer and sit after the chart rows in the rank order.
  *   2. **`pick_areas` is dropped.**  It re-uses the `areas` geometry, so keeping it would show
  *      every area twice.
  *   3. **Dedupe** on (source-layer, class, geometry) — one row per thing under the cursor, with the
@@ -127,12 +128,22 @@ export function parseS57Fact(raw: unknown): ChartInspectFact[] {
   return [{ key: "s57", value: text }];
 }
 
-/** Whether one hit is chart content this panel may show: the chart source, a composited same-band cell or an installed overlay. */
-export function isInspectableFeature(feature: InspectFeatureLike): boolean {
+/**
+ * Whether one hit is chart content this panel may show: the active chart source, a composited
+ * same-band cell — and an installed overlay **only when `includeOverlays`** (the operator's
+ * `overlay_inspect` opt-in; off by default, so an overlay never shadows the chart's inspection).
+ */
+export function isInspectableFeature(
+  feature: InspectFeatureLike,
+  includeOverlays = false,
+): boolean {
   const source = feature.source ?? "";
   const chartSource =
     source === CHART_INSPECT_SOURCE || source.startsWith(COMPOSITED_CELL_SOURCE_PREFIX);
-  if (!chartSource && !isOverlaySourceId(source)) return false;
+  if (!chartSource) {
+    if (!isOverlaySourceId(source)) return false;
+    if (!includeOverlays) return false;
+  }
   const layer = feature.sourceLayer ?? "";
   if (layer === "") return false;
   return !INSPECT_EXCLUDED_SOURCE_LAYERS.includes(layer);
@@ -191,15 +202,17 @@ export function formatInspectFact(
 }
 
 /**
- * Reduces `queryRenderedFeatures` output for the panel: chart content only, `pick_areas` dropped,
- * ordered by the caller's source rank when one is given (so the active chart wins a dedupe tie and
- * the composited cells follow in plan order), deduplicated on (source-layer, class, geometry),
- * capped.
+ * Reduces `queryRenderedFeatures` output for the panel: chart content only (plus installed overlays
+ * when `includeOverlays` — the operator's `overlay_inspect` opt-in, off by default), `pick_areas`
+ * dropped, ordered by the caller's source rank when one is given (so the active chart wins a dedupe
+ * tie, the composited cells follow in plan order and overlays stay last), deduplicated on
+ * (source-layer, class, geometry), capped.
  */
 export function inspectRows(
   features: ReadonlyArray<InspectFeatureLike>,
   maxRows: number = MAX_INSPECT_ROWS,
   rankOf?: (source: string) => number,
+  includeOverlays = false,
 ): ChartInspectRow[] {
   const limit =
     Number.isFinite(maxRows) && maxRows > 0 ? Math.floor(maxRows) : MAX_INSPECT_ROWS;
@@ -209,7 +222,7 @@ export function inspectRows(
   const rows: ChartInspectRow[] = [];
   const seen = new Set<string>();
   for (const feature of ordered) {
-    if (!isInspectableFeature(feature)) continue;
+    if (!isInspectableFeature(feature, includeOverlays)) continue;
     const sourceLayer = String(feature.sourceLayer ?? "");
     const properties = feature.properties ?? {};
     const className = formatInspectValue(properties.class);
@@ -244,8 +257,9 @@ export function inspectAt(
   point: { longitude: number; latitude: number },
   zoom: number,
   rankOf?: (source: string) => number,
+  includeOverlays = false,
 ): ChartInspectResult {
-  const rows = inspectRows(features, MAX_INSPECT_ROWS, rankOf);
+  const rows = inspectRows(features, MAX_INSPECT_ROWS, rankOf, includeOverlays);
   return {
     rows,
     dropped: features.length - rows.length,

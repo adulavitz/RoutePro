@@ -74,6 +74,10 @@ export interface SetupChartArchive {
   overlays: ReadonlyArray<ChartOverlayResolution>;
   /** Persists an overlay's visibility switch (inert while no archive of its kind is installed). */
   onOverlayVisibilityChange: (id: ChartOverlayId, next: boolean) => void;
+  /** Persisted `overlay_inspect`: include installed overlays in click-to-inspect (off by default). */
+  overlayInspect: boolean;
+  /** Persists the click-to-inspect opt-in for specialty overlays. */
+  onOverlayInspectChange: (next: boolean) => void;
 }
 
 /**
@@ -85,6 +89,8 @@ export interface SetupChartArchive {
 function overlayRows(
   overlays: ReadonlyArray<ChartOverlayResolution>,
   onOverlayVisibilityChange: (id: ChartOverlayId, next: boolean) => void,
+  overlayInspect: boolean,
+  onOverlayInspectChange: (next: boolean) => void,
 ) {
   return (
     <>
@@ -119,6 +125,20 @@ function overlayRows(
             />
           ),
         )}
+        {/* Click-to-inspect opt-in: off by default, so an installed overlay never shadows or
+            clutters the chart's own S-57 inspection underneath; on, its features join the rows
+            after the chart rows. */}
+        <Toggle
+          title="Inspect overlays on click"
+          info={
+            <SetupInfoPopover
+              title="Inspect overlays on click"
+              detail="Off by default: a click returns the chart's own rows only, so an overlay never shadows or clutters the S-57 inspection underneath. On: an installed overlay's own features join the rows, after the chart rows, with the overlay's source-layer and properties."
+            />
+          }
+          checked={overlayInspect}
+          onChange={onOverlayInspectChange}
+        />
       </ToggleList>
       <p className="ui-hint">
         Overlays are separate installed archives drawn above the chart and inspected on click. A
@@ -230,6 +250,8 @@ export function SetupChartsSection({
   onConversionAutoChange,
   overlays,
   onOverlayVisibilityChange,
+  overlayInspect,
+  onOverlayInspectChange,
 }: SetupChartsSectionProps) {
   if (active === null) {
     return (
@@ -249,7 +271,7 @@ export function SetupChartsSection({
           conversionAuto={conversionAuto}
           onConversionAutoChange={onConversionAutoChange}
         />
-        {overlayRows(overlays, onOverlayVisibilityChange)}
+        {overlayRows(overlays, onOverlayVisibilityChange, overlayInspect, onOverlayInspectChange)}
       </div>
     );
   }
@@ -355,7 +377,7 @@ export function SetupChartsSection({
         onConversionAutoChange={onConversionAutoChange}
       />
 
-      {overlayRows(overlays, onOverlayVisibilityChange)}
+      {overlayRows(overlays, onOverlayVisibilityChange, overlayInspect, onOverlayInspectChange)}
     </div>
   );
 }

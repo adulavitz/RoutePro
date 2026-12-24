@@ -1,7 +1,36 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Specialty drop zone on the catalog modal (2026-12-23).**
+- **HEAD (this commit) — Chart role separation (Pass 1 `b550463` + Pass 2), pan/zoom flash fixes, overlay labels (2026-12-23).**
+  **Pass 1 (`b550463`):** `chart_manifest.rs` `CHART_ROLES` / `chart_role_for`; `ChartCoverage.role` +
+  `ChartStatus.active_role` (derived, no migration); `activate_external` refuses a picked overlay
+  archive (specialty-drop-zone sentence, zero writes, +1 test); overlay visibility is
+  `layout.visibility` (R4: `installedOverlays`, `overlayVisibilityKey`, `applyOverlayVisibility` /
+  `overlayVisibilityFromMap`, `DisplayDiff.layoutOnly`, `overlayKey` effect trigger).  **Pass 2:**
+  R2 — `decideSwitch` / `pickChartForView` / `selectCompositedCells` / `decideMltBackdrop` /
+  `coverageFeatureCollection` + `buildChartStyle` + `planDisplay.coverageArchiveIds` key off
+  `role === "overlay"`; `resolveOverlays` requires `role === "overlay"` AND the adapter `kind`.
+  R5 — persisted `overlay_inspect` (Rust `#[serde(default)]` false, no migration, mirrored TS),
+  `includeOverlays = false` in `isInspectableFeature` / `inspectRows` / `inspectAt`, compact Toggle
+  "Inspect overlays on click" in the Charts overlay group, `overlayControlsRef` in ChartView.
+  R6 — adapter `minZoom` / `labelField` (`ac_label` BOEM, `null` USACE) / `labelMinZoom` / `labelRole`;
+  `minzoom` + opacity ramps (0.06→0.18 fill, 0.25→0.9 outline by z8); `symbol` label layer
+  (`coalesce(ac_label, AC_LAB)`, `text-allow-overlap: false`, `text-optional: true`);
+  `overlayLabelLayerId` + `overlayLayerIds` are the one id source.  **Flash fixes:** MapLibre
+  `Style.serialize()` returns `undefined` while `!_loaded` → `readAppliedDisplay` read an empty
+  structure → false `archive`/`reconcile` rebuild → double flash.  Fix A (`if (!style) return tracked
+  ?? UNTRACKED`), Fix B (`sameChartStatus` / `stableJson` gates `syncChartStatus`, `statusRef` updated
+  eagerly, `onChartChanged` routed through it), Fix C (tier bump held while `autoSwitchTargetRef` is
+  set, and M1 re-bumps when the switch did not land).  Diagnostics: `setStyle` / `symbol refresh`
+  traces are `logDebug` with no planKey dump; the `readAppliedDisplay inconsistent` drift trace stays;
+  `traceStamp` / `styleRebuildCount` / `effectDepsRef` / `lastRebuildAtRef` / `settleSeqRef` stripped.
+  Gates: `cargo test --lib` **268 passed / 0 failed / 2 ignored**; `cargo check --all-targets` 0
+  warnings; `tsc` 0; `npm run build` exit 0 (166 modules, CSS 114.14 kB, JS 1,608.03 kB);
+  `check:catalog` / `check:display` / `check:view` / `check:telemetry` / `check:palette` /
+  `check:tokens` 148/4 / `check:symbols` / `check:settings` OK; `git diff --check` clean.  Report
+  `tile-sandbox-eval/38-chart-role-pass2-flash-review.md`.  Owed: live `tauri:dev` seam check +
+  `npm run tauri build`.
+- **Prior HEAD `32a3c7f` — Specialty drop zone on the catalog modal (2026-12-23).**
   New `src/fileDrop.ts`: `useFileDropZone({ onDrop, enabled, onBlocked })` → `{ zoneRef, dragActive }` —
   the one rect-gated `safeDragDrop` wrapper (event `position` ÷ `devicePixelRatio` against the zone's
   `getBoundingClientRect()`), shared by the catalog modal and the specialty panel (Rule 12).

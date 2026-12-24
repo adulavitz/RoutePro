@@ -1417,6 +1417,46 @@ if (
 ) {
   fail("settings.rs and src/types.ts must both carry the overlay visibility switches");
 }
+// R5 — the click-to-inspect opt-in: persisted (`overlay_inspect`, default off, no migration), mirrored
+// Rust↔TS, with its compact Toggle in the Charts overlay group; the click handler reads it through
+// the ref the once-subscribed map listener can see.
+if (
+  !settingsRs.includes("pub overlay_inspect: bool") ||
+  !settingsRs.includes("pub const OVERLAY_INSPECT_DEFAULT: bool = false;") ||
+  !typesTs.includes("overlay_inspect: boolean;") ||
+  !typesTs.includes("overlay_inspect: false,")
+) {
+  fail("settings.rs and src/types.ts must carry `overlay_inspect` (default false)");
+}
+for (const needle of [
+  'title="Inspect overlays on click"',
+  "overlayInspect",
+  "onOverlayInspectChange",
+  "checked={overlayInspect}",
+]) {
+  if (!chartsSection.includes(needle)) {
+    fail(`SetupChartsSection.tsx must carry the overlay inspection toggle (${needle})`);
+  }
+}
+for (const needle of [
+  "function changeOverlayInspect(next: boolean): void {",
+  "inspect: settings.overlay_inspect",
+  "onInspectChange: changeOverlayInspect",
+]) {
+  if (!appTsx.includes(needle)) {
+    fail(`App.tsx must persist the overlay inspection switch (${needle})`);
+  }
+}
+for (const needle of [
+  "const overlayControlsRef = useRef(overlays);",
+  "overlayControlsRef.current.inspect",
+  "overlayInspect: overlays.inspect",
+  "onOverlayInspectChange: overlays.onInspectChange",
+]) {
+  if (!chartView.includes(needle)) {
+    fail(`ChartView.tsx must read the overlay inspection opt-in and pass its switch down (${needle})`);
+  }
+}
 
 if (problems.length > 0) {
   console.error("Chart telemetry FAILED:");

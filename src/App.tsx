@@ -354,6 +354,21 @@ function Dashboard() {
   }
 
   /**
+   * Persists the click-to-inspect opt-in (`overlay_inspect`, off by default): with it off a click
+   * returns only the chart's own rows; with it on an installed overlay's features join them, after
+   * the chart rows.  The acknowledgement says which.
+   */
+  function changeOverlayInspect(next: boolean): void {
+    if (next === settingsRef.current.overlay_inspect) return;
+    void saveSettings(
+      { overlay_inspect: next },
+      next
+        ? "Overlay inspection on — a click now also returns installed overlay features, after the chart rows."
+        : "Overlay inspection off — a click returns the chart's own features only.",
+    );
+  }
+
+  /**
    * Persists a tide / current station switch (the Tides & Currents stubs).  No feed is wired, so
    * the acknowledgement says so rather than implying the chart changed.
    */
@@ -486,6 +501,8 @@ function Dashboard() {
             overlays={{
               visibility: overlayVisibilityFromSettings(settings),
               onVisibilityChange: changeOverlayVisibility,
+              inspect: settings.overlay_inspect,
+              onInspectChange: changeOverlayInspect,
             }}
             stylePreset={stylePreset}
             onStylePresetChange={changeStylePreset}

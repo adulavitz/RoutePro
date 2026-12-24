@@ -3932,3 +3932,30 @@
   266 passed / 0 failed / 2 ignored, 0 warnings).  Report
   `tile-sandbox-eval/37-specialty-drop-zone-catalog-review.md`.
 - **Not verified:** the live drop / pick pass on the catalog modal and `npm run tauri build`.
+
+## [2026-12-23] Chart Role Separation (Pass 2), Pan/Zoom Flash Fixes and Overlay Labels
+- **Decision:** every viewport selector keys off `ChartCoverage.role === "overlay"` (derived in Rust
+  from `kind`, never stored) — `decideSwitch`, `pickChartForView`, `selectCompositedCells`,
+  `decideMltBackdrop`, and the chart-coverage source/plan ids; `resolveOverlays` additionally
+  requires the adapter kind.  Overlay archives are never outlined as chart coverage.
+- **Decision:** click-to-inspect defaults to the chart only; `overlay_inspect` (persisted, default
+  `false`, `#[serde(default)]`, no migration) opts an installed overlay's features into the rows,
+  ranked after the chart rows.  The toggle lives in the Charts overlay group.
+- **Decision:** overlay layers carry `minzoom` (adapter `minZoom`), an opacity ramp into
+  `OVERLAY_RAMP_FULL_ZOOM`, and a collision-aware `symbol` label layer where the adapter declares a
+  `labelField` (`ac_label` for BOEM, `null` for USACE) — `overlayLayerIds` / `overlayLabelLayerId`
+  are the one id source the builder and the visibility switch share.
+- **Decision:** an absent style (`map.getStyle()` is `undefined` while MapLibre `!_loaded`) is "not
+  measurable", not an empty structure: `readAppliedDisplay` returns the tracked identity (Fix A).
+  An unchanged status refresh does not call `setStatus` (Fix B), the tier bump is held while an
+  auto-switch is in flight (Fix C) and re-bumped when the switch did not land (M1).
+- **Decision:** the rebuild trace is `logDebug` and never prints the structural planKey (it embeds
+  every installed coverage archive id); only the `readAppliedDisplay inconsistent` drift trace stays.
+- **Rationale:** after `b550463` a pan/zoom with hidden overlays flashed once per real rebuild and
+  twice when a mid-load effect re-run read an empty style as drift — a false reconcile.  The fixes
+  remove the false rebuild without changing the intended one-rebuild-per-archive/cell change.
+- **Verification:** `cargo test --lib` 268 / 0 / 2; `cargo check --all-targets` 0 warnings;
+  `tsc` 0; `npm run build` exit 0; `check:catalog` / `check:display` / `check:view` /
+  `check:telemetry` / `check:palette` / `check:tokens` / `check:symbols` / `check:settings` OK;
+  `git diff --check` clean.  Report `tile-sandbox-eval/38-chart-role-pass2-flash-review.md`.
+- **Not verified:** live `tauri:dev` seam check and `npm run tauri build`.

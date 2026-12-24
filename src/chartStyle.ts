@@ -57,6 +57,10 @@ import { compositedCellLayerPrefix, compositedCellSourceId } from "./chartCompos
 import { usableMltCoverageRow } from "./chartMltBackdrop";
 import {
   OVERLAY_FILL_OPACITY,
+  OVERLAY_LINE_OPACITY,
+  OVERLAY_LOW_ZOOM_FILL_OPACITY,
+  OVERLAY_LOW_ZOOM_LINE_OPACITY,
+  OVERLAY_RAMP_FULL_ZOOM,
   type ChartOverlayAdapter,
   type ChartOverlayLayer,
 } from "./chartOverlays";
@@ -654,28 +658,33 @@ function symbolMarkLayers(): ChartStyle["layers"] {
 }
 
 /**
- * One GeoJSON polygon per installed archive's coverage, for the outline layers.
+ * One GeoJSON polygon per installed **chart** archive's coverage, for the outline layers.
  *
  * Pure over the mirror in `src/types.ts`; the outline's numbers are the archive's own header bounds,
  * which are the same numbers the chart source uses as its `bounds` — alignment by construction.
+ * A specialty overlay (`ChartCoverage.role === "overlay"`) is not chart coverage: its extent is
+ * never outlined as a chart archive (its own tiles draw its outline) — the role is the one
+ * discriminator, never a kind or an archive id.
  */
 export function coverageFeatureCollection(coverage: ChartCoverage[]): GeoJsonSourceData {
   return {
     type: "FeatureCollection",
-    features: coverage.map((row) => ({
-      type: "Feature" as const,
-      properties: {
-        archive_id: row.archive_id,
-        title: row.title,
-        is_active: row.is_active,
-        min_zoom: row.min_zoom,
-        max_zoom: row.max_zoom,
-      },
-      geometry: {
-        type: "Polygon" as const,
-        coordinates: [boundsRing(row.bounds)],
-      },
-    })),
+    features: coverage
+      .filter((row) => row.role !== "overlay")
+      .map((row) => ({
+        type: "Feature" as const,
+        properties: {
+          archive_id: row.archive_id,
+          title: row.title,
+          is_active: row.is_active,
+          min_zoom: row.min_zoom,
+          max_zoom: row.max_zoom,
+        },
+        geometry: {
+          type: "Polygon" as const,
+          coordinates: [boundsRing(row.bounds)],
+        },
+      })),
   };
 }
 
@@ -1194,10 +1203,14 @@ export function buildChartStyle(
     );
   }
 
-  if (coverage.length > 0) {
+  // Chart coverage only: an installed specialty overlay (`role === "overlay"`) is never outlined as
+  // a chart archive, and an overlay-only inventory has no coverage source at all — the plan's
+  // `coverageArchiveIds` is filtered by the same role, so the measured source and the plan agree.
+  const chartCoverage = coverage.filter((row) => row.role !== "overlay");
+  if (chartCoverage.length > 0) {
     sources["chart-coverage"] = {
       type: "geojson",
-      data: coverageFeatureCollection(coverage),
+      data: coverageFeatureCollection(chartCoverage),
     };
     slotLayers[CHART_STYLE_SLOTS.overlayVectors].push(
       {
@@ -1243,40 +1256,57 @@ export function buildChartStyle(
   return { version: 8, glyphs: CHART_GLYPHS_URL, sources, layers };
 }
 
-/**
- * The MapLibre layer ids one overlay adapter draws: its translucent fill and its outline.  The one
- * list `overlaySourceAndLayers` builds and `chartDisplayApply.applyOverlayVisibility` flips through
- * `setLayoutProperty` — so the builder and the visibility switch can never name a different set.
- */
-export function overlayLayerIds(adapter: ChartOverlayAdapter): string[] {
-  return [`${adapter.layerPrefix}fill`, `${adapter.layerPrefix}outline`];
+/** The paired label layer's id — one helper, so the builder and `overlayLayerIds` cannot drift. */
+export function overlayLabelLayerId(adapter: ChartOverlayAdapter): string {
+  return `${adapter.layerPrefix}label`;
 }
 
 /**
- * One installed overlay archive → its MapLibre source and the two layers that draw it (the
- * specialty overlay seam, `chartOverlays.ts`).
+ * The MapLibre layer ids one overlay adapter draws: its translucent fill, its outline, and — when
+ * the adapter declares a `labelField` — the paired label layer.  The one list
+ * `overlaySourceAndLayers` builds (through the same helpers) and
+ * `chartDisplayApply.applyOverlayVisibility` flips through `setLayoutProperty` — so the builder and
+ * the visibility switch can never name a different set.
+ */
+export function overlayLayerIds(adapter: ChartOverlayAdapter): string[] {
+  const ids = [`${adapter.layerPrefix}fill`, `${adapter.layerPrefix}outline`];
+  if (adapter.labelField !== null) ids.push(overlayLabelLayerId(adapter));
+  return ids;
+}
+
+/**
+ * One installed overlay archive → its MapLibre source and the layers that draw it (the specialty
+ * overlay seam, `chartOverlays.ts`).
  *
  * The source is a vector source addressed by the overlay archive's own id, so the tile protocol
  * answers it through the same `installed_tile` path as any installed archive — no second server,
  * no second protocol.  `vectorSourceEncoding` reads the archive's `tile_type`, so an MVT overlay
  * carries no `encoding` key and an MLT overlay declares its own (the same encoder seam the chart
- * and the backdrop use).  The two layers are a translucent fill (the chart reads through) and an
- * outline, both on the adapter's declared source-layer, both in the adapter's palette roles.
+ * and the backdrop use).
+ *
+ * **Legibility at every zoom.**  Every layer carries the adapter's draw floor as its `minzoom`
+ * (below it the overlay is not drawn at all — the wide view stays the chart's), and the fill and
+ * outline opacities are `interpolate` ramps from the low-zoom values up to full strength by
+ * `OVERLAY_RAMP_FULL_ZOOM`, so a Gulf-wide view does not drown the soundings.  An adapter with a
+ * `labelField` (BOEM lease blocks: `ac_label`) also gets a `symbol` layer at `labelMinZoom` with
+ * `text-allow-overlap: false` (collision-aware, never stacked over the chart's own labels) and
+ * `text-optional: true`, reading the palette's text role with the scheme-calibrated halo.
  *
  * **Visibility is `layout.visibility`, not presence.**  Every installed overlay keeps its source
  * and its layers in the style; a hidden one carries `"none"`, so showing or hiding it is a
  * `setLayoutProperty` on these layers (`chartDisplayApply.applyOverlayVisibility`) — no `setStyle`,
  * no tile reload, no camera move.
  *
- * The source is `overlay-<id>` and the layers are `overlay-<id>-fill` / `overlay-<id>-outline`,
- * so nothing here can collide with `chart`, `mlt-backdrop`, `backdrop`, `chart-coverage` or any
- * `mlt-*` layer.
+ * The source is `overlay-<id>` and the layers are `overlay-<id>-fill` / `overlay-<id>-outline` /
+ * `overlay-<id>-label`, so nothing here can collide with `chart`, `mlt-backdrop`, `backdrop`,
+ * `chart-coverage` or any `mlt-*` layer.
  */
 function overlaySourceAndLayers(
   overlay: ChartOverlayLayer,
   palette: ChartPalette,
 ): { source: ChartStyle["sources"]; layers: ChartStyle["layers"] } {
   const { adapter, archive } = overlay;
+  // The ids come from the same helpers `overlayLayerIds` returns — never a second spelling.
   const [fillId, outlineId] = overlayLayerIds(adapter);
   const visibility = overlay.visible ? "visible" : "none";
   const source: ChartStyle["sources"] = {
@@ -1295,10 +1325,19 @@ function overlaySourceAndLayers(
       type: "fill",
       source: adapter.sourceId,
       "source-layer": adapter.sourceLayer,
+      minzoom: adapter.minZoom,
       layout: { visibility },
       paint: {
         "fill-color": palette[adapter.fillRole],
-        "fill-opacity": OVERLAY_FILL_OPACITY,
+        "fill-opacity": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          adapter.minZoom,
+          OVERLAY_LOW_ZOOM_FILL_OPACITY,
+          OVERLAY_RAMP_FULL_ZOOM,
+          OVERLAY_FILL_OPACITY,
+        ],
         "fill-outline-color": palette[adapter.lineRole],
       },
     },
@@ -1307,14 +1346,54 @@ function overlaySourceAndLayers(
       type: "line",
       source: adapter.sourceId,
       "source-layer": adapter.sourceLayer,
+      minzoom: adapter.minZoom,
       layout: { visibility },
       paint: {
         "line-color": palette[adapter.lineRole],
         "line-width": 1.4,
-        "line-opacity": 0.9,
+        "line-opacity": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          adapter.minZoom,
+          OVERLAY_LOW_ZOOM_LINE_OPACITY,
+          OVERLAY_RAMP_FULL_ZOOM,
+          OVERLAY_LINE_OPACITY,
+        ],
       },
     },
   ];
+  if (adapter.labelField !== null) {
+    // The paired label layer: collision-aware (`text-allow-overlap: false`) and droppable, so a
+    // lease-block label never paints over a chart label or another block's name.  The archive's
+    // own property casing is tried first, then the upper-case twin — a baked archive may carry
+    // `ac_label` or `AC_LAB`, and a case difference must not leave the labels blank.
+    const label = adapter.labelField;
+    layers.push({
+      id: overlayLabelLayerId(adapter),
+      type: "symbol",
+      source: adapter.sourceId,
+      "source-layer": adapter.sourceLayer,
+      minzoom: adapter.labelMinZoom,
+      layout: {
+        visibility,
+        "text-field": [
+          "coalesce",
+          ["get", label],
+          ["get", label.toUpperCase()],
+        ] as ChartTextField,
+        "text-font": [CHART_FONT_STACK],
+        "text-size": 11,
+        "text-allow-overlap": false,
+        "text-optional": true,
+      },
+      paint: {
+        "text-color": palette[adapter.labelRole],
+        "text-halo-color": haloFor(palette),
+        "text-halo-width": 1.2,
+      },
+    });
+  }
   return { source, layers };
 }
 

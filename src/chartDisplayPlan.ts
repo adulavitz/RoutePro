@@ -36,7 +36,6 @@
  */
 import { pickMltBackdrop } from "./chartMltBackdrop.ts";
 import { compositedCellSourceId, selectCompositedCells } from "./chartComposite.ts";
-import { isOverlayArchiveKind } from "./chartOverlays.ts";
 import { pickChartForView } from "./chartViewSwitch.ts";
 import {
   DEFAULT_CHART_PRESET,
@@ -465,10 +464,11 @@ function decideSwitch(
       keepView,
     };
   }
-  // Only chart archives compete for the active slot: an installed specialty overlay
-  // (`boem-blocks` / `usace-survey`) is drawn above the chart and is never the chart the view
-  // follows — the Rust store refuses to activate one, and the viewport pick must not propose it.
-  const chartArchives = input.archives.filter((row) => !isOverlayArchiveKind(row.kind));
+  // Only **navigation** archives compete for the active slot: a specialty overlay
+  // (`ChartCoverage.role === "overlay"` — BOEM lease blocks, USACE survey) is drawn above the chart
+  // and never takes part in viewport control — the Rust store refuses to activate one, and the
+  // viewport pick must not propose it.  The role is the one discriminator, never a kind or an id.
+  const chartArchives = input.archives.filter((row) => row.role !== "overlay");
   if (chartArchives.length === 0) {
     return {
       action: "none",
@@ -555,7 +555,14 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
     current: input.compositedCellIds,
   }).cells.map((cell) => cell.archive_id);
   const backdropArchiveId = input.backdrop?.archive_id ?? null;
-  const coverageArchiveIds = uniqueSorted(input.archives.map((archive) => archive.archive_id));
+  // Chart coverage only: an overlay row (`role === "overlay"`) is never outlined as a chart archive,
+  // and `chartStyle` filters the `chart-coverage` source by the same role — so the measured source
+  // ids and this plan agree.
+  const coverageArchiveIds = uniqueSorted(
+    input.archives
+      .filter((archive) => archive.role !== "overlay")
+      .map((archive) => archive.archive_id),
+  );
   const scheme = input.display.scheme;
   const stylePreset = normalizeChartPreset(input.stylePreset ?? DEFAULT_CHART_PRESET);
   const coverageState = coverageStateForView(input.view, input.active);

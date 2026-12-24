@@ -95,6 +95,10 @@ import {
   DEFAULT_OVERLAY_VISIBILITY,
   OVERLAY_FILL_OPACITY,
   OVERLAY_INSPECT_SOURCES,
+  OVERLAY_LINE_OPACITY,
+  OVERLAY_LOW_ZOOM_FILL_OPACITY,
+  OVERLAY_LOW_ZOOM_LINE_OPACITY,
+  OVERLAY_RAMP_FULL_ZOOM,
   activeOverlays,
   installedOverlays,
   isOverlayArchiveKind,
@@ -2467,6 +2471,7 @@ const overlayCoverage = (archiveId, kind) => ({
   archive_id: archiveId,
   title: `Overlay ${archiveId}`,
   kind,
+  role: "overlay",
   tile_type: "mvt",
   bounds: { min_longitude: -98, min_latitude: 25, max_longitude: -88, max_latitude: 30 },
   min_zoom: 6,
@@ -2515,27 +2520,42 @@ expect(
   CHART_INSPECT_SOURCE === "chart" &&
     isInspectableFeature({ source: "chart", sourceLayer: "lines" }) &&
     isInspectableFeature({ source: "mlt-cell-89c13976bd8419cf", sourceLayer: "lines" }) &&
-    isInspectableFeature({ source: "overlay-boem_blocks", sourceLayer: "boem_blocks" }) &&
-    isInspectableFeature({ source: "overlay-usace_survey", sourceLayer: "usace_survey" }) &&
-    !isInspectableFeature({ source: "mlt-backdrop", sourceLayer: "lines" }) &&
-    !isInspectableFeature({ source: "backdrop", sourceLayer: "land" }) &&
-    !isInspectableFeature({ source: "chart-coverage", sourceLayer: "coverage" }) &&
-    !isInspectableFeature({ source: "overlay-unregistered", sourceLayer: "boem_blocks" }),
-  "CHART_INSPECT_SOURCE stays \"chart\"; the composited cells and an overlay's own source are inspectable and nothing else becomes so",
+    // R5: an overlay's own source is admitted only when the caller opted in (`includeOverlays`,
+    // the persisted `overlay_inspect` switch — off by default).
+    !isInspectableFeature({ source: "overlay-boem_blocks", sourceLayer: "boem_blocks" }) &&
+    !isInspectableFeature({ source: "overlay-usace_survey", sourceLayer: "usace_survey" }) &&
+    isInspectableFeature({ source: "overlay-boem_blocks", sourceLayer: "boem_blocks" }, true) &&
+    isInspectableFeature({ source: "overlay-usace_survey", sourceLayer: "usace_survey" }, true) &&
+    !isInspectableFeature({ source: "mlt-backdrop", sourceLayer: "lines" }, true) &&
+    !isInspectableFeature({ source: "backdrop", sourceLayer: "land" }, true) &&
+    !isInspectableFeature({ source: "chart-coverage", sourceLayer: "coverage" }, true) &&
+    !isInspectableFeature({ source: "overlay-unregistered", sourceLayer: "boem_blocks" }, true),
+  "CHART_INSPECT_SOURCE stays \"chart\"; the composited cells are inspectable, an overlay's own source only when the operator opted in, and nothing else becomes so",
 );
 const overlayInspectHits = [
   { source: "chart", sourceLayer: "soundings", geometry: { type: "Point" }, properties: { class: "SOUNDG", depth: 12.3 } },
   { source: "overlay-boem_blocks", sourceLayer: "boem_blocks", geometry: { type: "Polygon" }, properties: { block: "N1", royalty: 0.125 } },
   { source: "mlt-backdrop", sourceLayer: "lines", geometry: { type: "LineString" }, properties: { class: "COALNE" } },
 ];
-const overlayInspectRows = inspectRows(overlayInspectHits);
+// Default: chart rows only — the overlay never shadows or clutters the S-57 inspection.
+const overlayInspectDefault = inspectRows(overlayInspectHits);
+expect(
+  overlayInspectDefault.length === 1 &&
+    overlayInspectDefault[0].source_layer === "soundings" &&
+    inspectAt(overlayInspectHits, { longitude: -90, latitude: 29 }, 12).dropped === 2,
+  "by default a click returns the chart's own rows only — the overlay and the underlay are both dropped",
+);
+// Opt-in (`overlay_inspect`): the overlay's rows join, after the chart rows in the rank order.
+const overlayInspectRows = inspectRows(overlayInspectHits, undefined, undefined, true);
 expect(
   overlayInspectRows.length === 2 &&
     overlayInspectRows[0].source_layer === "soundings" &&
     overlayInspectRows[1].source_layer === "boem_blocks" &&
     overlayInspectRows[1].properties.some((fact) => fact.key === "block" && fact.value === "N1") &&
-    inspectAt(overlayInspectHits, { longitude: -90, latitude: 29 }, 12).dropped === 1,
-  "a click returns the chart rows plus the overlay rows (its own source-layer and properties), still dropping the underlay",
+    inspectAt(overlayInspectHits, { longitude: -90, latitude: 29 }, 12, undefined, true).dropped === 1 &&
+    inspectRows(overlayInspectHits, undefined, compositedInspectRank([]), true)[0].source_layer ===
+      "soundings",
+  "with overlay inspection on, a click returns the chart rows plus the overlay rows (ranked after the chart), still dropping the underlay",
 );
 expect(
   JSON.stringify(resolveOverlays([], DEFAULT_OVERLAY_VISIBILITY).map((r) => r.state)) ===
@@ -2597,19 +2617,63 @@ expect(
     CHART_OVERLAY_ADAPTERS.every((a) => a.fillRole && a.lineRole),
   "an overlay is a translucent fill (the chart reads through) plus an outline, in palette roles",
 );
+// R6: legibility at every zoom — a draw floor, a faint low-zoom end of the opacity ramp, a label
+// field (BOEM `ac_label`; USACE declares none), a label zoom above the draw floor and a label role.
+expect(
+  OVERLAY_LOW_ZOOM_FILL_OPACITY > 0 &&
+    OVERLAY_LOW_ZOOM_FILL_OPACITY < OVERLAY_FILL_OPACITY &&
+    OVERLAY_LOW_ZOOM_LINE_OPACITY > 0 &&
+    OVERLAY_LOW_ZOOM_LINE_OPACITY < OVERLAY_LINE_OPACITY &&
+    OVERLAY_RAMP_FULL_ZOOM > 0 &&
+    CHART_OVERLAY_ADAPTERS.every(
+      (a) =>
+        Number.isFinite(a.minZoom) &&
+        a.minZoom < OVERLAY_RAMP_FULL_ZOOM &&
+        a.minZoom < a.labelMinZoom &&
+        a.labelMinZoom >= OVERLAY_RAMP_FULL_ZOOM &&
+        a.labelRole &&
+        (a.labelField === null || typeof a.labelField === "string"),
+    ) &&
+    CHART_OVERLAY_ADAPTERS.find((a) => a.id === "boem_blocks")?.labelField === "ac_label" &&
+    CHART_OVERLAY_ADAPTERS.find((a) => a.id === "usace_survey")?.labelField === null,
+  "every overlay adapter declares a draw floor below its label zoom, a label field (BOEM ac_label, USACE none) and a label role, and the low-zoom opacity ramp sits under the full opacity",
+);
 expect(
   styleModule.includes("overlaySourceAndLayers(") &&
     styleModule.includes("OVERLAY_FILL_OPACITY") &&
     styleModule.includes("slotLayers[CHART_STYLE_SLOTS.overlayVectors].push(...built.layers)") &&
     styleModule.includes("export function overlayLayerIds(adapter: ChartOverlayAdapter): string[]") &&
+    styleModule.includes("export function overlayLabelLayerId(adapter: ChartOverlayAdapter): string") &&
+    styleModule.includes("if (adapter.labelField !== null) ids.push(overlayLabelLayerId(adapter));") &&
     styleModule.includes("const [fillId, outlineId] = overlayLayerIds(adapter);") &&
+    styleModule.includes("id: fillId,") &&
+    styleModule.includes("id: outlineId,") &&
+    styleModule.includes("id: overlayLabelLayerId(adapter),") &&
     styleModule.includes("...vectorSourceEncoding({ tile_type: archive.tile_type })") &&
     styleModule.includes("overlays: ReadonlyArray<ChartOverlayLayer> = []") &&
     // R4: visibility is `layout.visibility` on both layers — the source stays in the style either
     // way and the ids come from the one `overlayLayerIds` list the apply step flips.
     styleModule.includes('const visibility = overlay.visible ? "visible" : "none";') &&
-    (styleModule.match(/layout: { visibility }/g) ?? []).length === 2,
-  "buildChartStyle composes the overlays into the overlay-vectors slot from namespaced ids with the archive's own tile encoding, and visibility is layout.visibility on both layers",
+    (styleModule.match(/layout: { visibility }/g) ?? []).length === 2 &&
+    // R6: the draw floor, the low-zoom ramp and the paired collision-aware label layer.
+    styleModule.includes("minzoom: adapter.minZoom") &&
+    styleModule.includes("minzoom: adapter.labelMinZoom") &&
+    styleModule.includes("OVERLAY_LOW_ZOOM_FILL_OPACITY") &&
+    styleModule.includes("OVERLAY_LOW_ZOOM_LINE_OPACITY") &&
+    styleModule.includes("OVERLAY_RAMP_FULL_ZOOM") &&
+    styleModule.includes("if (adapter.labelField !== null) {") &&
+    styleModule.includes('"text-allow-overlap": false') &&
+    styleModule.includes('"text-optional": true') &&
+    styleModule.includes('["get", label.toUpperCase()]') &&
+    styleModule.includes("haloFor(palette)"),
+  "buildChartStyle composes the overlays into the overlay-vectors slot from namespaced ids with the archive's own tile encoding and visibility as layout.visibility, with a draw-floor minzoom, a low-zoom opacity ramp and a collision-aware symbol label layer",
+);
+// R2: the dashed coverage outline never names an overlay archive as a chart extent.
+expect(
+  styleModule.includes('const chartCoverage = coverage.filter((row) => row.role !== "overlay");') &&
+    styleModule.includes('.filter((row) => row.role !== "overlay")') &&
+    styleModule.includes("coverageFeatureCollection(chartCoverage)"),
+  "chartStyle excludes role=overlay rows from coverageFeatureCollection and the chart-coverage source",
 );
 expect(
   chartView.includes("installedOverlays(overlayResolutions)") &&

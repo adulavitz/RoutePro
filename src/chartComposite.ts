@@ -206,7 +206,8 @@ export function selectCompositedCells(input: CompositeInput): CompositeDecision 
   for (const id of input.current ?? []) {
     if (stickyIds.has(id) || id === active.archive_id) continue;
     const row = archives.find((candidate) => candidate.archive_id === id);
-    if (!row || !usableMltCoverageRow(row)) continue;
+    // A specialty overlay (`ChartCoverage.role === "overlay"`) is never a chart cell.
+    if (!row || row.role === "overlay" || !usableMltCoverageRow(row)) continue;
     if (row.band_priority !== activePriority) continue;
     if (row.min_zoom > view.zoom + COMPOSITE_ZOOM_DEADBAND) continue;
     if (!boundsIntersect(row.bounds, keepBox)) continue;
@@ -218,7 +219,9 @@ export function selectCompositedCells(input: CompositeInput): CompositeDecision 
   for (const row of archives) {
     if (row.archive_id === active.archive_id || row.tile_type !== "mlt") continue;
     let verdict: string | null = null;
-    if (!usableMltCoverageRow(row)) {
+    if (row.role === "overlay") {
+      verdict = "overlay archive — not a chart cell";
+    } else if (!usableMltCoverageRow(row)) {
       verdict = "bounds/zoom not finite";
     } else if (row.band_priority !== activePriority) {
       verdict = `not the same band (band ${row.band || "none"}, priority ${row.band_priority ?? "none"})`;

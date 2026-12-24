@@ -198,6 +198,26 @@ function sameCellIds(a: readonly string[], b: readonly string[]): boolean {
   return left.every((value, index) => value === right[index]);
 }
 
+/**
+ * Key-order-independent structural JSON, so two status payloads are compared by content rather
+ * than by the key order serde happened to emit (the TS `EMPTY_CHART_STATUS` literal has its own).
+ * Nothing in `ChartStatus` is a clock or a counter: every field is a measured fact, so equal
+ * content means an equal status.
+ */
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`).join(",")}}`;
+}
+
+/** Whether two fetched status payloads carry the same content (so no re-render is warranted). */
+function sameChartStatus(a: ChartStatus, b: ChartStatus): boolean {
+  return stableJson(a) === stableJson(b);
+}
+
 /** The map's accessible name, including the scheme and the fallback state when there is one. */
 function chartAriaLabel(
   archive: ChartArchiveInfo | null,
@@ -328,11 +348,18 @@ export function ChartView({
   const [status, setStatus] = useState<ChartStatus>(EMPTY_CHART_STATUS);
   /** The archive status the rAF paint callback reads — never a render-time closure. */
   const statusRef = useRef<ChartStatus>(status);
+  /**
+   * The overlay controls the once-subscribed click handler reads: the map-creation effect closes
+   * over the first render's props, so the click-to-inspect opt-in (`overlay_inspect`, off by
+   * default) has to be read through a ref or it could never be turned on.
+   */
+  const overlayControlsRef = useRef(overlays);
   useLayoutEffect(() => {
     displayRef.current = display;
     onDisplayChangeRef.current = onDisplayChange;
     statusRef.current = status;
-  }, [display, onDisplayChange, status]);
+    overlayControlsRef.current = overlays;
+  }, [display, onDisplayChange, status, overlays]);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [protocolReady, setProtocolReady] = useState(true);
@@ -459,7 +486,11 @@ export function ChartView({
       if (error) setFailure(`Chart status unavailable: ${error}`);
       else if (value) setStatus(value);
     });
-    void onChartChanged((next) => setStatus(next)).then((off) => {
+    // A repeated broadcast carrying the same content is not a status change: it must not hand the
+    // style effect a fresh `status` identity (see `syncChartStatus`).
+    void onChartChanged((next) => {
+      if (!sameChartStatus(next, statusRef.current)) setStatus(next);
+    }).then((off) => {
       if (disposed) off();
       else unlisten = off;
     });
@@ -612,7 +643,8 @@ export function ChartView({
 
     // Click-to-inspect: CLICK ONLY — never a pointermove query, so the HUD's rAF path stays the
     // one place per-pointer work happens and MapLibre's render loop is untouched.  `inspectAt` is
-    // pure: chart source only, `pick_areas` dropped, deduped on (layer, class, geometry), capped.
+    // pure: the chart's sources (and an installed overlay only when the operator opted in),
+    // `pick_areas` dropped, deduped on (layer, class, geometry), capped.
     const onClick = (event: MapMouseEvent) => {
       const features = map.queryRenderedFeatures(event.point);
       const result = inspectAt(
@@ -622,6 +654,9 @@ export function ChartView({
         // Rank the hits: the active chart, then the composited same-band cells in plan order, then
         // the overlays — so a dedupe tie is won by the finest chart actually drawn.
         compositedInspectRank(appliedRef.current?.compositedCellIds ?? []),
+        // Installed overlays join the rows only when the operator opted in (`overlay_inspect`):
+        // by default a click returns the chart's own features, never the overlay's.
+        overlayControlsRef.current.inspect,
       );
       // A colour token this build has never measured still paints (the style's match default is
       // the layer-type role); inspecting it is where the token is actually observed, so the
@@ -917,6 +952,12 @@ export function ChartView({
         // Re-read the status so the style effect always runs for the new archive even if the
         // backend's broadcast was lost.
         void syncChartStatus();
+        // A tier settle that was held while this switch was in flight must not be lost when the
+        // switch did not land (an unchanged status re-render is skipped, so the tier effect would
+        // not re-run): re-plan from the live view — a no-op when the tiers are unchanged.
+        if (error || !value || value.archive_id !== candidate.archive_id) {
+          setUnderlayTrigger((count) => count + 1);
+        }
       });
     };
     const schedule = () => {
@@ -986,6 +1027,16 @@ export function ChartView({
       const appliedCells = appliedRef.current?.compositedCellIds ?? [];
       const cellsChanged = !sameCellIds(nextCells, appliedCells);
       if (!underlayChanged && !cellsChanged) return;
+      // Fix C: while an auto-switch is in flight the incoming `chart:changed` status re-plans with
+      // the new archive anyway.  Bumping here would rebuild the style first with the OLD archive
+      // and then again with the new one — the double flash.  The status change re-runs this effect
+      // (it is in its deps) and `evaluate()` settles the tiers against the new archive.
+      if (autoSwitchTargetRef.current !== null) {
+        logDebug(
+          `[chart] tiers bump held — auto-switch to ${autoSwitchTargetRef.current} in flight`,
+        );
+        return;
+      }
       if (cellsChanged) {
         logInfo(
           `[chart] composited cells ${nextCells.join(",") || "none"} (was ${appliedCells.join(",") || "none"}) — ${composite.reason}`,
@@ -1068,8 +1119,19 @@ export function ChartView({
    */
   async function syncChartStatus(): Promise<void> {
     const { value, failure: error } = await getChartStatus();
-    if (error) setFailure(`Chart status unavailable: ${error}`);
-    else if (value) setStatus(value);
+    if (error) {
+      setFailure(`Chart status unavailable: ${error}`);
+    } else if (value && !sameChartStatus(value, statusRef.current)) {
+      setStatus(value);
+      // Keep the ref current at once: an overlapping refresh that resolves before the next render
+      // then compares against this payload and does not hand the effect a duplicate status object.
+      statusRef.current = value;
+    } else if (value) {
+      // Fix B: an unchanged refresh must not hand the style effect a new `status` identity —
+      // `status` is one of its dependencies, and a re-run inside a style-load window used to
+      // schedule a second `setStyle` (the double flash).
+      logDebug("[chart] status refresh unchanged — keeping the current status object");
+    }
     // A view-kept marker only applies to the archive that actually became active: when the
     // refreshed status does not show it, drop it so a later activation is framed normally.
     if (
@@ -1325,6 +1387,8 @@ export function ChartView({
             onConversionAutoChange: onAutoConvertChange,
             overlays: overlayResolutions,
             onOverlayVisibilityChange: overlays.onVisibilityChange,
+            overlayInspect: overlays.inspect,
+            onOverlayInspectChange: overlays.onInspectChange,
           }}
           workspace={{
             onOpenSettings,

@@ -51,6 +51,17 @@ export const CHART_OVERLAY_SLOT: ChartStyleSlot = "overlay-vectors";
  * chart's soundings and contours stay readable beneath it; the outline carries the edge.
  */
 export const OVERLAY_FILL_OPACITY = 0.18;
+/** The outline's opacity at full strength (from `OVERLAY_RAMP_FULL_ZOOM` upward). */
+export const OVERLAY_LINE_OPACITY = 0.9;
+/**
+ * The low-zoom end of the overlay's opacity ramp: at the adapter's draw floor the fill and the
+ * outline are faint (`OVERLAY_LOW_ZOOM_FILL_OPACITY` / `OVERLAY_LOW_ZOOM_LINE_OPACITY`) so a wide
+ * view stays legible, and they reach their full opacity by `OVERLAY_RAMP_FULL_ZOOM`.
+ */
+export const OVERLAY_LOW_ZOOM_FILL_OPACITY = 0.06;
+export const OVERLAY_LOW_ZOOM_LINE_OPACITY = 0.25;
+/** The zoom the overlay's opacity ramp reaches full strength at. */
+export const OVERLAY_RAMP_FULL_ZOOM = 8;
 
 /** One specialty overlay: what it is, which installed archive kind it claims, how it is drawn. */
 export interface ChartOverlayAdapter {
@@ -73,6 +84,20 @@ export interface ChartOverlayAdapter {
   fillRole: ChartColorRole;
   /** The palette role the outline (and the fill's edge) reads. */
   lineRole: ChartColorRole;
+  /**
+   * The overlay's draw floor — `minzoom` on its layers.  Below it the overlay is not drawn at all
+   * (a wide view stays the chart's), and the opacity ramp starts here.
+   */
+  minZoom: number;
+  /**
+   * The feature property that carries the overlay's own label (e.g. `ac_label` on BOEM lease
+   * blocks), or `null` when the archive has none — a `null` adapter draws no symbol layer.
+   */
+  labelField: string | null;
+  /** The zoom the paired label layer appears at (`minzoom` on the symbol layer). */
+  labelMinZoom: number;
+  /** The palette role the label ink reads (the halo follows it, `chartPalette.haloFor`). */
+  labelRole: ChartColorRole;
   /** Whether this build can install an archive of `kind` (`INSTALLABLE_KINDS` includes it). */
   installable: boolean;
 }
@@ -98,6 +123,10 @@ export const CHART_OVERLAY_ADAPTERS: ReadonlyArray<ChartOverlayAdapter> = [
     layerPrefix: "overlay-boem_blocks-",
     fillRole: "area",
     lineRole: "area",
+    minZoom: 5,
+    labelField: "ac_label",
+    labelMinZoom: 10,
+    labelRole: "text",
     installable: true,
   },
   {
@@ -112,6 +141,10 @@ export const CHART_OVERLAY_ADAPTERS: ReadonlyArray<ChartOverlayAdapter> = [
     layerPrefix: "overlay-usace_survey-",
     fillRole: "light",
     lineRole: "light",
+    minZoom: 5,
+    labelField: null,
+    labelMinZoom: 10,
+    labelRole: "text",
     installable: true,
   },
 ];
@@ -136,6 +169,8 @@ export function isOverlaySourceId(source: string | null | undefined): boolean {
  * above the chart and is never a candidate for the active chart (`chartDisplayPlan` filters it
  * out of the viewport pick, mirroring the Rust `is_overlay_kind` guard).
  */
+/** Note: tests/gates only — every runtime guard keys off `ChartCoverage.role` (derived in Rust),
+ *  never off a kind string; this stays as the kind-level twin the fixtures assert against. */
 export function isOverlayArchiveKind(kind: string): boolean {
   return CHART_OVERLAY_ADAPTERS.some((adapter) => adapter.kind === kind);
 }
@@ -189,8 +224,11 @@ export function resolveOverlays(
   visibility: OverlayVisibility = DEFAULT_OVERLAY_VISIBILITY,
 ): ChartOverlayResolution[] {
   return CHART_OVERLAY_ADAPTERS.map((adapter) => {
+    // Only a specialty overlay row of the adapter's kind can be drawn: the role guard keeps a
+    // navigation row that merely reuses a kind string out of the overlay seam, and the kind picks
+    // which adapter owns it (`ChartCoverage.role` is derived from `kind` in Rust).
     const matches = archives
-      .filter((row) => row.kind === adapter.kind)
+      .filter((row) => row.role === "overlay" && row.kind === adapter.kind)
       .sort((a, b) => compareIds(a.archive_id, b.archive_id));
     const archive = matches.length > 0 ? matches[0] : null;
     if (archive === null) return { adapter, archive: null, state: "not-installed" as const };
@@ -199,10 +237,17 @@ export function resolveOverlays(
   });
 }
 
-/** The callback the shell hands down: persist one overlay's visibility switch. */
+/**
+ * The callbacks the shell hands down: persist one overlay's visibility switch, and the operator's
+ * click-to-inspect opt-in (`overlay_inspect` — off by default, so an overlay never shadows the
+ * chart's own inspection).
+ */
 export interface ChartOverlayControls {
   visibility: OverlayVisibility;
   onVisibilityChange: (id: ChartOverlayId, next: boolean) => void;
+  /** Persisted `overlay_inspect`: include installed overlays in click-to-inspect. */
+  inspect: boolean;
+  onInspectChange: (next: boolean) => void;
 }
 
 /** One overlay the map carries: its adapter, the installed archive behind it, and whether it is shown. */

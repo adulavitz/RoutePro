@@ -138,7 +138,11 @@ export function pickChartForView(
   zoom: number,
   viewport: ChartBounds | null = null,
 ): ChartCoverage | null {
-  const fitted = archives.filter((archive) => zoomFitsArchive(archive, zoom));
+  // Only **navigation** charts compete: an installed specialty overlay
+  // (`ChartCoverage.role === "overlay"`) is drawn above the chart and never takes part in
+  // viewport control.  The guard sits in this pure function so no caller can propose one.
+  const candidates = archives.filter((archive) => archive.role !== "overlay");
+  const fitted = candidates.filter((archive) => zoomFitsArchive(archive, zoom));
   if (fitted.length === 0) return null;
   const containing = fitted.filter((archive) => boundsContainCenter(archive.bounds, center));
   if (containing.length > 0) {
