@@ -1,7 +1,8 @@
 /**
  * chartPreset.ts — the S-52 mariner display preset: **display category** (Base / Standard /
  * Other), **depth shading** (2 or 4 shades of water), the **contour thresholds** (shallow,
- * safety, deep — metres) and the **sounding unit + rounding** (`m` | `ft`, whole-unit rounding).
+ * safety, deep — metres) and the **sounding unit + readout rounding** (`m` | `ft`; canvas labels
+ * are always whole floored units, the readouts honour `round_soundings`).
  *
  * Naming parity with tile57's `tile57_mariner` struct (beetlebug.org/tile57/c-api/style/):
  * `display_base` / `display_standard` / `display_other`, the four-shade water option,
@@ -23,11 +24,13 @@
  *     threshold clamps into `DEPTH_CONTOUR_LIMITS`, and the order shallow ≤ safety ≤ deep is
  *     enforced (a deeper shallow contour raises the safety contour with it) so a step expression
  *     can never be built with inverted stops.
- *   • **One unit, canvas and readouts.**  `depthLabelExpression` prints the chart's own sounding
- *     and contour numerals in the operator's unit (chart metres, or feet through the exact 0.3048
- *     factor, rounded when asked) and `usableDepthFilter` skips a depth that is missing or not
- *     numeric — the same `sounding` field drives `formatSoundingDepth` for the readouts, and the
- *     sounding unit is part of `stylePresetKey`, so a unit change rebuilds the style.
+ *   • **One unit, canvas and readouts — canvas conservative.**  `depthLabelExpression` prints the
+ *     chart's own sounding and contour numerals in the operator's unit (chart metres, or feet
+ *     through the exact 0.3048 factor), **whole and floored** — never a decimal, never rounded up —
+ *     and `usableDepthFilter` skips a depth that is missing or not numeric.  The same `sounding`
+ *     field drives `formatSoundingDepth` for the readouts (where `round_soundings` still picks
+ *     "19 m" over "19.3 m"), and the sounding unit is part of `stylePresetKey`, so a unit change
+ *     rebuilds the style.
  *
  * Pure: no DOM, no MapLibre import (not even a type — `check:display` forbids it), no logging — the
  * style maths is asserted by `npm run check:view` and the plan-key rule by `npm run check:display`.
@@ -155,9 +158,10 @@ export interface ChartPreset {
   shades: DepthShades;
   contours: DepthContours;
   /**
-   * The sounding unit and rounding (`units_depth` + `round_soundings`) — the mariner's `depth_unit`
-   * in tile57's terms.  It converts the chart's own sounding and contour numerals, so it is part
-   * of the style identity (a unit change rebuilds the labels).
+   * The sounding unit and readout rounding (`units_depth` + `round_soundings`) — the mariner's
+   * `depth_unit` in tile57's terms.  It converts the chart's own sounding and contour numerals
+   * (whole, floored — `depthLabelExpression`), so the unit is part of the style identity (a unit
+   * change rebuilds the labels); `round` reaches only the readouts (`formatSoundingDepth`).
    */
   sounding: SoundingDisplay;
   /** The mariner display toggles (pipelines / cables, text groups, boundary and symbol style, overscale). */
@@ -992,25 +996,40 @@ export function usableDepthFilter(valueExpression: unknown): unknown {
 }
 
 /**
- * The `text-field` expression for one chart depth (metres) in the operator's unit and rounding:
+ * The `text-field` expression for one chart depth (metres) in the operator's unit, **whole and
+ * floored** — the conservative reading of a chart:
  *
- *   m, unrounded   → `19.3`      m, rounded   → `19`
- *   ft, unrounded  → `63.3`      ft, rounded  → `63`
+ *   m  → `floor(19.9)` = `19`        ft → `floor(19.9 / 0.3048)` = `65`
  *
- * The feet conversion divides by the exact international foot (`METRES_PER_FOOT`, 0.3048 m) and
- * trims to one decimal through `round(x × 10) / 10` — this MapLibre style-spec's `round` takes no
- * decimal-places argument (verified in `@maplibre/maplibre-gl-style-spec`: `round: [NumberType,
- * [NumberType]]`), so one decimal is arithmetic rather than a second argument.  `valueExpression`
- * must already be numeric (`["to-number", …]`); pair it with `usableDepthFilter` so the fallback
- * is never reached for a feature that has no usable depth.
+ * A sounding label never carries a decimal and never rounds up: `floor` is the nearest smaller
+ * integer, so a shoal edge can only be understated, never overstated, and the same direction holds
+ * in feet through the exact international foot (`METRES_PER_FOOT`, 0.3048 m).  `round_soundings`
+ * still governs the numeric readouts (`formatSoundingDepth` — "19 m" vs "19.3 m"); the canvas
+ * prints whole floored units whichever way the operator sets it, because a deeper-looking number
+ * on the canvas is the one error a mariner cannot see from the label alone.
+ *
+ * `valueExpression` must already be numeric (`["to-number", …]`) and paired with
+ * `usableDepthFilter`: a missing, null or non-numeric attribute answers that filter's sentinel and
+ * never reaches `floor` (its `0` fallback would print "0"), and a negative drying height is
+ * excluded there too — never floored into a "-1" or a "0" label.  A usable depth, including a very
+ * shallow one (0.4 m → "0"), always prints.
  */
 export function depthLabelExpression(preset: ChartPreset, valueExpression: unknown): unknown {
-  const { unit, round } = normalizeSoundingDisplay(preset.sounding);
-  if (unit === "ft") {
-    const feet = ["/", valueExpression, METRES_PER_FOOT];
-    return round
-      ? ["to-string", ["round", feet]]
-      : ["to-string", ["/", ["round", ["*", feet, 10]], 10]];
-  }
-  return round ? ["to-string", ["round", valueExpression]] : ["to-string", valueExpression];
+  const { unit } = normalizeSoundingDisplay(preset.sounding);
+  const inUnit = unit === "ft" ? ["/", valueExpression, METRES_PER_FOOT] : valueExpression;
+  return ["to-string", ["floor", inUnit]];
 }
+
+/**
+ * Sounding placement dots — the one switch both chart tiers read for the circle drawn under each
+ * sounding numeral (MLT `mlt-soundings`, S-57 `soundg`).
+ *
+ * **`false` (today): no sounding circle is emitted at all.**  The floored depth numeral is the
+ * mark, so a shoal reads as its value instead of a dot with a number beside it.  Only the circle
+ * goes: the label layer still draws from the same `soundings` / `soundg` source-layer, so
+ * click-to-inspect keeps answering SOUNDG (and OBSTRN / WRECKS) features and the depth readouts,
+ * filters and category table are untouched.  `true` restores the dot — MLT: `--chart-text` ink,
+ * S-57: `--chart-water`, the same 1.2–2 px zoom ramp and `0.9` opacity — and moves the
+ * `check:view` layer-count / order literals with it.
+ */
+export const CHART_SOUNDING_DOTS_ENABLED = false;

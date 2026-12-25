@@ -204,11 +204,11 @@
   border-color: var(--accent-hover);
 }
 
-/* Secondary — raised slate surface, bordered. */
+/* Secondary — tinted control fill, strong rim, primary ink (tokens remap per theme). */
 .ui-btn--secondary {
-  background: var(--surface-raised);
-  border-color: var(--border);
-  color: var(--text);
+  background: var(--control-secondary-bg);
+  border-color: var(--control-secondary-border);
+  color: var(--control-secondary-ink);
 }
 
 .ui-btn--secondary:hover:not(:disabled) {

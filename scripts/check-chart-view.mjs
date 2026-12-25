@@ -23,8 +23,12 @@ import {
   viewportCoverageShare,
   zoomFitsArchive,
 } from "../src/chartViewSwitch.ts";
-import { CHART_TOKEN_ROLES } from "../src/chartPalette.ts";
-import { METRES_PER_FOOT } from "../src/chartTelemetry.ts";
+import {
+  CHART_TEXT_HALO_ENABLED,
+  CHART_TEXT_HALO_WIDTH,
+  CHART_TOKEN_ROLES,
+} from "../src/chartPalette.ts";
+import { METRES_PER_FOOT, formatSoundingDepth } from "../src/chartTelemetry.ts";
 import {
   CHART_COLOR_TOKEN_ROLES,
   CHART_HALO_TOKEN_ROLES,
@@ -108,6 +112,7 @@ import {
   resolveOverlays,
 } from "../src/chartOverlays.ts";
 import {
+  CHART_SOUNDING_DOTS_ENABLED,
   CHART_LAYER_DISPLAY_CATEGORIES,
   DEFAULT_CHART_PRESET,
   DEFAULT_CHART_TOGGLES,
@@ -620,13 +625,31 @@ expect(
   "no MLT layer may reference `pick_areas` — it duplicates `areas`",
 );
 expect(
-  mltLayers.length === 11,
-  `the full seven-layer archive must produce eleven layers (got ${mltLayers.length})`,
+  mltLayers.length === 10,
+  `the full seven-layer archive must produce ten layers (got ${mltLayers.length})`,
+);
+expect(
+  CHART_SOUNDING_DOTS_ENABLED === false,
+  "chartPreset.ts must keep the sounding placement dots gated off for this pass",
 );
 expect(
   mltLayerIds.join(",") ===
-    "mlt-areas,mlt-depare-depth,mlt-area-patterns,mlt-lines-solid,mlt-lines-dashed,mlt-lines-safety,mlt-point-symbols,mlt-point-symbols-icons,mlt-soundings,mlt-soundings-label,mlt-text",
+    "mlt-areas,mlt-depare-depth,mlt-area-patterns,mlt-lines-solid,mlt-lines-dashed,mlt-lines-safety,mlt-point-symbols,mlt-point-symbols-icons,mlt-soundings-label,mlt-text",
   `MLT layer order changed: ${mltLayerIds.join(",")}`,
+);
+// No sounding placement dot: no circle layer may draw the `soundings` source-layer, while the
+// label layer still does — so SOUNDG stays rendered and clickable for the inspect query.
+expect(
+  !mltLayers.some(
+    (layer) => layer.type === "circle" && layer["source-layer"] === MLT_SOURCE_LAYERS.soundings,
+  ) &&
+    mltLayers.some(
+      (layer) =>
+        layer.id === "mlt-soundings-label" &&
+        layer.type === "symbol" &&
+        layer["source-layer"] === MLT_SOURCE_LAYERS.soundings,
+    ),
+  "mlt-soundings (the placement dot) is gated off; the soundings label still draws the source-layer",
 );
 const mltTypes = mltLayers.map((layer) => layer.type);
 expect(
@@ -821,21 +844,29 @@ expect(
   JSON.stringify(textLayer.paint["text-color"]).includes("color_token"),
   "the text colour must come from the color_token match",
 );
+// The halo switch (`CHART_TEXT_HALO_WIDTH`) is 0 for this pass: bare labels in every scheme so
+// the ink can be judged against the sea, land and shoal fills without a halo masking it.  No text
+// layer carries a `text-halo-*` paint; the measured `halo_color_token` / `halo_width` pairing and
+// `haloFor(palette)` stay in the source behind the one switch.
 expect(
-  JSON.stringify(textLayer.paint["text-halo-color"]).includes("halo_color_token"),
-  "the text halo must come from the measured halo_color_token match",
+  CHART_TEXT_HALO_WIDTH === 0 && CHART_TEXT_HALO_ENABLED === false,
+  "chartPalette.ts must expose the chart text halo switch at 0 (bare labels) for this pass",
 );
 expect(
-  JSON.stringify(textLayer.paint["text-halo-width"]).includes("halo_width"),
-  "the text halo width must come from the measured halo_width",
+  !("text-halo-color" in textLayer.paint) && !("text-halo-width" in textLayer.paint),
+  "mlt-text must paint bare ink — no text-halo-color / text-halo-width while the switch is 0",
 );
 const soundingsLabel = mltLayers.find((layer) => layer.id === "mlt-soundings-label");
-// The sounding numeral is the chart's own depth in the operator's unit and rounding; the default
-// preset is chart metres, unrounded — `to-number` also parses a numeric string.
+expect(
+  !("text-halo-color" in soundingsLabel.paint) && !("text-halo-width" in soundingsLabel.paint),
+  "mlt-soundings-label must paint bare ink — no halo paint while the switch is 0",
+);
+// The sounding numeral is the chart's own depth in the operator's unit, whole and floored; the
+// default preset is chart metres — `to-number` also parses a numeric string.
 expect(
   JSON.stringify(soundingsLabel.layout["text-field"]) ===
-    JSON.stringify(["to-string", ["to-number", ["get", "depth"], 0]]),
-  "the default sounding label renders the chart depth in metres",
+    JSON.stringify(["to-string", ["floor", ["to-number", ["get", "depth"], 0]]]),
+  "the default sounding label floors the chart depth to whole metres",
 );
 expect(
   JSON.stringify(soundingsLabel.filter) ===
@@ -846,7 +877,8 @@ expect(
   JSON.stringify(soundingsLabel.layout["text-font"]) === JSON.stringify(["Noto Sans Regular"]),
   "the sounding label uses the embedded font stack",
 );
-// The four unit/rounding combinations — one expression builder, never a per-layer conversion.
+// The unit combinations — one expression builder, never a per-layer conversion: canvas soundings
+// are whole and **floored** in both units, and the rounding flag no longer changes the canvas.
 const depthValue = ["to-number", ["get", "depth"], 0];
 const metresPreset = DEFAULT_CHART_PRESET;
 const feetPreset = { ...DEFAULT_CHART_PRESET, sounding: { unit: "ft", round: false } };
@@ -854,23 +886,96 @@ const feetRoundedPreset = { ...DEFAULT_CHART_PRESET, sounding: { unit: "ft", rou
 const metresRoundedPreset = { ...DEFAULT_CHART_PRESET, sounding: { unit: "m", round: true } };
 expect(
   JSON.stringify(depthLabelExpression(metresPreset, depthValue)) ===
-    JSON.stringify(["to-string", depthValue]) &&
-    JSON.stringify(depthLabelExpression(metresRoundedPreset, depthValue)) ===
-      JSON.stringify(["to-string", ["round", depthValue]]),
-  "metres print as encoded, or rounded to whole metres when rounding is on",
+    JSON.stringify(["to-string", ["floor", depthValue]]),
+  "metres floor to whole metres — no decimal, never rounded up",
 );
 expect(
   JSON.stringify(depthLabelExpression(feetPreset, depthValue)) ===
-    JSON.stringify([
-      "to-string",
-      ["/", ["round", ["*", ["/", depthValue, METRES_PER_FOOT], 10]], 10],
-    ]),
-  "feet convert through the exact 0.3048 factor and trim to one decimal (round takes no decimals arg)",
+    JSON.stringify(["to-string", ["floor", ["/", depthValue, METRES_PER_FOOT]]]),
+  "feet convert through the exact 0.3048 factor and floor to whole feet",
 );
 expect(
-  JSON.stringify(depthLabelExpression(feetRoundedPreset, depthValue)) ===
-    JSON.stringify(["to-string", ["round", ["/", depthValue, METRES_PER_FOOT]]]),
-  "feet with rounding print a whole number of feet",
+  JSON.stringify(depthLabelExpression(metresRoundedPreset, depthValue)) ===
+    JSON.stringify(depthLabelExpression(metresPreset, depthValue)) &&
+    JSON.stringify(depthLabelExpression(feetRoundedPreset, depthValue)) ===
+      JSON.stringify(depthLabelExpression(feetPreset, depthValue)),
+  "round_soundings no longer changes the canvas label — both modes are whole floored units",
+);
+// The readouts keep the operator's rounding, so the switch still does something real.
+expect(
+  formatSoundingDepth(19.9, { unit: "m", round: false }) === "19.9 m" &&
+    formatSoundingDepth(19.9, { unit: "m", round: true }) === "20 m",
+  "round_soundings still governs the numeric readouts (formatSoundingDepth)",
+);
+// A tiny evaluator for the subset of the style-spec the depth expressions use, so the checks
+// below are about the numbers the canvas actually prints, not about the JSON shape alone.
+function evaluateDepthExpression(expression, feature) {
+  if (expression === null || expression === undefined) return null;
+  if (typeof expression === "number" || typeof expression === "string") return expression;
+  const [op, ...args] = expression;
+  const value = (arg) => evaluateDepthExpression(arg, feature);
+  switch (op) {
+    case "get":
+      return Object.hasOwn(feature, args[0]) ? feature[args[0]] : null;
+    case "to-number": {
+      const raw = value(args[0]);
+      if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+      if (typeof raw === "string" && raw.trim() !== "" && Number.isFinite(Number(raw))) {
+        return Number(raw);
+      }
+      return args.length > 1 ? value(args[1]) : 0;
+    }
+    case "floor":
+      return Math.floor(value(args[0]));
+    case "round":
+      return Math.round(value(args[0]));
+    case "/":
+      return value(args[0]) / value(args[1]);
+    case "*":
+      return value(args[0]) * value(args[1]);
+    case "to-string":
+      return String(value(args[0]));
+    case ">=":
+      return value(args[0]) >= value(args[1]);
+    default:
+      throw new Error(`unsupported depth expression operator ${op}`);
+  }
+}
+const soundingLabelText = (preset, feature) =>
+  evaluateDepthExpression(
+    mltChartLayers(fullMltArchive, palette, { preset })
+      .find((layer) => layer.id === "mlt-soundings-label").layout["text-field"],
+    feature,
+  );
+const soundingAdmitted = (feature) =>
+  evaluateDepthExpression(usableDepthFilter(["get", "depth"]), feature);
+expect(
+  soundingLabelText(metresPreset, { depth: 19.9 }) === "19" &&
+    soundingLabelText(metresPreset, { depth: 19 }) === "19" &&
+    soundingLabelText(metresPreset, { depth: 0.4 }) === "0",
+  "metres print the nearest smaller whole metre — 19.9 → 19 (never 20), 0.4 → 0 (never dropped)",
+);
+expect(
+  soundingLabelText(feetPreset, { depth: 19.9 }) === "65" &&
+    soundingLabelText(feetPreset, { depth: 6.1 }) === "20",
+  "feet floor the exact 0.3048 conversion — 19.9 m → 65 ft, 6.1 m → 20 ft (never 20.01 → 21)",
+);
+expect(
+  soundingLabelText(metresPreset, { depth: "19.9" }) === "19",
+  "a numeric string still parses and floors — a valid sounding is never dropped by its type",
+);
+expect(
+  soundingAdmitted({ depth: 19.9 }) &&
+    soundingAdmitted({ depth: "19.3" }) &&
+    soundingAdmitted({ depth: 0 }),
+  "the depth filter admits a numeric depth (number, numeric string, zero)",
+);
+expect(
+  !soundingAdmitted({}) &&
+    !soundingAdmitted({ depth: null }) &&
+    !soundingAdmitted({ depth: "abc" }) &&
+    !soundingAdmitted({ depth: -0.4 }),
+  "a missing, null, non-numeric or negative (drying) depth is excluded before floor — never a 0 or -1 label",
 );
 const feetLayers = mltChartLayers(fullMltArchive, palette, { preset: feetPreset });
 const feetLabel = feetLayers.find((layer) => layer.id === "mlt-soundings-label");
@@ -1040,15 +1145,15 @@ expect(
 );
 expect(
   mltLayers
-    .filter((layer) => layer.id !== "mlt-soundings" && layer.id !== "mlt-soundings-label")
+    .filter((layer) => layer.id !== "mlt-soundings-label")
     .every((layer) => layer.minzoom === MLT_DETAIL_MIN_ZOOM_DEFAULT),
-  `with no coverage floor every MLT layer but the soundings pair carries the default ${MLT_DETAIL_MIN_ZOOM_DEFAULT}`,
+  `with no coverage floor every MLT layer but the soundings label carries the default ${MLT_DETAIL_MIN_ZOOM_DEFAULT}`,
 );
 expect(
   mltLayers
-    .filter((layer) => layer.id === "mlt-soundings" || layer.id === "mlt-soundings-label")
+    .filter((layer) => layer["source-layer"] === MLT_SOURCE_LAYERS.soundings)
     .every((layer) => layer.minzoom === MLT_SOUNDINGS_LABEL_MIN_ZOOM),
-  "the soundings dots and label share the soundings floor",
+  "every soundings layer carries the soundings floor (the label is the only one now the dot is gated off)",
 );
 expect(
   textLayer.minzoom === MLT_DETAIL_MIN_ZOOM_DEFAULT,
@@ -1079,19 +1184,15 @@ expect(
 );
 expect(
   coastalFloors
-    .filter((layer) => layer.id !== "mlt-soundings" && layer.id !== "mlt-soundings-label")
+    .filter((layer) => layer.id !== "mlt-soundings-label")
     .every((layer) => layer.minzoom === 9),
-  "every layer but the soundings pair follows the lower coverage floor (coastal 9)",
+  "every layer but the soundings label follows the lower coverage floor (coastal 9)",
 );
 expect(
-  coastalFloors.find((layer) => layer.id === "mlt-soundings").minzoom ===
-    MLT_SOUNDINGS_LABEL_MIN_ZOOM,
-  "the soundings dots share the soundings floor (12) when the band floor is lower",
-);
-expect(
-  coastalFloors.find((layer) => layer.id === "mlt-soundings-label").minzoom ===
-    MLT_SOUNDINGS_LABEL_MIN_ZOOM,
-  "the soundings label keeps its own floor when the band floor is lower",
+  coastalFloors.find((layer) => layer.id === "mlt-soundings") === undefined &&
+    coastalFloors.find((layer) => layer.id === "mlt-soundings-label").minzoom ===
+      MLT_SOUNDINGS_LABEL_MIN_ZOOM,
+  "the soundings dot stays gated off and the label keeps its own floor when the band floor is lower",
 );
 const shortArchive = { tile_type: "mlt", vector_layers: [...fullMltArchive.vector_layers], min_zoom: 0, max_zoom: 9 };
 expect(
@@ -1129,7 +1230,7 @@ expect(
   'the underlay source/layer ids are namespaced "mlt-backdrop"',
 );
 expect(
-  underlayLayers.length === 11 && underlayLayers.every((layer) => layer.source === MLT_BACKDROP_SOURCE_ID),
+  underlayLayers.length === 10 && underlayLayers.every((layer) => layer.source === MLT_BACKDROP_SOURCE_ID),
   "the underlay group references its own source — never the foreground `chart` source",
 );
 expect(
@@ -1385,6 +1486,43 @@ for (const needle of ['if (event.code !== "KeyB") return;', "withScheme(current.
 // The style wires the helper rather than hardcoding the encoding: one per-archive helper, so a
 // global `encoding: "mlt"` cannot appear by accident.
 const styleModule = read("src/chartStyle.ts");
+// The chart label halo is one switch in chartPalette.ts, read by both style builders — the MVT
+// (S-57) depth labels and overlay labels here, and the MLT text / sounding labels in chartMltStyle.
+const mltStyleModule = read("src/chartMltStyle.ts");
+expect(
+  styleModule.includes("CHART_TEXT_HALO_ENABLED"),
+  "chartStyle.ts must gate its text halos on CHART_TEXT_HALO_ENABLED",
+);
+expect(
+  mltStyleModule.includes("CHART_TEXT_HALO_ENABLED"),
+  "chartMltStyle.ts must gate its text halos on CHART_TEXT_HALO_ENABLED",
+);
+// The sounding placement dots are one switch in chartPreset.ts, read by both style builders.
+expect(
+  mltStyleModule.includes("CHART_SOUNDING_DOTS_ENABLED") &&
+    styleModule.includes("CHART_SOUNDING_DOTS_ENABLED"),
+  "both style builders must gate the sounding placement dot on CHART_SOUNDING_DOTS_ENABLED",
+);
+// chartStyle.ts cannot be imported by a gate, so the S-57 dot is checked by shape: the one
+// `id: "soundg"` circle must sit right behind the CHART_SOUNDING_DOTS_ENABLED conditional.
+const soundgDotIndex = styleModule.indexOf('id: "soundg"');
+expect(
+  soundgDotIndex > 0 &&
+    styleModule.lastIndexOf("...(CHART_SOUNDING_DOTS_ENABLED", soundgDotIndex) > soundgDotIndex - 400,
+  "the S-57 sounding circle must sit inside the CHART_SOUNDING_DOTS_ENABLED conditional, never paint unconditionally",
+);
+// No chart text layer may carry an unconditional halo: the S-57 depth labels, the overlay label
+// layer and the MLT text / soundings labels all sit behind the one switch.
+expect(
+  !/"text-color": palette\.text, "text-halo-color"/.test(styleModule) &&
+    !/"text-color": palette\[adapter\.labelRole\],\s*"text-halo-color"/.test(styleModule) &&
+    !/"text-color": palette\.text,\s*\n\s*"text-halo-color"/.test(styleModule),
+  "chartStyle.ts must not paint an unconditional text halo — every halo paint is behind CHART_TEXT_HALO_ENABLED",
+);
+expect(
+  !/"text-color": palette\.text,\s*\n\s*"text-halo-color"/.test(mltStyleModule),
+  "chartMltStyle.ts must not paint an unconditional text halo — every halo paint is behind CHART_TEXT_HALO_ENABLED",
+);
 expect(
   styleModule.includes("mltChartLayers(archive, palette, { detailMinZoom, preset })"),
   "chartStyle.ts must build the MLT layer group through mltChartLayers (with the detail floor and the S-52 preset)",

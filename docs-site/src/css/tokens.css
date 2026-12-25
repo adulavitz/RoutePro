@@ -33,6 +33,13 @@
   --surface-raised: #273549; /* hover + secondary-control surfaces       */
   --surface-overlay: rgba(4, 10, 22, 0.72); /* modal backdrop            */
 
+  /* --- Drop-target callout & secondary controls (Rule 7) ---------------- */
+  --surface-dropzone: rgba(251, 191, 36, 0.06);
+  --surface-dropzone-active: rgba(251, 191, 36, 0.15);
+  --control-secondary-bg: #273549;
+  --control-secondary-border: #334155;
+  --control-secondary-ink: #e2e8f0;
+
   /* --- Borders ---------------------------------------------------------- */
   --border: #334155; /* clean 1px container border (slate-700)           */
   --border-strong: #475569; /* hover / emphasis border (slate-600)        */
@@ -139,20 +146,29 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  --surface-canvas: #f1f5f9;
-  --surface-canvas-glow: #e2e8f0;
-  --surface-sunken: #f8fafc;
+  --surface-canvas: #e8eef4;
+  --surface-canvas-glow: #d8e1ec;
+  --surface-sunken: #eef2f7;
   --surface-card: #ffffff;
-  --surface-raised: #eef2f7;
+  --surface-raised: #e2e9f1;
   --surface-overlay: rgba(15, 23, 42, 0.42);
 
-  --border: #cbd5e1;
-  --border-strong: #94a3b8;
-  --border-subtle: rgba(148, 163, 184, 0.6);
+  /* The drop zone is a warm callout on the white card — `--surface-sunken` (#eef2f7) stays the
+     well for list boxes, inputs and filter controls. */
+  --surface-dropzone: #fff3d3;
+  --surface-dropzone-active: #ffe6ad;
+  /* Secondary / action buttons: tinted fill, 5.6:1 rim, dark navy ink. */
+  --control-secondary-bg: #dce6f1;
+  --control-secondary-border: #4a6b8c;
+  --control-secondary-ink: #10263c;
+
+  --border: #a9b8ca;
+  --border-strong: #7b8ca1;
+  --border-subtle: rgba(100, 116, 139, 0.5);
 
   --text: #0f172a;
   --text-dim: #334155;
-  --text-faint: #475569;
+  --text-faint: #2d3748;
 
   --accent: #0369a1;
   --accent-hover: #0284c7;

@@ -44,7 +44,12 @@
  * Colour comes from the same `ChartPalette` roles as the MVT layers (`--chart-*` tokens, resolved
  * by scheme) — this module owns no colour of its own (Rule 7).
  */
-import { haloFor, type ChartColorRole, type ChartPalette } from "./chartPalette.ts";
+import {
+  CHART_TEXT_HALO_ENABLED,
+  haloFor,
+  type ChartColorRole,
+  type ChartPalette,
+} from "./chartPalette.ts";
 import type { FilterSpecification } from "maplibre-gl";
 import {
   CHART_COLOR_TOKEN_ROLES,
@@ -63,6 +68,7 @@ import {
 } from "./chartMltSymbols.ts";
 import { CHART_FONT_STACK } from "./chartFonts.ts";
 import {
+  CHART_SOUNDING_DOTS_ENABLED,
   DEFAULT_CHART_PRESET,
   MLT_BOUNDARY_DASH,
   MLT_FAIRWAY_CLASSES,
@@ -772,8 +778,11 @@ export function mltChartLayers(
   }
 
   if (present.has(MLT_SOURCE_LAYERS.soundings)) {
-    layers.push(
-      {
+    // The placement dot under each numeral is gated off (`CHART_SOUNDING_DOTS_ENABLED`): the label
+    // is the sounding mark.  The label below still draws from the `soundings` source-layer, so
+    // SOUNDG stays clickable.
+    if (CHART_SOUNDING_DOTS_ENABLED) {
+      layers.push({
         id: `${prefix}soundings`,
         type: "circle",
         source: sourceId,
@@ -784,14 +793,17 @@ export function mltChartLayers(
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 1.2, 16, 2],
           "circle-opacity": underlay ? MLT_UNDERLAY_OPACITY.point : 0.9,
         },
-      },
+      });
+    }
+    layers.push(
       {
-        // The depth IS the label — the operator's unit and rounding (`units_depth` +
-        // `round_soundings`): Chart metres as encoded, or feet through the exact 0.3048 factor,
-        // rounded whole when `round` is on.  Only a usable numeric depth renders text (a number or
-        // a numeric string — `usableDepthFilter`), so a missing, null or non-numeric `depth` is
-        // skipped instead of printing "null" or a fabricated zero.  The zoom guard stays on the
-        // backdrop tier too — an unguarded label draws at every zoom.
+        // The depth IS the label — the operator's unit (`units_depth`), whole and floored:
+        // `depthLabelExpression` prints chart metres as encoded, or feet through the exact 0.3048
+        // factor, and never rounds up (`round_soundings` reaches only the readouts).  Only a usable
+        // numeric depth renders text (a number or a numeric string — `usableDepthFilter`), so a
+        // missing, null or non-numeric `depth` is skipped instead of printing "null" or a
+        // fabricated zero.  The zoom guard stays on the backdrop tier too — an unguarded label
+        // draws at every zoom.
         id: `${prefix}soundings-label`,
         type: "symbol",
         source: sourceId,
@@ -807,8 +819,11 @@ export function mltChartLayers(
         },
         paint: {
           "text-color": palette.text,
-          "text-halo-color": halo,
-          "text-halo-width": 1.5,
+          // Bare ink while `CHART_TEXT_HALO_WIDTH` is 0 (`CHART_TEXT_HALO_ENABLED`); re-enabling the
+          // switch puts the scheme's halo back at 1.5 px.
+          ...(CHART_TEXT_HALO_ENABLED
+            ? { "text-halo-color": halo, "text-halo-width": 1.5 }
+            : {}),
           ...(underlay ? { "text-opacity": MLT_UNDERLAY_OPACITY.text } : {}),
         },
       },
@@ -855,17 +870,24 @@ export function mltChartLayers(
       },
       paint: {
         "text-color": colourByToken(layerFallbackRole(MLT_SOURCE_LAYERS.text)) as SymbolPaint["text-color"],
-        "text-halo-color": tokenMatch(
-          "halo_color_token",
-          CHART_HALO_TOKEN_ROLES,
-          palette,
-          haloFallback,
-        ) as SymbolPaint["text-halo-color"],
-        "text-halo-width": [
-          "max",
-          0.5,
-          ["min", 2, ["to-number", ["get", "halo_width"], 1]],
-        ] as SymbolPaint["text-halo-width"],
+        // Bare ink while `CHART_TEXT_HALO_WIDTH` is 0 (`CHART_TEXT_HALO_ENABLED`).  Re-enabling the
+        // switch restores the measured pairing: `halo_color_token` (CHWHT → the scheme's halo) and
+        // the data-driven `halo_width` clamped 0.5–2.
+        ...(CHART_TEXT_HALO_ENABLED
+          ? {
+              "text-halo-color": tokenMatch(
+                "halo_color_token",
+                CHART_HALO_TOKEN_ROLES,
+                palette,
+                haloFallback,
+              ) as SymbolPaint["text-halo-color"],
+              "text-halo-width": [
+                "max",
+                0.5,
+                ["min", 2, ["to-number", ["get", "halo_width"], 1]],
+              ] as SymbolPaint["text-halo-width"],
+            }
+          : {}),
         ...(underlay ? { "text-opacity": MLT_UNDERLAY_OPACITY.text } : {}),
       },
     });

@@ -1205,6 +1205,33 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The specialty overlay drop zone (`ChartCatalogModal.tsx`, `SpecialtyIngestPanel.tsx`) — the one
+   surface a file can be dropped on.  A dashed `--border-strong` rim over the `--surface-dropzone`
+   callout tint (its own token, so `--surface-sunken` stays the plain well for inputs and list
+   boxes); hover lifts the rim to the accent, and the drag-active modifier steps the tint to
+   `--surface-dropzone-active` with a solid accent rim and the focus halo.  Tokens only (the
+   catalog gate fails any raw colour past `.chart-catalog__head`). */
+.chart-catalog__dropzone {
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-dropzone);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.chart-catalog__dropzone:hover {
+  border-color: var(--accent);
+}
+
+.chart-catalog__dropzone--active,
+.chart-catalog__dropzone--active:hover {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--surface-dropzone-active);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
 /* The conversion modal's rolling log: a bounded, scrollable monospace well. */
 .chart-conversion__log {
   display: flex;

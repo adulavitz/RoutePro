@@ -20,7 +20,10 @@ when it looks right.
   floating cursor capsule), `chart-scale*` (the frameless adaptive nautical ruler),
   `chart-zoom*` (the bottom-right `+` / `−` zoom buttons: a `Button` radius `full` cluster styled
   from the `--chart-*` chrome tokens, with the `chart-zoom--transparent` no-plate modifier),
-  `chart-catalog__*` (the chart catalog dialog's head, filters, selection row, entry list and the
+  `chart-catalog__*` (the chart catalog dialog's head, filters, selection row, entry list, the
+  `chart-catalog__dropzone` target shared with the pipeline's specialty panel — dashed
+  `--border-strong` rim over the `--surface-dropzone` callout tint (`--surface-dropzone-active`
+  under `--active` while an OS drag hovers it, beside the accent rim and halo) — and the
   `chart-catalog__installed` scan cue — bold accent text for an installed chart, a plain-text fact,
   not a `Badge`) and
   `chart-conversion__*` (the ENC conversion dialog's rolling monospace log well),

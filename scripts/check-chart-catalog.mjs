@@ -503,7 +503,7 @@ for (const needle of [
   "setPipelineSeed(null);",
   "specialtySeed={pipelineSeed}",
   "Choose overlay archive…",
-  "Specialty overlay archives (BOEM / USACE)",
+  "Specialty overlay archives (BOEM / USACE) - DROP ZONE",
   "ref={specialtyZoneRef}",
   "enabled: !busy && !pipelineOpen,",
   "onDrop: (path) => openSpecialtyPipeline(path),",
@@ -1055,6 +1055,23 @@ for (const needle of [
   if (!modalTsx.includes(needle)) {
     fail(`ChartCatalogModal.tsx must provide ${needle}`);
   }
+}
+// The pending-conversion predicate reads the store's three-value conversion vocabulary literally:
+// only `"pending"` means a conversion is required and absent, and an installed archive has nothing
+// left to convert.  A negative `!== "ready"` test counted every downloaded pre-baked OpenWaters
+// bundle — 331 installed charts on the live store — as "Conversion pending".
+for (const needle of [
+  'entry.conversion_state === "pending"',
+  'entry.install_state !== "installed"',
+]) {
+  if (!modalTsx.includes(needle)) {
+    fail(`ChartCatalogModal.tsx must gate conversion-pending on the measured state (${needle})`);
+  }
+}
+if (modalTsx.includes('conversion_state !== "ready"')) {
+  fail(
+    'ChartCatalogModal.tsx must not read conversion_state !== "ready" as pending — a pre-baked source reports "not-required"',
+  );
 }
 const modalCode = modalTsx
   .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -1796,6 +1813,17 @@ if (catalogCssStart === -1) {
   fail("App.css is missing the chart-catalog section");
 } else if (/(#[0-9a-f]{3,8}\b|rgba?\()/i.test(appCss.slice(catalogCssStart))) {
   fail("the chart-catalog layout rules must be token-only — no raw colour literal");
+}
+// The drop zone is its own callout surface: `--surface-dropzone` keeps `--surface-sunken` for
+// inputs, list boxes and filter controls, and the drag state reads `--surface-dropzone-active`.
+const dropzoneRule = /\.chart-catalog__dropzone\s*\{([^}]*)\}/.exec(appCss);
+if (dropzoneRule === null) {
+  fail("App.css is missing the .chart-catalog__dropzone rule");
+} else if (!/background:\s*var\(--surface-dropzone\)/.test(dropzoneRule[1])) {
+  fail(".chart-catalog__dropzone must sit on the --surface-dropzone callout token");
+}
+if (!/\.chart-catalog__dropzone--active[\s\S]{0,200}?background:\s*var\(--surface-dropzone-active\)/.test(appCss)) {
+  fail(".chart-catalog__dropzone--active must step to the --surface-dropzone-active token");
 }
 if (!read(".cline/rules/ui-standards.md").includes("chart-catalog__*")) {
   fail(".cline/rules/ui-standards.md must list the chart-catalog__* layout classes");

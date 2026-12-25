@@ -449,3 +449,20 @@ z0.6" + "2-tier MLT underlay not filling the viewport edges at z7.5"):
   tile over IPC` make both halves observable.
 - **Detected:** 2026-12-22, operator report + `tauri-master-template.log` tail (the stale-id line
   named the underlay archive id) + `pmtiles show` on the installed cell.
+
+## 32. A Behaviour Change Leaves the Prose That Described the Old Behaviour Behind
+
+- **What happened:** after `depthLabelExpression` moved to whole floored units (canvas soundings
+  never round, `round_soundings` reaches only the readouts), four comments still promised the old
+  behaviour — the `chartPreset.ts` header ("whole-unit rounding", "rounded when asked"), the
+  `ChartPreset.sounding` doc, the `mlt-soundings-label` comment ("rounded whole when `round` is on")
+  and the S-57 `depcnt-label` / `soundg-label` "unit and rounding" notes.  A reader trusting the
+  layer comment would believe the canvas honoured the rounding toggle.
+- **Fix:** a review pass grepped the changed vocabulary (`rounding`, `rounded when`, `rounded
+  whole`) across `src/` and rewrote each hit to the floored reality, and said which half still uses
+  the flag.  An import-list insertion also had to be moved to the top of the `chartPreset` import
+  block so `chartMltStyle.ts` matched `chartStyle.ts`.
+- **Why it hid:** the gates assert behaviour (expressions, rendered paint, printed numbers), so
+  every one of them was green while the comments lied.  Doc drift is only caught by reading the
+  diff of the neighbours of a changed function — not by `tsc`, `check:view` or the build.
+- **Detected:** 2026-12-25, pre-commit review of the polish-pass diff.

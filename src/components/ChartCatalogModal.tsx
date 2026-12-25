@@ -49,6 +49,7 @@ import type {
   ChartCatalogFilter,
   ChartCatalogSourceInfo,
   ChartCatalogView,
+  ChartConversionState,
   ChartCoverage,
   ChartInstallPlan,
 } from "../types";
@@ -184,9 +185,28 @@ function issuedLabel(entry: ChartCatalogEntryInfo): string {
   return `issued ${formatEpochDate(entry.catalog_issued_epoch_secs)} · ${ageLabel(entry.age_days)}`;
 }
 
-/** Whether a bundle is already on disk and still needs conversion (its receipt is not ready). */
+/**
+ * Whether a source bundle still waits on conversion.
+ *
+ * Reads the store's three-value `conversion_state` vocabulary literally: only `"pending"` means a
+ * conversion is required and no valid receipt exists yet.  A pre-baked source (OpenWaters
+ * `.pmtiles`) reports `"not-required"` — a negative `!== "ready"` test counts every downloaded
+ * such bundle as pending — and an archive already installed from the entry has nothing left to
+ * convert, so `install_state` must not be `"installed"`.
+ */
 function isDownloadedPendingConversion(entry: ChartCatalogEntryInfo): boolean {
-  return entry.download_state === "downloaded" && entry.conversion_state !== "ready";
+  return (
+    entry.download_state === "downloaded" &&
+    entry.conversion_state === "pending" &&
+    entry.install_state !== "installed"
+  );
+}
+
+/** The store's three-value conversion vocabulary (`ChartConversionState`) in the operator's words. */
+function conversionLabel(state: ChartConversionState): string {
+  if (state === "ready") return "converted";
+  if (state === "pending") return "conversion pending";
+  return "conversion not required";
 }
 
 /** Per-entry review lines rendered before the summary counts speak for the rest. */
@@ -205,7 +225,7 @@ function reviewedEntryState(entry: ChartCatalogEntryInfo): string {
     if (entry.download_state === "downloaded") parts.push("bundle downloaded");
     else if (entry.download_state === "stale") parts.push("bundle stale");
     else parts.push("bundle not downloaded");
-    parts.push(entry.conversion_state === "ready" ? "converted" : "conversion pending");
+    parts.push(conversionLabel(entry.conversion_state));
   } else if (parts.length === 0) {
     parts.push("direct install — no bundle step");
   }
@@ -488,6 +508,9 @@ export function ChartCatalogModal({
     if (entries.length === 0) return;
     setFailure(null);
     setNotices((previous) => previous.filter((item) => item.variant !== "danger"));
+    // Re-read the catalog as the run's dialog opens: a conversion or install that settled since
+    // the last read must not leave the rows behind this dialog (or the pending count) stale.
+    void reloadCatalog();
     setPipelineEntries(entries);
     setPipelineOpen(true);
   }
@@ -692,8 +715,9 @@ export function ChartCatalogModal({
   const scopeLabel =
     stateFilter !== "" ? ` in ${stateFilter}` : region !== "" ? ` in region ${region}` : "";
 
-  // A bundle has to be on disk before it can be converted: every remote entry without a receipt
-  // reports `conversion_state: "pending"` (chart_catalog.rs), so `download_state` gates the count.
+  // Conversion-pending means: the entry needs conversion (a receipt is required and absent —
+  // `conversion_state: "pending"` in chart_catalog.rs), its bundle is on disk, and it is not
+  // already installed.  A pre-baked source reports `not-required`, so it is never counted here.
   const pendingConversionEntries = activeEntries.filter(
     (entry) => isDownloadedPendingConversion(entry) && isSelectable(entry),
   );
@@ -760,9 +784,17 @@ export function ChartCatalogModal({
         {/* Specialty overlay archives (BOEM / USACE): the entry point.  A dropped or picked baked
             .pmtiles archive opens the pipeline dialog in specialty mode — no ENC bundle selection,
             and the Download → Convert → Install stages are not part of that run. */}
-        <Card variant="sunken" padding="md">
+        <Card
+          variant="sunken"
+          padding="md"
+          className={
+            specialtyDragActive
+              ? "chart-catalog__dropzone chart-catalog__dropzone--active"
+              : "chart-catalog__dropzone"
+          }
+        >
           <div className="ui-stack ui-stack--tight" ref={specialtyZoneRef}>
-            <span className="ui-section-sub">Specialty overlay archives (BOEM / USACE)</span>
+            <span className="ui-section-sub">Specialty overlay archives (BOEM / USACE) - DROP ZONE</span>
             <span className="ui-hint">
               Drop a baked <code>.pmtiles</code> overlay archive here, or choose a file — the
               pipeline dialog opens on its specialty ingest (sniff, verify, commit, receipt). An

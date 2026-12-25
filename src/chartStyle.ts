@@ -36,6 +36,7 @@
 import type { FilterSpecification, Map as MapLibreMap, MapOptions } from "maplibre-gl";
 
 import {
+  CHART_TEXT_HALO_ENABLED,
   CHART_TOKEN_ROLES,
   haloFor,
   type ChartColorRole,
@@ -65,6 +66,7 @@ import {
   type ChartOverlayLayer,
 } from "./chartOverlays";
 import {
+  CHART_SOUNDING_DOTS_ENABLED,
   DEFAULT_CHART_PRESET,
   depthLabelExpression,
   depthShadeStep,
@@ -841,23 +843,30 @@ function chartSourceAndLayers(
         "circle-stroke-width": 1,
       },
     },
-    {
-      // Soundings: the point is the depth, so the text IS the value — never a formatted guess.
-      id: "soundg",
-      type: "circle",
-      source: "chart",
-      "source-layer": "soundg",
-      paint: {
-        "circle-color": palette.water,
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 1.2, 15, 2],
-        "circle-opacity": 0.9,
-      },
-    },
+    // Soundings: the point is the depth, so the text IS the value — never a formatted guess.  The
+    // placement dot under the numeral is gated off (`CHART_SOUNDING_DOTS_ENABLED`); the
+    // `soundg-label` layer below still draws from the `soundg` source-layer, so SOUNDG stays
+    // clickable.
+    ...(CHART_SOUNDING_DOTS_ENABLED
+      ? [
+          {
+            id: "soundg",
+            type: "circle" as const,
+            source: "chart",
+            "source-layer": "soundg",
+            paint: {
+              "circle-color": palette.water,
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 1.2, 15, 2],
+              "circle-opacity": 0.9,
+            },
+          } as ChartStyle["layers"][number],
+        ]
+      : []),
     ...routeAreaLayers(palette),
     ...symbolMarkLayers(),
     {
-      // The contour value in the operator's unit and rounding (a depth layer like the soundings);
-      // `usableDepthFilter` skips a contour whose `VALDCO` is missing or not numeric.
+      // The contour value in the operator's unit, whole and floored (a depth layer like the
+      // soundings); `usableDepthFilter` skips a contour whose `VALDCO` is missing or not numeric.
       id: "depcnt-label",
       type: "symbol",
       source: "chart",
@@ -869,11 +878,16 @@ function chartSourceAndLayers(
         "text-font": [CHART_FONT_STACK],
         "text-size": 11,
       },
-      paint: { "text-color": palette.text, "text-halo-color": halo, "text-halo-width": 1.5 },
+      // Bare ink while `CHART_TEXT_HALO_WIDTH` is 0 (`CHART_TEXT_HALO_ENABLED`).
+      paint: {
+        "text-color": palette.text,
+        ...(CHART_TEXT_HALO_ENABLED ? { "text-halo-color": halo, "text-halo-width": 1.5 } : {}),
+      },
     },
     {
-      // The sounding in the operator's unit and rounding — the same conversion as the MLT
-      // `mlt-soundings-label`, so both chart tiers speak one unit.
+      // The sounding in the operator's unit, whole and floored — the same `depthLabelExpression` as
+      // the MLT `mlt-soundings-label`, so both chart tiers speak one unit and one conservative
+      // rounding direction.
       id: "soundg-label",
       type: "symbol",
       source: "chart",
@@ -887,7 +901,11 @@ function chartSourceAndLayers(
         "text-anchor": "top",
         "text-offset": [0, 0.5],
       },
-      paint: { "text-color": palette.text, "text-halo-color": halo, "text-halo-width": 1.5 },
+      // Bare ink while `CHART_TEXT_HALO_WIDTH` is 0 (`CHART_TEXT_HALO_ENABLED`).
+      paint: {
+        "text-color": palette.text,
+        ...(CHART_TEXT_HALO_ENABLED ? { "text-halo-color": halo, "text-halo-width": 1.5 } : {}),
+      },
     },
   ];
 
@@ -1387,10 +1405,13 @@ function overlaySourceAndLayers(
         "text-allow-overlap": false,
         "text-optional": true,
       },
+      // Bare ink while `CHART_TEXT_HALO_WIDTH` is 0 (`CHART_TEXT_HALO_ENABLED`); the scheme's halo
+      // returns at 1.2 px when the switch is turned back on.
       paint: {
         "text-color": palette[adapter.labelRole],
-        "text-halo-color": haloFor(palette),
-        "text-halo-width": 1.2,
+        ...(CHART_TEXT_HALO_ENABLED
+          ? { "text-halo-color": haloFor(palette), "text-halo-width": 1.2 }
+          : {}),
       },
     });
   }

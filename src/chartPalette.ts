@@ -294,3 +294,20 @@ export function haloFor(palette: ChartPalette): string {
   const dark = contrastRatio(palette.text, palette.haloDark);
   return light >= dark ? palette.haloLight : palette.haloDark;
 }
+
+/**
+ * Chart label halo — the one switch every chart text layer reads (`mlt-text`,
+ * `mlt-soundings-label`, the converted S-57 `depcnt-label` / `soundg-label`, the overlay label
+ * layer) in every scheme.
+ *
+ * **`0` = bare labels.**  A zero width omits the `text-halo-color` / `text-halo-width` paint
+ * outright, so a legibility pass can judge each scheme's ink against the sea, land and shoal
+ * fills without a halo masking the result.  Set it to a positive number to bring the halo back
+ * everywhere at each layer's own calibrated width (MLT text: the measured `halo_width`, clamped
+ * 0.5–2; S-57 depth labels: 1.5; overlay labels: 1.2) — the colour is already per-mode through
+ * `haloFor(palette)`: light under Day's dark ink, dark under the Dusk / Night light ink.
+ */
+export const CHART_TEXT_HALO_WIDTH = 0;
+
+/** True while the text layers paint bare ink — their `text-halo-*` paint is omitted at width 0. */
+export const CHART_TEXT_HALO_ENABLED = CHART_TEXT_HALO_WIDTH > 0;

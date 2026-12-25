@@ -19,7 +19,9 @@
  *     a file, opens a database or touches a path the operator did not pick (Rules 1/2/11).
  *
  * Rule 7: `Card`, `Button`, `Combobox`, `Spinner`, `Toast` and the `ui-*` layout classes only —
- * no inline style, no raw colour, no new token.
+ * no inline style, no raw colour, no new token.  The drop target itself is the shared
+ * `chart-catalog__dropzone` class (`App.css`, beside the other `chart-catalog__*` rules), which
+ * also carries the `--active` modifier while `dragActive` is true.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -213,9 +215,17 @@ export function SpecialtyIngestPanel({
   const refused = sniff !== null && sniff.status === "refused";
 
   return (
-    <Card variant="sunken" padding="md">
+    <Card
+      variant="sunken"
+      padding="md"
+      className={
+        dragActive
+          ? "chart-catalog__dropzone chart-catalog__dropzone--active"
+          : "chart-catalog__dropzone"
+      }
+    >
       <div className="ui-stack ui-stack--tight" ref={zoneRef}>
-        <span className="ui-section-sub">Specialty overlay archives (BOEM / USACE)</span>
+        <span className="ui-section-sub">Specialty overlay archives (BOEM / USACE) - DROP ZONE</span>
         <span className="ui-hint">
           Drop a baked <code>.pmtiles</code> overlay archive here, or choose a file. A specialty
           archive is drawn above the chart and is never the active chart; one archive per overlay

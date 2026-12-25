@@ -3959,3 +3959,196 @@
   `check:telemetry` / `check:palette` / `check:tokens` / `check:symbols` / `check:settings` OK;
   `git diff --check` clean.  Report `tile-sandbox-eval/38-chart-role-pass2-flash-review.md`.
 - **Not verified:** live `tauri:dev` seam check and `npm run tauri build`.
+
+## [2026-12-25] UI / Light-Theme Contrast Polish Pass
+
+- **Decision:** the specialty drop target is one shared `App.css` class family,
+  `chart-catalog__dropzone` (+ `--active`), on the existing `Card variant="sunken"` in both
+  `ChartCatalogModal.tsx` and `SpecialtyIngestPanel.tsx` — dashed `--border-strong` rim over the
+  sunken well, accent rim + `--surface-raised` on hover, accent rim + `--accent-soft` + the
+  `--accent-ring` halo under `--active` while `dragActive` / `specialtyDragActive` is true.  Tokens
+  only (the catalog gate fails any raw colour past `.chart-catalog__head`); no new token, no inline
+  style, no new component.
+- **Decision:** the pipeline overlay section's heading reads
+  `Specialty overlay archives (BOEM / USACE) - DROP ZONE`.  The catalog modal heading is unchanged —
+  `check:catalog` needles it by exact string, and the two surfaces are separate entry points.
+- **Decision:** the light remap moved one step deeper on surfaces and borders only, no text token
+  touched: `--surface-canvas` #f1f5f9 → #e8eef4, `--surface-sunken` #f8fafc → #eef2f7,
+  `--surface-raised` #eef2f7 → #e2e9f1, `--surface-canvas-glow` #e2e8f0 → #d8e1ec, `--border`
+  #cbd5e1 → #a9b8ca, `--border-strong` #94a3b8 → #7b8ca1, `--border-subtle`
+  rgba(148, 163, 184, 0.6) → rgba(100, 116, 139, 0.5).  Mirrored into `docs-site/src/css/tokens.css`
+  (the parity mirror) and `index.html`'s first-paint canvas.
+- **Measured (Node WCAG 2.x relative luminance):** `--border` against the white card 1.48:1 →
+  2.02:1; `--border-strong` against white 2.56:1 → 3.44:1 (clears the 3:1 non-text floor);
+  `--text-faint` on the new sunken well 6.74:1; `--accent-bright` on the new raised surface 4.85:1;
+  `--text` on the new canvas 15.27:1.  Dark tokens untouched, so the dark Chart catalog keeps its
+  measured contrast.
+- **Rationale:** on desktop light mode the white card sat on near-white canvas behind a 1.48:1 rim
+  with a #f8fafc well that was indistinguishable from the card, and the drop zone had no visual
+  target state at all.
+- **Verification:** `npx tsc --noEmit` 0; `npm run build` exit 0 (169 modules, CSS 114.63 kB, JS
+  1,608.23 kB); `check:tokens` 148/4, `check:palette`, `check:telemetry`, `check:catalog`,
+  `check:view`, `check:display`, `check:symbols`, `check:settings` all OK; built CSS carries the
+  three dropzone rules flat (no descendant-scoped component selector); `git diff --check` clean.
+- **Not verified:** live light-theme pass over the catalog modal and the pipeline specialty dialog in
+  `npm run tauri:dev` — the rendered look of the new rim / hover / drag states is owed there.
+
+
+## [2026-12-25] Drop-Zone Callout, Secondary-Button Contrast and the Stale Conversion-Pending Count
+
+- **Decision (bug — root cause):** `isDownloadedPendingConversion` in `ChartCatalogModal.tsx` read
+  `conversion_state !== "ready"`, a negative test against a **three-value** vocabulary
+  (`"not-required" | "pending" | "ready"`).  A pre-baked OpenWaters `.pmtiles` entry reports
+  `"not-required"`, so every downloaded pre-baked bundle counted as pending — installed or not.
+  It now reads `conversion_state === "pending"` and `install_state !== "installed"`.  Measured on
+  the live store (`%LOCALAPPDATA%\com.adula.tauri-master-template`): 7114 catalog entries, **all**
+  `openwaters-enc` / `pmtiles`, 331 installed archives, 331 current bundles, **no `converted/`
+  inbox at all** → the old predicate counted **331** (the banner's exact number, and the
+  `Conversion pending` badge on installed rows such as *Acadiana Navigation Channel*); the new one
+  counts **0**.  Rust was never wrong: `chart_catalog.rs` has reported `conversion_state:
+  "not-required"` for non-S57 payloads since the Phase-13 review fix (asserted by the OpenWaters
+  view test) — this was the leftover front-end half of that fix.
+- **Decision (state):** `conversionLabel(state)` renders the three-value vocabulary in the
+  operator's words (`converted` / `conversion pending` / `conversion not required`) for the
+  reviewed-selection line, replacing the old binary `=== "ready" ? … : "conversion pending"`.
+  `openPipeline` now also re-reads the catalog, so the rows behind the pipeline dialog and the
+  pending count are current as a run opens (the modal already re-read on `open`, filter change and
+  `closePipeline`).
+- **Decision (drop-zone callout):** three new theme tokens, mirrored in
+  `docs-site/src/css/tokens.css` — `--surface-dropzone` / `--surface-dropzone-active` (dark:
+  `rgba(251, 191, 36, 0.06)` / `0.15`; light: `#fff3d3` / `#ffe6ad`).  `--surface-sunken`
+  (`#eef2f7`) stays untouched for inputs, list boxes and filter controls; `.chart-catalog__dropzone`
+  sits on the callout token, hover lifts only the rim to `--accent`, `--active` steps the tint and
+  adds the solid accent rim + `--accent-ring` halo.  Measured (light): text-faint 6.86:1,
+  text-dim 9.37:1, `--accent-bright` 5.37:1 resting / 4.85:1 active, rim 5.37:1.
+- **Decision (secondary buttons):** new control tokens `--control-secondary-bg` /
+  `--control-secondary-border` / `--control-secondary-ink` consumed by `.ui-btn--secondary`
+  (dark mirrors the old look exactly: `#273549` / `#334155` / `#e2e8f0`; light:
+  `#dce6f1` / `#4a6b8c` / `#10263c`).  One token change lifts every secondary/action button —
+  *Choose overlay archive…*, *Convert downloaded bundle…*, *Check NOAA ENC catalog…*,
+  *Import manifest…*, *Chart catalog…*, the Setup-drawer workspace buttons.  Measured (light):
+  rim vs white card **2.02:1 → 5.57:1**, ink 12.19:1, hover `--accent-bright` 4.70:1 (above the
+  4.5 floor).  Chart zoom buttons are unaffected — `.chart-zoom .chart-zoom__btn` outranks the
+  variant with `--chart-*` chrome tokens.
+- **Gates added (`scripts/check-chart-catalog.mjs`):** the corrected predicate needles
+  (`entry.conversion_state === "pending"`, `entry.install_state !== "installed"`), a forbidden
+  `conversion_state !== "ready"` check, and the drop-zone token wiring
+  (`.chart-catalog__dropzone` on `var(--surface-dropzone)`, `--active` on
+  `var(--surface-dropzone-active)`).
+- **Verification:** `npx tsc --noEmit` 0; `npm run build` exit 0 (CSS 114.97 kB, JS 1,608.34 kB);
+  `check:tokens` **158/4**, `check:palette`, `check:telemetry`, `check:catalog`, `check:view`,
+  `check:display`, `check:symbols`, `check:settings` OK; `cargo test --lib` 268 passed / 0 failed /
+  2 ignored (exit 0, no Rust change needed); SQL against the live store proves 331 → 0.
+- **Not verified:** the rendered light-mode look of the drop zone (idle / hover / drag-active) and
+  the secondary buttons in `npm run tauri:dev`, and `npm run tauri build`.
+
+## [2026-12-25] Bare Chart Labels (Zero-Halo Test), Catalog Drop-Zone Heading and Light-Mode Small Text
+
+- **Decision (halo switch):** the chart label halo is one exported switch in `chartPalette.ts` —
+  `CHART_TEXT_HALO_WIDTH = 0` and its derived `CHART_TEXT_HALO_ENABLED` — read by both style
+  builders.  At 0 the `text-halo-color` / `text-halo-width` paint is omitted outright (bare ink,
+  not a width-0 halo) on all four text layers: `mlt-text` (measured `halo_color_token` /
+  `halo_width`), `mlt-soundings-label`, the converted S-57 `depcnt-label` / `soundg-label`, and the
+  specialty overlay label layer.  Re-enabling is one number: the halo colour stays per-mode through
+  `haloFor(palette)` (light under Day's dark ink, dark under the Dusk / Night light ink) at each
+  layer's calibrated width (MLT measured 0.5–2, S-57 depth labels 1.5, overlay labels 1.2).
+- **Decision (tests):** `scripts/check-chart-view.mjs` now asserts the switch is 0 (418 → **423**
+  checks): `mlt-text` and `mlt-soundings-label` carry no `text-halo-*` paint at runtime, both style
+  modules read `CHART_TEXT_HALO_ENABLED`, and three regex guards fail an unconditional halo paint
+  reintroduced into `chartStyle.ts` / `chartMltStyle.ts`.  `scripts/check-chart-palette.mjs` needed
+  no change: it asserts `haloFor()` polarity and the halo token roles, which are still true and
+  still required on the re-enable path.
+- **Decision (heading):** the catalog modal's specialty heading now reads
+  `Specialty overlay archives (BOEM / USACE) - DROP ZONE` (both drop zones share the string), and
+  the `check:catalog` needle was moved to the new exact text.
+- **Decision (small text):** light `--text-faint` (the ~11 px hint / metadata tier the modal's
+  small copy reads) moved #475569 → **#3f4c5e**, a dark charcoal deliberately off pure #000;
+  mirrored in `docs-site/src/css/tokens.css`.  Measured: white card 7.58:1 → 8.73:1, sunken well
+  6.74:1 → 7.76:1, canvas 7.47:1, raised 7.13:1, drop-zone tint 7.90:1, active step 7.14:1.  Still
+  a tier below `--text-dim` (#334155, 10.35:1 on white), which keeps the three-step ink hierarchy.
+- **Verification:** `npx tsc --noEmit` 0; `npm run build` exit 0 (CSS 114.97 kB, JS 1,608.02 kB);
+  `check:tokens` **158/4**, `check:palette`, `check:view` **423**, `check:catalog`, `check:telemetry`,
+  `check:display` 369, `check:symbols`, `check:settings` OK; runtime probe through Node type
+  stripping: `CHART_TEXT_HALO_WIDTH === 0`, `mlt-text` / `mlt-soundings-label` paint keys are
+  `["text-color"]` only; built CSS carries `--text-faint:#3f4c5e` in the light block.
+- **Not verified:** the rendered look of bare labels over Day / Dusk / Night water and land
+  (`npm run tauri:dev`) — that inspection is the purpose of this pass, and it decides whether the
+  switch goes back to a positive width or a per-mode step-down.
+
+## [2026-12-25] Conservative Floored Soundings and a Darker Light-Mode Hint Tier
+
+- **Decision (sounding labels):** `depthLabelExpression` (the one builder both chart tiers use) is
+  now `["to-string", ["floor", <value in the operator's unit>]]` — whole units, never a decimal,
+  never rounded up.  Metres floor the chart value; feet floor the exact `0.3048` conversion, so
+  the conservative direction holds in both units (19.9 m → `19`; 19.9 m in feet → `65`; 6.1 m →
+  `20 ft`, not 21).  Reached by every sounding/contour label: MLT `mlt-soundings-label`, S-57
+  `soundg-label`, and the contour `depcnt-label` (same builder — no forked derivation).
+  `CHART_TEXT_HALO_WIDTH = 0` is untouched; the labels still paint bare ink.
+- **Decision (round_soundings):** the flag no longer changes the canvas — both modes are whole
+  floored units — and it still governs the numeric readouts (`formatSoundingDepth`: "19.9 m" vs
+  "20 m") and still rides in `stylePresetKey`.  Stated in the builder's doc comment rather than
+  left implicit.
+- **Decision (guards, verified by evaluation):** `usableDepthFilter` is unchanged — numeric or
+  numeric-string attributes `>= 0` are admitted, a missing/null/non-numeric attribute answers the
+  `DEPTH_VALUE_MISSING` (-1) sentinel, and a negative drying height is excluded *before* `floor`
+  so it can never print a "-1" or a "0" label.  A very shallow usable depth still prints (0.4 m →
+  "0"), and a numeric string ("19.9") still parses and floors.
+- **Tests (`scripts/check-chart-view.mjs`, 423 → 429 checks):** the four-combination JSON
+  assertions were replaced by the floored m/ft expressions, an assertion that the rounding flag
+  does not alter the canvas expression, a readout assertion for `formatSoundingDepth`, and a small
+  style-spec evaluator (`to-number`/`get`/`floor`/`round`/`/`/`*`/`to-string`/`>=`) that checks the
+  numbers the canvas actually prints (19.9 → "19", feet → "65" and "20", "19.9" → "19", 0.4 → "0")
+  plus the admission matrix (null, missing, "abc", -0.4 excluded; 19.9, "19.3", 0 admitted).
+- **Decision (light small text):** `[data-theme="light"]` `--text-faint` stepped again,
+  #3f4c5e → **#2d3748** (the darker of the two suggested charcoals), mirrored in
+  `docs-site/src/css/tokens.css`.  Measured: white card 8.73:1 → 11.99:1, sunken well 7.76:1 →
+  10.66:1, canvas 10.26:1, raised 9.80:1, drop-zone tint 10.85:1, active step 9.80:1,
+  secondary-button fill 9.50:1.  **Flagged:** this puts the hint tier (11.99:1 on white) a step
+  darker than `--text-dim` (#334155, 10.35:1), i.e. the light ink ladder is now text 17.85:1 >
+  faint 11.99:1 > dim 10.35:1.  Restoring the old order is one line either way — raise faint to
+  #3a4658 or step dim to #283444 — recorded in the theme.css comment; no gate depends on it.
+- **Sweep:** no hex colour literal exists in `ui.css`, `App.css` or any view outside `theme.css`
+  (the documented `main.tsx` exception aside), the status-bar counters/labels and `.ui-hint` all
+  read `var(--text-faint)`, and no `#3f4c5e` remains in `src/` (only the token-history comment) or
+  in the built bundle.
+- **Verification:** `npx tsc --noEmit` 0; `npm run build` exit 0 (CSS 114.97 kB, JS 1,607.91 kB);
+  `check:tokens` **158/4**, `check:palette`, `check:view` **429**, `check:catalog`,
+  `check:telemetry`, `check:display` 369, `check:symbols`, `check:settings` OK; runtime probe: MLT
+  label expression is `["to-string",["floor",…]]` in m and ft with zero halo paint keys; built CSS
+  light block carries `--text-faint:#2d3748`.
+- **Not verified:** the rendered sounding numerals on the canvas in `npm run tauri:dev` (a floored
+  "0" over a 0.4 m shoal and the 0.3 m feet boundary are the cases to eyeball), and
+  `npm run tauri build`.
+
+## [2026-12-25] Sounding Placement Dots Gated Off (Label Is the Mark)
+
+- **Decision:** one exported switch, `CHART_SOUNDING_DOTS_ENABLED = false` in `chartPreset.ts`,
+  read by both style builders.  At `false` **no sounding circle is emitted at all** — the MLT
+  `mlt-soundings` layer and the S-57 `soundg` layer are skipped, so the floored depth numeral is
+  the mark.  `true` restores the dot (MLT `--chart-text`, S-57 `--chart-water`, the same 1.2–2 px
+  zoom ramp, 0.9 opacity / `MLT_UNDERLAY_OPACITY.point` on the underlay tier).
+- **Kept intact:** `depthLabelExpression` floors to whole units (`CHART_TEXT_HALO_WIDTH = 0`
+  untouched — the label still paints bare ink), `MLT_SOUNDINGS_LABEL_MIN_ZOOM` still guards the
+  label, and the category-table entries (`mlt-soundings`, `soundg`) stay registered so flipping the
+  switch back is one constant and no gate churn.
+- **Inspection stays whole:** click-to-inspect queries `queryRenderedFeatures(point)` with no layer
+  filter and `chartInspect` filters on source / source-layer, so SOUNDG (and OBSTRN / WRECKS)
+  features keep answering from the label layer, which still draws the `soundings` / `soundg`
+  source-layer.  `MLT_DRAWN_SOURCE_LAYERS` is unchanged; the depth readouts, `usableDepthFilter`
+  and the S-52 preset are untouched.
+- **Gates (`scripts/check-chart-view.mjs`, 429 → 432 checks):** foreground and underlay MLT layer
+  counts 11 → 10, the exact id order without `mlt-soundings`, a new assertion that no circle layer
+  paints the `soundings` source-layer while `mlt-soundings-label` stays a symbol on it (the
+  inspect-ability proof), `CHART_SOUNDING_DOTS_ENABLED === false`, a both-builders-read-the-flag
+  check, a source-shape guard that the S-57 `id: "soundg"` circle sits inside the
+  `...(CHART_SOUNDING_DOTS_ENABLED` conditional, the soundings floor assertions narrowed to the
+  label, and `coastalFloors` asserting `mlt-soundings` is absent.
+- **Verification:** `npx tsc --noEmit` 0; `npm run build` exit 0 (CSS 114.97 kB, JS 1,607.52 kB);
+  `check:tokens` **158/4**, `check:palette`, `check:view` **432**, `check:catalog`,
+  `check:telemetry`, `check:display` 369, `check:symbols`, `check:settings` OK; runtime probe:
+  `mltChartLayers` emits 10 layers, no `mlt-soundings`, `mlt-soundings-label` a symbol on
+  `soundings` at minzoom 12 with the floored `["to-string",["floor",…]]` field and zero halo keys;
+  `git diff --check` clean.
+- **Not verified:** the rendered chart in `npm run tauri:dev` — the bare numerals over shoal water
+  with no dot anchor, and a click on a numeral returning the SOUNDG row — and
+  `npm run tauri build`.
