@@ -4152,3 +4152,93 @@
 - **Not verified:** the rendered chart in `npm run tauri:dev` — the bare numerals over shoal water
   with no dot anchor, and a click on a numeral returning the SOUNDG row — and
   `npm run tauri build`.
+
+## [2026-12-25] Pan/Zoom Flashes: Gated Flash Trace, In-Place Tier Ops and Tier Hysteresis
+
+- **Root cause (measured by reading the apply path).** A camera settle that changed only the
+  view-derived tiers — the composited same-band cell set, or the MLT underlay turning on/off —
+  reached `diffDisplayPlan`'s `archiveChanged` branch and `applyDisplayPlan`'s
+  `map.setStyle(style, { diff: false })`: every source and layer recreated, each source's tile cache
+  dropped, sprites re-registered, and the canvas repainted from the `background` layer up — a
+  **full-window** flash.  On top of that `decideMltBackdrop` had no hysteresis at all (re-ranked
+  every settle, hard edges at the active cell's bounds and at a band floor) and `decideSwitch`
+  switched the active archive on a **same-band** seam crossing — a backend activation plus a
+  rebuild for a scene the composited tier already drew identically.
+- **Decision (instrument first).** `src/chartFlashTrace.ts`: `CHART_FLASH_TRACE_ENABLED = false`
+  (shipped off — no listener registered when false) + `attachChartFlashTrace(map, getIdentity)`,
+  wired in the map-creation effect.  `style.load` is the full-rebuild marker (counted), `styledata`
+  / `sourcedata` / `error` / `idle` / `moveend` / `zoomend` are traced with `+ms` since attach,
+  time since the last rebuild, counters, and a short FNV-1a hash of the plan key plus its tier
+  fields (never the key itself — it embeds every installed archive id).
+- **Decision (incremental tier ops, no `setStyle`).** `DisplayPlan`/`AppliedDisplay` carry a
+  `structureKey` (the plan key without the two view-derived tiers).  `diffDisplayPlan` adds
+  `compositeOnly` (cells moved) and `underlayOnly` (underlay presence on/off) when the structure and
+  the non-tier sources agree; a preset/overlay/scheme/active/backdrop/coverage change still rebuilds,
+  and an underlay **archive swap** still rebuilds with reason `archive`.  `applyDisplayPlan`
+  dispatches to `applyCompositeCellsInPlace` / `applyUnderlayInPlace` (add/remove sources and
+  layers in place; no `setStyle`, no tile cache dropped, no sprite refresh, no camera touch).  Both
+  reuse one derivation with the style builder: `chartSameBandTier` (`buildChartStyle` pushes its
+  `layers`; the apply uses its `cells`) and `chartUnderlayTier`; `planLayerInsertions` (pure, in
+  `chartMltStyle.ts` beside `transposeMltLayersByRole`) places insertions so an incremental add
+  reproduces the from-scratch role-major layer order.
+- **Decision (hysteresis).** `decideMltBackdrop` takes `current` (the applied underlay) and holds
+  the incumbent under `MLT_BACKDROP_KEEP_MARGIN = 0.15` / `MLT_BACKDROP_ZOOM_DEADBAND = 0.25`
+  (mirroring the compositing tier; `paddedBounds` moved into the pure `chartViewSwitch.ts` and is
+  shared with `chartComposite`); a challenger displaces it only when it covers the viewport and the
+  incumbent does not; a held incumbent keeps the underlay on until the *padded* viewport fits inside
+  the active cell.  `decideSwitch` keeps the active archive when the candidate is a same-band MLT
+  sibling (equal non-null `band_priority`) and the active still covers
+  `SUBSTANTIAL_VIEWPORT_SHARE` of the viewport — the switch waits until the view has really left
+  the cell.
+- **Not done in this pass (recorded follow-up):** the underlay **archive swap** is hysteresis-only,
+  not ping-pong pinned (`mlt-backdrop` + `mlt-backdrop-2` with `readAppliedDisplay` normalisation);
+  it stays a single rebuild when a genuinely better coarser archive takes over.
+- **Gates.** `check:display` 369 → **385**: `appliedOf` carries `structureKey`; underlay
+  off/on is `underlayOnly` and an archive swap is `archive`; cells off/on is `compositeOnly`;
+  `structureKey` stability/moves; underlay hysteresis (deadband hold, covering-incumbent hold,
+  covering-challenger displacement); same-band switch hysteresis keep/switch; needles updated for
+  the new guard and diff fields.  `check:view` 432 → **436**: `pickChartForView` import shape +
+  hysteresis helpers; both in-place ops exist and call no `setStyle`; the trace is gated and uses
+  `logDebug` only; ChartView wires the trace and the underlay incumbent; `planLayerInsertions`
+  equivalence (one cell, two cells, no-op) through the real `transposeMltLayersByRole`.
+- **Verification:** `npx tsc --noEmit` 0; `npm run build` exit 0 (CSS 114.97 kB, JS 1,612.64 kB);
+  `check:tokens` 158/4, `check:palette`, `check:view` 436, `check:display` 385, `check:catalog`,
+  `check:telemetry`, `check:symbols`, `check:settings` OK; `git diff --check` clean.
+- **Not verified (owed):** the live `npm run tauri:dev` sweep with `CHART_FLASH_TRACE_ENABLED = true`
+  (pan inside a cell; pan across a same-band seam; zoom across a cell floor; pan across the active
+  cell edge; zoom across a band floor) to confirm `style.load` count is 0 during camera-only
+  movement and read the `sourcedata`/`idle` timings; and `npm run tauri build`.
+
+## [2026-12-25] Open Code Review Pass (ocr delegate) on the Pan/Zoom Tier Work
+
+- **Tooling:** `ocr` (open-code-review v1.13.2) is installed but has **no LLM endpoint** configured
+  (no `OCR_LLM_*` / `ANTHROPIC_*` triplet, no `~/.opencodereview/config.json`), so `ocr review`
+  cannot start.  Delegation mode was used instead: `ocr delegate preview` (11 reviewable files —
+  `src-tauri/Cargo.toml` excluded by pattern, `memory-bank/*.md` excluded as unsupported ext) and
+  `ocr delegate rule` for the resolved rule set (typos/dead code/duplication/hardcoding/no `var`/
+  strict equality/no `any`/null checks/no nested ternaries/hooks/effect cleanup/inline styles/
+  async error handling/security), then the review was performed here against those rules.
+- **Findings (valid, fixed):**
+  - **Nested ternaries** (rule violation) in `chartMltBackdrop.ts` — the incumbent verdict and the
+    decision `reason` were ternary-inside-ternary; rewritten as `if`/`else` chains.
+  - **Edge-case exception** in `decideMltBackdrop`: when the active cell strictly filled the
+    viewport and the incumbent was held only through the padded straddle, a challenger that covered
+    the viewport could still *displace* the held incumbent — the exact edge flip the hold exists to
+    prevent.  The incumbent preference now also holds while `fillsStrict`.
+  - **Hardcoded source id** in `chartDisplayPlan.ts` (`"mlt-backdrop"` literal in `coreSources`) —
+    now the exported `MLT_BACKDROP_SOURCE_ID` from `chartMltStyle.ts` (one source of truth).
+  - **Repeated full-style serialisation** in `applyCompositeCellsInPlace`: `map.getStyle()` (which
+    serialises the whole style) was called up to three times per settle; now at most twice (a
+    second read only when a removal actually happened).
+  - **Typo** in a `chartViewSwitch.ts` comment ("incumbenting" → "incumbent").
+- **Noise / checked and left alone:** `import type { ChartBounds }` in `chartComposite.ts` is still
+  used (`compareCandidates`); the two remaining wrapped ternaries (`incumbentRow`, `chartSameBandTier`
+  `layers`) are single ternaries; the `as` casts in the apply path are the existing style/source
+  spec narrowing (`SourceSpecification` / `LayerSpecification`) the builder already relies on; the
+  `_event` parameters in the trace are intentionally unused; no `var`, no loose equality, no `any`,
+  no inline style, no console, no eval/innerHTML, no secrets in the added lines.
+- **Verification after the fixes:** `npx tsc --noEmit` 0; `npm run build` exit 0 (CSS 114.97 kB,
+  JS 1,612.67 kB); `check:tokens` 158/4, `check:palette`, `check:view` 436, `check:display` 385,
+  `check:catalog`, `check:telemetry`, `check:symbols`, `check:settings` OK; `git diff --check` clean.
+- **Not verified (owed, unchanged):** live `npm run tauri:dev` sweep with
+  `CHART_FLASH_TRACE_ENABLED = true`; `npm run tauri build`.

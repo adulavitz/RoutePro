@@ -37,6 +37,7 @@ import {
   boundsIntersect,
   boundsOverlapArea,
   compareArchiveId,
+  paddedBounds,
 } from "./chartViewSwitch.ts";
 import type { ChartArchiveInfo, ChartBounds, ChartCoverage } from "./types";
 import type { ViewSnapshot } from "./chartViewState";
@@ -52,7 +53,28 @@ export interface MltBackdropInput {
   active: MltBackdropActive | null;
   archives: readonly ChartCoverage[];
   view: Pick<ViewSnapshot, "zoom" | "bounds">;
+  /**
+   * The underlay archive the live style already carries (the previous decision), held while it
+   * still qualifies under [`MLT_BACKDROP_KEEP_MARGIN`] and [`MLT_BACKDROP_ZOOM_DEADBAND`] — so a
+   * pan along the active cell's edge or a zoom wobble at a band floor cannot flip the underlay on
+   * and off.  Optional: a caller with no history gets the plain rank rule.
+   */
+  current?: string | null;
 }
+
+/**
+ * How far the viewport is grown on every side (a fraction of its own span) while deciding whether
+ * the incumbent underlay may stay — the same 0.15 the composited cells keep, so one pan cannot
+ * flip the two tiers in and out of step.
+ */
+export const MLT_BACKDROP_KEEP_MARGIN = 0.15;
+
+/**
+ * The zoom band below a candidate's floor within which an incumbent underlay stays seated
+ * (mirrors `COMPOSITE_ZOOM_DEADBAND`): entering still needs `zoom >= min_zoom`, staying needs
+ * `zoom >= min_zoom - deadband`.
+ */
+export const MLT_BACKDROP_ZOOM_DEADBAND = 0.25;
 
 /** Whether a bounds box is four finite numbers in a non-inverted order. */
 export function boundsFinite(bounds: ChartBounds): boolean {
@@ -192,10 +214,34 @@ export function decideMltBackdrop(input: MltBackdropInput): MltBackdropDecision 
   const activeRow = archives.find((row) => row.archive_id === active.archive_id);
   const activeFloor =
     activeRow && Number.isFinite(activeRow.min_zoom) ? activeRow.min_zoom : active.min_zoom;
-  if (activeFillsViewport(active, activeRow, view)) {
-    return none(
-      `the active cell fills the viewport at z${zoomText(view.zoom)} (active floor z${activeFloor})`,
-    );
+  // The incumbent underlay (the previous decision) is held while it still qualifies under the
+  // padded keep box and the zoom deadband — the same hysteresis the composited cells carry.  A pan
+  // along the active cell's edge or a zoom wobble at a band floor can no longer flip the underlay
+  // on and off; each flip was a source add/remove.
+  const incumbentId = input.current ?? null;
+  const keepBox = paddedBounds(viewport, MLT_BACKDROP_KEEP_MARGIN);
+  const incumbentRow =
+    incumbentId === null || incumbentId === active.archive_id
+      ? undefined
+      : archives.find((row) => row.archive_id === incumbentId);
+  const incumbentHolds =
+    incumbentRow !== undefined &&
+    usableMltCoverageRow(incumbentRow) &&
+    incumbentRow.role !== "overlay" &&
+    coarserThan(incumbentRow, active, activeRow?.band_priority ?? null) &&
+    incumbentRow.min_zoom <= view.zoom + MLT_BACKDROP_ZOOM_DEADBAND &&
+    boundsIntersect(incumbentRow.bounds, keepBox);
+  const fillsStrict = activeFillsViewport(active, activeRow, view);
+  if (fillsStrict) {
+    // With a held incumbent the underlay turns off only once the *padded* viewport fits inside the
+    // active cell — a view nosing back inside the active bounds keeps the underlay until the gap
+    // is really gone (never a one-frame flip at the edge).
+    const paddedStillStraddles = !boundsContainBounds(active.bounds, keepBox);
+    if (!(incumbentHolds && paddedStillStraddles)) {
+      return none(
+        `the active cell fills the viewport at z${zoomText(view.zoom)} (active floor z${activeFloor})`,
+      );
+    }
   }
   const activePriority = activeRow?.band_priority ?? null;
   const traces: MltBackdropCandidateTrace[] = [];
@@ -210,6 +256,14 @@ export function decideMltBackdrop(input: MltBackdropInput): MltBackdropDecision 
       verdict = "bounds/zoom not finite";
     } else if (!coarserThan(row, active, activePriority)) {
       verdict = `not coarser (band ${row.band || "none"}, priority ${row.band_priority ?? "none"}, max z${row.max_zoom})`;
+    } else if (row.archive_id === incumbentId && incumbentHolds) {
+      if (row.min_zoom > view.zoom) {
+        verdict = `eligible (incumbent held within the zoom deadband: floor z${row.min_zoom} > view z${zoomText(view.zoom)})`;
+      } else if (boundsIntersect(row.bounds, viewport)) {
+        verdict = "eligible (incumbent held)";
+      } else {
+        verdict = "eligible (incumbent held within the keep margin)";
+      }
     } else if (row.min_zoom > view.zoom) {
       verdict = `floor z${row.min_zoom} > view z${zoomText(view.zoom)}`;
     } else if (!boundsIntersect(row.bounds, viewport)) {
@@ -223,7 +277,11 @@ export function decideMltBackdrop(input: MltBackdropInput): MltBackdropDecision 
       max_zoom: row.max_zoom,
       verdict: verdict ?? "eligible",
     });
-    if (verdict === null) eligible.add(row.archive_id);
+    // A held incumbent names its reason in the verdict text, so it is admitted explicitly — the
+    // same shape `chartComposite` uses for its sticky slots.
+    if (verdict === null || (row.archive_id === incumbentId && incumbentHolds)) {
+      eligible.add(row.archive_id);
+    }
   }
   if (eligible.size === 0) {
     return {
@@ -250,12 +308,42 @@ export function decideMltBackdrop(input: MltBackdropInput): MltBackdropDecision 
       if (Math.abs(area) > AREA_EPSILON) return area;
       return compareArchiveId(a.archive_id, b.archive_id);
     });
-  const archive = ranked[0] ?? null;
+  // Incumbent preference: a ranked challenger displaces the held underlay only when it covers the
+  // whole viewport and the incumbent does not — a marginal overlap lead is not a reason to churn.
+  // While the active cell strictly fills the viewport (the incumbent is held only through the
+  // padded straddle) nothing displaces it: the hold exists to stop exactly that edge flip.
+  const leader = ranked[0] ?? null;
+  let archive = leader;
+  let incumbentKept = false;
+  if (
+    incumbentRow !== undefined &&
+    incumbentHolds &&
+    leader !== null &&
+    leader.archive_id !== incumbentRow.archive_id &&
+    eligible.has(incumbentRow.archive_id)
+  ) {
+    const incumbentCovers = boundsContainBounds(incumbentRow.bounds, viewport);
+    const leaderCovers = boundsContainBounds(leader.bounds, viewport);
+    if (fillsStrict || incumbentCovers || !leaderCovers) {
+      archive = incumbentRow;
+      incumbentKept = true;
+    }
+  }
+  let reason: string;
+  if (archive === null) {
+    reason = "no candidate row";
+  } else if (incumbentKept) {
+    reason =
+      `incumbent underlay ${archive.archive_id} (z${archive.min_zoom}-${archive.max_zoom}) held — ` +
+      `no challenger covers the viewport at z${zoomText(view.zoom)}`;
+  } else {
+    reason =
+      `coarser ${archive.band || "MLT"} archive ${archive.archive_id} ` +
+      `(z${archive.min_zoom}-${archive.max_zoom}) covers the viewport's missing edges at z${zoomText(view.zoom)}`;
+  }
   return {
     archive,
-    reason: archive
-      ? `coarser ${archive.band || "MLT"} archive ${archive.archive_id} (z${archive.min_zoom}-${archive.max_zoom}) covers the viewport's missing edges at z${zoomText(view.zoom)}`
-      : "no candidate row",
+    reason,
     candidates: boundTrace(traces, eligible),
     nonMltRows,
   };

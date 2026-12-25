@@ -35,8 +35,13 @@
  *       back to the archive range; an absent reason produces no notice).
  */
 import { pickMltBackdrop } from "./chartMltBackdrop.ts";
-import { compositedCellSourceId, selectCompositedCells } from "./chartComposite.ts";
-import { pickChartForView } from "./chartViewSwitch.ts";
+import { COMPOSITED_CELL_SOURCE_PREFIX, compositedCellSourceId, selectCompositedCells } from "./chartComposite.ts";
+import { MLT_BACKDROP_SOURCE_ID } from "./chartMltStyle.ts";
+import {
+  SUBSTANTIAL_VIEWPORT_SHARE,
+  pickChartForView,
+  viewportCoverageShare,
+} from "./chartViewSwitch.ts";
 import {
   DEFAULT_CHART_PRESET,
   normalizeChartPreset,
@@ -146,6 +151,13 @@ export interface DisplayInput {
    * gets the plain rank rule.
    */
   compositedCellIds?: readonly string[];
+  /**
+   * The MLT underlay archive the live style already carries (the previously applied plan), handed
+   * to `chartMltBackdrop` as its incumbent — the padded keep margin and zoom deadband hold it
+   * while it still qualifies, so a pan along the active cell's edge cannot flip the underlay on
+   * and off.  Optional: a caller without history gets the plain rank rule.
+   */
+  currentMltBackdropArchiveId?: string | null;
   noArchiveReason?: string | null;
   backdropReason?: string | null;
 }
@@ -156,6 +168,13 @@ export interface DisplayPlan {
    * / the S-52 preset (`stylePresetKey`), so a category, shading or contour change rebuilds.
    */
   planKey: string;
+  /**
+   * `planKey` **without** the view-derived tiers (the composited same-band cells and the MLT
+   * underlay archive id).  When this is unchanged between the applied state and the next plan, a
+   * moved cell set or an underlay turned on/off is an incremental add/remove — never a `setStyle`;
+   * when it moves, the rebuild is real (active archive, scheme, preset, overlays, coverage).
+   */
+  structureKey: string;
   activeArchiveId: string | null;
   /**
    * The coarser MLT archive drawn beneath the active chart for this view (`chartMltBackdrop`), or
@@ -204,6 +223,8 @@ export interface DisplayPlan {
 /** What the live map actually carries — measured by Apply, with the tracked display identity. */
 export interface AppliedDisplay {
   planKey: string;
+  /** The plan key without the view-derived tiers (`DisplayPlan.structureKey`). */
+  structureKey: string;
   archiveId: string | null;
   mltBackdropArchiveId: string | null;
   compositedCellIds: string[];
@@ -227,6 +248,18 @@ export interface DisplayDiff {
    * re-registration, no camera move.
    */
   layoutOnly: boolean;
+  /**
+   * The structure is unchanged and only the same-band composited cell set moved — Apply adds and
+   * removes the changed cells' sources/layers in place: no `setStyle`, no tile cache dropped, no
+   * sprite refresh, no camera move.  The pan/zoom flash path.
+   */
+  compositeOnly: boolean;
+  /**
+   * The structure is unchanged and only the MLT underlay's presence moved (turned on or off) —
+   * Apply adds or removes the `mlt-backdrop` source and its layer group in place: no `setStyle`.
+   * A swap between two underlay *archives* is not this: it rebuilds (`archive`).
+   */
+  underlayOnly: boolean;
 }
 
 export interface NoticeInput {
@@ -380,6 +413,33 @@ export function scaleLockViolationFor(
   };
 }
 
+/**
+ * Canonical **structure** key — `planKeyFor` without the two view-derived tiers (composited cells,
+ * underlay archive id).  Equal structure ⇒ equal key: the anchor `diffDisplayPlan` uses to tell a
+ * camera-only tier move (incremental apply) from a real rebuild (active archive, scheme, preset,
+ * overlays, coverage).
+ */
+function structureKeyFor(
+  activeArchiveId: string | null,
+  backdropArchiveId: string | null,
+  coverageArchiveIds: readonly string[],
+  scheme: ChartDisplay["scheme"],
+  bands: readonly PlanLayerBand[],
+  stylePreset: string,
+  overlayKey: string,
+): string {
+  return [
+    "structure-v1",
+    activeArchiveId ?? "-",
+    backdropArchiveId ?? "-",
+    coverageArchiveIds.join(","),
+    scheme,
+    bands.map((band) => `${band.id}:${band.minZoom}-${band.maxZoom}`).join(","),
+    stylePreset,
+    overlayKey || "-",
+  ].join("|");
+}
+
 /** Canonical structural key — equal structure ⇒ equal key; brightness/timestamps/reasons excluded (I6). */
 function planKeyFor(
   activeArchiveId: string | null,
@@ -502,6 +562,32 @@ function decideSwitch(
       keepView,
     };
   }
+  // Same-band hysteresis: two installed MLT cells of the same band are drawn side by side on the
+  // same tier with the same builder (the active chart plus the composited cells), so crossing a
+  // seam between them changes no pixel — switching the active archive there costs a backend
+  // activation and a full style rebuild for an identical picture.  The active cell therefore
+  // keeps its place while its own extent still covers a substantial share of the viewport; the
+  // switch waits until the view has really left it, or the candidate is another band (a rescale).
+  const activeRow = chartArchives.find((row) => row.archive_id === activeArchiveId);
+  if (
+    activeRow &&
+    activeRow.tile_type === "mlt" &&
+    candidate.tile_type === "mlt" &&
+    activeRow.band_priority !== null &&
+    candidate.band_priority !== null &&
+    activeRow.band_priority === candidate.band_priority &&
+    viewportCoverageShare(activeRow.bounds, input.view.bounds) >= SUBSTANTIAL_VIEWPORT_SHARE
+  ) {
+    return {
+      action: "keep",
+      targetArchiveId: null,
+      reason:
+        `same-band neighbour ${candidate.archive_id} is already drawn as a composited cell — ` +
+        `the active archive (${activeArchiveId ?? "none"}) still covers the view`,
+      blockedBy: null,
+      keepView,
+    };
+  }
   return {
     action: "switch",
     targetArchiveId: candidate.archive_id,
@@ -545,6 +631,7 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
       active: input.active,
       archives: input.archives,
       view: input.view,
+      current: input.currentMltBackdropArchiveId ?? null,
     })?.archive_id ?? null;
   // The same-band composited cells are view-derived too: the active chart's band anchors the set,
   // the previous set rides along as its sticky slots, and the view decides what else is visible.
@@ -601,6 +688,7 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
     .map((overlay) => `${overlay.adapter.id}:${overlay.archive.archive_id}`)
     .join(",");
   const overlayVisibility = overlayVisibilityKey(overlays);
+  const stylePresetKeyText = stylePresetKey(stylePreset);
   return {
     planKey: planKeyFor(
       activeArchiveId,
@@ -610,7 +698,16 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
       coverageArchiveIds,
       scheme,
       layerBands,
-      stylePresetKey(stylePreset),
+      stylePresetKeyText,
+      overlayKey,
+    ),
+    structureKey: structureKeyFor(
+      activeArchiveId,
+      backdropArchiveId,
+      coverageArchiveIds,
+      scheme,
+      layerBands,
+      stylePresetKeyText,
       overlayKey,
     ),
     activeArchiveId,
@@ -644,27 +741,55 @@ export function planDisplay(input: DisplayInput): DisplayPlan {
 }
 
 /**
- * The minimal operation the live map needs for the next plan (A1–A6):
- *   • an archive / backdrop / coverage change rebuilds with reason `archive`;
+ * The minimal operation the live map needs for the next plan (A1–A7):
+ *   • an active-archive / backdrop / coverage change — or an underlay **archive swap** — rebuilds
+ *     with reason `archive`;
  *   • a scheme change rebuilds with reason `scheme`;
- *   • measured drift or a key mismatch without either rebuilds with reason `reconcile`;
- *   • a brightness change alone is `paintOnly` — never a `setStyle`;
+ *   • a preset, overlay-set, layer-band or source change (any structural move the tiers below do
+ *     not explain) rebuilds with reason `reconcile`;
+ *   • the same-band cell set moving alone is `compositeOnly` — Apply adds/removes those cells in
+ *     place (no `setStyle`);
+ *   • the underlay turning on or off alone is `underlayOnly` — Apply adds/removes the
+ *     `mlt-backdrop` source and its layers in place (no `setStyle`);
+ *   • a brightness change alone is `paintOnly`; an overlay visibility change alone is `layoutOnly`;
  *   • nothing else is a no-op.
  */
 export function diffDisplayPlan(applied: AppliedDisplay, next: DisplayPlan): DisplayDiff {
   const planKeyChanged = applied.planKey !== next.planKey;
+  const cellsChanged = !sameIds(applied.compositedCellIds, next.compositedCellIds);
+  const underlaySwapped =
+    applied.mltBackdropArchiveId !== null &&
+    next.mltBackdropArchiveId !== null &&
+    applied.mltBackdropArchiveId !== next.mltBackdropArchiveId;
+  const underlayPresenceChanged =
+    !underlaySwapped &&
+    (applied.mltBackdropArchiveId === null) !== (next.mltBackdropArchiveId === null);
   const archiveChanged =
     applied.archiveId !== next.activeArchiveId ||
-    applied.mltBackdropArchiveId !== next.mltBackdropArchiveId ||
-    !sameIds(applied.compositedCellIds, next.compositedCellIds) ||
+    underlaySwapped ||
     applied.backdropArchiveId !== next.backdropArchiveId ||
     !sameIds(applied.coverageArchiveIds, next.coverageArchiveIds);
   const schemeChanged = applied.display.scheme !== next.display.scheme;
   const sourcesDrifted = !sameIds(applied.sourceIds, next.sources);
+  // The tier sources the incremental ops own: the composited cells and the underlay slot.  With
+  // those set aside the two source lists must agree for a tier-only change to be incremental —
+  // any other source appearing or leaving is a real rebuild.
+  const coreSources = (ids: readonly string[]): string[] =>
+    ids.filter(
+      (id) => id !== MLT_BACKDROP_SOURCE_ID && !id.startsWith(COMPOSITED_CELL_SOURCE_PREFIX),
+    );
+  const coreSourcesEqual = sameIds(coreSources(applied.sourceIds), coreSources(next.sources));
+  const structureEqual = applied.structureKey === next.structureKey;
+  const tierOnly =
+    !archiveChanged &&
+    !schemeChanged &&
+    structureEqual &&
+    coreSourcesEqual &&
+    (cellsChanged || underlayPresenceChanged);
   let rebuildReason: DisplayDiff["rebuildReason"] = null;
   if (archiveChanged) rebuildReason = "archive";
   else if (schemeChanged) rebuildReason = "scheme";
-  else if (planKeyChanged || sourcesDrifted) rebuildReason = "reconcile";
+  else if (!tierOnly && (planKeyChanged || sourcesDrifted)) rebuildReason = "reconcile";
   const needsStyleRebuild = rebuildReason !== null;
   const brightnessChanged = applied.display.brightness !== next.display.brightness;
   const overlayVisibilityChanged = applied.overlayVisibility !== next.overlayVisibility;
@@ -672,7 +797,9 @@ export function diffDisplayPlan(applied: AppliedDisplay, next: DisplayPlan): Dis
     planKeyChanged,
     needsStyleRebuild,
     rebuildReason,
-    paintOnly: !needsStyleRebuild && brightnessChanged,
-    layoutOnly: !needsStyleRebuild && overlayVisibilityChanged,
+    paintOnly: !needsStyleRebuild && !tierOnly && brightnessChanged,
+    layoutOnly: !needsStyleRebuild && !tierOnly && overlayVisibilityChanged,
+    compositeOnly: tierOnly && cellsChanged,
+    underlayOnly: tierOnly && underlayPresenceChanged,
   };
 }

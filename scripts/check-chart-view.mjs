@@ -73,6 +73,7 @@ import {
   mltChartLayers,
   mltDetailMinZoom,
   parseLabelOffset,
+  planLayerInsertions,
   textAnchorExpression,
   textAnchorFor,
   textOffsetExpression,
@@ -535,8 +536,15 @@ for (const needle of [
 ]) {
   if (!chartView.includes(needle)) fail(`ChartView.tsx must provide ${needle}`);
 }
-if (!planModule.includes('import { pickChartForView } from "./chartViewSwitch.ts"')) {
-  fail("chartDisplayPlan.ts must fold pickChartForView into Decide (SwitchDecision)");
+if (
+  !planModule.includes("pickChartForView,") ||
+  !planModule.includes('from "./chartViewSwitch.ts"') ||
+  !planModule.includes("viewportCoverageShare,") ||
+  !planModule.includes("SUBSTANTIAL_VIEWPORT_SHARE,")
+) {
+  fail(
+    "chartDisplayPlan.ts must fold pickChartForView into Decide (SwitchDecision) — with the same-band coverage hysteresis",
+  );
 }
 for (const needle of ["switchDecision", "blockedBy", "inFlightTarget", "programmaticMove"]) {
   if (!planModule.includes(needle)) {
@@ -562,6 +570,59 @@ if (!applyModule.includes("const openingFloor =")) {
 }
 if (!planModule.includes('sources.push("chart")')) {
   fail("chartDisplayPlan.ts must expose exactly one chart source in the plan");
+}
+// The camera-only tier ops: the incremental add/remove paths must never rebuild the style, and the
+// flash trace must be gated off by default.
+const inPlaceStarts = [
+  "function applyCompositeCellsInPlace(",
+  "function applyUnderlayInPlace(",
+];
+for (const start of inPlaceStarts) {
+  const at = applyModule.indexOf(start);
+  if (at === -1) {
+    fail(`chartDisplayApply.ts must provide ${start}`);
+    continue;
+  }
+  const body = applyModule.slice(at, applyModule.indexOf("\n}\n", at) + 3);
+  if (body.includes("setStyle(")) {
+    fail(`${start} must not call setStyle — the tier ops are the in-place, no-rebuild path`);
+  }
+}
+for (const needle of [
+  "applyCompositeCellsInPlace(map, plan, applied, data, palette)",
+  "applyUnderlayInPlace(map, plan, data, palette)",
+  "diff.compositeOnly || diff.underlayOnly",
+  "tier apply in place",
+]) {
+  if (!applyModule.includes(needle)) {
+    fail(`chartDisplayApply.ts must dispatch the in-place tier ops (${needle})`);
+  }
+}
+const flashTraceModule = read("src/chartFlashTrace.ts");
+for (const needle of [
+  "export const CHART_FLASH_TRACE_ENABLED = false;",
+  "if (!CHART_FLASH_TRACE_ENABLED) return () => {};",
+  "export function attachChartFlashTrace(",
+  'map.on("style.load", onStyleLoad)',
+  'map.on("styledata", onStyleData)',
+  'map.on("sourcedata", onSourceData)',
+  "planKeyHash(",
+]) {
+  if (!flashTraceModule.includes(needle)) {
+    fail(`chartFlashTrace.ts must provide the gated flash trace (${needle})`);
+  }
+}
+if (/console\./.test(flashTraceModule)) {
+  fail("chartFlashTrace.ts must write through logDebug, never console");
+}
+for (const needle of [
+  "attachChartFlashTrace(map, () => ({",
+  "detachFlashTrace();",
+  "currentMltBackdropArchiveId: appliedRef.current?.mltBackdropArchiveId ?? null,",
+]) {
+  if (!chartView.includes(needle)) {
+    fail(`ChartView.tsx must wire the flash trace and the underlay incumbent (${needle})`);
+  }
 }
 if (!planModule.includes('sources.push("mlt-backdrop")')) {
   fail("chartDisplayPlan.ts must expose the optional mlt-backdrop underlay source in the plan");
@@ -2031,6 +2092,71 @@ for (const needle of [
 ]) {
   expect(chartView.includes(needle), `ChartView.tsx must thread the composited cells (${needle})`);
 }
+
+/* 8b — the incremental layer insertion planner (the camera-only tier op) ----------------- */
+
+// An incremental add must reproduce the from-scratch role-major order exactly, or a neighbour's
+// fill could paint over the chart's lines on the seam they share.  The planner is the pure half of
+// `applyCompositeCellsInPlace`; this simulates MapLibre's `addLayer(layer, beforeId)`.
+const tierGroup = (prefix, roles) => ({
+  prefix,
+  layers: roles.map((role) => ({ id: `${prefix}${role}` })),
+});
+const tierActive = tierGroup("mlt-", ["areas", "lines", "text"]);
+const tierCellX = tierGroup("mlt-cell-x-", ["areas", "lines"]);
+const tierCellC = tierGroup("mlt-cell-c-", ["areas", "lines"]);
+const tierCellD = tierGroup("mlt-cell-d-", ["areas", "lines"]);
+const anchorId = "chart-coverage-outline";
+const simulateInsertions = (liveOrder, targetOrder, anchor) => {
+  const order = [...liveOrder, anchor];
+  const liveIds = new Set(liveOrder);
+  for (const insertion of planLayerInsertions(targetOrder, liveIds, anchor)) {
+    const at = order.indexOf(insertion.beforeId ?? "");
+    order.splice(at === -1 ? order.length : at, 0, insertion.layer.id);
+  }
+  return order.join(",");
+};
+const orderAB = transposeMltLayersByRole([
+  { prefix: "mlt-", layers: tierActive.layers },
+  { prefix: "mlt-cell-x-", layers: tierCellX.layers },
+]);
+const orderABC = transposeMltLayersByRole([
+  { prefix: "mlt-", layers: tierActive.layers },
+  { prefix: "mlt-cell-x-", layers: tierCellX.layers },
+  { prefix: "mlt-cell-c-", layers: tierCellC.layers },
+]);
+expect(
+  simulateInsertions(
+    orderAB.map((layer) => layer.id),
+    orderABC,
+    anchorId,
+  ) === [...orderABC.map((layer) => layer.id), anchorId].join(","),
+  "one cell added incrementally reproduces the from-scratch role-major order byte for byte",
+);
+const orderABCD = transposeMltLayersByRole([
+  { prefix: "mlt-", layers: tierActive.layers },
+  { prefix: "mlt-cell-x-", layers: tierCellX.layers },
+  { prefix: "mlt-cell-c-", layers: tierCellC.layers },
+  { prefix: "mlt-cell-d-", layers: tierCellD.layers },
+]);
+expect(
+  simulateInsertions(
+    orderAB.map((layer) => layer.id),
+    orderABCD,
+    anchorId,
+  ) === [...orderABCD.map((layer) => layer.id), anchorId].join(","),
+  "two cells added in one settle land in the role-major order too",
+);
+expect(
+  planLayerInsertions(orderAB, new Set(orderAB.map((layer) => layer.id)), anchorId).length === 0,
+  "an unchanged cell set asks for no insertion at all",
+);
+expect(
+  planLayerInsertions(orderABC, new Set(orderAB.map((layer) => layer.id)), anchorId).every(
+    (insertion) => insertion.beforeId !== null && insertion.beforeId !== undefined,
+  ),
+  "every insertion names an anchor layer (live or just-inserted), never an unknown id",
+);
 
 /* 9 — MLT class-level display category + SEGMENT legend suppression ------------------ */
 

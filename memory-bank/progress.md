@@ -3146,3 +3146,50 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
       pass — no Rust change since).
 - **Not run:** `npm run tauri:dev`, `npm run tauri build`, `cargo check --all-targets` (no crate
       edit in these passes).
+
+- [x] **Pan/zoom flare fix: gated flash trace, in-place tier ops, tier hysteresis (2026-12-25).**
+      Root cause: `diffDisplayPlan` folded any composited-cell / underlay change into
+      `archiveChanged` → `applyDisplayPlan` → `map.setStyle(style, { diff: false })` (full style
+      teardown, tile caches dropped, full-window repaint); `decideMltBackdrop` had no hysteresis
+      (hard edges at the active cell bounds and band floor); `decideSwitch` switched on a
+      same-band seam crossing (backend activation + rebuild for an identical scene).
+      New: `src/chartFlashTrace.ts` (`CHART_FLASH_TRACE_ENABLED = false` — no listener when off;
+      `style.load` = rebuild marker; `styledata`/`sourcedata`/`error`/`idle`/`moveend`/`zoomend`
+      traced with `+ms` and a plan-key FNV-1a hash), wired in the map-creation effect.
+      `DisplayPlan`/`AppliedDisplay` gain `structureKey`; `diffDisplayPlan` gains `compositeOnly` /
+      `underlayOnly`; `applyCompositeCellsInPlace` / `applyUnderlayInPlace` add/remove sources and
+      layers in place (no `setStyle`, no sprite refresh, no camera move); `chartSameBandTier` /
+      `chartUnderlayTier` are the one derivation shared with `buildChartStyle`;
+      `planLayerInsertions` (pure, `chartMltStyle.ts`) keeps the role-major order byte-identical
+      (gated equivalence test).  Hysteresis: `MLT_BACKDROP_KEEP_MARGIN` 0.15 /
+      `MLT_BACKDROP_ZOOM_DEADBAND` 0.25 with `current`, covering-challenger displacement,
+      padded-fill hold; `paddedBounds` shared from `chartViewSwitch.ts`; same-band switch keep
+      while the active covers `SUBSTANTIAL_VIEWPORT_SHARE`.
+- **Gates:** `check:display` 369 → 385, `check:view` 432 → 436; `npx tsc --noEmit` 0;
+      `npm run build` exit 0 (CSS 114.97 kB, JS 1,612.64 kB); `check:tokens` 158/4,
+      `check:palette`, `check:catalog`, `check:telemetry`, `check:symbols`, `check:settings` OK;
+      `git diff --check` clean.
+- **Owed:** live `tauri:dev` sweep with `CHART_FLASH_TRACE_ENABLED = true` (five sweeps: inside a
+      cell, across a same-band seam, across a cell floor, across the active cell edge, across a
+      band floor) to confirm 0 `style.load` during camera-only movement; `npm run tauri build`.
+      Follow-up: pinned ping-pong underlay swap (currently hysteresis-only; an underlay archive
+      swap is one rebuild).
+
+- [x] **Open Code Review (`ocr`) pass on the pan/zoom tier work (2026-12-25).**  `ocr` v1.13.2 is
+      installed but has no LLM endpoint configured, so delegation mode ran: `ocr delegate preview`
+      (11 reviewable files; `src-tauri/Cargo.toml` excluded, `memory-bank/*.md` unsupported ext)
+      + `ocr delegate rule` (one system TS/JS rule group) and a manual review against it.  Fixed:
+      nested ternaries in `chartMltBackdrop.ts` (verdict + reason → if/else), the filled-active
+      displacement edge case (held incumbent no longer displaced while `fillsStrict`), the hardcoded
+      `"mlt-backdrop"` literal in `chartDisplayPlan.ts` (now `MLT_BACKDROP_SOURCE_ID`), up to three
+      `map.getStyle()` serialisations per settle in `applyCompositeCellsInPlace` (now at most two),
+      and the "incumbenting" comment typo in `chartViewSwitch.ts`.  Noise left alone: the still-used
+      `ChartBounds` type import, single (wrapped) ternaries, the existing spec `as` casts, `_event`
+      params in the gated trace; no `var` / loose equality / `any` / inline style / console / eval /
+      secrets in the added lines.
+- **Gates after the fixes:** `npx tsc --noEmit` 0; `npm run build` exit 0 (CSS 114.97 kB, JS
+      1,612.67 kB); `check:tokens` 158/4, `check:palette`, `check:view` 436, `check:display` 385,
+      `check:catalog`, `check:telemetry`, `check:symbols`, `check:settings` OK; `git diff --check`
+      clean.
+- **Owed (unchanged):** live `tauri:dev` sweep with `CHART_FLASH_TRACE_ENABLED = true`;
+      `npm run tauri build`.

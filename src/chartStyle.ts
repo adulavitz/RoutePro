@@ -1079,6 +1079,99 @@ function compositedCellSourceAndLayers(
 }
 
 /**
+ * The filtered MLT underlay tier for one underlay archive: its source spec and its category-filtered
+ * layer group (`mlt-backdrop-*`).  One derivation, shared by `buildChartStyle` and the incremental
+ * `underlayOnly` apply op (which adds or removes exactly this source + layer group in place — no
+ * `setStyle`, the chart's own source and tile cache untouched).  `null` when the row is missing or
+ * unusable (the builder records the reason).
+ */
+export function chartUnderlayTier(
+  active: ChartArchiveInfo,
+  coverage: ChartCoverage[],
+  mltBackdropArchiveId: string,
+  palette: ChartPalette,
+  preset: ChartPreset = DEFAULT_CHART_PRESET,
+): { source: ChartStyle["sources"]; sourceId: string; layers: ChartStyle["layers"] } | null {
+  const built = mltBackdropSourceAndLayers(active, coverage, mltBackdropArchiveId, palette, preset);
+  if (!built) return null;
+  return {
+    source: built.source,
+    sourceId: MLT_BACKDROP_SOURCE_ID,
+    layers: filterChartCategory(built.layers, MLT_BACKDROP_LAYER_PREFIX, preset),
+  };
+}
+
+/**
+ * The same-band chart tier for one composited cell set: the active chart's own layers plus one MLT
+ * layer group per composited cell, all one tier (nothing muted) and assembled **role-major**
+ * (`transposeMltLayersByRole`) — every cell's fills, then every cell's linework, marks and labels —
+ * so a neighbour's fill can never paint over a line or fairway on the pixel seam the cells share.
+ *
+ * One derivation for both paths: `buildChartStyle` pushes `layers`, and the incremental
+ * `compositeOnly` apply op uses `cells` (each cell's source spec and filtered layer group) plus
+ * `layers` as the target order to place a newly seated cell's layers in place — so an incremental
+ * add produces the byte-identical layer order a full build with the same set would.
+ */
+export function chartSameBandTier(
+  chart: ChartArchiveInfo,
+  coverage: ChartCoverage[],
+  palette: ChartPalette,
+  preset: ChartPreset = DEFAULT_CHART_PRESET,
+  compositedCellIds: readonly string[] = [],
+): {
+  sources: ChartStyle["sources"];
+  layers: ChartStyle["layers"];
+  /** One entry per composited cell, in plan order: source id, source spec, filtered layer group. */
+  cells: Array<{
+    archiveId: string;
+    sourceId: string;
+    source: ChartStyle["sources"];
+    layers: ChartStyle["layers"];
+  }>;
+} {
+  const stylePreset = normalizeChartPreset(preset);
+  const built = chartSourceAndLayers(chart, palette, effectiveFloorFor(chart, coverage), stylePreset);
+  const sources: ChartStyle["sources"] = { ...built.source };
+  const activeLayers = filterChartCategory(built.layers, MLT_CHART_LAYER_PREFIX, stylePreset);
+  const cells: Array<{
+    archiveId: string;
+    sourceId: string;
+    source: ChartStyle["sources"];
+    layers: ChartStyle["layers"];
+  }> = [];
+  const cellGroups: Array<{ prefix: string; layers: ChartStyle["layers"] }> = [];
+  if (chart.tile_type === "mlt") {
+    for (const cellId of compositedCellIds) {
+      if (cellId === chart.archive_id) continue;
+      const row = coverage.find((entry) => entry.archive_id === cellId);
+      if (!row) {
+        logWarn(`[chartStyle] composited cell ${cellId} is not an installed archive row — skipped`);
+        continue;
+      }
+      const cell = compositedCellSourceAndLayers(row, palette, stylePreset);
+      if (!cell) continue;
+      const layers = filterChartCategory(cell.layers, cell.prefix, stylePreset);
+      Object.assign(sources, cell.source);
+      cells.push({
+        archiveId: cellId,
+        sourceId: compositedCellSourceId(cellId),
+        source: cell.source,
+        layers,
+      });
+      cellGroups.push({ prefix: cell.prefix, layers });
+    }
+  }
+  const layers =
+    cellGroups.length === 0
+      ? activeLayers
+      : transposeMltLayersByRole([
+          { prefix: MLT_CHART_LAYER_PREFIX, layers: activeLayers },
+          ...cellGroups,
+        ]);
+  return { sources, layers, cells };
+}
+
+/**
  * The full style for the chart view: sea background → low-zoom land backdrop → the 2-tier MLT
  * underlay (when the plan names one) → the same-band tier (the active chart plus the composited
  * cells) → the installed archives' coverage outlines.
@@ -1169,56 +1262,15 @@ export function buildChartStyle(
     // tiers can never collide.  Its layers are category-filtered through the canonical role ids
     // (`mlt-<role>`) exactly as the same-band tier below is.
     if (mltBackdropArchiveId !== null) {
-      const underlay = mltBackdropSourceAndLayers(
-        chart,
-        coverage,
-        mltBackdropArchiveId,
-        palette,
-        stylePreset,
-      );
+      const underlay = chartUnderlayTier(chart, coverage, mltBackdropArchiveId, palette, stylePreset);
       if (underlay) {
         Object.assign(sources, underlay.source);
-        slotLayers[CHART_STYLE_SLOTS.chartBase].push(
-          ...filterChartCategory(underlay.layers, MLT_BACKDROP_LAYER_PREFIX, stylePreset),
-        );
+        slotLayers[CHART_STYLE_SLOTS.chartBase].push(...underlay.layers);
       }
     }
-    const built = chartSourceAndLayers(chart, palette, effectiveFloorFor(chart, coverage), stylePreset);
-    Object.assign(sources, built.source);
-    // The same-band tier: the active chart's own layers plus one MLT group per composited cell, all
-    // one tier (nothing muted) and assembled role-major — every cell's fills, then every cell's
-    // linework, marks and labels — so a neighbour's fill can never paint over a line or fairway on
-    // the pixel seam the cells share.  `allow_base_utilities` admits the converted-NOAAs
-    // `pipeline-*` layers in Base (its own half of the MLT `baseClassHideList` override), so an
-    // operator can inspect a pipeline in Base on any tier; the pipeline switch still hides it by
-    // paint on the MLT tier.
-    const cellGroups: Array<{ prefix: string; layers: ChartStyle["layers"] }> = [];
-    if (chart.tile_type === "mlt") {
-      for (const cellId of compositedCellIds) {
-        if (cellId === chart.archive_id) continue;
-        const row = coverage.find((entry) => entry.archive_id === cellId);
-        if (!row) {
-          logWarn(`[chartStyle] composited cell ${cellId} is not an installed archive row — skipped`);
-          continue;
-        }
-        const cell = compositedCellSourceAndLayers(row, palette, stylePreset);
-        if (!cell) continue;
-        Object.assign(sources, cell.source);
-        cellGroups.push({
-          prefix: cell.prefix,
-          layers: filterChartCategory(cell.layers, cell.prefix, stylePreset),
-        });
-      }
-    }
-    const activeLayers = filterChartCategory(built.layers, MLT_CHART_LAYER_PREFIX, stylePreset);
-    slotLayers[CHART_STYLE_SLOTS.chartBase].push(
-      ...(cellGroups.length === 0
-        ? activeLayers
-        : transposeMltLayersByRole([
-            { prefix: MLT_CHART_LAYER_PREFIX, layers: activeLayers },
-            ...cellGroups,
-          ])),
-    );
+    const tier = chartSameBandTier(chart, coverage, palette, stylePreset, compositedCellIds);
+    Object.assign(sources, tier.sources);
+    slotLayers[CHART_STYLE_SLOTS.chartBase].push(...tier.layers);
   }
 
   // Chart coverage only: an installed specialty overlay (`role === "overlay"`) is never outlined as

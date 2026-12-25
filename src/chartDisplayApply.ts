@@ -11,15 +11,32 @@
  *       `setStyle(..., { diff: false })` **only** for `archive` / `scheme` / `reconcile` rebuilds
  *       (the style rebuild is also where the symbol pack is re-registered and the camera is
  *       framed for an explicit activation), a paint-only `setPaintProperty` pass for a brightness
- *       change, and a layout-only `setLayoutProperty` pass for an overlay visibility toggle
+ *       change, a layout-only `setLayoutProperty` pass for an overlay visibility toggle
  *       (`applyOverlayVisibility` — the source and the layers stay, no `setStyle`, no camera
- *       move).  Nothing else is touched.
+ *       move), and two **in-place tier ops** for a camera-only settle: `compositeOnly` adds and
+ *       removes the changed same-band cells' sources/layers (`applyCompositeCellsInPlace`), and
+ *       `underlayOnly` adds or removes the `mlt-backdrop` source and its layer group
+ *       (`applyUnderlayInPlace`).  Neither tier op calls `setStyle`, so the active chart's source,
+ *       its tile cache and the camera are untouched — the pan/zoom flash path is gone.  Nothing
+ *       else is touched.
  */
-import type { Map as MapLibreMap } from "maplibre-gl";
+import type { LayerSpecification, Map as MapLibreMap, SourceSpecification } from "maplibre-gl";
 
-import { applyStylePaint, buildChartStyle, overlayLayerIds } from "./chartStyle";
+import {
+  applyStylePaint,
+  buildChartStyle,
+  chartSameBandTier,
+  chartUnderlayTier,
+  overlayLayerIds,
+} from "./chartStyle";
 import { applyChartSymbolImages } from "./chartSymbols";
 import { COMPOSITED_CELL_SOURCE_PREFIX } from "./chartComposite";
+import {
+  MLT_BACKDROP_LAYER_PREFIX,
+  MLT_BACKDROP_SOURCE_ID,
+  MLT_CHART_LAYER_PREFIX,
+  planLayerInsertions,
+} from "./chartMltStyle";
 import { CHART_OVERLAY_ADAPTERS, type ChartOverlayLayer } from "./chartOverlays";
 import { senseView, type ViewSnapshot } from "./chartViewState";
 import { overlayVisibilityKey, type AppliedDisplay, type DisplayDiff, type DisplayPlan } from "./chartDisplayPlan";
@@ -148,6 +165,7 @@ export function applyOverlayVisibility(
 
 const UNTRACKED: AppliedDisplay = {
   planKey: "",
+  structureKey: "",
   archiveId: null,
   mltBackdropArchiveId: null,
   compositedCellIds: [],
@@ -266,6 +284,7 @@ export function readAppliedDisplay(
   }
   return {
     planKey: consistent && tracked ? tracked.planKey : "",
+    structureKey: consistent && tracked ? tracked.structureKey : "",
     archiveId,
     mltBackdropArchiveId,
     compositedCellIds,
@@ -281,6 +300,7 @@ export function readAppliedDisplay(
 export function appliedFromPlan(plan: DisplayPlan): AppliedDisplay {
   return {
     planKey: plan.planKey,
+    structureKey: plan.structureKey,
     archiveId: plan.activeArchiveId,
     mltBackdropArchiveId: plan.mltBackdropArchiveId,
     compositedCellIds: [...plan.compositedCellIds],
@@ -290,6 +310,125 @@ export function appliedFromPlan(plan: DisplayPlan): AppliedDisplay {
     sourceIds: [...plan.sources],
     overlayVisibility: overlayVisibilityKey(plan.overlays),
   };
+}
+
+/** The live style's layer ids in paint order (empty when the style is not readable). */
+function liveLayerIds(map: MapLibreMap): string[] {
+  const style = map.getStyle();
+  return (style?.layers ?? []).map((layer) => layer.id);
+}
+
+/** The first live layer that sits above the same-band tier — the anchor for an insertion there. */
+function aboveTierAnchor(liveOrder: readonly string[], tierIds: ReadonlySet<string>): string | null {
+  let lastTierIndex = -1;
+  for (let index = 0; index < liveOrder.length; index += 1) {
+    if (tierIds.has(liveOrder[index])) lastTierIndex = index;
+  }
+  return lastTierIndex === -1 ? null : (liveOrder[lastTierIndex + 1] ?? null);
+}
+
+/**
+ * The same-band tier moved (a cell seated or dropped) with the structure unchanged: add the new
+ * cells' sources and drop the departed ones, in place.  **No `setStyle`** — the active chart's
+ * source, its tile cache and the camera stay exactly as they are, so a pan across a cell seam no
+ * longer repaints the whole window.  Insertions are placed by `planLayerInsertions` against the
+ * target order `chartSameBandTier` produces for the new set, so the layer order is the one a full
+ * build with that set would have produced (role-major across the tier).  Answers the layers added.
+ */
+function applyCompositeCellsInPlace(
+  map: MapLibreMap,
+  plan: DisplayPlan,
+  applied: AppliedDisplay,
+  data: DisplayData,
+  palette: ChartPalette,
+): number {
+  const chart = data.active;
+  if (!chart) return 0;
+  const targetCells = new Set(plan.compositedCellIds);
+  const appliedCells = new Set(applied.compositedCellIds);
+  const target = chartSameBandTier(chart, data.coverage, palette, plan.stylePreset, plan.compositedCellIds);
+  const current = chartSameBandTier(chart, data.coverage, palette, plan.stylePreset, applied.compositedCellIds);
+  const removedLayerIds = new Set(
+    current.cells
+      .filter((cell) => !targetCells.has(cell.archiveId))
+      .flatMap((cell) => cell.layers.map((layer) => layer.id)),
+  );
+  // `map.getStyle()` serialises the whole style, so the live layer order is read at most twice:
+  // once for the removals (top-down) and once afterwards when a removal actually happened.
+  const before = liveLayerIds(map);
+  if (removedLayerIds.size > 0) {
+    for (const layerId of [...before].reverse()) {
+      if (removedLayerIds.has(layerId) && map.getLayer(layerId)) map.removeLayer(layerId);
+    }
+    for (const cell of current.cells) {
+      if (!targetCells.has(cell.archiveId) && map.getSource(cell.sourceId)) {
+        map.removeSource(cell.sourceId);
+      }
+    }
+  }
+  for (const cell of target.cells) {
+    if (appliedCells.has(cell.archiveId)) continue;
+    if (map.getSource(cell.sourceId)) continue;
+    const spec = cell.source[cell.sourceId] as SourceSpecification | undefined;
+    if (spec) map.addSource(cell.sourceId, spec);
+  }
+  const liveOrder = removedLayerIds.size > 0 ? liveLayerIds(map) : before;
+  const liveIds = new Set(liveOrder);
+  const tierIds = new Set(target.layers.map((layer) => layer.id));
+  const anchor = aboveTierAnchor(liveOrder, tierIds);
+  let added = 0;
+  for (const insertion of planLayerInsertions(target.layers, liveIds, anchor)) {
+    map.addLayer(insertion.layer as LayerSpecification, insertion.beforeId ?? undefined);
+    added += 1;
+  }
+  return added;
+}
+
+/**
+ * The MLT underlay's presence moved (turned on or off) with the structure unchanged: add or remove
+ * the `mlt-backdrop` source and its `mlt-backdrop-*` layer group in place.  **No `setStyle`** — the
+ * same-band tier above it keeps its sources and tiles.  The underlay layers are inserted directly
+ * below the first same-band tier layer, which is the slot `buildChartStyle` gives them.  Answers
+ * whether the map changed.
+ */
+function applyUnderlayInPlace(
+  map: MapLibreMap,
+  plan: DisplayPlan,
+  data: DisplayData,
+  palette: ChartPalette,
+): boolean {
+  const chart = data.active;
+  if (!chart) return false;
+  if (plan.mltBackdropArchiveId === null) {
+    let removed = 0;
+    for (const layerId of [...liveLayerIds(map)].reverse()) {
+      if (layerId.startsWith(MLT_BACKDROP_LAYER_PREFIX) && map.getLayer(layerId)) {
+        map.removeLayer(layerId);
+        removed += 1;
+      }
+    }
+    if (map.getSource(MLT_BACKDROP_SOURCE_ID)) map.removeSource(MLT_BACKDROP_SOURCE_ID);
+    return removed > 0;
+  }
+  const tier = chartUnderlayTier(chart, data.coverage, plan.mltBackdropArchiveId, palette, plan.stylePreset);
+  if (!tier) return false;
+  if (!map.getSource(MLT_BACKDROP_SOURCE_ID)) {
+    const spec = tier.source[MLT_BACKDROP_SOURCE_ID] as SourceSpecification | undefined;
+    if (spec) map.addSource(MLT_BACKDROP_SOURCE_ID, spec);
+  }
+  const anchor =
+    liveLayerIds(map).find(
+      (id) =>
+        !id.startsWith(MLT_BACKDROP_LAYER_PREFIX) &&
+        (id.startsWith(MLT_CHART_LAYER_PREFIX) || id.startsWith(COMPOSITED_CELL_SOURCE_PREFIX)),
+    ) ?? null;
+  let added = 0;
+  for (const layer of tier.layers) {
+    if (map.getLayer(layer.id)) continue;
+    map.addLayer(layer as LayerSpecification, anchor ?? undefined);
+    added += 1;
+  }
+  return added > 0;
 }
 
 /**
@@ -393,6 +532,29 @@ export function applyDisplayPlan(
       rebuildReason: diff.rebuildReason,
       archiveChanged,
       jumpedToArchiveId,
+    };
+  }
+  if (diff.compositeOnly || diff.underlayOnly) {
+    // In-place tier ops — the camera-only path.  No `setStyle`, so no source is re-created, no tile
+    // cache dropped, no sprite refreshed and the camera is untouched.
+    const ops: string[] = [];
+    if (diff.underlayOnly) {
+      const changed = applyUnderlayInPlace(map, plan, data, palette);
+      ops.push(`underlay ${plan.mltBackdropArchiveId ?? "off"} (${changed ? "applied" : "no-op"})`);
+    }
+    if (diff.compositeOnly) {
+      const added = applyCompositeCellsInPlace(map, plan, applied, data, palette);
+      ops.push(
+        `cells [${applied.compositedCellIds.join(",") || "none"}]→[${plan.compositedCellIds.join(",") || "none"}] (+${added} layer(s))`,
+      );
+    }
+    logDebug(`[chart] tier apply in place — ${ops.join("; ")} (no setStyle)`);
+    return {
+      applied: appliedFromPlan(plan),
+      rebuilt: false,
+      rebuildReason: null,
+      archiveChanged: false,
+      jumpedToArchiveId: null,
     };
   }
   if (diff.paintOnly || diff.layoutOnly) {

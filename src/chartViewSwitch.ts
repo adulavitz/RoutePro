@@ -100,6 +100,21 @@ export const AREA_EPSILON = 1e-9;
 export const SUBSTANTIAL_VIEWPORT_SHARE = 1 / 3;
 
 /**
+ * The viewport grown by `margin` × its own span on every side — the sticky keep box a seated cell
+ * (or the incumbent underlay) is held by, so a pan along a seam does not rebuild the tiers.
+ */
+export function paddedBounds(bounds: ChartBounds, margin: number): ChartBounds {
+  const longitudePad = (bounds.max_longitude - bounds.min_longitude) * margin;
+  const latitudePad = (bounds.max_latitude - bounds.min_latitude) * margin;
+  return {
+    min_longitude: bounds.min_longitude - longitudePad,
+    max_longitude: bounds.max_longitude + longitudePad,
+    min_latitude: bounds.min_latitude - latitudePad,
+    max_latitude: bounds.max_latitude + latitudePad,
+  };
+}
+
+/**
  * The share of the viewport an extent covers, `0..1`: `0` when the viewport is unreadable or has no
  * area, and never above 1 (a cell larger than the viewport covers all of it).
  */

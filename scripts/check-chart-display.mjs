@@ -55,7 +55,9 @@ import {
   selectCompositedCells,
 } from "../src/chartComposite.ts";
 import {
+  MLT_BACKDROP_KEEP_MARGIN,
   MLT_BACKDROP_TRACE_LIMIT,
+  MLT_BACKDROP_ZOOM_DEADBAND,
   boundsFinite,
   boundsContainBounds,
   decideMltBackdrop,
@@ -172,6 +174,7 @@ const baseInput = (overrides = {}) => ({
 });
 const appliedOf = (plan) => ({
   planKey: plan.planKey,
+  structureKey: plan.structureKey,
   archiveId: plan.activeArchiveId,
   mltBackdropArchiveId: plan.mltBackdropArchiveId,
   compositedCellIds: plan.compositedCellIds,
@@ -836,7 +839,9 @@ expect(
   pickMltBackdrop({ active: mltActive, archives: mltArchives, view: { zoom: 11, bounds: null } }) === null,
   "an unreadable viewport answers no underlay",
 );
-// The underlay is structural: appearing/disappearing/rerouting it asks for an archive rebuild.
+// The underlay's *presence* is an in-place tier op (`underlayOnly`) when the structure is
+// unchanged — turning it off is never a `setStyle`.  Swapping between two underlay ARCHIVES is a
+// rebuild (the built style pins the underlay source to one archive id).
 const mltPlanApplied = appliedOf(mltPlan);
 const mltOffPlan = planDisplay(
   baseInput({
@@ -845,13 +850,121 @@ const mltOffPlan = planDisplay(
     view: view({ zoom: 14, west: -93.45, south: 29.52, east: -93.4, north: 29.58 }),
   }),
 );
+const underlayDrop = diffDisplayPlan(mltPlanApplied, mltOffPlan);
 expect(
-  diffDisplayPlan(mltPlanApplied, mltOffPlan).rebuildReason === "archive",
-  "dropping the underlay rebuilds with reason `archive`",
+  underlayDrop.underlayOnly &&
+    !underlayDrop.needsStyleRebuild &&
+    underlayDrop.rebuildReason === null,
+  "turning the underlay off with the structure unchanged is the incremental underlayOnly op — no setStyle",
+);
+const underlayBack = diffDisplayPlan(appliedOf(mltOffPlan), mltPlan);
+expect(
+  underlayBack.underlayOnly && !underlayBack.needsStyleRebuild,
+  "turning the underlay back on is the same in-place op in the other direction",
 );
 expect(
   mltPlan.planKey !== mltOffPlan.planKey,
   "the underlay archive id is part of the structural plan key",
+);
+expect(
+  mltPlan.structureKey === mltOffPlan.structureKey,
+  "structureKey excludes the view-derived underlay: the same active archive, scheme, preset, overlays and coverage",
+);
+const coastalUnderlayPlan = planDisplay(
+  baseInput({
+    active: mltActive,
+    archives: mltArchives,
+    view: view({
+      zoom: 11,
+      center: { longitude: -93.6, latitude: 28.8 },
+      west: -93.8,
+      south: 28.6,
+      east: -93.4,
+      north: 29.0,
+    }),
+  }),
+);
+expect(
+  coastalUnderlayPlan.mltBackdropArchiveId === "coastal-mlt" &&
+    mltPlan.mltBackdropArchiveId === "approach-mlt",
+  `the two views pick two different underlay archives (got ${coastalUnderlayPlan.mltBackdropArchiveId})`,
+);
+const underlaySwap = diffDisplayPlan(mltPlanApplied, coastalUnderlayPlan);
+expect(
+  underlaySwap.rebuildReason === "archive" && !underlaySwap.underlayOnly,
+  "swapping the underlay to another archive rebuilds with reason `archive`",
+);
+
+// Underlay hysteresis: the incumbent is held under the padded keep box and the zoom deadband, and
+// displaced only by a challenger that covers the viewport while the incumbent does not.
+const holdView = view({ zoom: 12 }); // approach-mlt (z11-14) is the only covering candidate at z12
+const approachOnly = decideMltBackdrop({
+  active: mltActive,
+  archives: [harbourRow, approachRow, coastalRow],
+  view: { zoom: 12, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+});
+expect(
+  approachOnly.archive?.archive_id === "approach-mlt",
+  "without history the finest coarser covering tier wins (approach-mlt)",
+);
+// Zoom below approach's floor (10.85): strict rules reject approach, but the incumbent holds
+// through the 0.25 deadband — no flip at the floor.
+const heldAtFloor = decideMltBackdrop({
+  active: mltActive,
+  archives: [harbourRow, approachRow, coastalRow],
+  view: { zoom: 10.85, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+  current: "approach-mlt",
+});
+expect(
+  heldAtFloor.archive?.archive_id === "approach-mlt" &&
+    (heldAtFloor.candidates.find((candidate) => candidate.archive_id === "approach-mlt")?.verdict ?? "").includes(
+      "incumbent held within the zoom deadband",
+    ),
+  "an incumbent underlay is held through the zoom deadband below its floor",
+);
+expect(
+  (
+    decideMltBackdrop({
+      active: mltActive,
+      archives: [harbourRow, approachRow, coastalRow],
+      view: { zoom: 10.85, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+    }).archive ?? null
+  ) === null ||
+    decideMltBackdrop({
+      active: mltActive,
+      archives: [harbourRow, approachRow, coastalRow],
+      view: { zoom: 10.85, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+    }).archive?.archive_id !== "approach-mlt",
+  "without an incumbent the same zoom rejects approach (floor z11 > view z10.85)",
+);
+// A held incumbent that already covers the viewport is not displaced by a challenger that covers
+// it too (a marginal overlap lead is not a reason to churn the tier).
+const incumbentCovers = decideMltBackdrop({
+  active: mltActive,
+  archives: [harbourRow, coastalRow, approachRow],
+  view: { zoom: 11, bounds: bounds(-93.8, 29.3, -93.2, 29.8) },
+  current: "coastal-mlt",
+});
+expect(
+  incumbentCovers.archive?.archive_id === "coastal-mlt" &&
+    incumbentCovers.reason.includes("held"),
+  "a covering incumbent underlay is held against a finer covering challenger",
+);
+// A challenger that covers the whole viewport displaces an incumbent that does not: the view runs
+// east past approach-mlt's own extent, inside coastal-mlt.
+const displaced = decideMltBackdrop({
+  active: mltActive,
+  archives: [harbourRow, coastalRow, approachRow],
+  view: { zoom: 11, bounds: bounds(-93.8, 29.1, -92.6, 29.9) },
+  current: "approach-mlt",
+});
+expect(
+  displaced.archive?.archive_id === "coastal-mlt",
+  `a covering challenger displaces a non-covering incumbent underlay (got ${displaced.archive?.archive_id})`,
+);
+expect(
+  MLT_BACKDROP_KEEP_MARGIN === 0.15 && MLT_BACKDROP_ZOOM_DEADBAND === 0.25 && holdView.zoom === 12,
+  "the underlay hysteresis constants mirror the compositing tier (0.15 keep margin, 0.25 deadband)",
 );
 
 // The decision trace: every rejection names its measured reason, so the live debug line says why
@@ -1238,13 +1351,24 @@ expect(
     compositedDisplayPlan.planKey !== compositedOffPlan.planKey,
   "the composited cell set is part of the structural plan key",
 );
+const cellsDrop = diffDisplayPlan(appliedOf(compositedDisplayPlan), compositedOffPlan);
 expect(
-  diffDisplayPlan(appliedOf(compositedDisplayPlan), compositedOffPlan).rebuildReason === "archive",
-  "dropping the composited cells rebuilds with reason `archive`",
+  cellsDrop.compositeOnly && !cellsDrop.needsStyleRebuild && cellsDrop.rebuildReason === null,
+  "dropping the composited cells is an in-place tier op (compositeOnly) — never a setStyle",
 );
 expect(
-  !diffDisplayPlan(appliedOf(compositedDisplayPlan), compositedDisplayPlan).needsStyleRebuild,
-  "re-planning the same composited set asks for no rebuild",
+  compositedDisplayPlan.structureKey === compositedOffPlan.structureKey,
+  "structureKey excludes the composited cells: the same active archive, scheme, preset, overlays and coverage",
+);
+const cellsBack = diffDisplayPlan(appliedOf(compositedOffPlan), compositedDisplayPlan);
+expect(
+  cellsBack.compositeOnly && !cellsBack.needsStyleRebuild,
+  "seating the cells again is the same in-place op in the other direction",
+);
+expect(
+  !diffDisplayPlan(appliedOf(compositedDisplayPlan), compositedDisplayPlan).needsStyleRebuild &&
+    !diffDisplayPlan(appliedOf(compositedDisplayPlan), compositedDisplayPlan).compositeOnly,
+  "re-planning the same composited set asks for no rebuild and no tier op",
 );
 
 const single = planDisplay(baseInput());
@@ -1303,6 +1427,87 @@ expect(
 expect(
   !planDisplay(baseInput({ guards: guards({ keepViewArchiveId: "other" }) })).switchDecision.keepView,
   "keepView is false for any other archive",
+);
+
+// Same-band hysteresis: two installed MLT cells of the SAME band (equal non-null band_priority)
+// are drawn side by side on the same tier, so crossing the seam is not a rescale — the active
+// archive keeps its place while its own extent still covers a substantial share of the viewport.
+const sameBandA = coverage("band-same-a", {
+  tile_type: "mlt",
+  band: "approach",
+  band_priority: 3,
+  min_zoom: 11,
+  max_zoom: 13,
+  bounds: bounds(-90.4, 29.0, -90.0, 29.4),
+  is_active: true,
+});
+const sameBandB = coverage("band-same-b", {
+  tile_type: "mlt",
+  band: "approach",
+  band_priority: 3,
+  min_zoom: 11,
+  max_zoom: 13,
+  bounds: bounds(-90.0, 29.0, -89.8, 29.3),
+});
+const sameBandActive = archiveInfo("band-same-a", {
+  tile_type: "mlt",
+  min_zoom: 11,
+  max_zoom: 13,
+  bounds: sameBandA.bounds,
+});
+const seamHalfView = view({
+  zoom: 11,
+  center: { longitude: -89.9, latitude: 29.2 },
+  west: -90.3,
+  south: 29.0,
+  east: -89.7,
+  north: 29.4,
+});
+const sameBandKeep = planDisplay(
+  baseInput({ active: sameBandActive, archives: [sameBandA, sameBandB], view: seamHalfView }),
+);
+expect(
+  sameBandKeep.switchDecision.action === "keep" &&
+    sameBandKeep.switchDecision.reason.includes("same-band neighbour"),
+  `a same-band seam crossing keeps the active archive while it still covers the view (got ${sameBandKeep.switchDecision.action}: ${sameBandKeep.switchDecision.reason})`,
+);
+const seamLeftView = view({
+  zoom: 11,
+  center: { longitude: -89.9, latitude: 29.2 },
+  west: -90.05,
+  south: 29.0,
+  east: -89.75,
+  north: 29.4,
+});
+const sameBandSwitch = planDisplay(
+  baseInput({ active: sameBandActive, archives: [sameBandA, sameBandB], view: seamLeftView }),
+);
+expect(
+  sameBandSwitch.switchDecision.action === "switch" &&
+    sameBandSwitch.switchDecision.targetArchiveId === "band-same-b",
+  `the switch waits until the view has really left the active cell (got ${sameBandSwitch.switchDecision.action})`,
+);
+
+// `structureKey` — the plan key without the view-derived tiers — is stable across cells/underlay
+// and moves with the structure (scheme, preset).
+expect(
+  planDisplay(baseInput({ display: display({ scheme: "dusk" }) })).structureKey !==
+    planA.structureKey &&
+    planDisplay(
+      baseInput({ active: compositeActive, archives: compositeArchives, view: compositeView() }),
+    ).structureKey === compositedDisplayPlan.structureKey,
+  "structureKey moves with the scheme and stays put for an unchanged structure",
+);
+expect(
+  planDisplay(
+    baseInput({
+      active: compositeActive,
+      archives: compositeArchives,
+      view: compositeView(),
+      stylePreset: { ...basePreset, shades: 2 },
+    }),
+  ).structureKey !== compositedDisplayPlan.structureKey,
+  "structureKey moves with the S-52 preset (a shade-count change is a rebuild, not a tier op)",
 );
 
 /* 4b — the LOOP seam through the plan: a finer MLT neighbour wins, the coarse cell underlays it */
@@ -1723,8 +1928,11 @@ for (const needle of [
   "readAppliedDisplay(map, appliedRef.current)",
   "applyDisplayPlan(map,",
   // Overlay visibility is a layout switch on layers the style already carries — the effect runs
-  // for it, Apply owns it, and the view never touches a layer or a layout property itself.
-  "if (!diff.needsStyleRebuild && !diff.layoutOnly) return;",
+  // for it, Apply owns it, and the view never touches a layer or a layout property itself.  The
+  // two in-place tier ops (`compositeOnly` / `underlayOnly`) are the camera-only path: the effect
+  // must run for them too, and Apply owns them (no `setStyle`).
+  "!diff.compositeOnly &&",
+  "!diff.underlayOnly",
   "overlays: installedOverlays(overlayResolutions)",
   "coverageStateForView(readViewSnapshot(",
   "chartPlanNotices(",
@@ -1793,7 +2001,10 @@ for (const needle of [
 for (const needle of [
   "export function overlayVisibilityKey(",
   "const overlayVisibility = overlayVisibilityKey(overlays);",
-  "layoutOnly: !needsStyleRebuild && overlayVisibilityChanged,",
+  "layoutOnly: !needsStyleRebuild && !tierOnly && overlayVisibilityChanged,",
+  "compositeOnly: tierOnly && cellsChanged,",
+  "underlayOnly: tierOnly && underlayPresenceChanged,",
+  "export function diffDisplayPlan(",
 ]) {
   if (!planTs.includes(needle)) fail(`chartDisplayPlan.ts must provide the overlay-visibility plan (${needle})`);
 }

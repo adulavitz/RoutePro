@@ -106,6 +106,7 @@ import {
 } from "../chartDisplayPlan";
 import { coverageStateForView } from "../chartViewState";
 import { decideMltBackdrop, describeMltBackdrop } from "../chartMltBackdrop";
+import { attachChartFlashTrace } from "../chartFlashTrace";
 import { describeCompositedCells, selectCompositedCells } from "../chartComposite";
 import type { ChartPreset } from "../chartPreset";
 import { pickFile } from "../fileOps";
@@ -445,6 +446,9 @@ export function ChartView({
       // The cells the live map already carries are the selector's sticky slots, so a pan along a
       // seam keeps its set and the zoom deadband holds.
       compositedCellIds: appliedRef.current?.compositedCellIds ?? [],
+      // The underlay the live map already carries is the backdrop decision's incumbent: the padded
+      // keep margin and zoom deadband hold it while it still qualifies.
+      currentMltBackdropArchiveId: appliedRef.current?.mltBackdropArchiveId ?? null,
     };
   }
 
@@ -560,6 +564,16 @@ export function ChartView({
       logError(`[chart] map error: ${message}`);
       setFailure(`Chart error: ${message}`);
     });
+    // Dev-only flash correlation (`chartFlashTrace`, gated off by default — no listener when the
+    // switch is false): `style.load` marks a fully rebuilt style (a `setStyle`), `sourcedata` a
+    // per-source tile reload, `moveend`/`idle` the camera settle and the first fully painted frame.
+    const detachFlashTrace = attachChartFlashTrace(map, () => ({
+      planKey: appliedRef.current?.planKey ?? "",
+      active: appliedRef.current?.archiveId ?? null,
+      underlay: appliedRef.current?.mltBackdropArchiveId ?? null,
+      cells: appliedRef.current?.compositedCellIds ?? [],
+      scheme: displayRef.current.scheme,
+    }));
 
     // The instrument HUD (`ui-standards.md` §7): pointer moves and camera changes arrive at
     // display rate, so the four readouts are written into their fixed slots from one
@@ -678,6 +692,7 @@ export function ChartView({
       }
       paintIdleRef.current = false;
       resizeObserver?.disconnect();
+      detachFlashTrace();
       map.off("move", scheduleHud);
       map.off("move", scheduleScale);
       map.off("click", onClick);
@@ -717,10 +732,18 @@ export function ChartView({
     const plan = planFor(map, currentDisplay);
     const applied = readAppliedDisplay(map, appliedRef.current);
     const diff = diffDisplayPlan(applied, plan);
-    // Two operations this effect carries: a style rebuild and an overlay-visibility layout switch
-    // (`layoutOnly` — `setLayoutProperty` on layers the style already carries).  Apply decides
-    // which one the diff names; anything else is a no-op.
-    if (!diff.needsStyleRebuild && !diff.layoutOnly) return;
+    // Four operations this effect carries: a style rebuild, an overlay-visibility layout switch
+    // (`layoutOnly`), and the two in-place tier ops (`compositeOnly` / `underlayOnly` — a cell
+    // adding or dropping, or the underlay turning on/off, with no `setStyle`).  Apply decides which
+    // one the diff names; anything else is a no-op.
+    if (
+      !diff.needsStyleRebuild &&
+      !diff.layoutOnly &&
+      !diff.compositeOnly &&
+      !diff.underlayOnly
+    ) {
+      return;
+    }
     const palette = resolvePalette(readChartPalette(), currentDisplay);
     let cancelled = false;
     const apply = () => {
@@ -996,6 +1019,7 @@ export function ChartView({
         active: status.active,
         archives: status.coverage,
         view: readViewSnapshot(map, nowEpochSecs()),
+        current: appliedRef.current?.mltBackdropArchiveId ?? null,
       };
       const decision = decideMltBackdrop(input);
       // `logDebug`: one trace line per camera settle (dev builds write it to the log file; release

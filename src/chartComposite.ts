@@ -45,6 +45,7 @@ import {
   boundsIntersect,
   boundsOverlapArea,
   compareArchiveId,
+  paddedBounds,
 } from "./chartViewSwitch.ts";
 import { boundsFinite, usableMltCoverageRow, type MltBackdropActive } from "./chartMltBackdrop.ts";
 import type { ChartBounds, ChartCoverage } from "./types";
@@ -127,18 +128,6 @@ function zoomText(zoom: number): string {
   return Number.isFinite(zoom) ? String(Math.round(zoom * 10) / 10) : "NaN";
 }
 
-/** The viewport grown by `margin` × its own span on every side — the sticky keep box. */
-function paddedViewport(viewport: ChartBounds, margin: number): ChartBounds {
-  const longitudePad = (viewport.max_longitude - viewport.min_longitude) * margin;
-  const latitudePad = (viewport.max_latitude - viewport.min_latitude) * margin;
-  return {
-    min_longitude: viewport.min_longitude - longitudePad,
-    max_longitude: viewport.max_longitude + longitudePad,
-    min_latitude: viewport.min_latitude - latitudePad,
-    max_latitude: viewport.max_latitude + latitudePad,
-  };
-}
-
 /** Which candidate is seated first: view overlap, then the smaller extent, then the archive id. */
 function compareCandidates(a: ChartCoverage, b: ChartCoverage, viewport: ChartBounds): number {
   const overlap = boundsOverlapArea(b.bounds, viewport) - boundsOverlapArea(a.bounds, viewport);
@@ -200,7 +189,7 @@ export function selectCompositedCells(input: CompositeInput): CompositeDecision 
   // The sticky slots: seated cells that still qualify under the padded keep box and the zoom
   // deadband.  A cell that left the padded view, changed band or fell past the deadband is simply
   // not sticky and meets the ordinary entry rules in the scan below.
-  const keepBox = paddedViewport(viewport, COMPOSITE_KEEP_MARGIN);
+  const keepBox = paddedBounds(viewport, COMPOSITE_KEEP_MARGIN);
   const stickyIds = new Set<string>();
   const stickyOrder: string[] = [];
   for (const id of input.current ?? []) {

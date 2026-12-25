@@ -198,6 +198,39 @@ export function transposeMltLayersByRole(
   return ordered;
 }
 
+/** One layer to add, and the live layer it must be inserted in front of (`null` = on top). */
+export interface LayerInsertion {
+  layer: ChartStyle["layers"][number];
+  beforeId: string | null;
+}
+
+/**
+ * Where each missing layer of a target paint order goes — the incremental counterpart of
+ * `transposeMltLayersByRole`.  Walks the target top→bottom against the live layer ids so every
+ * insertion is placed in front of the nearest existing (or just-inserted) layer above it;
+ * `aboveTierId` is the first live layer that sits above the tier, or `null` when the tier reaches
+ * the top of the style.  Pure (no MapLibre, no logging), so `check:view` proves an incremental add
+ * yields the same layer order as a build from scratch.
+ */
+export function planLayerInsertions(
+  targetLayers: ReadonlyArray<ChartStyle["layers"][number]>,
+  liveIds: ReadonlySet<string>,
+  aboveTierId: string | null,
+): LayerInsertion[] {
+  const insertions: LayerInsertion[] = [];
+  let anchor: string | null = aboveTierId;
+  for (let index = targetLayers.length - 1; index >= 0; index -= 1) {
+    const layer = targetLayers[index];
+    if (liveIds.has(layer.id)) {
+      anchor = layer.id;
+      continue;
+    }
+    insertions.push({ layer, beforeId: anchor });
+    anchor = layer.id;
+  }
+  return insertions;
+}
+
 /** The source-layer vocabulary every MLT archive this build reads is styled from (no `pick_areas`). */
 export const MLT_DRAWN_SOURCE_LAYERS: ReadonlyArray<string> = [
   MLT_SOURCE_LAYERS.areas,
