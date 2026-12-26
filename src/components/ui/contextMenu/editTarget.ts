@@ -7,19 +7,51 @@
  */
 import type { ContextMenuEditFacts, ContextMenuEditKind } from "./types.ts";
 
-/** Input types with no text selection model — never an editable target. */
-export const NON_TEXT_INPUT_TYPES: ReadonlyArray<string> = [
+/**
+ * `input[type]` values whose text selection model exists — the allow-list.  An `<input>` outside
+ * this set (and known to the standard) has no text target at all: its `selectionStart` throws, so
+ * the edit commands must never be offered for it.
+ */
+export const SELECTION_CAPABLE_INPUT_TYPES: ReadonlyArray<string> = [
+  "text",
+  "search",
+  "url",
+  "tel",
+  "password",
+];
+
+/** Every `input[type]` the HTML standard defines; an unrecognised value falls back to `text`. */
+export const KNOWN_INPUT_TYPES: ReadonlyArray<string> = [
   "button",
   "checkbox",
   "color",
+  "date",
+  "datetime-local",
+  "email",
   "file",
   "hidden",
   "image",
+  "month",
+  "number",
+  "password",
   "radio",
   "range",
   "reset",
+  "search",
   "submit",
+  "tel",
+  "text",
+  "time",
+  "url",
+  "week",
 ];
+
+/** Whether an `<input>` of this type carries a text selection model (missing / unknown → yes). */
+export function isSelectionCapableInputType(inputType: string | undefined): boolean {
+  const type = (inputType ?? "").trim().toLowerCase();
+  if (type === "" || SELECTION_CAPABLE_INPUT_TYPES.includes(type)) return true;
+  return !KNOWN_INPUT_TYPES.includes(type);
+}
 
 export interface EditTargetDescriptor {
   readonly tagName: string;
@@ -41,10 +73,9 @@ export interface EditTargetClassification {
 
 export function classifyEditTarget(descriptor: EditTargetDescriptor): EditTargetClassification {
   const tag = (descriptor.tagName ?? "").toUpperCase();
-  const type = (descriptor.inputType ?? "text").toLowerCase();
   const editable =
     tag === "TEXTAREA" ||
-    (tag === "INPUT" && !NON_TEXT_INPUT_TYPES.includes(type)) ||
+    (tag === "INPUT" && isSelectionCapableInputType(descriptor.inputType)) ||
     descriptor.isContentEditable === true;
   const canEdit = editable && descriptor.disabled !== true && descriptor.readOnly !== true;
   const rawLength = Math.max(0, Math.trunc(descriptor.selectionLength ?? 0));
@@ -70,6 +101,43 @@ export function classifyEditTarget(descriptor: EditTargetDescriptor): EditTarget
 function readWindowSelection(): Selection | null {
   if (typeof window === "undefined") return null;
   return window.getSelection();
+}
+
+/** The live selection's first range, or null when there is none (never throws). */
+function rangeOf(selection: Selection): Range | null {
+  try {
+    return selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Selection ownership: a range belongs to `element` only when its common ancestor lives inside
+ * it.  A selection elsewhere in the document must never be treated as this field's selection.
+ */
+export function rangeWithinElement(element: Element, range: Range | null): boolean {
+  if (!range) return false;
+  const container = range.commonAncestorContainer;
+  return container === element || element.contains(container);
+}
+
+/**
+ * Whether the window selection touches `element`: either endpoint inside it, or any part of the
+ * range contained by it — a multi-element selection right-clicked on its focus end still counts.
+ */
+function selectionTouchesElement(element: Element | null, selection: Selection | null): boolean {
+  if (!selection || selection.isCollapsed) return false;
+  if (element === null) return true;
+  const anchor = selection.anchorNode;
+  const focus = selection.focusNode;
+  if (anchor !== null && (anchor === element || element.contains(anchor))) return true;
+  if (focus !== null && (focus === element || element.contains(focus))) return true;
+  try {
+    return selection.containsNode(element, true);
+  } catch {
+    return false;
+  }
 }
 
 function describeElement(element: Element): EditTargetDescriptor {
@@ -113,15 +181,19 @@ export function describeEditFacts(
   if (element) {
     const descriptor = describeElement(element);
     if (classifyEditTarget(descriptor).kind === "editable") {
+      // A contenteditable host counts the live selection ONLY when it lives inside the host — a
+      // selection elsewhere in the document must never offer Cut / Delete against this field.
       const liveLength = descriptor.isContentEditable
-        ? (selection ? selection.toString().length : 0)
+        ? selection &&
+          !selection.isCollapsed &&
+          rangeWithinElement(element, rangeOf(selection))
+          ? selection.toString().length
+          : 0
         : (descriptor.selectionLength ?? 0);
       return { ...classifyEditTarget({ ...descriptor, selectionLength: liveLength }), element };
     }
-    const anchor = selection?.anchorNode ?? null;
-    const inside = anchor !== null && (element === anchor || element.contains(anchor));
     const staticLength =
-      inside && selection && !selection.isCollapsed ? selection.toString().length : 0;
+      selection && selectionTouchesElement(element, selection) ? selection.toString().length : 0;
     return {
       ...classifyEditTarget({
         ...descriptor,

@@ -104,8 +104,15 @@ export function useContextMenuState<TData>(
       };
       const resolved = registry.resolve(context);
       if (!resolved.openable) return false;
+      const active = document.activeElement;
+      // `body` / `documentElement` are not real focus targets — `focus()` on them is a no-op, so
+      // they count as "no previous focus" and `close()` falls back to the opening element.
       previousFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active !== document.documentElement
+          ? active
+          : null;
       editSnapshotRef.current = captureEditSnapshot(facts);
       contextRef.current = context;
       isOpenRef.current = true;
@@ -164,6 +171,10 @@ export function useContextMenuState<TData>(
     if (!menu) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // While focus is inside the menu the surface owns Escape (submenu first, then the menu);
+      // this capture claim is for a menu whose focus has escaped the surface.
+      const surface = surfaceRef.current;
+      if (surface && event.target instanceof Node && surface.contains(event.target)) return;
       event.preventDefault();
       event.stopPropagation();
       close();

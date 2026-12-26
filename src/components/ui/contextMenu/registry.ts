@@ -23,6 +23,9 @@ import { STANDARD_INSPECT_GROUP_ID, STANDARD_INSPECT_GROUP_PRIORITY } from "./st
 export const IMPLICIT_GROUP_PRIORITY = 500;
 export const DEFAULT_ITEM_PRIORITY = 100;
 
+/** Shown for a row that declares neither `execute` nor a non-empty `submenu`. */
+export const UNACTIONABLE_ITEM_REASON = "This command has no action.";
+
 interface RegisteredItem<TData> {
   readonly item: ContextMenuItem<TData>;
   readonly seq: number;
@@ -30,7 +33,7 @@ interface RegisteredItem<TData> {
 
 interface TableRecord {
   readonly groupIds: ReadonlyArray<string>;
-  readonly seqs: ReadonlyArray<number>;
+  readonly items: ReadonlyArray<{ readonly seq: number; readonly id: string }>;
 }
 
 interface GroupSlot {
@@ -55,8 +58,6 @@ function resolveItem<TData>(
   ctx: ContextMenuContext<TData>,
 ): ResolvedContextMenuItem<TData> | null {
   if (item.when && !item.when(ctx)) return null;
-  const disabled = item.disabled ? item.disabled(ctx) : false;
-  const reason = disabled ? item.disabledReason?.(ctx) : undefined;
   const submenu = item.submenu
     ? [...item.submenu]
         .map((entry, index) => ({ entry, index }))
@@ -68,6 +69,17 @@ function resolveItem<TData>(
         .map(({ entry }) => resolveItem(entry, ctx))
         .filter((entry): entry is ResolvedContextMenuItem<TData> => entry !== null)
     : undefined;
+  const hasSubmenu = (submenu?.length ?? 0) > 0;
+  const declaredDisabled = item.disabled ? item.disabled(ctx) : false;
+  // A row nothing can do is never offered as actionable: an item with neither `execute` nor a
+  // non-empty submenu resolves DISABLED, so a click can never be a silent no-op.
+  const actionable = item.execute !== undefined || hasSubmenu;
+  const disabled = declaredDisabled || !actionable;
+  const reason = disabled
+    ? declaredDisabled
+      ? item.disabledReason?.(ctx)
+      : UNACTIONABLE_ITEM_REASON
+    : undefined;
   return {
     id: item.id,
     label: resolveText(item.label, ctx) ?? item.id,
@@ -76,7 +88,7 @@ function resolveItem<TData>(
     tone: item.tone ?? "default",
     disabled,
     disabledReason: reason,
-    submenu: submenu && submenu.length > 0 ? submenu : undefined,
+    submenu: hasSubmenu ? submenu : undefined,
     run: disabled ? undefined : item.execute,
   };
 }
@@ -87,6 +99,7 @@ export function createContextMenuRegistry<TData>(
   const groups = new Map<string, ContextMenuGroup<TData>>();
   const groupOwners = new Map<string, string>();
   const items: RegisteredItem<TData>[] = [];
+  const itemIds = new Set<string>();
   const tables = new Map<string, TableRecord>();
   let nextSeq = 0;
 
@@ -103,10 +116,11 @@ export function createContextMenuRegistry<TData>(
     const record = tables.get(tableId);
     if (!record) return;
     tables.delete(tableId);
-    const seqs = new Set(record.seqs);
+    const seqs = new Set(record.items.map((entry) => entry.seq));
     for (let index = items.length - 1; index >= 0; index -= 1) {
       if (seqs.has(items[index].seq)) items.splice(index, 1);
     }
+    for (const entry of record.items) itemIds.delete(entry.id);
     for (const groupId of record.groupIds) {
       if (groupOwners.get(groupId) === tableId) {
         groupOwners.delete(groupId);
@@ -123,14 +137,18 @@ export function createContextMenuRegistry<TData>(
       groupOwners.set(group.id, table.id);
       groupIds.push(group.id);
     }
-    const seqs: number[] = [];
+    const registered: { seq: number; id: string }[] = [];
     for (const item of table.items) {
+      // First registration of an id wins: a duplicate can never create two rows that share a
+      // React key or an `aria-activedescendant` target.
+      if (itemIds.has(item.id)) continue;
       const seq = nextSeq;
       nextSeq += 1;
       items.push({ item, seq });
-      seqs.push(seq);
+      itemIds.add(item.id);
+      registered.push({ seq, id: item.id });
     }
-    tables.set(table.id, { groupIds, seqs });
+    tables.set(table.id, { groupIds, items: registered });
     return () => unregister(table.id);
   }
 

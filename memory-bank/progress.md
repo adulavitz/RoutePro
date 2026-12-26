@@ -3374,3 +3374,28 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   right-drag rotate, Escape / outside / blur / resize / scroll dismissal, keyboard skip-disabled,
   Properties on a charted feature, native menu inside an input, Day / Dusk / Night faces, real
   clipboard paste).
+
+## What Works — Context Menu Review Fixes + Reset Rotation & Pitch (2026-12-26)
+- [x] **Opt-in Edit path (H1, H2, M4, M8, M9):** `<input>` allow-list
+      (`SELECTION_CAPABLE_INPUT_TYPES` / `KNOWN_INPUT_TYPES` / `isSelectionCapableInputType`),
+      `rangeWithinElement` ownership in `describeEditFacts` + `captureEditSnapshot` +
+      `deleteSelection` + `insertTextFallback`; `insertTextFallback` returns `boolean` (honest paste
+      failure); `restoreSelection` re-run after the clipboard await; `fieldSelection` guards
+      `selectionStart/End`; `addRange` try/catch; live-selection-first Copy.
+- [x] **Registry / surface / host:** unactionable rows disabled (`UNACTIONABLE_ITEM_REASON`);
+      duplicate item ids deduped (first wins); surface rows keyed by index + `Map<id, index>`;
+      `.catch(logError)` on the edit-runner and clipboard chains; `SettingsWindow` `onEditFailed`.
+- [x] **Focus / MapLibre / interaction:** body / documentElement not treated as previous focus;
+      surface claims Escape submenu-first (capture only outside the surface); Tab closes without
+      preventDefault; `onMouseDown` scoped to `[role="menuitem"]`; selection accepted by either
+      endpoint or `containsNode`; `rightDown` timestamped (+ mousemove drag flag, 1500 ms TTL);
+      `move`-close skipped while `isMoving()` / `isRotating()` and detached on close; `archiveId`
+      guards `showProperties`.
+- [x] **`chart.reset-view`** ("Reset rotation & pitch", `chart.view` priority 35, shown only when
+      `|bearing| > 0.5 || |pitch| > 0.5`) → `map.easeTo({ bearing: 0, pitch: 0, duration: 250 })`.
+- [x] **Gate:** `check:menu` 327 → **373** (side-effect / dynamic import scan, `style={{` on all core
+      files, unactionable / dup-id / input-type unit checks, toast z-index, new needles).
+- **Verified gates (2026-12-26):** `tsc --noEmit` 0; `check:menu` 373; `check:tokens` 210/4;
+  `check:telemetry` OK; `check:view` 436; `check:display` 385; `check:palette` / `check:catalog` /
+  `check:settings` OK; `npm run build` exit 0; `git diff --check` clean.
+- **Not run (owed):** live `npm run tauri:dev` visual checklist and `npm run tauri build`.

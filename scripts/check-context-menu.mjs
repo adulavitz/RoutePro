@@ -20,7 +20,10 @@ import { fileURLToPath } from "node:url";
 import { matchingBrace, parseBlocks, stripComments } from "./css-blocks.mjs";
 import { contrastRatio } from "../src/chartPalette.ts";
 
-import { createContextMenuRegistry } from "../src/components/ui/contextMenu/registry.ts";
+import {
+  UNACTIONABLE_ITEM_REASON,
+  createContextMenuRegistry,
+} from "../src/components/ui/contextMenu/registry.ts";
 import { MENU_VIEWPORT_MARGIN, placeContextMenu } from "../src/components/ui/contextMenu/geometry.ts";
 import {
   firstEnabledIndex,
@@ -148,6 +151,53 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     items: [{ id: "two", group: "g", label: "Two" }],
   });
   expect(idsOf(removable.resolve(ctxOf())).join(",") === "two", "re-registering a table id replaces it");
+}
+
+/* 1a′ — unactionable rows + duplicate ids ------------------------------------- */
+
+{
+  const registry = createContextMenuRegistry({ baseline: false });
+  registry.register({
+    id: "inert",
+    groups: [{ id: "g", priority: 100 }],
+    items: [
+      { id: "noop", group: "g", label: "Noop" },
+      {
+        id: "parent",
+        group: "g",
+        label: "Parent",
+        submenu: [{ id: "child", group: "g", label: "Child", execute: () => {} }],
+      },
+      { id: "go", group: "g", label: "Go", execute: () => {} },
+    ],
+  });
+  const rows = registry.resolve(ctxOf());
+  const noop = rows.entries.find((entry) => entry.item.id === "noop")?.item;
+  expect(noop?.disabled === true, "an item with neither execute nor a submenu resolves disabled");
+  expect(noop?.disabledReason === UNACTIONABLE_ITEM_REASON, "the unactionable row explains why");
+  expect(noop?.run === undefined, "an unactionable row carries no handler");
+  expect(rows.entries.find((entry) => entry.item.id === "parent")?.item.disabled === false, "a submenu-only parent stays enabled");
+  expect(rows.entries.find((entry) => entry.item.id === "go")?.item.disabled === false, "a row with execute stays enabled");
+
+  const deduped = createContextMenuRegistry({ baseline: false });
+  deduped.register({
+    id: "first",
+    groups: [{ id: "g", priority: 100 }],
+    items: [{ id: "shared", group: "g", label: "First", execute: () => {} }],
+  });
+  deduped.register({
+    id: "second",
+    groups: [{ id: "g", priority: 100 }],
+    items: [
+      { id: "shared", group: "g", label: "Second", execute: () => {} },
+      { id: "other", group: "g", label: "Other", execute: () => {} },
+    ],
+  });
+  const resolved = deduped.resolve(ctxOf());
+  const ids = idsOf(resolved);
+  expect(ids.filter((id) => id === "shared").length === 1, "a duplicate item id registers once (first wins)");
+  expect(new Set(ids).size === ids.length, "resolved item ids are unique");
+  expect(resolved.entries.find((entry) => entry.item.id === "shared")?.item.label === "First", "the first registration of an id wins");
 }
 
 /* 1b — labels, shortcuts, submenu, implicit groups -------------------------- */
@@ -295,6 +345,15 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     classifyEditTarget({ tagName: "DIV", hasTextSelection: true, selectionLength: 0 }).kind === "none",
     "a zero-length selection is not a text selection",
   );
+  const numberInput = classifyEditTarget({ tagName: "INPUT", inputType: "number", selectionLength: 2 });
+  expect(
+    numberInput.kind === "none" && !numberInput.canPaste,
+    "an input type with no selection model (number) is not an editable target",
+  );
+  expect(classifyEditTarget({ tagName: "INPUT", inputType: "email" }).kind === "none", "email inputs are not editable targets");
+  expect(classifyEditTarget({ tagName: "INPUT", inputType: "password" }).kind === "editable", "password inputs are editable targets");
+  expect(classifyEditTarget({ tagName: "INPUT", inputType: "frobnicate" }).kind === "editable", "an unknown input type falls back to text");
+  expect(classifyEditTarget({ tagName: "INPUT" }).kind === "editable", "a missing input type defaults to text");
 }
 
 /* 1f — the baseline Edit matrix (standardEditGroup) ---------------------------- */
@@ -396,7 +455,11 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
   const FORBIDDEN = ["ChartView", "chartInspect", "RouteProMenuData", "src/chart", "AppContextMenu"];
   for (const name of coreFiles) {
     const source = read(`src/components/ui/contextMenu/${name}`);
-    const specifiers = [...source.matchAll(/from\s+"([^"]+)"/g)].map((match) => match[1]);
+    const specifiers = [
+      ...source.matchAll(/from\s+"([^"]+)"/g),
+      ...source.matchAll(/import\s+"([^"]+)"/g),
+      ...source.matchAll(/import\(\s*"([^"]+)"\s*\)/g),
+    ].map((match) => match[1]);
     for (const specifier of specifiers) {
       expect(
         ALLOWED.some((rule) => rule.test(specifier)),
@@ -406,6 +469,10 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     for (const needle of FORBIDDEN) {
       expect(!source.includes(needle), `${name}: must not reference ${needle} (no app knowledge in the core)`);
     }
+    expect(
+      !source.includes("style={{"),
+      `${name}: carries no inline style prop (coordinates travel as CSS custom properties)`,
+    );
   }
 
   const surface = read("src/components/ui/contextMenu/ContextMenuSurface.tsx");
@@ -421,16 +488,15 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     "placeContextMenu",
     "preventDefault",
     "ui-context-menu",
+    'closest(\'[role="menuitem"]\')',
+    'event.key === "Tab"',
+    "closeSubmenu()",
   ]) {
     expect(surface.includes(needle), `ContextMenuSurface.tsx must provide ${needle}`);
   }
-  expect(
-    !surface.includes("style={{"),
-    "ContextMenuSurface.tsx carries no inline style prop (coordinates travel as CSS custom properties)",
-  );
 
   const hook = read("src/components/ui/contextMenu/useContextMenu.ts");
-  for (const needle of ['"Escape"', '"keydown"', '"mousedown"', '"scroll"', '"blur"', '"resize"', "preventScroll", ".focus("]) {
+  for (const needle of ['"Escape"', '"keydown"', '"mousedown"', '"scroll"', '"blur"', '"resize"', "preventScroll", ".focus(", "document.body", "document.documentElement"]) {
     expect(hook.includes(needle), `useContextMenu.ts must provide ${needle}`);
   }
 
@@ -496,9 +562,14 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     return match ? Number(match[1]) : NaN;
   };
   const backdropIndex = zIndexOf(/\.ui-modal-backdrop\s*\{/.exec(uiCss) ? uiCss.slice(uiCss.indexOf(".ui-modal-backdrop")) : "");
+  const toastIndex = zIndexOf(/\.ui-toast-region\s*\{/.exec(uiCss) ? uiCss.slice(uiCss.indexOf(".ui-toast-region")) : "");
   expect(
     zIndexOf(rootRule?.body ?? "") > backdropIndex,
     "ui.css: the context menu z-index sits above the modal backdrop",
+  );
+  expect(
+    zIndexOf(rootRule?.body ?? "") > toastIndex,
+    "ui.css: the context menu z-index sits above the toast region",
   );
 
   // Contrast in both theme blocks (tokens only — the same names are remapped in the light block).
@@ -551,6 +622,11 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     "chart.zoom-in",
     "chart.zoom-out",
     "chart.return-to-chart",
+    "chart.reset-view",
+    "Reset rotation & pitch",
+    "Math.abs(data.bearing) > 0.5 || Math.abs(data.pitch) > 0.5",
+    "actions.resetView()",
+    "data.archiveId",
     "chart.open-catalog",
     "chart.copy-position",
     "chart.copy-feature",
@@ -571,7 +647,7 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
   }
 
   const policy = read("src/contextMenu/contextFor.ts");
-  for (const needle of ["CONTEXT_MENU_OWNER_ATTRIBUTE", "data-context-menu-owner", "isCollapsed", '{ kind: "selection" }']) {
+  for (const needle of ["CONTEXT_MENU_OWNER_ATTRIBUTE", "data-context-menu-owner", "isCollapsed", "focusNode", "containsNode", '{ kind: "selection" }']) {
     expect(policy.includes(needle), `src/contextMenu/contextFor.ts must provide ${needle}`);
   }
 
@@ -580,11 +656,19 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     'map.on("contextmenu", onContextMenu)',
     'map.off("contextmenu", onContextMenu)',
     'map.on("mousedown", onMapMouseDown)',
+    'map.on("mousemove", onMapMouseMove)',
+    'map.off("mousemove", onMapMouseMove)',
     "data-context-menu-owner",
     "readInspectResult",
     "map.getCanvas()",
-    'map.once("move"',
+    "closeOnMove",
+    "map.isMoving()",
+    "map.isRotating()",
     "RIGHT_CLICK_DRAG_TOLERANCE_PX",
+    "RIGHT_CLICK_GUARD_TTL_MS",
+    "bearing: map.getBearing()",
+    "pitch: map.getPitch()",
+    "archiveId: statusRef.current.active",
     "useContextMenu<RouteProMenuData>",
     "chartMenuDataFromHit(",
   ]) {
@@ -593,7 +677,7 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
   const queries = chartView.split("queryRenderedFeatures").length - 1;
   expect(queries === 1, `ChartView.tsx keeps a single queryRenderedFeatures call (found ${queries})`);
   expect(read("src/App.tsx").includes("<AppContextMenu"), "App.tsx mounts the context-menu provider");
-  expect(read("src/SettingsWindow.tsx").includes("<AppContextMenu>"), "SettingsWindow.tsx mounts the context-menu provider");
+  expect(read("src/SettingsWindow.tsx").includes("<AppContextMenu"), "SettingsWindow.tsx mounts the context-menu provider");
 }
 
 /* report ------------------------------------------------------------------------ */

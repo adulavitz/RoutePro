@@ -68,10 +68,22 @@ export function ContextMenuSurface<TData>({
   const submenuItems = activeSubmenuItem?.submenu ?? null;
   const topIndexByKey = new Map<string, number>();
   entries.forEach((entry, index) => topIndexByKey.set(`${entry.groupIndex}-${entry.itemIndex}`, index));
-  const activeIndex = topItems.findIndex((item) => item.id === activeId);
-  const submenuActiveIndex = submenuItems
-    ? submenuItems.findIndex((item) => item.id === submenuActiveId)
-    : -1;
+  // Row identity is the POSITION, not the id: a Map resolves the active id to its index once, so
+  // a duplicate id (defensively impossible — the registry dedupes) can never key two rows alike.
+  const topIndexById = new Map<string, number>();
+  topItems.forEach((item, index) => {
+    if (!topIndexById.has(item.id)) topIndexById.set(item.id, index);
+  });
+  const submenuIndexById = new Map<string, number>();
+  (submenuItems ?? []).forEach((item, index) => {
+    if (!submenuIndexById.has(item.id)) submenuIndexById.set(item.id, index);
+  });
+  const topIndexOf = (id: string | null): number =>
+    id === null ? -1 : (topIndexById.get(id) ?? -1);
+  const submenuIndexOf = (id: string | null): number =>
+    id === null ? -1 : (submenuIndexById.get(id) ?? -1);
+  const activeIndex = topIndexOf(activeId);
+  const submenuActiveIndex = submenuIndexOf(submenuActiveId);
   const activeDomId = submenuItems
     ? submenuActiveIndex >= 0
       ? `${baseId}-sub-${submenuActiveIndex}`
@@ -160,9 +172,22 @@ export function ContextMenuSurface<TData>({
   }
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
+    // Escape closes the SUBMENU first and the menu second, and it is the surface that claims it
+    // while focus is inside (the hook's capture listener skips events from inside the surface).
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (submenuOpenId !== null) closeSubmenu();
+      else onClose();
+      return;
+    }
+    if (event.key === "Tab") {
+      // Close and let the platform move focus to the next tab stop — never preventDefault here.
+      onClose();
+      return;
+    }
     const scope = submenuItems ?? topItems;
-    const scopeActiveId = submenuItems ? submenuActiveId : activeId;
-    const current = scope.findIndex((item) => item.id === scopeActiveId);
+    const current = submenuItems ? submenuIndexOf(submenuActiveId) : topIndexOf(activeId);
     const action = resolveMenuKey(event.key, {
       disabled: scope.map((item) => item.disabled),
       current,
@@ -231,8 +256,14 @@ export function ContextMenuSurface<TData>({
       tabIndex={-1}
       className="ui-context-menu"
       onKeyDown={handleKeyDown}
-      // Keeps an editable target's focus/selection alive under the pointer (the D1 opt-in path).
-      onMouseDown={(event) => event.preventDefault()}
+      // The focus/selection guard is scoped to the ROWS: the scrolling list's scrollbar must stay
+      // draggable, and a press on the chrome behaves like any other press.
+      onMouseDown={(event) => {
+        const target = event.target;
+        if (target instanceof Element && target.closest('[role="menuitem"]')) {
+          event.preventDefault();
+        }
+      }}
       onContextMenu={(event) => event.preventDefault()}
     >
       <div className="ui-context-menu__list">
@@ -249,7 +280,7 @@ export function ContextMenuSurface<TData>({
                   <div
                     className="ui-context-menu__row"
                     role="none"
-                    key={item.id}
+                    key={`${baseId}-top-${topIndex}`}
                     ref={expanded ? activeRowRef : undefined}
                   >
                   <button
@@ -281,7 +312,7 @@ export function ContextMenuSurface<TData>({
         <div ref={submenuRef} role="menu" aria-label={SUBMENU_LABEL} className="ui-context-menu__submenu">
           {activeSubmenuItem.submenu.map((subItem, subIndex) => (
             <button
-              key={subItem.id}
+              key={`${baseId}-sub-${subIndex}`}
               type="button"
               role="menuitem"
               id={`${baseId}-sub-${subIndex}`}

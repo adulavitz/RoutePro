@@ -27,6 +27,7 @@ export type {
 export {
   DEFAULT_ITEM_PRIORITY,
   IMPLICIT_GROUP_PRIORITY,
+  UNACTIONABLE_ITEM_REASON,
   createContextMenuRegistry,
 } from "./registry.ts";
 
@@ -41,10 +42,13 @@ export {
 } from "./keyboard.ts";
 
 export {
-  NON_TEXT_INPUT_TYPES,
+  KNOWN_INPUT_TYPES,
+  SELECTION_CAPABLE_INPUT_TYPES,
   classifyEditTarget,
   describeEditFacts,
   isEditableElement,
+  isSelectionCapableInputType,
+  rangeWithinElement,
   type EditTargetClassification,
   type EditTargetDescriptor,
 } from "./editTarget.ts";

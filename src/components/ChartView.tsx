@@ -145,6 +145,10 @@ const ZOOM_BUTTON_MS = 180;
  *  drag, not a menu request — measured in CSS pixels against the press point. */
 const RIGHT_CLICK_DRAG_TOLERANCE_PX = 4;
 
+/** A right-button press older than this is not evidence about the current `contextmenu` event
+ *  (a drag that produced no contextmenu must never suppress the next genuine right-click). */
+const RIGHT_CLICK_GUARD_TTL_MS = 1500;
+
 /**
  * MapLibre tile-cache budget (Step 3).  The Phase 1 spike measured two sources × ~20 visible
  * tiles × 4 zoom levels ≈ 160 live tiles, so 512 entries leave pan headroom without unbounded
@@ -399,12 +403,18 @@ export function ChartView({
     contextMenuRef.current = contextMenu;
     chartMenuActionsRef.current = {
       zoomBy: (steps) => zoomBy(steps),
+      resetView: () => mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: 250 }),
       returnToChart: () => {
         const current = statusRef.current.active;
         if (current) returnToChart(current);
       },
       openCatalog: () => setCatalogOpen(true),
-      showProperties: (result) => setInspect(result),
+      showProperties: (result, archiveId) => {
+        // Rows inspected before the active archive swapped describe the previous chart — ignore
+        // them rather than repopulating the inspector with stale features.
+        if ((statusRef.current.active?.archive_id ?? null) !== archiveId) return;
+        setInspect(result);
+      },
       notify: (reason) => postMessage(statusMessage("warning", reason)),
     };
   });
@@ -716,18 +726,44 @@ export function ChartView({
     // Right-click: the chart owns its pointer source (the document host skips this subtree — the
     // container carries `data-context-menu-owner`), so MapLibre's own `contextmenu` event opens
     // the shared menu with the hit's position, rows and this view's actions.  A right-button DRAG
-    // rotates the map and must not open it: the press point is compared with the event's point.
-    let rightDown: { x: number; y: number } | null = null;
+    // rotates the map and must not open it: the press is timestamped, a move beyond the tolerance
+    // marks it as a drag, and an unconsumed press expires after RIGHT_CLICK_GUARD_TTL_MS.
+    let rightDown: { x: number; y: number; at: number; dragged: boolean } | null = null;
     const onMapMouseDown = (event: MapMouseEvent) => {
       rightDown =
-        event.originalEvent.button === 2 ? { x: event.point.x, y: event.point.y } : null;
+        event.originalEvent.button === 2
+          ? { x: event.point.x, y: event.point.y, at: performance.now(), dragged: false }
+          : null;
+    };
+    const onMapMouseMove = (event: MapMouseEvent) => {
+      if (!rightDown || (event.originalEvent.buttons & 2) === 0) return;
+      if (
+        Math.hypot(event.point.x - rightDown.x, event.point.y - rightDown.y) >
+        RIGHT_CLICK_DRAG_TOLERANCE_PX
+      ) {
+        rightDown.dragged = true;
+      }
+    };
+    let detachMoveClose: (() => void) | null = null;
+    const clearMoveClose = () => {
+      if (detachMoveClose) {
+        detachMoveClose();
+        detachMoveClose = null;
+      }
+    };
+    const closeOnMove = () => {
+      clearMoveClose();
+      contextMenuRef.current.close();
     };
     const onContextMenu = (event: MapMouseEvent) => {
       const down = rightDown;
       rightDown = null;
+      const fresh = down !== null && performance.now() - down.at <= RIGHT_CLICK_GUARD_TTL_MS;
       if (
+        fresh &&
         down &&
-        Math.hypot(event.point.x - down.x, event.point.y - down.y) > RIGHT_CLICK_DRAG_TOLERANCE_PX
+        (down.dragged ||
+          Math.hypot(event.point.x - down.x, event.point.y - down.y) > RIGHT_CLICK_DRAG_TOLERANCE_PX)
       ) {
         return;
       }
@@ -742,6 +778,9 @@ export function ChartView({
           longitude: result.point.longitude,
           latitude: result.point.latitude,
           zoom: result.zoom,
+          bearing: map.getBearing(),
+          pitch: map.getPitch(),
+          archiveId: statusRef.current.active?.archive_id ?? null,
           rows: result.rows,
           dropped: result.dropped,
           hasActiveChart: statusRef.current.active !== null,
@@ -749,9 +788,15 @@ export function ChartView({
         }),
       });
       // Panning or zooming the chart while the menu is open dismisses it (the map does not scroll).
-      if (opened) map.once("move", () => contextMenuRef.current.close());
+      // Skipped while the camera is already moving or rotating — the next frame would close it.
+      clearMoveClose();
+      if (opened && !map.isMoving() && !map.isRotating()) {
+        map.on("move", closeOnMove);
+        detachMoveClose = () => map.off("move", closeOnMove);
+      }
     };
     map.on("mousedown", onMapMouseDown);
+    map.on("mousemove", onMapMouseMove);
     map.on("contextmenu", onContextMenu);
 
     logInfo("[chart] MapLibre map created");
@@ -769,7 +814,9 @@ export function ChartView({
       map.off("move", scheduleScale);
       map.off("click", onClick);
       map.off("mousedown", onMapMouseDown);
+      map.off("mousemove", onMapMouseMove);
       map.off("contextmenu", onContextMenu);
+      clearMoveClose();
       map.remove();
       mapRef.current = null;
     };

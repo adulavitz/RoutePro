@@ -8,6 +8,7 @@
  * Every command returns an honest outcome — a refused clipboard read is reported, never swallowed
  * (Rule 8).  Nothing here reads a file or calls a command (Rules 1/2).
  */
+import { rangeWithinElement } from "./editTarget";
 import type { ContextMenuEditFacts } from "./types.ts";
 import type { EditCommand } from "./standardGroups.ts";
 
@@ -53,7 +54,10 @@ export function captureEditSnapshot(facts: ContextMenuEditFacts): EditSelectionS
     }
   }
   if (facts.kind === "editable" || facts.kind === "text-selection") {
-    return { selectionStart: null, selectionEnd: null, range: currentRange() };
+    const range = currentRange();
+    // Ownership: a range that does not live inside the target element is never captured for it.
+    if (range && element && !rangeWithinElement(element, range)) return EMPTY_EDIT_SNAPSHOT;
+    return { selectionStart: null, selectionEnd: null, range };
   }
   return EMPTY_EDIT_SNAPSHOT;
 }
@@ -74,21 +78,35 @@ function restoreSelection(facts: ContextMenuEditFacts, snapshot: EditSelectionSn
     return;
   }
   if (snapshot.range) {
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(snapshot.range);
+    if (element && !rangeWithinElement(element, snapshot.range)) return;
+    try {
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(snapshot.range);
+    } catch {
+      // A detached range (the DOM re-rendered since capture) — callers fall back to live text.
+    }
+  }
+}
+
+/** A field's selection range, or a caret at the end when the input type has no selection model. */
+function fieldSelection(field: HTMLInputElement | HTMLTextAreaElement): {
+  readonly start: number;
+  readonly end: number;
+} {
+  try {
+    const start = field.selectionStart ?? field.value.length;
+    const end = field.selectionEnd ?? start;
+    return { start, end };
+  } catch {
+    return { start: field.value.length, end: field.value.length };
   }
 }
 
 function selectedTextOf(element: Element | null): string {
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-    try {
-      const start = element.selectionStart ?? 0;
-      const end = element.selectionEnd ?? start;
-      return element.value.slice(start, end);
-    } catch {
-      return "";
-    }
+    const { start, end } = fieldSelection(element);
+    return element.value.slice(start, end);
   }
   return window.getSelection()?.toString() ?? "";
 }
@@ -105,8 +123,7 @@ function replaceFieldRange(field: HTMLInputElement | HTMLTextAreaElement, text: 
   const prototype =
     field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
-  const start = field.selectionStart ?? field.value.length;
-  const end = field.selectionEnd ?? start;
+  const { start, end } = fieldSelection(field);
   const next = `${field.value.slice(0, start)}${text}${field.value.slice(end)}`;
   if (setter) setter.call(field, next);
   else field.value = next;
@@ -123,12 +140,15 @@ function replaceFieldRange(field: HTMLInputElement | HTMLTextAreaElement, text: 
 function deleteSelection(facts: ContextMenuEditFacts, snapshot: EditSelectionSnapshot): boolean {
   const element = facts.element;
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-    if ((element.selectionStart ?? 0) === (element.selectionEnd ?? 0)) return false;
+    const { start, end } = fieldSelection(element);
+    if (start === end) return false;
     replaceFieldRange(element, "");
     return true;
   }
   if (element instanceof HTMLElement && element.isContentEditable) {
     if (!snapshot.range || snapshot.range.collapsed) return false;
+    // Ownership re-asserted at the point of mutation: never delete content outside the field.
+    if (!rangeWithinElement(element, snapshot.range)) return false;
     snapshot.range.deleteContents();
     element.dispatchEvent(new Event("input", { bubbles: true }));
     return true;
@@ -136,12 +156,16 @@ function deleteSelection(facts: ContextMenuEditFacts, snapshot: EditSelectionSna
   return false;
 }
 
-function insertTextFallback(element: HTMLElement, text: string, snapshot: EditSelectionSnapshot): void {
+function insertTextFallback(
+  element: HTMLElement,
+  text: string,
+  snapshot: EditSelectionSnapshot,
+): boolean {
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
     replaceFieldRange(element, text);
-    return;
+    return true;
   }
-  if (!snapshot.range) return;
+  if (!snapshot.range || !rangeWithinElement(element, snapshot.range)) return false;
   snapshot.range.deleteContents();
   const node = document.createTextNode(text);
   snapshot.range.insertNode(node);
@@ -151,6 +175,7 @@ function insertTextFallback(element: HTMLElement, text: string, snapshot: EditSe
   selection?.removeAllRanges();
   selection?.addRange(snapshot.range);
   element.dispatchEvent(new Event("input", { bubbles: true }));
+  return true;
 }
 
 async function writeClipboard(text: string): Promise<EditOutcome> {
@@ -182,6 +207,16 @@ export async function runEditCommand(
   try {
     switch (command) {
       case "copy": {
+        if (facts.kind === "text-selection") {
+          // Prefer the LIVE selection; the captured range is only a fallback for when a re-render
+          // detached it — a stale snapshot must never fail a copy the operator can still see.
+          const live = window.getSelection();
+          const liveText = live && !live.isCollapsed ? live.toString() : "";
+          if (liveText.length === 0 && facts.hasSelection) restoreSelection(facts, snapshot);
+          const text = liveText.length > 0 ? liveText : selectedTextOf(element);
+          if (text.length === 0) return failure("Nothing is selected to copy.");
+          return await writeClipboard(text);
+        }
         restoreSelection(facts, snapshot);
         if (facts.kind === "editable" && runExec("copy")) return { ok: true };
         const selected = selectedTextOf(element);
@@ -217,8 +252,12 @@ export async function runEditCommand(
         if (clipboard.text === null) {
           return failure(clipboard.reason ?? "The clipboard could not be read.");
         }
+        // The clipboard read is async: focus or the caret may have moved while it was pending.
+        restoreSelection(facts, snapshot);
         if (!runExec("insertText", clipboard.text)) {
-          insertTextFallback(element, clipboard.text, snapshot);
+          if (!insertTextFallback(element, clipboard.text, snapshot)) {
+            return failure("The text could not be inserted — click into the field and press Ctrl+V.");
+          }
         }
         return { ok: true };
       }

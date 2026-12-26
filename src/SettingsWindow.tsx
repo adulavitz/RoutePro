@@ -165,7 +165,7 @@ export default function SettingsWindow() {
   }
 
   return (
-    <AppContextMenu>
+    <AppContextMenu onEditFailed={(reason) => setError(reason)}>
       <div className="settings-window">
       <header className="settings-window__head">
         <div className="settings-window__heading">

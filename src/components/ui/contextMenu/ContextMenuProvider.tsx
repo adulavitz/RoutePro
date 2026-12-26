@@ -14,7 +14,7 @@
  */
 import { useEffect, useRef, type ReactNode } from "react";
 
-import { logWarn } from "../../../logging";
+import { describeThrowable, logError, logWarn } from "../../../logging";
 import { ContextMenuSurface } from "./ContextMenuSurface";
 import { runEditCommand } from "./editActions";
 import { isEditableElement } from "./editTarget";
@@ -60,12 +60,16 @@ export function ContextMenuProvider<TData>({
       standardEditGroup<TData>({
         deferEditable: nativeOnEditable,
         runEdit: (facts, command) => {
-          void runEditCommand(facts, command, editSnapshotRef.current).then((outcome) => {
-            if (outcome.ok) return;
-            const reason = outcome.reason ?? "The edit command was refused.";
-            logWarn(`[context-menu] edit ${command} refused: ${reason}`);
-            editFailedRef.current?.(reason);
-          });
+          void runEditCommand(facts, command, editSnapshotRef.current)
+            .then((outcome) => {
+              if (outcome.ok) return;
+              const reason = outcome.reason ?? "The edit command was refused.";
+              logWarn(`[context-menu] edit ${command} refused: ${reason}`);
+              editFailedRef.current?.(reason);
+            })
+            .catch((err: unknown) => {
+              logError(`[context-menu] edit ${command} failed: ${describeThrowable(err)}`);
+            });
         },
       }),
     );

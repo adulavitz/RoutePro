@@ -15,7 +15,7 @@ import {
   type ContextMenuTable,
 } from "../components/ui";
 import { copyFeatureText, copyPositionText, type ChartMenuData, type RouteProMenuData } from "../chartContextMenu";
-import { describeThrowable, logWarn } from "../logging";
+import { describeThrowable, logError, logWarn } from "../logging";
 
 function chartDataOf(ctx: ContextMenuContext<RouteProMenuData>): ChartMenuData | null {
   return ctx.data.kind === "chart" ? ctx.data : null;
@@ -32,7 +32,13 @@ async function copyText(text: string, notify: (reason: string) => void): Promise
   } catch (err) {
     const reason = `The clipboard refused the copy (${describeThrowable(err)}).`;
     logWarn(`[context-menu] ${reason}`);
-    notify(reason);
+    try {
+      notify(reason);
+    } catch (notifyErr) {
+      logError(
+        `[context-menu] the copy-failure notice could not be shown: ${describeThrowable(notifyErr)}`,
+      );
+    }
   }
 }
 
@@ -61,6 +67,18 @@ const CHART_VIEW_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = [
     execute: (ctx) => chartDataOf(ctx)?.actions.returnToChart(),
   },
   {
+    // Offered only when the camera is actually rotated or tilted — a level chart hides the row.
+    id: "chart.reset-view",
+    group: "chart.view",
+    priority: 35,
+    label: "Reset rotation & pitch",
+    when: (ctx) => {
+      const data = chartDataOf(ctx);
+      return data !== null && (Math.abs(data.bearing) > 0.5 || Math.abs(data.pitch) > 0.5);
+    },
+    execute: (ctx) => chartDataOf(ctx)?.actions.resetView(),
+  },
+  {
     id: "chart.open-catalog",
     group: "chart.view",
     priority: 40,
@@ -81,7 +99,12 @@ const CHART_CLIPBOARD_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = 
     },
     execute: (ctx) => {
       const data = chartDataOf(ctx);
-      if (data) void copyText(copyPositionText(data.latitude, data.longitude), data.actions.notify);
+      if (!data) return;
+      void copyText(copyPositionText(data.latitude, data.longitude), data.actions.notify).catch(
+        (err: unknown) => {
+          logError(`[context-menu] copy position failed: ${describeThrowable(err)}`);
+        },
+      );
     },
   },
   {
@@ -92,7 +115,10 @@ const CHART_CLIPBOARD_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = 
     when: (ctx) => (chartDataOf(ctx)?.rows.length ?? 0) > 0,
     execute: (ctx) => {
       const data = chartDataOf(ctx);
-      if (data) void copyText(copyFeatureText(data.rows), data.actions.notify);
+      if (!data) return;
+      void copyText(copyFeatureText(data.rows), data.actions.notify).catch((err: unknown) => {
+        logError(`[context-menu] copy feature summary failed: ${describeThrowable(err)}`);
+      });
     },
   },
 ];
@@ -109,12 +135,15 @@ const CHART_PROPERTIES = propertiesItem<RouteProMenuData>({
   run: (ctx) => {
     const data = chartDataOf(ctx);
     if (!data) return;
-    data.actions.showProperties({
-      rows: [...data.rows],
-      dropped: data.dropped,
-      point: { longitude: data.longitude, latitude: data.latitude },
-      zoom: data.zoom,
-    });
+    data.actions.showProperties(
+      {
+        rows: [...data.rows],
+        dropped: data.dropped,
+        point: { longitude: data.longitude, latitude: data.latitude },
+        zoom: data.zoom,
+      },
+      data.archiveId,
+    );
   },
 });
 

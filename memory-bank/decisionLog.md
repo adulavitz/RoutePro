@@ -4609,3 +4609,47 @@
 - **Not run:** the interactive `npm run tauri:dev` visual checklist (corner clamping, right-drag
   rotate, dismissal gestures, keyboard skip-disabled, Properties on a charted feature, native menu
   inside inputs, Day / Dusk / Night faces, real clipboard paste) — owed to the operator.
+
+## [2026-12-26] Context Menu Review Fixes + Reset Rotation & Pitch
+- **Context:** an Open Code review pass on `54af865` found no blockers; this checkpoint applies the
+  High/Medium/Low findings and adds one view command.
+- **Opt-in Edit path hardening (H1, H2, M4, M8, M9):** `editTarget.ts` classifies `<input>` types by
+  an ALLOW-LIST (`SELECTION_CAPABLE_INPUT_TYPES` — text / search / url / tel / password; missing or
+  unknown falls back to text, `KNOWN_INPUT_TYPES` lists the standard set) instead of a deny-list,
+  exports `rangeWithinElement`, and counts a contenteditable selection only when the range's common
+  ancestor is inside the host (a foreign selection can no longer enable Cut / Delete).
+  `editActions.ts` re-asserts ownership before `deleteContents()` and in `insertTextFallback`, which
+  now returns `boolean` (paste reports honest failure instead of `{ ok: true }` when nothing was
+  inserted), re-runs `restoreSelection` after `await readClipboard()`, guards `selectionStart/End`
+  reads through `fieldSelection`, wraps `addRange` in try/catch, and prefers the LIVE selection for
+  a `text-selection` Copy (the snapshot is only a fallback).
+- **Registry / surface / host invariants (M1, M2, M3, L8, L9):** `resolveItem` resolves an item with
+  neither `execute` nor a non-empty submenu as DISABLED (`UNACTIONABLE_ITEM_REASON`) so a click can
+  never be a silent no-op; `register` dedupes item ids (first registration wins) so two rows cannot
+  share a React key / `aria-activedescendant`; `ContextMenuSurface` keys rows by index with
+  `Map<id, index>` lookups; the edit-runner and clipboard `notify` chains carry `.catch(logError)`;
+  `SettingsWindow` wires `onEditFailed={(reason) => setError(reason)}`.
+- **Focus, MapLibre & interaction (M5, M6, M7, L1–L5):** `document.body` / `documentElement` count
+  as "no previous focus" so close falls back to the opening element (the map canvas);
+  `useContextMenu` capture Escape only when focus is OUTSIDE the surface, and the surface handles
+  Escape submenu-first (then the menu) while Tab closes without `preventDefault`; `onMouseDown`
+  preventDefault is scoped to `[role="menuitem"]` (the list scrollbar stays draggable);
+  `contextFor` / `describeEditFacts` accept a selection touching either endpoint or intersecting the
+  target (`containsNode`); `ChartView` timestamps `rightDown` (+ a `mousemove` drag flag,
+  `RIGHT_CLICK_GUARD_TTL_MS = 1500`) so an abandoned drag cannot suppress the next right-click; the
+  `move`-to-close listener is skipped while `map.isMoving() || map.isRotating()` (MapLibre 6 has no
+  `isEasing`) and detached on close; `ChartMenuData` carries `archiveId`, `bearing`, `pitch` and
+  `showProperties` ignores a stale archive; `chartMenuDataFromHit` spreads `kind` last.
+- **New command:** `chart.reset-view` — "Reset rotation & pitch" in `chart.view` (priority 35),
+  `when: data.kind === "chart" && (|bearing| > 0.5 || |pitch| > 0.5)`, executing
+  `ChartMenuActions.resetView()` → `map.easeTo({ bearing: 0, pitch: 0, duration: 250 })`.
+- **Gate (`check:menu`, 327 → 373 checks):** the isolation scan also matches side-effect and dynamic
+  imports; `style={{` scanned across every core file; unactionable / duplicate-id unit checks;
+  input-type allow-list checks; z-index asserted above `.ui-toast-region` as well as the modal
+  backdrop; new surface / hook / chartMenu / ChartView / contextFor needles (incl. `chart.reset-view`).
+- **Verification:** `tsc --noEmit` 0; `check:menu` 373; `check:tokens` 210/4; `check:telemetry` OK;
+  `check:view` 436; `check:display` 385; `check:palette` / `check:catalog` / `check:settings` OK;
+  `npm run build` exit 0; `git diff --check` clean.  No Rust change; `src-tauri/Cargo.toml` left
+  untouched and excluded from the commit.
+- **Not re-run:** live `npm run tauri:dev` checklist and `npm run tauri build` (both remain owed
+  from the previous checkpoint).
