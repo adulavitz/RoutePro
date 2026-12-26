@@ -4417,3 +4417,99 @@
   **Not run:** live `npm run tauri:dev` visual pass (the three faces in Day/Dusk/Night, the orange
   segment, the scheme bar below the tabs) and `npm run tauri build`; no Rust change, so
   `cargo test --lib` was not re-run.
+
+## [2026-12-26] Scheme Preview Hover Halo and Settled Selected Frame
+
+- **Decision (hover):** the theme selector preview buttons' hover cue is a **ring plus a soft glow**
+  driven by two new per-tone tokens — `--scheme-<tone>-halo` (solid ring, 6-digit hex) and
+  `--scheme-<tone>-glow` (rgba, alpha strictly between 0 and 1):
+  `box-shadow: 0 0 0 2px var(--scheme-halo), 0 0 12px 2px var(--scheme-glow)`.  It replaces the
+  previous `0 0 0 3px var(--scheme-rim)` halo.
+- **Rationale:** a ring in the rim colour disappeared into the dark Dusk / Night fills — Night's rim
+  is a slate chosen to separate from the drawer card, not to be a hover cue.  The hover now picks a
+  halo that is *brighter than the rim* on the dark tiles (Dusk `#38bdf8`, Night `#cbd5e1` in the
+  dark block) and keeps Day's halo-first feel: Day hovers with the same grey ring it rests in
+  (`#94a3b8` dark / `#64748b` light) plus a grey glow, and **never** changes its face fill, so the
+  preview still shows the real palette.
+- **Measured (why these values):** halo against the drawer card — dark: Day `#94a3b8` 5.71:1, Dusk
+  `#38bdf8` 6.83:1, Night `#cbd5e1` 9.85:1; light: Day `#64748b` 4.76:1, Dusk `#0284c7` 4.10:1,
+  Night `#64748b` 4.76:1.  Halo against its **own** face on the dark tiles — dark: Dusk 7.12:1,
+  Night 10.90:1; light: Dusk 3.73:1, Night 3.40:1 — which is the invariant that makes "visible on
+  the dark fill" a measured fact rather than a claim.  `#38bdf8` was rejected as the light-theme
+  Dusk halo (2.14:1 on the white card); `#475569` was rejected as the light-theme Night halo
+  (2.14:1 against its own dark face).
+- **Decision (selected):** `aria-checked="true"` is the **settled** state: the scheme's
+  `--scheme-active-bg` fill inside a **2 px ring of its own ink** — `border-color:
+  var(--scheme-active-fg)` plus `box-shadow: inset 0 0 0 1px var(--scheme-active-fg)` — bold copy,
+  **no glow**.  Hover and selected are therefore different cues: a hovering neighbour glows, the
+  chosen one is framed.
+- **Rationale:** the previous selected rule was `box-shadow: none` with the ink as a 1 px border,
+  which on the dark Dusk / Night fills read as a slightly different dark rectangle — the fill
+  itself is only 1.16:1 (Dusk `#24344c`) and 1.28:1 (Night `#0b1220`) against the drawer card.  The
+  2 px ink frame is the edge in every theme: Day green `#166534` on the light shade (6.34:1 on the
+  fill, 7.13:1 on the white card), Dusk and Night white on their dark fills (12.57:1 / 18.72:1).
+- **Tokens:** six new declarations per theme block (halo + glow for each of day / dusk / night),
+  mirrored into `docs-site/src/css/tokens.css`; `check:tokens` 198/4 → **210/4**.  The five face
+  tokens, their contrast pairs, the rims and the Day-light / Night-dark / Day-green / Dusk-blue /
+  Day-grey hues are unchanged.
+- **Gate (`check:telemetry`):** every `--scheme-<tone>-halo` (hex) and `--scheme-<tone>-glow`
+  (rgba with 0 < alpha < 1) declared in both blocks; halo ≥ 3:1 on the card and, for the dark Dusk /
+  Night tiles, ≥ 3:1 on their own face; the tone classes must map all seven aliases; the hover rule
+  must declare the exact ring + glow shadow and must not reference `--scheme-rim`; the selected rule
+  must declare the inset ink ring and must not reference `--scheme-rim`.  Tamper-tested: forcing
+  `--scheme-night-halo` to `#334155` fails with `1.41:1 on --surface-card` and `1.56:1 on
+  --scheme-night-surface`; restoring it returns the gate to OK.
+- **Docs:** `ui-standards.md` §3 token table, §7 gate paragraph, §8 preview standard (hover vs.
+  selected bullet) and the enforcement checklist; `MASTER_GUARDRAILS.md` Rule 7;
+  `tauri-standards.md` Rule 7; the `interface-design-and-review` skill.
+- **Verification:** `npx tsc --noEmit` 0; `npm run check:tokens` **210/4**; `npm run check:telemetry`
+  OK; `npm run build` exit 0 (CSS 119.58 → **120.21 kB** — the hover/selected rules and six token
+  pairs land in the bundle; `box-shadow:0 0 0 2px var(--scheme-halo), 0 0 12px 2px var(--scheme-glow)`
+  and `box-shadow:inset 0 0 0 1px var(--scheme-active-fg)` confirmed in `dist/assets/index-*.css`);
+  `git diff --check` clean.  **Not run:** live `npm run tauri:dev`
+  visual pass (hover glow on the dark tiles, the settled frame) and `npm run tauri build`; no Rust
+  change, so `cargo test --lib` was not re-run.  `src-tauri/Cargo.toml` left untouched and
+  uncommitted (this polish is not committed — the operator did not ask for a checkpoint).
+
+## [2026-12-26] Scheme Preview Day Baseline and the Theme-Switching Special Case
+
+- **Decision (Day baseline):** the unselected `Day` preview tile now rests like an unselected Charts
+  tab — `--scheme-day-rim` is that theme's `--tab-border` (`#62768c` dark, 3.13:1 on the card;
+  `#7b8ca1` light, 3.44:1 on white) and the resting face is a **quiet light** `#dbe4ee` (16.34:1 from
+  black; ink `#475569` 5.90:1 on it; the slate rim is 3.64:1 against the face) instead of the
+  near-white `#f1f5f9`.  Dusk and Night keep the dark selected frames and hover halos exactly as
+  verified in WebView2.
+- **Rationale:** in Dusk / Night mode the Day tile was the brightest block in the drawer — a
+  near-white swatch edged in `#94a3b8`, louder than the selected dark tile and off the visual weight
+  of the tabs directly above it.  Resting it in the tabs' own rim on a toned-down light face makes
+  the row read as one strip; the Day hover halo (`#94a3b8` dark / `#64748b` light) is still brighter
+  than the new rim, so the hover cue is unchanged in kind.
+- **Decision (rest = crisp 1 px rim):** the resting rule's extra `box-shadow: 0 0 0 1px
+  var(--scheme-rim)` is **removed** — a preview at rest is its face inside a 1 px rim, the same weight
+  as an unselected tab.  Hover adds the ring + glow, selected adds the ink frame (both unchanged).
+- **Supersedes:** the previous entry's Day rim values (`#94a3b8` / `#64748b`) and its "hovers with the
+  same grey ring it rests in" phrasing; its hover halo values, the selected frame and the Dusk /
+  Night tokens are unchanged.
+- **Decision (documented special case — `ui-standards.md` §8, mirrored in `MASTER_GUARDRAILS.md`
+  Rule 7 and `tauri-standards.md` Rule 7):** theme-switching preview controls are a special case.
+  Selecting `Dusk` or `Night` switches the entire application theme at once, so a preview button's
+  settled frame (`aria-checked="true"` — fill + ink frame) is only ever *seen* inside its own theme:
+  the Day tile in Day mode, the dark one in Dusk / Night mode.  In Day mode the unselected `Dusk` /
+  `Night` buttons exist to **telegraph their target theme** — dark surface, blue / charcoal rim,
+  hover halo/glow — and there is deliberately no separate "selected-in-Day" state to design, style or
+  gate.  The rule is written down so a later pass does not "fix" the missing dark selected frame by
+  inventing a second selected treatment.
+- **Gate (`check:telemetry`):** the Day-rim grey-hue check is replaced by an **equality** check —
+  `--scheme-day-rim` must equal that block's `--tab-border`; the Day face must sit in a 12…17.5:1
+  "quiet light" band from black (light, not a near-white glare); the resting button rule must carry
+  no `box-shadow`.  Tamper-tested: forcing the Day rim back to `#94a3b8` fails with "must equal
+  --tab-border (#62768c)", and forcing the face back to `#f1f5f9` fails with "19.17:1 from black —
+  … not a near-white glare"; restoring returns the gate to OK.  The halo, rim, ink and selected-frame
+  contrast checks are unchanged and green.
+- **Verification:** `npx tsc --noEmit` 0; `npm run check:tokens` **210/4**; `npm run check:telemetry`
+  OK; `npm run build` exit 0 (CSS 120.21 → **120.17 kB** — the dropped rest ring and the Day face/rim
+  values; `--scheme-day-surface:#dbe4ee`, `--scheme-day-rim:#62768c` / `#7b8ca1` and a rest rule with
+  no `box-shadow` confirmed in `dist/assets/index-*.css`); `git diff --check` clean.  **Not run:** live
+  `npm run tauri:dev` visual pass (Day rest rim + face, the three faces in both themes) and
+  `npm run tauri build`; no Rust change, so `cargo test --lib` was not re-run.
+  `src-tauri/Cargo.toml` left untouched and excluded from the checkpoint commit.

@@ -723,9 +723,14 @@ for (const needle of [
 /* Theme selector preview buttons (Rule 7 §8): one preview button per S-52 palette draws the
    scheme itself.  The gate measures each tone's five face tokens in both theme blocks — the
    unselected rim ≥ 3:1 on the drawer card (edge separation), the unselected ink and the selected
-   active-fg ≥ 4.5:1 on their own fills, the Day selected ink green, the Day face light and the
-   Dusk/Night faces dark — and the token-only `.setup-drawer__scheme*` rules that paint the bar
-   below the four-tab strip. */
+   active-fg ≥ 4.5:1 on their own fills, plus the hover pair (`-halo` ring + `-glow` rgba glow, the
+   ring ≥ 3:1 on the card and, for the dark Dusk / Night tiles, ≥ 3:1 on their own face so hover is
+   never lost in the fill).  The Day preview is the special case the standard names: its rim must
+   *be* `--tab-border` (it rests in the unselected Charts tabs' rim) and its face a quiet light
+   surface (12…17.5:1 from black — not a near-white glare).  The Day selected ink is green, the Day
+   face light and the Dusk / Night faces dark, and the token-only `.setup-drawer__scheme*` rules
+   paint the bar below the four-tab strip (rest = crisp 1px rim, hover = ring + glow, selected =
+   fill + ink frame). */
 const SCHEME_TONES = ["day", "dusk", "night"];
 const SCHEME_FACES = ["surface", "rim", "ink", "active-bg", "active-fg"];
 for (const selector of [":root", "[data-theme=light]"]) {
@@ -740,6 +745,45 @@ for (const selector of [":root", "[data-theme=light]"]) {
         fail(`theme.css ${selector} must declare ${token} — a theme selector preview token`);
       } else if (!/^#[0-9a-f]{6}$/i.test(value)) {
         fail(`${selector} ${token} must be a 6-digit hex colour (found "${value}")`);
+      }
+    }
+    // Hover cue: a solid ring (`-halo`, 6-digit hex) plus a soft glow (`-glow`, rgba with a real
+    // alpha) — the pair is what keeps the hover visible on the dark Dusk / Night tiles.
+    const halo = themeBlock.get(`--scheme-${tone}-halo`);
+    if (!halo) {
+      fail(`theme.css ${selector} must declare --scheme-${tone}-halo — the hover ring`);
+    } else if (!/^#[0-9a-f]{6}$/i.test(halo)) {
+      fail(`${selector} --scheme-${tone}-halo must be a 6-digit hex colour (found "${halo}")`);
+    }
+    const glow = themeBlock.get(`--scheme-${tone}-glow`);
+    const glowMatch = glow ? /^rgba\(\s*\d{1,3},\s*\d{1,3},\s*\d{1,3},\s*([0-9.]+)\s*\)$/i.exec(glow) : null;
+    if (!glow) {
+      fail(`theme.css ${selector} must declare --scheme-${tone}-glow — the hover glow`);
+    } else if (!glowMatch || Number(glowMatch[1]) <= 0 || Number(glowMatch[1]) >= 1) {
+      fail(
+        `${selector} --scheme-${tone}-glow must be an rgba() with an alpha strictly between 0 and 1 (found "${glow}")`,
+      );
+    }
+    if (halo && schemeCard) {
+      const haloOnCard = contrastRatio(halo, schemeCard);
+      if (haloOnCard < 3) {
+        fail(
+          `${selector}: --scheme-${tone}-halo on --surface-card is ${haloOnCard.toFixed(2)}:1 — the hover ring must clear 3:1 on the drawer card`,
+        );
+      }
+    }
+    // The dark tiles' halo must also separate from its own face: a ring that only reads against the
+    // drawer card would vanish inside the dark Dusk / Night fill (the Day tile is the light one, so
+    // its halo is measured against the card and the rim as the halo-first cue).
+    if (halo && (tone === "dusk" || tone === "night")) {
+      const faceValue = themeBlock.get(`--scheme-${tone}-surface`);
+      if (faceValue) {
+        const haloOnFace = contrastRatio(halo, faceValue);
+        if (haloOnFace < 3) {
+          fail(
+            `${selector}: --scheme-${tone}-halo on --scheme-${tone}-surface is ${haloOnFace.toFixed(2)}:1 — the hover halo must not be lost in the dark fill`,
+          );
+        }
       }
     }
     const rim = themeBlock.get(`--scheme-${tone}-rim`);
@@ -775,8 +819,15 @@ for (const selector of [":root", "[data-theme=light]"]) {
   const nightActiveBg = themeBlock.get("--scheme-night-active-bg");
   if (!daySurface || !dayRim || !dayActiveFg || !duskRim || !nightSurface || !nightActiveBg) continue;
   const rgb = (hex) => [1, 3, 5].map((index) => parseInt(hex.slice(index, index + 2), 16));
-  if (contrastRatio(daySurface, "#000000") < 12) {
+  // The Day preview's resting face is a light surface — but a *quiet* one: a near-white face was a
+  // glare inside the dark drawer, so the face sits in the 12…17.5 band from black (light, not loud).
+  const dayFaceFromBlack = contrastRatio(daySurface, "#000000");
+  if (dayFaceFromBlack < 12) {
     fail(`${selector}: --scheme-day-surface ${daySurface} must be a light surface (the Day preview face)`);
+  } else if (dayFaceFromBlack > 17.5) {
+    fail(
+      `${selector}: --scheme-day-surface ${daySurface} is ${dayFaceFromBlack.toFixed(2)}:1 from black — the unselected Day face must stay a quiet light surface, not a near-white glare`,
+    );
   }
   if (contrastRatio(nightSurface, "#ffffff") < 12 || contrastRatio(nightActiveBg, "#ffffff") < 15) {
     fail(`${selector}: the Night preview faces must be dark charcoal (unselected surface, selected fill)`);
@@ -789,9 +840,13 @@ for (const selector of [":root", "[data-theme=light]"]) {
   if (!(duskB > duskR && duskB >= duskG)) {
     fail(`${selector}: --scheme-dusk-rim ${duskRim} must be a blue outline for the Dusk preview`);
   }
-  const [rimR, rimG, rimB] = rgb(dayRim);
-  if (Math.max(rimR, rimG, rimB) - Math.min(rimR, rimG, rimB) > 40) {
-    fail(`${selector}: --scheme-day-rim ${dayRim} must be a grey outline for the Day preview`);
+  // The unselected Day tile harmonizes with the unselected Charts tabs above it: its rim *is* the
+  // submenu tab rim (`--tab-border`), so both rest at the same rim weight and colour in each theme.
+  const tabRim = themeBlock.get("--tab-border");
+  if (tabRim && dayRim.toLowerCase() !== tabRim.toLowerCase()) {
+    fail(
+      `${selector}: --scheme-day-rim ${dayRim} must equal --tab-border (${tabRim}) — the unselected Day preview rests in the unselected Charts tabs' rim`,
+    );
   }
 }
 expectDecl(".setup-drawer__scheme-bar", "border-top: 1px solid var(--border);");
@@ -804,16 +859,41 @@ const SCHEME_BUTTON_SELECTED = '.ui-btn.setup-drawer__scheme-button[aria-checked
 expectDecl(SCHEME_BUTTON, "background: var(--scheme-surface);");
 expectDecl(SCHEME_BUTTON, "border-color: var(--scheme-rim);");
 expectDecl(SCHEME_BUTTON, "color: var(--scheme-ink);");
-expectDecl(SCHEME_BUTTON, "box-shadow: 0 0 0 1px var(--scheme-rim);");
+// The resting tile is a crisp 1px rim (the Day rim is the tabs' `--tab-border`) — no extra ring,
+// so an unselected preview sits at the same weight as the unselected Charts tabs above it.
+const restBody = ruleBody(SCHEME_BUTTON);
+if (restBody !== null && restBody.includes("box-shadow")) {
+  fail(`${SCHEME_BUTTON} must rest on its crisp 1px rim — no extra box-shadow ring at rest`);
+}
 expectDecl(SCHEME_BUTTON_HOVER, "background: var(--scheme-surface);");
 expectDecl(SCHEME_BUTTON_HOVER, "color: var(--scheme-ink);");
-expectDecl(SCHEME_BUTTON_HOVER, "box-shadow: 0 0 0 3px var(--scheme-rim);");
+// Hover is a ring **plus** a glow — never a ring in the rim colour alone, which is what vanished
+// inside the dark Dusk / Night fills.
+expectDecl(
+  SCHEME_BUTTON_HOVER,
+  "box-shadow: 0 0 0 2px var(--scheme-halo), 0 0 12px 2px var(--scheme-glow);",
+);
 expectDecl(SCHEME_BUTTON_SELECTED, "background: var(--scheme-active-bg);");
 expectDecl(SCHEME_BUTTON_SELECTED, "border-color: var(--scheme-active-fg);");
 expectDecl(SCHEME_BUTTON_SELECTED, "color: var(--scheme-active-fg);");
 expectDecl(SCHEME_BUTTON_SELECTED, "font-weight: var(--weight-bold);");
+// The settled state adds an inner ring in the same ink, so the selected tile is a framed fill and
+// cannot be confused with a hovering neighbour (hover only glows).
+expectDecl(SCHEME_BUTTON_SELECTED, "box-shadow: inset 0 0 0 1px var(--scheme-active-fg);");
+const selectedBody = ruleBody(SCHEME_BUTTON_SELECTED);
+if (selectedBody !== null && selectedBody.includes("var(--scheme-rim)")) {
+  fail(
+    `${SCHEME_BUTTON_SELECTED} must frame the tile in its own active ink — no rim-colour ring on the settled state`,
+  );
+}
+const hoverBody = ruleBody(SCHEME_BUTTON_HOVER);
+if (hoverBody !== null && hoverBody.includes("var(--scheme-rim)")) {
+  fail(
+    `${SCHEME_BUTTON_HOVER} must use the --scheme-halo / --scheme-glow pair for the hover cue, not the rim colour`,
+  );
+}
 for (const tone of SCHEME_TONES) {
-  for (const face of SCHEME_FACES) {
+  for (const face of [...SCHEME_FACES, "halo", "glow"]) {
     expectDecl(
       `.setup-drawer__scheme-button--${tone}`,
       `--scheme-${face}: var(--scheme-${tone}-${face});`,
@@ -1937,7 +2017,7 @@ console.log(
     "SetupDrawer rail = 5 modules (Charts, Voyage Planning, Hydro & Met, Vessel & Resources, Help & Support), Charts = 4 tabs (Display, Depths & Bathymetry, Features & Symbols, Catalog & Overlays); " +
     "submenu tabs: teal active tile (--tab-active-bg/--tab-active-fg/--tab-border in both themes, white-on-teal 4.75:1, tile 3:1 on its card, unselected rim 3:1, hover raised); " +
     "segmented buttons: equal-width tiles, no radio circles, --tab-border rim + raised hover, orange selected state (--segment-active-bg/--segment-active-fg in both themes, white-on-orange 4.56:1, tile 3.21:1, never --accent or the tab teal); " +
-    "theme selector preview buttons below the four-tab strip (hairline + light padding; Day light face / grey rim / bold green ink, Dusk dark slate / blue rim / bold white ink, Night dark charcoal / charcoal rim ≥3:1 edge / bold white ink); " +
+    "theme selector preview buttons below the four-tab strip (hairline + light padding; Day quiet light face #dbe4ee / --tab-border rim / bold green ink, Dusk dark slate / blue rim / bold white ink, Night dark charcoal / charcoal rim ≥3:1 edge / bold white ink; rest = crisp 1px rim, hover = halo ring + glow (--scheme-<tone>-halo/glow, ≥3:1 on the card and on the dark faces), selected = active fill + ink frame (border + inset ring), never a rim-colour ring; special case: Dusk / Night flip the app theme, so their settled frame only shows inside their own theme); " +
     "Features & Symbols wired (fairway highlight, boundaries, restricted areas, notes, cables, pipelines, Base utilities, text groups, boundary / point-symbol toggles); " +
     "Tides & Currents stub wired under Hydro & Met (no data source configured); " +
     "Units wired as the single Units surface under Vessel & Resources (active units + the eleven saved-for-future-readouts controls: 9 Toggle rows, 2 Combobox selects); " +

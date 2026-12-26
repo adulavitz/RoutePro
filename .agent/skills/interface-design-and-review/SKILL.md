@@ -77,7 +77,8 @@ recommendation below is delivered through the primitives that already exist.
   face. The **segmented button** (`RadioGroup variant="segment"` — equal-width tiles, no radio
   circles, `--tab-border` rim, the orange `--segment-active-bg` selected state) and the **theme
   selector preview buttons** (`Day` / `Dusk` / `Night` faces below the four-tab strip, one
-  `--scheme-<tone>-*` palette each, behind a hairline and light padding) are the same standard's
+  `--scheme-<tone>-*` palette each — hover is a halo ring plus glow, selected is the active fill
+  inside a ring of its own ink — behind a hairline and light padding) are the same standard's
   other two rows: never hand-roll a radio-dot row or a scheme swatch in a view.
 - **Load `references/interface-review-checklist.md` before reviewing a dialog, popover or picker
   with a keyboard**, or when a field's label or unit is in question. It carries the per-check

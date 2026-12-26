@@ -49,22 +49,28 @@
   --segment-active-bg: #c94f08;
   --segment-active-fg: #ffffff;
 
-  /* Theme selector preview buttons: one face per S-52 palette, unselected rim + selected fill/ink. */
-  --scheme-day-surface: #f1f5f9;
-  --scheme-day-rim: #94a3b8;
+  /* Theme selector preview buttons: one face per S-52 palette, rim + hover halo/glow + active fill/ink. */
+  --scheme-day-surface: #dbe4ee;
+  --scheme-day-rim: #62768c;
   --scheme-day-ink: #475569;
   --scheme-day-active-bg: #e7f5ec;
   --scheme-day-active-fg: #166534;
+  --scheme-day-halo: #94a3b8;
+  --scheme-day-glow: rgba(148, 163, 184, 0.55);
   --scheme-dusk-surface: #1a2637;
   --scheme-dusk-rim: #38bdf8;
   --scheme-dusk-ink: #cbd5e1;
   --scheme-dusk-active-bg: #24344c;
   --scheme-dusk-active-fg: #ffffff;
+  --scheme-dusk-halo: #38bdf8;
+  --scheme-dusk-glow: rgba(56, 189, 248, 0.55);
   --scheme-night-surface: #18212f;
   --scheme-night-rim: #7b8ca1;
   --scheme-night-ink: #94a3b8;
   --scheme-night-active-bg: #0b1220;
   --scheme-night-active-fg: #ffffff;
+  --scheme-night-halo: #cbd5e1;
+  --scheme-night-glow: rgba(203, 213, 225, 0.5);
 
   /* --- Borders ---------------------------------------------------------- */
   --border: #334155; /* clean 1px container border (slate-700)           */
@@ -197,22 +203,28 @@
   --segment-active-bg: #c94f08;
   --segment-active-fg: #ffffff;
 
-  /* Theme selector preview buttons — the faces, inks and fills hold; the rims remap for the card. */
-  --scheme-day-surface: #f1f5f9;
-  --scheme-day-rim: #64748b;
+  /* Theme selector preview buttons — the faces, inks and fills hold; rims, halos and glows remap. */
+  --scheme-day-surface: #dbe4ee;
+  --scheme-day-rim: #7b8ca1;
   --scheme-day-ink: #475569;
   --scheme-day-active-bg: #e7f5ec;
   --scheme-day-active-fg: #166534;
+  --scheme-day-halo: #64748b;
+  --scheme-day-glow: rgba(100, 116, 139, 0.5);
   --scheme-dusk-surface: #1a2637;
   --scheme-dusk-rim: #0369a1;
   --scheme-dusk-ink: #cbd5e1;
   --scheme-dusk-active-bg: #24344c;
   --scheme-dusk-active-fg: #ffffff;
+  --scheme-dusk-halo: #0284c7;
+  --scheme-dusk-glow: rgba(2, 132, 199, 0.5);
   --scheme-night-surface: #18212f;
   --scheme-night-rim: #334155;
   --scheme-night-ink: #94a3b8;
   --scheme-night-active-bg: #0b1220;
   --scheme-night-active-fg: #ffffff;
+  --scheme-night-halo: #64748b;
+  --scheme-night-glow: rgba(100, 116, 139, 0.5);
 
   --border: #a9b8ca;
   --border-strong: #7b8ca1;

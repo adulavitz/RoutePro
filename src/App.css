@@ -813,12 +813,19 @@
 
 /* --- theme selector preview buttons (Rule 7 §8) ----------------------------------------------
    Directly below the four-tab strip, behind a hairline and light padding, one preview button per
-   S-52 palette.  The button wears its scheme's own face — Day's light surface, Dusk's dark slate,
-   Night's charcoal — so the choice reads as a preview, not a word.  Unselected, the tile is its
-   face inside that scheme's outline/halo (`--scheme-<tone>-rim`, remapped per UI theme so the edge
-   keeps ≥ 3:1 on the drawer card); selected, it takes the scheme's active fill with its bold ink
-   (`--scheme-<tone>-active-fg`) as copy **and** ring.  The five face tokens per tone live in
-   `theme.css`; `npm run check:telemetry` measures the contrast pairs and the token-only rules. */
+   S-52 palette.  The button wears its scheme's own face — Day's quiet light surface, Dusk's dark
+   slate, Night's charcoal — so the choice reads as a preview, not a word.  At rest the tile is its
+   face inside a **crisp 1px rim** (`--scheme-<tone>-rim`, remapped per UI theme so the edge keeps
+   ≥ 3:1 on the drawer card): the Day rim *is* the submenu tabs' `--tab-border`, so the unselected
+   Day tile rests with the unselected Charts tabs above it, while Dusk and Night keep their own
+   blue / charcoal rims.  On hover a ring **plus** a soft glow (`--scheme-halo` / `--scheme-glow`)
+   reads on the dark tiles as well as the light one; selected, the tile is the scheme's active fill
+   framed by a 2px ring of its own ink (`--scheme-<tone>-active-fg`).  **Special case:** selecting
+   Dusk or Night flips the whole application theme, so a button's settled frame only ever shows
+   inside its own theme — the unselected dark tiles in Day mode telegraph their target theme (rim +
+   hover halo), they do not carry a separate selected-in-Day state.  The face tokens per tone
+   live in `theme.css`; `npm run check:telemetry` measures the contrast pairs and the token-only
+   rules. */
 .setup-drawer__scheme-bar {
   display: flex;
   flex-direction: column;
@@ -834,6 +841,9 @@
   gap: var(--space-1);
 }
 
+/* The resting tile: a crisp 1px rim over its scheme face — no extra ring, so an unselected preview
+   reads at the same weight as the unselected Charts tabs above it (the Day rim is that same
+   `--tab-border` value).  The hover rule adds the ring + glow; the selected rule adds the ink frame. */
 .ui-btn.setup-drawer__scheme-button {
   justify-content: center;
   min-block-size: 30px;
@@ -843,24 +853,32 @@
   background: var(--scheme-surface);
   border-color: var(--scheme-rim);
   color: var(--scheme-ink);
-  box-shadow: 0 0 0 1px var(--scheme-rim);
 }
 
-/* The `ghost` variant's own hover would swap the face fill for `--surface-raised` and the ink for
-   `--text` — unreadable on the light Day face.  The hover halo re-asserts both, and the selected
-   rule below is the later, equal-specificity declaration that wins over that hover. */
+/* Hover is a ring **plus** a soft glow, so the cue reads on the dark Dusk / Night tiles and not
+   only on the light Day one: Day keeps its halo-first grey ring with no fill change, while the
+   dark tiles take a bright halo (`--scheme-<tone>-halo`) over a low-alpha glow
+   (`--scheme-<tone>-glow`) — measured 7.12:1 (Dusk) and 10.90:1 (Night) against their own dark
+   faces in the dark theme, and ≥ 3.40:1 there in the light one.  The `ghost` variant's own hover
+   would swap the face for `--surface-raised` and the ink for `--text` — unreadable on the light
+   Day face — so this rule re-asserts both. */
 .ui-btn.setup-drawer__scheme-button:hover:not(:disabled):not([aria-checked="true"]) {
   background: var(--scheme-surface);
   color: var(--scheme-ink);
-  box-shadow: 0 0 0 3px var(--scheme-rim);
+  box-shadow: 0 0 0 2px var(--scheme-halo), 0 0 12px 2px var(--scheme-glow);
 }
 
+/* Selected is the settled state: the scheme's active fill inside a 2px ring of its own ink (the
+   border plus an inset ring), so Day is a green frame on the light shade, Dusk a white frame on
+   the dark slate and Night a white frame on the dark charcoal — distinct from the hovering
+   neighbour, which only glows.  The later, equal-specificity rule also wins over the ghost hover
+   above, so a selected tile never picks up the hover fill. */
 .ui-btn.setup-drawer__scheme-button[aria-checked="true"] {
   background: var(--scheme-active-bg);
   border-color: var(--scheme-active-fg);
   color: var(--scheme-active-fg);
   font-weight: var(--weight-bold);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--scheme-active-fg);
 }
 
 .setup-drawer__scheme-button--day {
@@ -869,6 +887,8 @@
   --scheme-ink: var(--scheme-day-ink);
   --scheme-active-bg: var(--scheme-day-active-bg);
   --scheme-active-fg: var(--scheme-day-active-fg);
+  --scheme-halo: var(--scheme-day-halo);
+  --scheme-glow: var(--scheme-day-glow);
 }
 
 .setup-drawer__scheme-button--dusk {
@@ -877,6 +897,8 @@
   --scheme-ink: var(--scheme-dusk-ink);
   --scheme-active-bg: var(--scheme-dusk-active-bg);
   --scheme-active-fg: var(--scheme-dusk-active-fg);
+  --scheme-halo: var(--scheme-dusk-halo);
+  --scheme-glow: var(--scheme-dusk-glow);
 }
 
 .setup-drawer__scheme-button--night {
@@ -885,6 +907,8 @@
   --scheme-ink: var(--scheme-night-ink);
   --scheme-active-bg: var(--scheme-night-active-bg);
   --scheme-active-fg: var(--scheme-night-active-fg);
+  --scheme-halo: var(--scheme-night-halo);
+  --scheme-glow: var(--scheme-night-glow);
 }
 
 .setup-drawer__panel {

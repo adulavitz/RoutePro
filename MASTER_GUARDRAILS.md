@@ -198,11 +198,19 @@
   Base / Standard / Other).  The **theme selector preview buttons** (`Day` / `Dusk` / `Night`) sit
   directly below the four-tab `Charts` strip behind a hairline and light padding, a `radiogroup` of
   `Button`s each wearing its own scheme's face (`--scheme-<tone>-surface` / `-rim` / `-ink` /
-  `-active-bg` / `-active-fg`: Day a light face with a grey outline/halo and bold green selected
-  ink, Dusk a dark slate face with a blue outline/halo and bold white selected ink, Night a dark
-  charcoal face with a charcoal outline/halo — ≥ 3:1 edge separation on the drawer card in both
-  themes — and bold white selected ink).  `npm run check:telemetry` measures the orange pair
-  (white-on-orange ≥ 4.5:1, tile ≥ 3:1 on the card), every `--scheme-<tone>-*` pair and rim, the
+  `-active-bg` / `-active-fg` / `-halo` / `-glow`: Day a quiet light face `#dbe4ee` resting in the
+  submenu tabs' `--tab-border` rim with bold green selected ink, Dusk a dark slate face with a blue
+  outline/halo and bold white selected ink, Night a dark charcoal face with a charcoal outline/halo
+  — ≥ 3:1 edge separation on the drawer card in both themes — and bold white selected ink; the
+  **rest** state is a crisp 1 px rim with no extra ring so an unselected preview sits at the same
+  weight as the unselected tabs above it; **hover** is a ring plus a soft glow (`-halo` / `-glow`)
+  that also clears 3:1 on the dark Dusk / Night faces; **selected** is the active fill inside a 2px
+  ring of its own ink — never a rim-colour ring).  **Special case:** selecting Dusk or Night switches
+  the entire application theme, so a preview button's settled frame is only ever seen inside its own
+  theme — the unselected dark tiles in Day mode telegraph their target theme (rim + hover halo) and
+  there is deliberately no separate "selected-in-Day" state.  `npm run check:telemetry` measures the
+  orange pair (white-on-orange ≥ 4.5:1, tile ≥ 3:1 on the card), every `--scheme-<tone>-*` pair, rim
+  and hover halo, the Day rim = `--tab-border` equality and its 12…17.5:1 quiet-light face band, the
   hues and the token-only `.ui-radio-*--segment` / `.setup-drawer__scheme*` rules, and
   `npm run check:tokens` keeps the docs mirror in step.
   The **specialty overlay** seam (`src/chartOverlays.ts`: `boem_blocks`, `usace_survey`) is a

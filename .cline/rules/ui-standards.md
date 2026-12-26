@@ -65,7 +65,7 @@ Forbidden, without exception:
 | Unselected submenu tab rim | `--tab-border` | `#62768c` on dark, `#7b8ca1` on light (3.13:1 / 3.44:1 on the card) — also the unselected **segment** rim |
 | Selected segment fill (§8) | `--segment-active-bg` | `#c94f08` (orange — white copy 4.56:1; fill 3.21:1 on the dark card, 4.56:1 on the light) |
 | Ink on a selected segment | `--segment-active-fg` | `#ffffff` |
-| Theme preview faces (§8) | `--scheme-<tone>-surface` / `-rim` / `-ink` / `-active-bg` / `-active-fg` | one face per S-52 palette (`day` / `dusk` / `night`); only the three rims are remapped per UI theme so each unselected outline keeps ≥ 3:1 on the drawer card |
+| Theme preview faces (§8) | `--scheme-<tone>-surface` / `-rim` / `-ink` / `-active-bg` / `-active-fg` / `-halo` / `-glow` | one face per S-52 palette (`day` / `dusk` / `night`): the face, unselected rim, unselected ink, selected fill + bold ink, the hover ring (`-halo`) and its soft glow (`-glow`, rgba); the rims, halos and glows are remapped per UI theme so each outline (≥ 3:1 on the drawer card) and each hover ring (≥ 3:1 on the card, and ≥ 3:1 on the dark Dusk / Night faces) keeps its edge.  `--scheme-day-rim` is always that theme's `--tab-border` and the Day face is a quiet light `#dbe4ee` (a **special case**: theme-switching previews only show their settled frame inside their own theme — §8) |
 
 - Rounded-rectangle containers only: cards, modals and windows use `--radius-lg`, controls use
   `--radius-md`, micro-elements use `--radius-sm`.
@@ -346,12 +346,16 @@ measured there too: `--segment-active-bg` / `--segment-active-fg` declared in bo
 orange hue (never `--accent` or the tab teal), white-on-orange ≥ 4.5:1 and the tile ≥ 3:1 on its
 card, plus the `.ui-radio-group--segment` / `.ui-radio--segment` rules (equal-width `minmax(0, 1fr)`
 tiles, `--tab-border` rim, raised hover, the orange selected fill and label, no radio mark,
-token-only); and, per scheme tone, all five `--scheme-<tone>-*` face tokens in both blocks — the
-unselected rim ≥ 3:1 on the drawer card (edge separation), the unselected ink and the selected
-active-fg ≥ 4.5:1 on their own fills, the Day selected ink green, the Day face light and the
-Dusk / Night faces dark — plus the token-only `.setup-drawer__scheme-bar` / `.setup-drawer__scheme`
-/ `.ui-btn.setup-drawer__scheme-button*` rules and the drawer's placement of the group directly
-below the four-tab strip.
+token-only); and, per scheme tone, all five `--scheme-<tone>-*` face tokens plus the hover pair
+(`-halo` hex ring, `-glow` rgba glow) in both blocks — the unselected rim ≥ 3:1 on the drawer card
+(edge separation), the unselected ink and the selected active-fg ≥ 4.5:1 on their own fills, the
+hover halo ≥ 3:1 on the card and, for the dark Dusk / Night tiles, ≥ 3:1 on their own face, the Day
+selected ink green, the Day face inside the 12…17.5:1 quiet-light band, `--scheme-day-rim` equal to
+that theme's `--tab-border`, and the Dusk / Night faces dark — plus the token-only
+`.setup-drawer__scheme-bar` / `.setup-drawer__scheme` / `.ui-btn.setup-drawer__scheme-button*` rules
+(rest = crisp 1 px rim with no box-shadow, hover = ring + glow via `--scheme-halo` / `--scheme-glow`,
+selected = fill + ink border + inset ring, neither referencing `--scheme-rim`) and the drawer's
+placement of the group directly below the four-tab strip.
 
 ## 8. Navigation & Drawer Layout Standard
 
@@ -423,21 +427,51 @@ added.
   `role="radio"`, `aria-checked`, roving tabindex, `ArrowLeft` / `ArrowRight` / `Home` / `End`
   through the shared key helper), each wearing the `.setup-drawer__scheme-button--<tone>` face;
   the group's explanation lives in its `ⓘ` disclosure.
-- **Preview, not a word:** every button wears its own scheme's face — the five
-  `--scheme-<tone>-surface` / `-rim` / `-ink` / `-active-bg` / `-active-fg` tokens map onto the
-  five `--scheme-*` custom properties the face reads.
-  - **Day** — a **light** surface; unselected = a **grey** outline/halo (`--scheme-day-rim`, a
-    tight `box-shadow` ring beside the border, 3 px on hover); selected = a light shade
-    (`--scheme-day-active-bg`) with **bold green** copy (`--scheme-day-active-fg`, also the rim).
-  - **Dusk** — unselected = a **blue** outline/halo over the dark slate face; selected = the
-    **dark slate** fill with **bold white** copy.
-  - **Night** — unselected = a **charcoal** outline/halo; selected = the **dark charcoal** fill
-    with **bold white** copy.  The rim is remapped per UI theme so the unselected edge keeps
-    ≥ 3:1 against the drawer card in both (dark `#7b8ca1` 4.25:1, light `#334155` 10.35:1).
+- **Preview, not a word:** every button wears its own scheme's face — the seven
+  `--scheme-<tone>-surface` / `-rim` / `-ink` / `-active-bg` / `-active-fg` / `-halo` / `-glow`
+  tokens map onto the `--scheme-*` custom properties the face reads.
+  - **Day** — a **quiet light** surface (`--scheme-day-surface`, `#dbe4ee` — a light face, not a
+    near-white glare); unselected = the submenu tabs' own **`--tab-border` rim** (`--scheme-day-rim`
+    equals it in both themes, and the rest state adds no extra ring, so the unselected Day tile
+    sits at the same rim weight as the unselected Charts tabs above it); hover keeps that
+    halo-first feel — a grey **ring plus glow** (`--scheme-day-halo` / `--scheme-day-glow`) with no
+    fill change; selected = a light shade (`--scheme-day-active-bg`) with **bold green** copy
+    (`--scheme-day-active-fg`, also the ring).
+  - **Dusk** — unselected = a **blue** outline/halo over the dark slate face; hover = a **bright
+    blue halo ring plus glow** (≥ 3:1 on the dark slate face, so it never disappears into the
+    fill); selected = the **dark slate** fill with **bold white** copy.
+  - **Night** — unselected = a **charcoal** outline/halo; hover = a **light silver halo ring plus
+    glow** (the halo is deliberately brighter than the rim — 10.90:1 on the dark charcoal face in
+    the dark theme, 3.40:1 in the light one); selected = the **dark charcoal** fill with **bold
+    white** copy.  The rims remap per UI theme so the unselected edge keeps ≥ 3:1 against the
+    drawer card in both (dark `#7b8ca1` 4.25:1, light `#334155` 10.35:1).
+- **Special case — theme-switching previews only show their settled frame inside their own theme.**
+  Selecting `Dusk` or `Night` immediately switches the **entire application theme** (chart palette,
+  both windows, the native frame), so a preview button's selected state (`aria-checked="true"`,
+  fill + ink frame) is only ever *seen* while its own theme is active: the Day tile is the selected
+  one in Day mode (light chrome), Dusk in Dusk mode and Night in Night mode (dark chrome).  In Day
+  mode the unselected `Dusk` and `Night` buttons therefore exist to **telegraph their target theme**
+  — a dark surface plus the blue / charcoal rim, and the hover halo/glow on approach — not to show
+  a separate "selected-in-Day" state; there is no such state to design or gate.  The reverse holds
+  for the unselected `Day` tile in Dusk / Night mode: it is the light alternative, resting in the
+  tabs' `--tab-border` rim on a quiet light face.  Do not "fix" the missing dark selected frame in
+  Day mode by inventing a second selected treatment.
+- **Hover vs. selected — two different cues.** At rest a tile is its face inside a **crisp 1 px
+  rim** (no extra ring); hover is a **ring plus a soft glow** (it never touches the fill, so the
+  preview face stays true); the selected tile is the **settled** state — the scheme's active fill
+  inside a **2 px ring of its own ink** (`border-color` plus an inset `box-shadow` ring), bold copy,
+  no glow.  A selected tile therefore reads as framed in every theme (Day green on the light shade,
+  Dusk and Night white on their dark fills) and can never be mistaken for the hovering neighbour.
+  The hover rule also re-asserts the face fill and ink: the `ghost` button's own hover would
+  otherwise swap them for `--surface-raised` / `--text`, which is unreadable on the light Day face.
 - **Token contract:** the faces, inks and fills depict the chart palettes and hold across both UI
-  themes; only the three unselected rims remap.  The gate measures each pair (rim ≥ 3:1 on the
-  card, unselected ink ≥ 4.5:1 on its face, selected ink ≥ 4.5:1 on its fill), the Day-green /
-  Dusk-blue / Day-grey hues and the Day-light / Night-dark faces.
+  themes; the three **rims, halos and glows** remap, and `--scheme-day-rim` is always the theme's
+  `--tab-border`.  The gate measures each pair (rim ≥ 3:1 on the card, unselected ink ≥ 4.5:1 on
+  its face, selected ink ≥ 4.5:1 on its fill, halo ≥ 3:1 on the card and ≥ 3:1 on the dark Dusk /
+  Night faces), the Day-green / Dusk-blue hues, the Day-light / Night-dark faces, the Day face's
+  12…17.5:1 "quiet light" band, the Day rim = `--tab-border` equality, the rest state carrying no
+  box-shadow, and that hover uses the halo/glow pair while selected frames in its own ink (neither
+  may reference `--scheme-rim`).
 
 **Control ergonomics**
 - **Toggle switches for binary / two-choice options** — a two-option choice is a `Toggle` row, not
@@ -497,10 +531,15 @@ tokens and their measured contrast, and the actions-before-state / explanation-i
       ≥ 4.5:1, tile ≥ 3:1 on the card), its caption row carrying the `ⓘ` explanation.
 - [ ] Theme selector preview buttons (§8): directly below the four-tab Charts strip (hairline +
       light padding), a `radiogroup` of `Button`s wearing the `.setup-drawer__scheme-button--<tone>`
-      faces — Day light face / grey rim / bold green selected ink, Dusk dark slate face / blue rim
-      / bold white selected ink, Night dark charcoal face / charcoal rim (≥ 3:1 edge on the drawer
-      card in both themes) / bold white selected ink; all five `--scheme-<tone>-*` tokens mirrored
-      in both theme blocks and the docs copy.
+      faces — Day quiet light face (`#dbe4ee`) with the tabs' `--tab-border` rim / bold green
+      selected ink, Dusk dark slate face / blue rim / bold white selected ink, Night dark charcoal
+      face / charcoal rim (≥ 3:1 edge on the drawer card in both themes) / bold white selected ink;
+      rest = crisp 1 px rim (no box-shadow), hover = `--scheme-<tone>-halo` ring + `-glow`, selected
+      = active fill inside a 2 px ring of its own ink; all seven `--scheme-<tone>-*` tokens mirrored
+      in both theme blocks and the docs copy.  **Special case:** `Dusk` / `Night` switch the whole
+      application theme, so their settled frame is only seen inside its own theme — the unselected
+      dark tiles in Day mode telegraph their target theme, and no separate selected-in-Day state
+      exists.
 - [ ] `npx tsc --noEmit`, `npm run check:tokens`, `npm run check:telemetry` (chart telemetry
       surfaced) and `npm run build` pass; visual check through `npm run tauri dev`.
 

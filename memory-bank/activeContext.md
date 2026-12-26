@@ -1,7 +1,40 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Segmented buttons, theme selector preview buttons and disclosure fold-in (2026-12-26).**
+- **Working tree (uncommitted, on top of `2257b44`) — Scheme preview Day baseline + theme-switching special case (2026-12-26).**
+  The unselected `Day` preview tile now rests like an unselected Charts tab: `--scheme-day-rim` is
+  that theme's `--tab-border` (#62768c dark 3.13:1 on the card, #7b8ca1 light 3.44:1) and the resting
+  face is a quiet light `#dbe4ee` (16.34:1 from black, ink 5.90:1) instead of the near-white
+  `#f1f5f9`; the rest rule drops its extra `box-shadow` ring, so a preview at rest is a crisp 1 px
+  rim (Dusk / Night frames and hover halos unchanged, as verified in WebView2).  **Special case
+  documented** in `ui-standards.md` §3/§7/§8 + checklist, `MASTER_GUARDRAILS.md` Rule 7 and
+  `tauri-standards.md` Rule 7: selecting Dusk or Night switches the whole application theme, so a
+  preview's settled frame is only ever seen inside its own theme — in Day mode the unselected Dusk /
+  Night buttons telegraph their target theme (rim + hover halo) and there is no separate
+  selected-in-Day state.  `check:telemetry`: Day-rim grey check replaced by the `--scheme-day-rim ===
+  --tab-border` equality, the Day face must sit in the 12…17.5:1 quiet-light band, and the resting
+  rule must carry no `box-shadow` (both tamper-tested).  Gates: `tsc` 0, `check:tokens` 210/4,
+  `check:telemetry` OK, `npm run build` exit 0, `git diff --check` clean.  Decision log:
+  `[2026-12-26] Scheme Preview Day Baseline and the Theme-Switching Special Case`.  `src-tauri/Cargo.toml`
+  untouched.  Owed: live `npm run tauri:dev` visual pass + `npm run tauri build`.
+- **Working tree (uncommitted, on top of `2257b44`) — Scheme preview hover halo + settled selected frame (2026-12-26).**
+  Follow-up polish on the `Day / Dusk / Night` preview buttons in `SetupDrawer`: the hover cue is
+  now a **ring plus a soft glow** (`--scheme-<tone>-halo` + `--scheme-<tone>-glow`,
+  `box-shadow: 0 0 0 2px var(--scheme-halo), 0 0 12px 2px var(--scheme-glow)`) instead of a ring in
+  `--scheme-rim`, which vanished inside the dark Dusk / Night fills (halo vs own face: Dusk 7.12:1,
+  Night 10.90:1 dark; 3.73:1 / 3.40:1 light — Day keeps its halo-first grey ring and no fill
+  change).  `aria-checked="true"` is the settled state: active fill inside a 2 px ring of its own
+  ink (border + `inset 0 0 0 1px var(--scheme-active-fg)`), bold copy, no glow.  Six new tokens per
+  block in `theme.css` + `docs-site/src/css/tokens.css` (`check:tokens` 210/4).  `check:telemetry`
+  measures the halo/glow declarations, halo ≥ 3:1 on the card and on the dark faces, the seven-alias
+  tone mapping, and that hover/selected never reference `--scheme-rim`; tamper-tested.  Gates:
+  `tsc` 0, `check:tokens` 210/4, `check:telemetry` OK, `npm run build` exit 0, `git diff --check`
+  clean.  Rules/docs: `ui-standards` §3/§7/§8 + checklist, `MASTER_GUARDRAILS` Rule 7,
+  `tauri-standards` Rule 7, `interface-design-and-review` skill; decision log entry
+  `[2026-12-26] Scheme Preview Hover Halo and Settled Selected Frame`.  Not committed (no checkpoint
+  requested); `src-tauri/Cargo.toml` untouched.  Owed: live `npm run tauri:dev` visual pass +
+  `npm run tauri build`.
+- **HEAD `2257b44` — Segmented buttons, theme selector preview buttons and disclosure fold-in (2026-12-26).**
   Final sidebar/drawer polish pass before the right-click context-menu planning pass.
   **Segmented buttons:** `RadioGroup` gained a second shape of the one radio control —
   `variant="segment"` (native radio input stays in the DOM for arrow-key traversal) — plus
