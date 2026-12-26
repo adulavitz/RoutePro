@@ -24,7 +24,7 @@ Inside **Charts**, the four tabs are:
 
 | Tab | What it holds |
 | --- | --- |
-| **Display** | Day / Dusk / Night chart scheme (which also sets the application theme), the brightness slider, the display category and the map's zoom-buttons switch. |
+| **Display** | The brightness slider, the display category (the segmented Base / Standard / Other buttons) and the map's zoom-buttons switch. The Day / Dusk / Night theme preview buttons sit just above the tabs, so the chart scheme — which also sets the application theme — stays visible whichever tab is open. |
 | **Depths & Bathymetry** | The depth shading and the shallow / safety / deep contour thresholds. |
 | **Features & Symbols** | The chart text groups, the boundary and point-symbol style, and the feature switches (safety fairways, maritime boundaries, restricted areas, cautionary notes, seabed features, data accuracy notes, cables, pipelines, light sectors). |
 | **Catalog & Overlays** | The archive actions first (*Chart catalog…*, *Install chart archive file…*, and *Return to chart* when the view is off the chart), then the active chart — its full properties behind the row's ⓘ button — the scale lock, the catalog staleness threshold, automatic ENC conversion and the overlay switches. |

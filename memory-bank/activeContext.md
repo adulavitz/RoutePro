@@ -1,7 +1,39 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Navigation & drawer layout standard + teal submenu tab polish (2026-12-25).**
+- **HEAD (this commit) — Segmented buttons, theme selector preview buttons and disclosure fold-in (2026-12-26).**
+  Final sidebar/drawer polish pass before the right-click context-menu planning pass.
+  **Segmented buttons:** `RadioGroup` gained a second shape of the one radio control —
+  `variant="segment"` (native radio input stays in the DOM for arrow-key traversal) — plus
+  `caption` / `help`; `ui.css` carries `.ui-radio-group--segment` (equal-width `minmax(0, 1fr)`
+  grid, no radio circle) and `.ui-radio--segment` (`--tab-border` rim, raised hover, orange
+  `--segment-active-bg` / `--segment-active-fg` selected state, `.ui-radio__mark` not rendered).
+  `SetupDisplaySection` now renders the S-52 display category (`Base` / `Standard` / `Other`) as
+  that segmented row with its explanation behind the caption row's `ⓘ`.  **Theme selector preview
+  buttons:** `Day / Dusk / Night` left the Display tab — `SetupDrawer` mounts them as a
+  `radiogroup` of `Button`s (`role="radio"`, `aria-checked`, roving tabindex via the shared
+  `nextTabIndex`, `handleSchemeKeys`, `schemeButtonId`) **directly below the four-tab Charts strip**
+  in `.setup-drawer__scheme-bar` (hairline + light padding), each wearing
+  `.setup-drawer__scheme-button--<tone>` in `App.css` over five `--scheme-<tone>-*` tokens — Day
+  light face / grey rim / bold green selected ink, Dusk dark slate / blue rim / bold white, Night
+  dark charcoal / charcoal rim / bold white.  **Tokens:** `--segment-active-bg #c94f08` +
+  `--segment-active-fg #ffffff` and 15 `--scheme-*` faces in `theme.css` `:root` +
+  `[data-theme="light"]` (only the three rims remap), mirrored into `docs-site/src/css/tokens.css`
+  (`check:tokens` 164/4 → **198/4**).  **Disclosure:** both remaining Display-tab prose paragraphs
+  (scheme-sets-the-theme, Base-always-drawn) are gone — they live in the groups' `ⓘ`
+  `SetupInfoPopover`s.  Gates: `check:telemetry` adds the orange pair/hue, the segmented and
+  preview token-only rule sets, every `--scheme-*` pair + rim, the scheme bar's placement between
+  the tab strip and the tab panel, and the scheme picker's absence from `SetupDisplaySection`;
+  `tsc` 0; `check:view` 436; `check:display` 385; `check:palette` / `check:catalog` /
+  `check:symbols` / `check:settings` OK; `npm run build` exit 0 (CSS 119.58 kB, JS 1,616.72 kB);
+  `git diff --check` clean.  Rules/docs: `ui-standards` §3/§4/§4d/§7/§8 (+ two standards and the
+  checklist), `MASTER_GUARDRAILS` Rule 7, `tauri-standards` Rule 7, the
+  `interface-design-and-review` skill, user-help `getting-started.md` / `using-the-dashboard.md`;
+  decision log entry `[2026-12-26] Drawer Polish: Segmented Buttons, Theme Preview Buttons and
+  Disclosure`.  `src-tauri/Cargo.toml` left untouched (pre-existing working-tree change).  Owed:
+  live `npm run tauri:dev` visual pass (three preview faces, orange segment, scheme bar) +
+  `npm run tauri build`.
+- **Prior HEAD `a37c3f0` — Navigation & drawer layout standard + teal submenu tab polish (2026-12-25).**
   `SetupDrawer.tsx` restructured to the three-surface model's surface 1: the rail carries the
   **top-level module tree** `SETUP_MODULES` — `Charts` (default, first), `Voyage Planning`,
   `Hydro & Met`, `Vessel & Resources`, `Help & Support` — and `Charts` opens a **four-tab

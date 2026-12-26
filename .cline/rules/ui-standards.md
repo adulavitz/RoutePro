@@ -62,7 +62,10 @@ Forbidden, without exception:
 | Danger / warning | `--danger` / `--warning` | `#f87171` / `#fbbf24` |
 | Selected submenu tab fill (§8) | `--tab-active-bg` | `#0e8177` (teal — white copy 4.75:1; tile 3.08:1 on the dark card, 4.75:1 on the light) |
 | Ink on a selected submenu tab | `--tab-active-fg` | `#ffffff` |
-| Unselected submenu tab rim | `--tab-border` | `#62768c` on dark, `#7b8ca1` on light (3.13:1 / 3.44:1 on the card) |
+| Unselected submenu tab rim | `--tab-border` | `#62768c` on dark, `#7b8ca1` on light (3.13:1 / 3.44:1 on the card) — also the unselected **segment** rim |
+| Selected segment fill (§8) | `--segment-active-bg` | `#c94f08` (orange — white copy 4.56:1; fill 3.21:1 on the dark card, 4.56:1 on the light) |
+| Ink on a selected segment | `--segment-active-fg` | `#ffffff` |
+| Theme preview faces (§8) | `--scheme-<tone>-surface` / `-rim` / `-ink` / `-active-bg` / `-active-fg` | one face per S-52 palette (`day` / `dusk` / `night`); only the three rims are remapped per UI theme so each unselected outline keeps ≥ 3:1 on the drawer card |
 
 - Rounded-rectangle containers only: cards, modals and windows use `--radius-lg`, controls use
   `--radius-md`, micro-elements use `--radius-sm`.
@@ -79,7 +82,7 @@ Forbidden, without exception:
 | `Input` | `Input.tsx` | `label` / `hint` / `invalid` / `inputSize` / `mono` | single-line text entry |
 | `Switch` (+ `SwitchControl`) | `Switch.tsx` | `checked` / `onChange` / `disabled` / `ariaLabel` / `onIcon` / `offIcon` | the standalone switch ("Switch 10": gradient track, glyph thumb) |
 | `Toggle` (+ `ToggleList`) | `Toggle.tsx` | `title` / **`state`** (the value in effect beside the title — `Distance (km)` — accent text while the switch is on, muted while it is off: `ui-toggle__state`) / `description` / `checked` / `disabled` / **`info`** (a sibling slot beside the label for a `Popover` trigger — compact rows); list `label` | preference rows ("Switch 12": copy left, switch right) and their stacked group; a drawer row puts its explanation in `info` (`SetupInfoPopover`) instead of an inline `description`, and a named two-state preference puts its active value in `state` |
-| `RadioGroup` | `Radio.tsx` | `label` / `value` / `options` / `disabled` | 2–4 option single choice |
+| `RadioGroup` | `Radio.tsx` | `label` / `value` / `options` / `disabled`; **`variant`** `dot` (default: radio circle, sunken pill strip) · `segment` (equal-width **segmented buttons**, no radio circle — `--tab-border` rim, raised hover, orange `--segment-active-bg` selected tile); **`caption`** (the visible row header a segmented choice needs) / **`help`** (the `ⓘ` disclosure at the caption row's end) | 2–4 option single choice — a 3+ option control in the drawer is the `segment` shape (or a `Combobox` select when the vocabulary is a list) |
 | `Textarea` | `Textarea.tsx` | `label` / `hint` / `help` / `invalid` / `mono` / native `rows` | multi-line entry — it composes the same `ui-input` shell and `FieldHeader` as `Input`, so a pasted block and a single-line value cannot become two visual languages |
 | `Slider` | `Slider.tsx` | `label` / `value` / `min` / `max` / `step` / `onChange` / `formatValue` / `hint` / `disabled` | a bounded numeric value — a native `<input type="range">` with a fixed `tabular-nums` readout and `aria-valuetext`; the caller owns the floor (currently the chart brightness dimmer, 35–100%) |
 | `Checkbox` | `Checkbox.tsx` | `checked` / `onChange` / `label` / `hint` / `disabled` / `ariaLabel`; `boxed` (a rounded-rectangle tile whose checked state takes the accent fill + accent border a `Radio` option uses) | a boolean **form field** among others — a preference that changes what the application does is a `Toggle` row instead |
@@ -104,8 +107,9 @@ cannot drift between the two presentations:
 
 - **"Switch 10" — standalone** (`Switch`): its own `<label>`, accent-gradient track when on, a
   glide-animated thumb carrying two crossfading state glyphs (`onIcon` / `offIcon`), plus the
-  accent halo. Used beside a heading or value readout — currently unmounted (the chart's Display
-  section selects the display scheme through `RadioGroup`, and that scheme also sets the theme).
+  accent halo. Used beside a heading or value readout — currently unmounted (the chart scheme is
+  chosen with the drawer's theme selector preview buttons, §8, and the zoom-buttons switch is a
+  `Toggle` row).
 - **"Switch 12" — stacked list** (`Toggle` inside `ToggleList`): compact rows, copy on the left
   and the switch on the right, hairline separators between rows, whole-row hover and a single
   framed group surface. Used for multi-item configuration (Alerts, Tray & Startup).
@@ -114,11 +118,11 @@ A caller that already owns a labelling element must compose `SwitchControl`, nev
 nesting a `<label>` inside another `<label>` is invalid HTML and would make the accessible name
 ambiguous.
 
-**Currently unmounted in this template:** `Switch` (the standalone shape — the chart scheme is a
-`RadioGroup` and the zoom-buttons switch is a `Toggle` row) and `Progress` (no mounted surface asks for it yet — it ships
+**Currently unmounted in this template:** `Switch` (the standalone shape — the chart scheme is the
+drawer's theme selector preview buttons and the zoom-buttons switch is a `Toggle` row) and
+`Progress` (no mounted surface asks for it yet — it ships
 typed, exported, styled and documented). `Textarea` left this list when Settings →
-Vessel gave it its first mount (the record's notes field), `RadioGroup` left it when the chart
-surface gained the S-52 Day / Dusk / Night scheme, `Slider` was mounted from the start by the
+Vessel gave it its first mount (the record's notes field), `Slider` was mounted from the start by the
 Display section of `SetupDrawer` (the brightness dimmer), `Modal` / `Checkbox` / `Combobox` /
 `Spinner` left it when the **chart catalog dialog** (`ChartCatalogModal`, Phase 13B) mounted them
 (and `SpecialtyIngestPanel`, mounted inside that dialog's pipeline, mounts `Combobox`, `Spinner` and
@@ -129,6 +133,15 @@ Download → Convert → Install stages idle), and both drop zones share `src/fi
 (`useFileDropZone` — the rect-gated `safeDragDrop` hook),
 and `Popover` left it when the setup drawer's compact toggle rows gave it its first mount
 (`SetupInfoPopover`, the `ⓘ` beside a row's title — Phase D Slice C).
+
+**`RadioGroup` — one control, two shapes.** The native radio input (visually hidden, still
+focusable, so arrow-key traversal and form semantics come for free) is the semantics in both:
+`dot` (the default — its radio circle beside each label on a sunken pill strip) is mounted by the
+chart catalog dialog's install-status filter; `segment` (equal-width segmented buttons, no radio
+circle — §8) is mounted by the drawer's Display tab for the S-52 display category.  The chart
+scheme is deliberately **not** a `RadioGroup`: Day / Dusk / Night are the drawer's theme selector
+preview buttons (§8), whose faces are scheme knowledge and therefore live in the drawer and
+`App.css`, not in the component sheet.
 Unmounted is not "provisional": the same commit that gives one a mount moves
 its row into the table above and removes it from this sentence.
 
@@ -182,7 +195,7 @@ styled from the `App.css` classes named in §1.
 | `AppShell` | `AppShell.tsx` | the three-slot flex row (`rail` / `main` / `aside`), and the `position: relative` the drawer's edge grip anchors to | the view |
 | `NavRail` | `NavRail.tsx` | collapsible sidebar: 56 px icon column, expansion as an **overlay** that never reflows the canvas, `aria-current` for the active location, collapse-on-select | `entries` / `secondary` / `footer` (`ReactNode`) |
 | `ContextDrawer` | `ContextDrawer.tsx` | slide-over panel: `side` (`left` / `right`), `placement` (`flow` — in flow at width 0, the main column gives the width up — or `overlay` floating inside the positioned parent), `width` (`panel` 420/720 · `rail` 56 · `rail-expanded` 224 · `section` 320), `visibility: hidden` while closed, the edge grip as a **sibling**, optional back chevron, custom `header`, maximise/restore | `open` + `onOpenChange` + `title` + a `ReactNode` body (+ `side` / `placement` / `width` / `header` / `onBack`) |
-| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → module` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `module → rail → closed`, focus restoration, **five top-level modules** — `Charts` (default), `Voyage Planning`, `Hydro & Met`, `Vessel & Resources`, `Help & Support` — where `Charts` opens **four simulated tabs** (sub-tab cap 4–5: a further concern joins a tab behind a hairline `setup-drawer__divider` before another tab is added; a real `role="tablist"` with roving tabindex and `ArrowLeft` / `ArrowRight` / `Home` / `End`; the selected tile is the teal `--tab-active-bg` fill with `--tab-active-fg` white copy driven by `aria-selected` (no `active` prop), unselected tiles keep the `--tab-border` rim with a raised hover): **Display** (`SetupDisplaySection.tsx`: Day / Dusk / Night, brightness `Slider` with a 35% floor, Night no-op note and the `Alt+Shift+B` bailout shortcut; the scheme also sets the UI theme; the S-52 **display category** Base / Standard / Other with Base always drawn; the map-chrome **zoom-buttons switch** (`chart_zoom_controls`, moved here from the Settings window)), **Depths & Bathymetry** (`SetupDepthsSection.tsx`: a state-titled **depth shading** `Toggle` — `Depth shading (4 shades)` — and the three **contour thresholds** shallow / safety / deep in metres as numeric drafts that commit on blur or Enter, explanations in each field's `help` disclosure — the sounding **unit** lives in the Units surface, not here), **Features & Symbols** — `SetupTextSymbolsSection.tsx` (the four **text groups** — important labels, feature and aid names, light descriptions, other text — and the state-titled **Boundary style** / **Point symbol style** `Toggle` rows, never radios, the latter a documented no-op) above `SetupChartFeaturesSection.tsx`: the **Highlight safety fairways** `Toggle`; **Show maritime boundaries** and **Show restricted areas**; **Show cautionary notes**, **Show seabed features** and **Show data accuracy notes**; the independent **Show cables** / **Show pipelines** switches and **Allow utilities in Display Base**; **Full light-sector lines** — five labelled `ToggleList` groups, with a hint that the switches gate geometry only while `mud` / `sand` / `clay` labels stay under `text_other`), **Catalog & Overlays** (`SetupChartsSection.tsx`: the archive actions first — `Chart catalog…`, `Install chart archive file…`, `Return to chart` — then the active chart with its full record (incl. the inventory `Kind`) behind the row's `ⓘ` disclosure, the coverage sentence, the scale lock, the **catalog staleness** threshold (`chart_stale_after_days`, a numeric draft that commits on blur or Enter) and the automatic **ENC conversion** switch (`chart_conversion_auto`) — both moved here from the Settings window — and the **Overlays** group — one compact row per specialty-overlay adapter (`chartOverlays.ts`: BOEM lease blocks, USACE survey), a disabled `… — not installed` row until an archive of its kind is installed, otherwise a `Show …` visibility switch), **Vessel & Resources** → Units (`SetupUnitsSection.tsx`: **the single Units surface** — the four active chart units first (`Distance`, `Depth & soundings`, `Speed` as compact `Toggle` rows titled with the setting and the **value in effect** in the `state` slot — `Distance (nm)` / `Distance (km)`, `Depth & soundings (m)` / `(ft)`, `Speed (kt)` / `(km/h)` — and `Round soundings` as a plain `Toggle`), then the eleven **saved-for-future-readouts** preferences as interactive controls under that heading — nine `Toggle` rows titled `<Setting> (<active value>)`: `units_height` (`Height (m)` / `Height (ft)`), `units_temperature` (`Temperature (°C)` / `(°F)`), `units_pressure` (`Pressure (hPa)` / `(inHg)`), `units_fuel` (`Fuel volume (L)` / `(gal)`), `date_format` (`Date format (ISO)` / `(US)`), `time_format` (`Time format (24h)` / `(AM/PM)`), `time_zone` (`Time zone (Local)` / `(UTC)`), `bearing_mode` (`Bearings (True)` / `(Magnetic)`), `sailing_calc` (`Sailing (Rhumb line)` / `(Great circle)`) — each with both options in the `ⓘ` popover, and `units_wind_speed` / `position_format` as `Combobox` selects — with one note stating they are saved in settings and nothing consumes them yet (the unit-list explanation — value in parentheses, the depth unit's chart-label conversion, the Settings-window pointer — is the group label's `ⓘ` disclosure, not a paragraph); **control shape: two options → `Toggle`, three or more → `Combobox`** — no radio row), **Hydro & Met** → Tides & Currents (`SetupTidesCurrentsSection.tsx`: an **honest stub** — the persisted `show_tide_stations` / `show_current_stations` switches and the `tide_current_source` row, with "no tide or current data source is configured" copy; no feed is wired so nothing is drawn) and **Help & Support** → Workspace (`SetupWorkspaceSection.tsx`: the Settings / Vessel / Support / About / Documentation shortcuts the retired top header bar used to hold), with **Voyage Planning** → `SetupPlaceholderSection` (an honest "Not built yet" placeholder) and Vessel Setup opening in the Settings window (Setup → Vessel). A WRT Settings stub was trimmed in Phase 12. **Compact rows:** a drawer `Toggle` carries its title only, and the verbose class-list copy sits in a `ⓘ` `Popover` (`SetupInfoPopover`, `triggerMode="hover"` — opens on hover *or* keyboard focus, Escape closes and returns focus) handed to `Toggle`'s `info` slot, which renders it as a **sibling** of the row's `<label>` (a button nested in a label would be activated together with the switch); `check:telemetry` fails a drawer section that keeps an inline `description` on a toggle | `display` + `onDisplayChange` + `stylePreset` / `onStylePresetChange` (`ChartPreset`: display category, depth shading, contour thresholds, sounding unit/rounding and the mariner toggles — owned by `App.tsx`, derived from the persisted settings record) + `units` (`SetupUnits`: the four active unit preferences, the eleven reserved placeholders and their change handlers) + `tides` (`SetupTidesCurrents`: the two stub switches, the persisted source and their two change handlers) + `chart` (`SetupChartArchive`: active archive, active kind, reason, coverage, busy, `onInstall`, `onOpenCatalog`, `onReturnToChart`, the scale lock, the catalog staleness threshold and the automatic-conversion switch with their writers, the resolved `overlays` and `onOverlayVisibilityChange`) + `workspace` (`SetupWorkspaceActions`: `onOpenSettings`, `onOpenDocs`) + `zoomControls` / `onZoomControlsChange` (the Display section's map-chrome switch) — `ChartDisplay` is owned by `App.tsx` (persisted in `AppSettings`, deriving the UI theme), the archive state stays owned by `ChartView` |
+| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → module` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `module → rail → closed`, focus restoration, **five top-level modules** — `Charts` (default), `Voyage Planning`, `Hydro & Met`, `Vessel & Resources`, `Help & Support` — where `Charts` opens **four simulated tabs** (sub-tab cap 4–5: a further concern joins a tab behind a hairline `setup-drawer__divider` before another tab is added; a real `role="tablist"` with roving tabindex and `ArrowLeft` / `ArrowRight` / `Home` / `End`; the selected tile is the teal `--tab-active-bg` fill with `--tab-active-fg` white copy driven by `aria-selected` (no `active` prop), unselected tiles keep the `--tab-border` rim with a raised hover): **Display** (`SetupDisplaySection.tsx`: brightness `Slider` with a 35% floor, Night no-op note and the `Alt+Shift+B` bailout shortcut; the S-52 **display category** Base / Standard / Other as a **segmented-button** row (`RadioGroup variant="segment"`, Base always drawn, explanation behind `ⓘ`); the map-chrome **zoom-buttons switch** (`chart_zoom_controls`, moved here from the Settings window)) — with the drawer's **theme selector preview buttons** (Day / Dusk / Night) mounted by `SetupDrawer` directly below the four-tab strip, behind a hairline and light padding, so the scheme (which also sets the UI theme) stays visible whichever tab is open, **Depths & Bathymetry** (`SetupDepthsSection.tsx`: a state-titled **depth shading** `Toggle` — `Depth shading (4 shades)` — and the three **contour thresholds** shallow / safety / deep in metres as numeric drafts that commit on blur or Enter, explanations in each field's `help` disclosure — the sounding **unit** lives in the Units surface, not here), **Features & Symbols** — `SetupTextSymbolsSection.tsx` (the four **text groups** — important labels, feature and aid names, light descriptions, other text — and the state-titled **Boundary style** / **Point symbol style** `Toggle` rows, never radios, the latter a documented no-op) above `SetupChartFeaturesSection.tsx`: the **Highlight safety fairways** `Toggle`; **Show maritime boundaries** and **Show restricted areas**; **Show cautionary notes**, **Show seabed features** and **Show data accuracy notes**; the independent **Show cables** / **Show pipelines** switches and **Allow utilities in Display Base**; **Full light-sector lines** — five labelled `ToggleList` groups, with a hint that the switches gate geometry only while `mud` / `sand` / `clay` labels stay under `text_other`), **Catalog & Overlays** (`SetupChartsSection.tsx`: the archive actions first — `Chart catalog…`, `Install chart archive file…`, `Return to chart` — then the active chart with its full record (incl. the inventory `Kind`) behind the row's `ⓘ` disclosure, the coverage sentence, the scale lock, the **catalog staleness** threshold (`chart_stale_after_days`, a numeric draft that commits on blur or Enter) and the automatic **ENC conversion** switch (`chart_conversion_auto`) — both moved here from the Settings window — and the **Overlays** group — one compact row per specialty-overlay adapter (`chartOverlays.ts`: BOEM lease blocks, USACE survey), a disabled `… — not installed` row until an archive of its kind is installed, otherwise a `Show …` visibility switch), **Vessel & Resources** → Units (`SetupUnitsSection.tsx`: **the single Units surface** — the four active chart units first (`Distance`, `Depth & soundings`, `Speed` as compact `Toggle` rows titled with the setting and the **value in effect** in the `state` slot — `Distance (nm)` / `Distance (km)`, `Depth & soundings (m)` / `(ft)`, `Speed (kt)` / `(km/h)` — and `Round soundings` as a plain `Toggle`), then the eleven **saved-for-future-readouts** preferences as interactive controls under that heading — nine `Toggle` rows titled `<Setting> (<active value>)`: `units_height` (`Height (m)` / `Height (ft)`), `units_temperature` (`Temperature (°C)` / `(°F)`), `units_pressure` (`Pressure (hPa)` / `(inHg)`), `units_fuel` (`Fuel volume (L)` / `(gal)`), `date_format` (`Date format (ISO)` / `(US)`), `time_format` (`Time format (24h)` / `(AM/PM)`), `time_zone` (`Time zone (Local)` / `(UTC)`), `bearing_mode` (`Bearings (True)` / `(Magnetic)`), `sailing_calc` (`Sailing (Rhumb line)` / `(Great circle)`) — each with both options in the `ⓘ` popover, and `units_wind_speed` / `position_format` as `Combobox` selects — with one note stating they are saved in settings and nothing consumes them yet (the unit-list explanation — value in parentheses, the depth unit's chart-label conversion, the Settings-window pointer — is the group label's `ⓘ` disclosure, not a paragraph); **control shape: two options → `Toggle`, three or more → `Combobox`** — no radio row), **Hydro & Met** → Tides & Currents (`SetupTidesCurrentsSection.tsx`: an **honest stub** — the persisted `show_tide_stations` / `show_current_stations` switches and the `tide_current_source` row, with "no tide or current data source is configured" copy; no feed is wired so nothing is drawn) and **Help & Support** → Workspace (`SetupWorkspaceSection.tsx`: the Settings / Vessel / Support / About / Documentation shortcuts the retired top header bar used to hold), with **Voyage Planning** → `SetupPlaceholderSection` (an honest "Not built yet" placeholder) and Vessel Setup opening in the Settings window (Setup → Vessel). A WRT Settings stub was trimmed in Phase 12. **Compact rows:** a drawer `Toggle` carries its title only, and the verbose class-list copy sits in a `ⓘ` `Popover` (`SetupInfoPopover`, `triggerMode="hover"` — opens on hover *or* keyboard focus, Escape closes and returns focus) handed to `Toggle`'s `info` slot, which renders it as a **sibling** of the row's `<label>` (a button nested in a label would be activated together with the switch); `check:telemetry` fails a drawer section that keeps an inline `description` on a toggle | `display` + `onDisplayChange` + `stylePreset` / `onStylePresetChange` (`ChartPreset`: display category, depth shading, contour thresholds, sounding unit/rounding and the mariner toggles — owned by `App.tsx`, derived from the persisted settings record) + `units` (`SetupUnits`: the four active unit preferences, the eleven reserved placeholders and their change handlers) + `tides` (`SetupTidesCurrents`: the two stub switches, the persisted source and their two change handlers) + `chart` (`SetupChartArchive`: active archive, active kind, reason, coverage, busy, `onInstall`, `onOpenCatalog`, `onReturnToChart`, the scale lock, the catalog staleness threshold and the automatic-conversion switch with their writers, the resolved `overlays` and `onOverlayVisibilityChange`) + `workspace` (`SetupWorkspaceActions`: `onOpenSettings`, `onOpenDocs`) + `zoomControls` / `onZoomControlsChange` (the Display section's map-chrome switch) — `ChartDisplay` is owned by `App.tsx` (persisted in `AppSettings`, deriving the UI theme), the archive state stays owned by `ChartView` |
 | `ChartCatalogModal` | `ChartCatalogModal.tsx` | **mounted by `ChartView`** (a `Modal size="lg"` opened from the Charts → Catalog & Overlays tab, backdrop z-index 8000 above the drawer's 500): catalog-first chart management v1 — manifest import, region / scale band / install status / current-map-view / stale-only filters, multi-select with "Select all shown", an explicit **Review selection** dry-run summary (count, approximate size with unknown counts, overwrites, already installed, blocked) and the installed-archives list with `Use`; facts are plain text, `Badge` only for `Stale` / `Update available` / `Not installable`, `Spinner` for in-flight work (never `Progress`), and no timer — nothing refreshes in the background | `open` + `onClose` + `staleAfterDays` + `installed` + `captureViewBounds`; the catalog itself is read/written through `src/chart.ts` |
 | `FormModal` | `FormModal.tsx` | the create/edit dialog shape: a real `<form>`, ghost-Cancel / primary-Submit footer, `busy`, **one** danger `Toast`, and it stays open on refusal | `onSubmit` + `busy` + `failure` |
 | `AuthForm` | `AuthForm.tsx` | identifier + secret, one primary action, the secret cleared on submit whichever way the attempt went | `onSubmit` — verification stays behind the bridge |
@@ -328,7 +341,17 @@ rules of §8 are measured by the same gate: `--tab-active-bg` / `--tab-active-fg
 declared in both the dark `:root` and the light remap, white-on-teal ≥ 4.5:1, the tile ≥ 3:1 on its
 card, the unselected rim ≥ 3:1 on its card, a teal hue check, and the three
 `.ui-btn.setup-drawer__tab` rules reading those tokens only (no raw colour, no `[data-theme]`
-branch).
+branch). The **segmented-button** and **theme selector preview button** tokens and rules of §8 are
+measured there too: `--segment-active-bg` / `--segment-active-fg` declared in both blocks, a clear
+orange hue (never `--accent` or the tab teal), white-on-orange ≥ 4.5:1 and the tile ≥ 3:1 on its
+card, plus the `.ui-radio-group--segment` / `.ui-radio--segment` rules (equal-width `minmax(0, 1fr)`
+tiles, `--tab-border` rim, raised hover, the orange selected fill and label, no radio mark,
+token-only); and, per scheme tone, all five `--scheme-<tone>-*` face tokens in both blocks — the
+unselected rim ≥ 3:1 on the drawer card (edge separation), the unselected ink and the selected
+active-fg ≥ 4.5:1 on their own fills, the Day selected ink green, the Day face light and the
+Dusk / Night faces dark — plus the token-only `.setup-drawer__scheme-bar` / `.setup-drawer__scheme`
+/ `.ui-btn.setup-drawer__scheme-button*` rules and the drawer's placement of the group directly
+below the four-tab strip.
 
 ## 8. Navigation & Drawer Layout Standard
 
@@ -377,12 +400,52 @@ added.
   the `active` prop is deliberately **not** passed (it would add the blue `ui-btn--active` ghost
   state), because `aria-selected` is both the semantics and the styling hook.
 
+**Segmented Button Standard (multi-choice rows)**
+- **Shape:** a three-or-more-option choice inside the drawer is a **segmented button** row — the
+  `segment` shape of the one radio control (`RadioGroup variant="segment"`): equal-width,
+  evenly distributed tiles (`grid-auto-columns: minmax(0, 1fr)`), **no radio circles**, one caption
+  row above (`caption` + the `ⓘ` `help` disclosure).  A native radio input stays in the DOM
+  (visually hidden, still focusable), so arrow-key traversal and `radiogroup` semantics come free.
+- **Unselected:** the `--tab-border` rim (the same visible-control hairline the submenu tab uses)
+  with a raised hover (`--surface-raised` fill, `--border-strong` rim, `--text` ink).
+- **Selected:** a high-contrast **orange** tile (`--segment-active-bg`, `--segment-active-fg`
+  white copy, semibold).  **Orange, never `--accent` and never the tab teal** — the blue belongs to
+  the toggle switches and primary buttons and the teal to the submenu tabs, so a segmented choice
+  can never be mistaken for either.  The gate measures the pair in both themes: label ≥ 4.5:1
+  (4.56:1) and the tile ≥ 3:1 on `--surface-card` (3.21:1 dark, 4.56:1 light).
+- **Mounted:** the Display tab's S-52 **display category** (`Base` / `Standard` / `Other`), with
+  Base-always-drawn copy in the caption row's `ⓘ` — never an inline paragraph.
+
+**Theme Selector Preview Button Standard (`Day` / `Dusk` / `Night`)**
+- **Placement:** directly **below the four-tab `Charts` strip** and above the tab panel, behind a
+  hairline (`--border`) and light padding (`.setup-drawer__scheme-bar`), so the scheme stays
+  visible whichever tab is open.  A `radiogroup` of the curated `Button` (`variant="ghost"`,
+  `role="radio"`, `aria-checked`, roving tabindex, `ArrowLeft` / `ArrowRight` / `Home` / `End`
+  through the shared key helper), each wearing the `.setup-drawer__scheme-button--<tone>` face;
+  the group's explanation lives in its `ⓘ` disclosure.
+- **Preview, not a word:** every button wears its own scheme's face — the five
+  `--scheme-<tone>-surface` / `-rim` / `-ink` / `-active-bg` / `-active-fg` tokens map onto the
+  five `--scheme-*` custom properties the face reads.
+  - **Day** — a **light** surface; unselected = a **grey** outline/halo (`--scheme-day-rim`, a
+    tight `box-shadow` ring beside the border, 3 px on hover); selected = a light shade
+    (`--scheme-day-active-bg`) with **bold green** copy (`--scheme-day-active-fg`, also the rim).
+  - **Dusk** — unselected = a **blue** outline/halo over the dark slate face; selected = the
+    **dark slate** fill with **bold white** copy.
+  - **Night** — unselected = a **charcoal** outline/halo; selected = the **dark charcoal** fill
+    with **bold white** copy.  The rim is remapped per UI theme so the unselected edge keeps
+    ≥ 3:1 against the drawer card in both (dark `#7b8ca1` 4.25:1, light `#334155` 10.35:1).
+- **Token contract:** the faces, inks and fills depict the chart palettes and hold across both UI
+  themes; only the three unselected rims remap.  The gate measures each pair (rim ≥ 3:1 on the
+  card, unselected ink ≥ 4.5:1 on its face, selected ink ≥ 4.5:1 on its fill), the Day-green /
+  Dusk-blue / Day-grey hues and the Day-light / Night-dark faces.
+
 **Control ergonomics**
 - **Toggle switches for binary / two-choice options** — a two-option choice is a `Toggle` row, not
   a radio row; when the choice is not pure On/Off the label states the value in effect (the
   `Toggle` `state` slot: `Depth shading (4 shades)`, `Boundary style (Symbolized)`,
   `Point symbol style (Paper chart)`, `Distance (km)`, `Date format (ISO)`). Three or more options
-  are a `Combobox` select (a `RadioGroup` only where a radio row is genuinely the right control).
+  are a **segmented-button** row (above) or a `Combobox` select when the vocabulary is a list —
+  never a radio-dot row.
 - **Explanations behind `ⓘ`** — row explanations live in `SetupInfoPopover` (the `Toggle` `info`
   slot / the field's `help` disclosure), never an inline paragraph under the title, so a tab reads
   as titles and value states.
@@ -427,8 +490,19 @@ tokens and their measured contrast, and the actions-before-state / explanation-i
 - [ ] Submenu tab selection (§8): unselected tabs keep the `--tab-border` rim and a clear hover
       state; the selected tab is the teal `--tab-active-bg` tile with `--tab-active-fg` white text
       (never `--accent`), driven by `aria-selected` — no raw colour, no `[data-theme]` branch.
-- [ ] `npx tsc --noEmit`, `npm run check:telemetry` (chart telemetry surfaced) and `npm run build`
-      pass; visual check through `npm run tauri dev`.
+- [ ] Segmented buttons (§8): a three-or-more-option drawer choice is `RadioGroup
+      variant="segment"` — equal-width `minmax(0, 1fr)` tiles, **no radio circles**, the
+      `--tab-border` rim and a raised hover unselected, the orange `--segment-active-bg` /
+      `--segment-active-fg` selected state (never `--accent`, never the tab teal — white copy
+      ≥ 4.5:1, tile ≥ 3:1 on the card), its caption row carrying the `ⓘ` explanation.
+- [ ] Theme selector preview buttons (§8): directly below the four-tab Charts strip (hairline +
+      light padding), a `radiogroup` of `Button`s wearing the `.setup-drawer__scheme-button--<tone>`
+      faces — Day light face / grey rim / bold green selected ink, Dusk dark slate face / blue rim
+      / bold white selected ink, Night dark charcoal face / charcoal rim (≥ 3:1 edge on the drawer
+      card in both themes) / bold white selected ink; all five `--scheme-<tone>-*` tokens mirrored
+      in both theme blocks and the docs copy.
+- [ ] `npx tsc --noEmit`, `npm run check:tokens`, `npm run check:telemetry` (chart telemetry
+      surfaced) and `npm run build` pass; visual check through `npm run tauri dev`.
 
 ## Related Records
 - `MASTER_GUARDRAILS.md` Rule 7 (canonical statement).
@@ -441,4 +515,5 @@ tokens and their measured contrast, and the actions-before-state / explanation-i
 - `memory-bank/decisionLog.md` — `[2026-12-18] Instrument-Panel & Telemetry Conventions (Rule 7 §7)`.
 - `memory-bank/decisionLog.md` — `[2026-12-25] Navigation & Drawer Layout Standard (Module Rail, Charts Tab Cap, Control Ergonomics)`.
 - `memory-bank/decisionLog.md` — `[2026-12-25] Navigation Polish: Teal Submenu Tabs, Tab Tokens and Units Disclosure` (§8 tab tokens, measured contrast, units explanation behind `ⓘ`).
+- `memory-bank/decisionLog.md` — `[2026-12-26] Drawer Polish: Segmented Buttons, Theme Preview Buttons and Disclosure` (the orange segmented state, the Day / Dusk / Night preview faces, the `--scheme-*` tokens and the `ⓘ` fold-in).
 - `memory-bank/progress.md` — verified gates for the token sheet and component base.

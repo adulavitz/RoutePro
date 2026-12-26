@@ -27,9 +27,11 @@ instead of opening a duplicate.
 
 ## 3. Change the display scheme and theme
 
-The slide-out setup drawer (open the handle on the left edge of the chart) → **Charts** →
-**Display** carries the Day / Dusk / Night chart scheme, the brightness slider, the S-52 display
-category and the map's zoom-buttons switch. That drawer is the single place the chart's own
+The slide-out setup drawer (open the handle on the left edge of the chart) → **Charts** carries
+the Day / Dusk / Night chart scheme as **preview buttons** directly below the four tabs — each
+button shows its own palette, and its ⓘ explains the choice — and the **Display** tab holds the
+brightness slider, the S-52 display category (the segmented Base / Standard / Other buttons) and
+the map's zoom-buttons switch. That drawer is the single place the chart's own
 controls live: **Depths & Bathymetry** carries the depth shading and contours,
 **Features & Symbols** the text groups and feature switches, **Catalog & Overlays** the archives,
 the catalog, the staleness threshold and automatic ENC conversion, and **Vessel & Resources** the

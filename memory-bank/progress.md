@@ -3249,3 +3249,35 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `check:settings` 6; `npm run build` exit 0; `git diff --check` clean.
 - **Checkpoint commit:** staged all reviewed changes except `src-tauri/Cargo.toml` (no content diff).
   **Not run:** `npm run tauri:dev` visual pass, `npm run tauri build`.
+
+## What Works — Segmented Buttons, Theme Preview Buttons & Disclosure (2026-12-26)
+- [x] **Segmented multi-choice buttons** (`RadioGroup variant="segment"`, the `segment` shape of
+      the one radio control): equal-width tiles (`grid-auto-columns: minmax(0, 1fr)`), **no radio
+      circles**, the `--tab-border` rim + raised hover unselected, the orange `--segment-active-bg`
+      / `--segment-active-fg` selected state, `caption` + `help` (`ⓘ`) header row.  Mounted by the
+      Display tab for the S-52 **display category** (`Base` / `Standard` / `Other`); the native
+      radio input stays in the DOM for arrow-key traversal.  `ui.css` carries
+      `.ui-radio-group--segment` / `.ui-radio--segment` (token-only).
+- [x] **Theme selector preview buttons** (`Day` / `Dusk` / `Night`) moved out of the Display tab:
+      a `radiogroup` of `Button`s mounted by `SetupDrawer` **directly below the four-tab Charts
+      strip** behind a hairline and light padding (`.setup-drawer__scheme-bar`), each wearing
+      `.setup-drawer__scheme-button--<tone>` and its own palette — Day light face / grey rim /
+      bold green selected ink, Dusk dark slate / blue rim / bold white, Night dark charcoal /
+      charcoal rim / bold white.  Roving tabindex through the shared `nextTabIndex`; the group's
+      explanation is its `ⓘ` popover.
+- [x] **17 new tokens per theme block** (`--segment-active-bg #c94f08`, `--segment-active-fg
+      #ffffff`, and the five `--scheme-<tone>-*` faces for day / dusk / night) mirrored into
+      `docs-site/src/css/tokens.css`; only the three unselected rims remap per UI theme.
+      Measured: white-on-orange 4.56:1 and the tile 3.21:1 (dark card) / 4.56:1 (light);
+      rims 5.71 / 6.83 / 4.25:1 on the dark card and 4.76 / 5.93 / 10.35:1 on the light.
+- [x] **Disclosure fold-in** — both remaining Display-tab prose paragraphs are gone; the scheme
+      and display-category explanations live in their groups' `SetupInfoPopover` `ⓘ` disclosures.
+- **Verified gates (2026-12-26):** `tsc --noEmit` 0; `check:tokens` 198/4; `check:telemetry`
+  (orange pair + hue, segmented + preview token-only rules, all `--scheme-*` pairs and rims, the
+  scheme bar's placement below the tab strip, the scheme picker's absence from
+  `SetupDisplaySection`) OK; `check:view` 436; `check:display` 385; `check:palette`;
+  `check:catalog`; `check:symbols`; `check:settings` 6; `npm run build` exit 0 (CSS 119.58 kB, JS
+  1,616.72 kB); `git diff --check` clean.
+- **Not run (owed):** live `npm run tauri:dev` visual pass (the three preview faces, the orange
+  segment, the scheme bar below the tabs) and `npm run tauri build`; no Rust change, so
+  `cargo test --lib` was not re-run.

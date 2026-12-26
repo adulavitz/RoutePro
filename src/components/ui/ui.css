@@ -624,6 +624,61 @@
   cursor: default;
 }
 
+/* Segmented shape of the same control (Rule 7 §8): equal-width, evenly distributed tiles with
+   **no** radio circle.  The unselected tile keeps the `--tab-border` rim (a visible control, no
+   heavy chrome) and a raised hover, exactly as a submenu tab does; the selected tile takes the
+   high-contrast ORANGE `--segment-active-bg` fill with `--segment-active-fg` copy — measured on
+   both theme blocks: white on #c94f08 = 4.56:1, the fill on `--surface-card` = 3.21:1.  The
+   native radio input stays in the DOM (focusable, arrow-key traversal), so the focus halo lands on
+   the tile through `:has(.ui-radio__input:focus-visible)`. */
+.ui-radio-group--segment {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  padding: 0;
+  inline-size: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.ui-radio--segment {
+  justify-content: center;
+  min-block-size: 32px;
+  padding: 6px var(--space-1);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+  text-align: center;
+  border-color: var(--tab-border);
+  color: var(--text-dim);
+}
+
+.ui-radio--segment:hover:not(:has(.ui-radio__input:checked)) {
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.ui-radio--segment:has(.ui-radio__input:checked) {
+  background: var(--segment-active-bg);
+  border-color: var(--segment-active-bg);
+}
+
+.ui-radio--segment .ui-radio__input:checked ~ .ui-radio__label {
+  color: var(--segment-active-fg);
+  font-weight: var(--weight-semibold);
+}
+
+.ui-radio--segment:has(.ui-radio__input:focus-visible) {
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.ui-radio--segment:has(.ui-radio__input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+
 /* ------------------------------------------------------------- slider ----- */
 /* Bounded numeric entry (the chart brightness dimmer): a native range input so keyboard traversal
    and ARIA come from the platform, styled from tokens only.  The readout slot is fixed and

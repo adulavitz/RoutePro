@@ -45,6 +45,27 @@
   --tab-active-fg: #ffffff;
   --tab-border: #62768c;
 
+  /* Segmented multi-choice buttons: the selected segment is an orange tile with white copy. */
+  --segment-active-bg: #c94f08;
+  --segment-active-fg: #ffffff;
+
+  /* Theme selector preview buttons: one face per S-52 palette, unselected rim + selected fill/ink. */
+  --scheme-day-surface: #f1f5f9;
+  --scheme-day-rim: #94a3b8;
+  --scheme-day-ink: #475569;
+  --scheme-day-active-bg: #e7f5ec;
+  --scheme-day-active-fg: #166534;
+  --scheme-dusk-surface: #1a2637;
+  --scheme-dusk-rim: #38bdf8;
+  --scheme-dusk-ink: #cbd5e1;
+  --scheme-dusk-active-bg: #24344c;
+  --scheme-dusk-active-fg: #ffffff;
+  --scheme-night-surface: #18212f;
+  --scheme-night-rim: #7b8ca1;
+  --scheme-night-ink: #94a3b8;
+  --scheme-night-active-bg: #0b1220;
+  --scheme-night-active-fg: #ffffff;
+
   /* --- Borders ---------------------------------------------------------- */
   --border: #334155; /* clean 1px container border (slate-700)           */
   --border-strong: #475569; /* hover / emphasis border (slate-600)        */
@@ -171,6 +192,27 @@
   --tab-active-bg: #0e8177;
   --tab-active-fg: #ffffff;
   --tab-border: #7b8ca1;
+
+  /* Segmented multi-choice buttons — the same orange tile on the white card. */
+  --segment-active-bg: #c94f08;
+  --segment-active-fg: #ffffff;
+
+  /* Theme selector preview buttons — the faces, inks and fills hold; the rims remap for the card. */
+  --scheme-day-surface: #f1f5f9;
+  --scheme-day-rim: #64748b;
+  --scheme-day-ink: #475569;
+  --scheme-day-active-bg: #e7f5ec;
+  --scheme-day-active-fg: #166534;
+  --scheme-dusk-surface: #1a2637;
+  --scheme-dusk-rim: #0369a1;
+  --scheme-dusk-ink: #cbd5e1;
+  --scheme-dusk-active-bg: #24344c;
+  --scheme-dusk-active-fg: #ffffff;
+  --scheme-night-surface: #18212f;
+  --scheme-night-rim: #334155;
+  --scheme-night-ink: #94a3b8;
+  --scheme-night-active-bg: #0b1220;
+  --scheme-night-active-fg: #ffffff;
 
   --border: #a9b8ca;
   --border-strong: #7b8ca1;

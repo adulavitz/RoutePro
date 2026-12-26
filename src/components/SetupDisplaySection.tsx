@@ -5,7 +5,6 @@ import {
   brightnessRange,
   withScheme,
   type ChartDisplay,
-  type ColorScheme,
 } from "../chartPalette";
 import type { ChartPreset } from "../chartPreset";
 import type { DisplayCategory } from "../types";
@@ -15,11 +14,15 @@ import { RadioGroup, Slider, Toggle, ToggleList, type RadioOption } from "./ui";
 /**
  * SetupDisplaySection.tsx — the wired **Display** section of `SetupDrawer`.
  *
- * The S-52 Day / Dusk / Night choice, the brightness dimmer and the **display category** live
- * here; `ChartDisplay` itself is owned by `App.tsx` (persisted in `AppSettings`, and the scheme
- * derives the UI theme), the preset (`chartPreset`) is derived from the persisted settings
- * record the same way, and `ChartView` owns the paint-only effect and the archive-change `jumpTo`,
- * so these controls cannot move the map (M1).
+ * The brightness dimmer and the S-52 **display category** live here; `ChartDisplay` itself is owned
+ * by `App.tsx` (persisted in `AppSettings`, and the scheme derives the UI theme), the preset
+ * (`chartPreset`) is derived from the persisted settings record the same way, and `ChartView` owns
+ * the paint-only effect and the archive-change `jumpTo`, so these controls cannot move the map (M1).
+ *
+ * The Day / Dusk / Night scheme is the drawer's **theme selector preview buttons**, mounted by
+ * `SetupDrawer` directly below the four-tab Charts strip (Rule 7 §8) — one preview button per S-52
+ * palette, so the scheme stays visible whichever Charts tab is open.  This section keeps the
+ * brightness dimmer that the scheme clamps, and its explanation lives in the slider's `hint`.
  *
  * The slider floor is `BRIGHTNESS_PERCENT_MIN` (35%) — the chart dims but never to black — and
  * `withScheme` is the single clamp.  Night is already the dimmest S-52 table, so `brightnessRange`
@@ -27,12 +30,11 @@ import { RadioGroup, Slider, Toggle, ToggleList, type RadioOption } from "./ui";
  * restores 100% brightness from anywhere on the chart; the shortcut is documented here, in the
  * section the operator is already looking at.
  *
- * The scheme is also the application theme control: Day uses the light UI theme, Dusk and Night
- * use the dark one (`themeForScheme` in `src/chartPalette.ts`; Rust derives the persisted `theme`
- * from `chart_scheme`).  The hint below the radios says so.
- *
  * The display category is the S-52 Base / Standard / Other filter (`chartPreset`): Base is
- * always drawn — it is the chart's essentials — and Standard / Other add detail on top of it.
+ * always drawn — it is the chart's essentials — and Standard / Other add detail on top of it.  It is
+ * a **segmented-button** choice (`RadioGroup variant="segment"` — equal-width tiles, no radio
+ * circles, the orange `--segment-active-bg` selected state), and its explanation is the caption
+ * row's `ⓘ` disclosure rather than an inline paragraph (Rule 7 §8).
  *
  * The map-chrome switch — the bottom-right `+` / `−` zoom buttons (`chart_zoom_controls`) — also
  * lives here: it is what the chart surface shows, not a chart's own data.  It is the control the
@@ -40,12 +42,6 @@ import { RadioGroup, Slider, Toggle, ToggleList, type RadioOption } from "./ui";
  * chart operations.  The wheel, the keyboard `+`/`−` and the HUD readout stay available when the
  * buttons are hidden.
  */
-
-const SCHEME_OPTIONS: ReadonlyArray<RadioOption<ColorScheme>> = [
-  { value: "day", label: "Day" },
-  { value: "dusk", label: "Dusk" },
-  { value: "night", label: "Night" },
-];
 
 const CATEGORY_OPTIONS: ReadonlyArray<RadioOption<DisplayCategory>> = [
   { value: "display_base", label: "Base" },
@@ -78,17 +74,6 @@ export function SetupDisplaySection({
 
   return (
     <div className="ui-stack">
-      <RadioGroup<ColorScheme>
-        name="chart-scheme"
-        label="Chart colour scheme"
-        value={display.scheme}
-        options={SCHEME_OPTIONS}
-        onChange={(scheme) => onDisplayChange(withScheme(scheme, display.brightness))}
-      />
-      <p className="ui-hint">
-        The scheme also sets the application theme — Day uses light chrome, Dusk and Night use dark
-        chrome.
-      </p>
       <Slider
         label="Brightness"
         value={Math.round(display.brightness * 100)}
@@ -108,16 +93,18 @@ export function SetupDisplaySection({
       <RadioGroup<DisplayCategory>
         name="chart-display-category"
         label="Display category"
+        variant="segment"
+        caption="Display category"
+        help={
+          <SetupInfoPopover
+            title="Display category"
+            detail="Base is always drawn: land, depth areas and contours, soundings, aids to navigation and hazards. Standard adds routeing measures, fairways, anchorages, pipelines, restricted areas and chart text. Other adds the remaining detail. The chart rebuilds when the category changes."
+          />
+        }
         value={preset.category}
         options={CATEGORY_OPTIONS}
         onChange={(category) => onPresetChange({ ...preset, category })}
       />
-      <p className="ui-hint">
-        Base is always drawn: land, depth areas and contours, soundings, aids to navigation and
-        hazards. Standard adds routeing measures, fairways, anchorages, pipelines, restricted areas
-        and chart text. Other adds the remaining detail. The chart rebuilds when the category
-        changes.
-      </p>
       <ToggleList label="Map controls">
         <Toggle
           title="Show zoom buttons"

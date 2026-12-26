@@ -811,6 +811,82 @@
   font-weight: var(--weight-semibold);
 }
 
+/* --- theme selector preview buttons (Rule 7 §8) ----------------------------------------------
+   Directly below the four-tab strip, behind a hairline and light padding, one preview button per
+   S-52 palette.  The button wears its scheme's own face — Day's light surface, Dusk's dark slate,
+   Night's charcoal — so the choice reads as a preview, not a word.  Unselected, the tile is its
+   face inside that scheme's outline/halo (`--scheme-<tone>-rim`, remapped per UI theme so the edge
+   keeps ≥ 3:1 on the drawer card); selected, it takes the scheme's active fill with its bold ink
+   (`--scheme-<tone>-active-fg`) as copy **and** ring.  The five face tokens per tone live in
+   `theme.css`; `npm run check:telemetry` measures the contrast pairs and the token-only rules. */
+.setup-drawer__scheme-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.setup-drawer__scheme {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}
+
+.ui-btn.setup-drawer__scheme-button {
+  justify-content: center;
+  min-block-size: 30px;
+  padding-inline: var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  background: var(--scheme-surface);
+  border-color: var(--scheme-rim);
+  color: var(--scheme-ink);
+  box-shadow: 0 0 0 1px var(--scheme-rim);
+}
+
+/* The `ghost` variant's own hover would swap the face fill for `--surface-raised` and the ink for
+   `--text` — unreadable on the light Day face.  The hover halo re-asserts both, and the selected
+   rule below is the later, equal-specificity declaration that wins over that hover. */
+.ui-btn.setup-drawer__scheme-button:hover:not(:disabled):not([aria-checked="true"]) {
+  background: var(--scheme-surface);
+  color: var(--scheme-ink);
+  box-shadow: 0 0 0 3px var(--scheme-rim);
+}
+
+.ui-btn.setup-drawer__scheme-button[aria-checked="true"] {
+  background: var(--scheme-active-bg);
+  border-color: var(--scheme-active-fg);
+  color: var(--scheme-active-fg);
+  font-weight: var(--weight-bold);
+  box-shadow: none;
+}
+
+.setup-drawer__scheme-button--day {
+  --scheme-surface: var(--scheme-day-surface);
+  --scheme-rim: var(--scheme-day-rim);
+  --scheme-ink: var(--scheme-day-ink);
+  --scheme-active-bg: var(--scheme-day-active-bg);
+  --scheme-active-fg: var(--scheme-day-active-fg);
+}
+
+.setup-drawer__scheme-button--dusk {
+  --scheme-surface: var(--scheme-dusk-surface);
+  --scheme-rim: var(--scheme-dusk-rim);
+  --scheme-ink: var(--scheme-dusk-ink);
+  --scheme-active-bg: var(--scheme-dusk-active-bg);
+  --scheme-active-fg: var(--scheme-dusk-active-fg);
+}
+
+.setup-drawer__scheme-button--night {
+  --scheme-surface: var(--scheme-night-surface);
+  --scheme-rim: var(--scheme-night-rim);
+  --scheme-ink: var(--scheme-night-ink);
+  --scheme-active-bg: var(--scheme-night-active-bg);
+  --scheme-active-fg: var(--scheme-night-active-fg);
+}
+
 .setup-drawer__panel {
   display: flex;
   flex-direction: column;

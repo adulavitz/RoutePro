@@ -7,13 +7,14 @@ import {
   type ReactNode,
 } from "react";
 
-import type { ChartDisplay } from "../chartPalette";
+import { withScheme, type ChartDisplay, type ColorScheme } from "../chartPalette";
 import type { ChartPreset } from "../chartPreset";
 import { ContextDrawer, type DrawerWidth } from "./ContextDrawer";
 import { SetupChartFeaturesSection } from "./SetupChartFeaturesSection";
 import { SetupChartsSection, type SetupChartArchive } from "./SetupChartsSection";
 import { SetupDepthsSection } from "./SetupDepthsSection";
 import { SetupDisplaySection } from "./SetupDisplaySection";
+import { SetupInfoPopover } from "./SetupInfoPopover";
 import { SetupPlaceholderSection } from "./SetupPlaceholderSection";
 import { SetupTextSymbolsSection } from "./SetupTextSymbolsSection";
 import {
@@ -51,9 +52,11 @@ import { Button } from "./ui";
  *
  * **Wired content, no stubs where a control exists.**
  *
- *   • `Charts` → `Display` — `SetupDisplaySection`: Day / Dusk / Night (the scheme also sets the UI
- *     theme), the brightness slider with the `Alt+Shift+B` bailout, the S-52 display category and
- *     the map-chrome zoom-buttons switch.
+ *   • `Charts` → `Display` — `SetupDisplaySection`: the brightness slider with the `Alt+Shift+B`
+ *     bailout, the S-52 display category (the segmented-button choice) and the map-chrome
+ *     zoom-buttons switch.  The Day / Dusk / Night **theme selector preview buttons** sit above the
+ *     tab panel — directly below the four-tab strip, behind a hairline and light padding (Rule 7
+ *     §8) — so the scheme stays visible whichever Charts tab is open.
  *   • `Charts` → `Depths & Bathymetry` — `SetupDepthsSection`: the depth shading and the three
  *     contour thresholds.
  *   • `Charts` → `Features & Symbols` — `SetupTextSymbolsSection` (the four measured text groups,
@@ -89,10 +92,12 @@ import { Button } from "./ui";
  *
  * **Control ergonomics.**  A binary or two-choice option is a `Toggle` row whose `state` slot
  * prints the value in effect (`Depth shading (4 shades)`, `Boundary style (Symbolized)`,
- * `Point symbol style (Paper chart)`), three or more options are a `RadioGroup` / `Combobox`, and
- * every explanation lives in the row's `ⓘ` `SetupInfoPopover`, never an inline paragraph.
- * `ChartDisplay`, the S-52 preset (`ChartPreset`), the units, the tide stubs and the archive state
- * are handed down as props — every section reads or edits the preset, never the map (Rules 1/2/11).
+ * `Point symbol style (Paper chart)`); a three-or-more-option choice inside the drawer is the
+ * **segmented-button** `RadioGroup` (`variant="segment"` — equal-width tiles, no radio circles, the
+ * orange selected state) and every explanation lives in the row's `ⓘ` `SetupInfoPopover`, never an
+ * inline paragraph.  `ChartDisplay`, the S-52 preset (`ChartPreset`), the units, the tide stubs and
+ * the archive state are handed down as props — every section reads or edits the preset, never the
+ * map (Rules 1/2/11).
  */
 
 /** The top-level navigation modules, in rail order (`Charts` is the default and the first entry). */
@@ -159,6 +164,20 @@ const CHARTS_TABS: ReadonlyArray<ChartsTab> = [
   { id: "depths", label: "Depths & Bathymetry" },
   { id: "features", label: "Features & Symbols" },
   { id: "catalog", label: "Catalog & Overlays" },
+];
+
+/**
+ * The theme selector preview buttons, in order — one per S-52 palette, mounted directly below the
+ * Charts tab strip (Rule 7 §8).  Each is the curated `Button` wearing the
+ * `.setup-drawer__scheme-button--<scheme>` face: its own scheme's surface, unselected rim/halo and
+ * selected fill + bold ink, so the choice is a preview of the palette.  The scheme also sets the
+ * application theme (`themeForScheme`; Rust derives the persisted `theme` from `chart_scheme`), which
+ * is what the group's `ⓘ` disclosure says.
+ */
+const SCHEME_OPTIONS: ReadonlyArray<{ value: ColorScheme; label: string }> = [
+  { value: "day", label: "Day" },
+  { value: "dusk", label: "Dusk" },
+  { value: "night", label: "Night" },
 ];
 
 type SetupLevel = "closed" | "rail" | "module";
@@ -233,7 +252,12 @@ function tabButtonId(id: ChartsTabId): string {
   return `setup-drawer-tab-${id}`;
 }
 
-/** The next Charts tab index for one roving-tabindex key, or null when the key is not a tab key. */
+/** The one theme-preview button's stable id, so the roving tabindex can focus the next scheme. */
+function schemeButtonId(scheme: ColorScheme): string {
+  return `setup-drawer-scheme-${scheme}`;
+}
+
+/** The next index for one roving-tabindex key (the Charts tab strip and the scheme group), or null. */
 function nextTabIndex(key: string, current: number, count: number): number | null {
   if (current < 0 || count < 1) return null;
   if (key === "ArrowRight") return (current + 1) % count;
@@ -397,6 +421,20 @@ export function SetupDrawer({
     document.getElementById(tabButtonId(id))?.focus();
   }
 
+  /** The same roving contract for the theme selector preview buttons (a `radiogroup` of Buttons). */
+  function handleSchemeKeys(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const next = nextTabIndex(
+      event.key,
+      SCHEME_OPTIONS.findIndex((entry) => entry.value === display.scheme),
+      SCHEME_OPTIONS.length,
+    );
+    if (next === null) return;
+    event.preventDefault();
+    const scheme = SCHEME_OPTIONS[next].value;
+    onDisplayChange(withScheme(scheme, display.brightness));
+    document.getElementById(schemeButtonId(scheme))?.focus();
+  }
+
   const handleLabel = open ? "Close chart setup" : "Open chart setup";
 
   let chartsTabBody: ReactNode;
@@ -480,6 +518,42 @@ export function SetupDrawer({
               </Button>
             );
           })}
+        </div>
+        <div className="setup-drawer__scheme-bar">
+          <div className="ui-cluster">
+            <span className="ui-label ui-fill">Colour scheme</span>
+            <SetupInfoPopover
+              title="Chart colour scheme"
+              detail="The scheme also sets the application theme — Day uses light chrome, Dusk and Night use dark chrome. Night is the dimmest S-52 palette; Alt+Shift+B restores 100% brightness."
+            />
+          </div>
+          <div
+            className="setup-drawer__scheme"
+            role="radiogroup"
+            aria-label="Chart colour scheme"
+            onKeyDown={handleSchemeKeys}
+          >
+            {SCHEME_OPTIONS.map((entry) => {
+              const selected = display.scheme === entry.value;
+              return (
+                <Button
+                  key={entry.value}
+                  id={schemeButtonId(entry.value)}
+                  role="radio"
+                  aria-checked={selected}
+                  tabIndex={selected ? 0 : -1}
+                  variant="ghost"
+                  size="sm"
+                  block
+                  className={`setup-drawer__scheme-button setup-drawer__scheme-button--${entry.value}`}
+                  data-setup-scheme={entry.value}
+                  onClick={() => onDisplayChange(withScheme(entry.value, display.brightness))}
+                >
+                  {entry.label}
+                </Button>
+              );
+            })}
+          </div>
         </div>
         <div
           id={TAB_PANEL_ID}

@@ -612,6 +612,230 @@ if (/\[data-theme[^\]]*\]\s*\.ui-btn\.setup-drawer__tab/.test(css)) {
   fail("the submenu tab must not branch on [data-theme] — the light theme remaps the same tokens");
 }
 
+/* Segmented multi-choice buttons (Rule 7 §8): the selected segment is a high-contrast ORANGE tile
+   with white copy — deliberately neither `--accent` (toggle switches / primary buttons) nor the
+   teal `--tab-active-bg` (the submenu tab).  The gate measures the two pairs the standard promises
+   on both theme blocks (label on the tile ≥ 4.5:1, the tile on its card ≥ 3:1), the orange hue,
+   and the segmented shape's rules: equal-width tiles (`minmax(0, 1fr)` grid), the `--tab-border`
+   rim and raised hover with **no** radio circle, the orange selected fill + label, token-only. */
+const SEGMENT_TOKENS = ["--segment-active-bg", "--segment-active-fg"];
+const SEGMENT_CHECKED = ".ui-radio--segment:has(.ui-radio__input:checked)";
+const SEGMENT_HOVER = ".ui-radio--segment:hover:not(:has(.ui-radio__input:checked))";
+const SEGMENT_CHECKED_LABEL = ".ui-radio--segment .ui-radio__input:checked ~ .ui-radio__label";
+for (const selector of [":root", "[data-theme=light]"]) {
+  const themeBlock = themeBlocks.get(selector);
+  if (!themeBlock) continue; // the tab-token block above already reported the missing theme block
+  for (const token of SEGMENT_TOKENS) {
+    const value = themeBlock.get(token);
+    if (!value) {
+      fail(`theme.css ${selector} must declare ${token} — the segmented-button standard's token`);
+    } else if (!/^#[0-9a-f]{6}$/i.test(value)) {
+      fail(`${selector} ${token} must be a 6-digit hex colour (found "${value}")`);
+    }
+  }
+  const segmentBg = themeBlock.get("--segment-active-bg");
+  const segmentFg = themeBlock.get("--segment-active-fg");
+  const segmentCard = themeBlock.get("--surface-card");
+  if (!segmentBg || !segmentFg || !segmentCard || !/^#[0-9a-f]{6}$/i.test(segmentBg)) continue;
+  for (const [name, other] of [
+    ["--accent", themeBlock.get("--accent")],
+    ["--tab-active-bg", themeBlock.get("--tab-active-bg")],
+  ]) {
+    if (other && segmentBg.toLowerCase() === other.toLowerCase()) {
+      fail(
+        `${selector}: --segment-active-bg must not equal ${name} — the selected segment is the ORANGE state`,
+      );
+    }
+  }
+  const [segR, segG, segB] = [1, 3, 5].map((index) => parseInt(segmentBg.slice(index, index + 2), 16));
+  if (!(segR > segG && segG > segB && segR - segB >= 80)) {
+    fail(
+      `${selector}: --segment-active-bg ${segmentBg} must be a clear orange (red > green > blue, red well above blue)`,
+    );
+  }
+  const segmentLabel = contrastRatio(segmentFg, segmentBg);
+  if (segmentLabel < 4.5) {
+    fail(
+      `${selector}: --segment-active-fg on --segment-active-bg is ${segmentLabel.toFixed(2)}:1 — the selected segment label must clear 4.5:1`,
+    );
+  }
+  const segmentTile = contrastRatio(segmentBg, segmentCard);
+  if (segmentTile < 3) {
+    fail(
+      `${selector}: --segment-active-bg on --surface-card is ${segmentTile.toFixed(2)}:1 — the selected segment must clear 3:1`,
+    );
+  }
+}
+/** The body of one flat rule in the component sheet, or null when the selector is absent. */
+function uiRuleBody(selector) {
+  const marker = `${selector} {`;
+  const start = uiCss.indexOf(marker);
+  if (start === -1) return null;
+  const open = start + marker.length - 1;
+  const close = uiCss.indexOf("}", open);
+  return close === -1 ? null : uiCss.slice(open + 1, close);
+}
+for (const [selector, declaration] of [
+  [".ui-radio-group--segment", "display: grid;"],
+  [".ui-radio-group--segment", "grid-auto-columns: minmax(0, 1fr);"],
+  [".ui-radio--segment", "border-color: var(--tab-border);"],
+  [".ui-radio--segment", "justify-content: center;"],
+  [SEGMENT_HOVER, "background: var(--surface-raised);"],
+  [SEGMENT_HOVER, "border-color: var(--border-strong);"],
+  [SEGMENT_CHECKED, "background: var(--segment-active-bg);"],
+  [SEGMENT_CHECKED, "border-color: var(--segment-active-bg);"],
+  [SEGMENT_CHECKED_LABEL, "color: var(--segment-active-fg);"],
+  [SEGMENT_CHECKED_LABEL, "font-weight: var(--weight-semibold);"],
+]) {
+  const body = uiRuleBody(selector);
+  if (body === null) {
+    fail(`ui.css is missing the segmented-button rule ${selector}`);
+  } else if (!body.includes(declaration)) {
+    fail(`${selector} must declare ${declaration}`);
+  }
+}
+for (const selector of [
+  ".ui-radio-group--segment",
+  ".ui-radio--segment",
+  SEGMENT_HOVER,
+  SEGMENT_CHECKED,
+  SEGMENT_CHECKED_LABEL,
+]) {
+  const body = uiRuleBody(selector);
+  if (body !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(body)) {
+    fail(`${selector} must read design tokens only — no raw colour literal (Rule 7)`);
+  }
+}
+const radioPrimitive = read(path.join(REPO_ROOT, "src", "components", "ui", "Radio.tsx"));
+for (const needle of [
+  'export type RadioGroupVariant = "dot" | "segment";',
+  'segmented && "ui-radio-group--segment"',
+  'segmented && "ui-radio--segment"',
+  "{segmented ? null : <span className=\"ui-radio__mark\" aria-hidden=\"true\" />}",
+  "caption?: string;",
+  "help?: ReactNode;",
+]) {
+  if (!radioPrimitive.includes(needle)) {
+    fail(`Radio.tsx must offer the segmented shape of the one radio control (${needle})`);
+  }
+}
+
+/* Theme selector preview buttons (Rule 7 §8): one preview button per S-52 palette draws the
+   scheme itself.  The gate measures each tone's five face tokens in both theme blocks — the
+   unselected rim ≥ 3:1 on the drawer card (edge separation), the unselected ink and the selected
+   active-fg ≥ 4.5:1 on their own fills, the Day selected ink green, the Day face light and the
+   Dusk/Night faces dark — and the token-only `.setup-drawer__scheme*` rules that paint the bar
+   below the four-tab strip. */
+const SCHEME_TONES = ["day", "dusk", "night"];
+const SCHEME_FACES = ["surface", "rim", "ink", "active-bg", "active-fg"];
+for (const selector of [":root", "[data-theme=light]"]) {
+  const themeBlock = themeBlocks.get(selector);
+  if (!themeBlock) continue;
+  const schemeCard = themeBlock.get("--surface-card");
+  for (const tone of SCHEME_TONES) {
+    for (const face of SCHEME_FACES) {
+      const token = `--scheme-${tone}-${face}`;
+      const value = themeBlock.get(token);
+      if (!value) {
+        fail(`theme.css ${selector} must declare ${token} — a theme selector preview token`);
+      } else if (!/^#[0-9a-f]{6}$/i.test(value)) {
+        fail(`${selector} ${token} must be a 6-digit hex colour (found "${value}")`);
+      }
+    }
+    const rim = themeBlock.get(`--scheme-${tone}-rim`);
+    const surface = themeBlock.get(`--scheme-${tone}-surface`);
+    const ink = themeBlock.get(`--scheme-${tone}-ink`);
+    const activeBg = themeBlock.get(`--scheme-${tone}-active-bg`);
+    const activeFg = themeBlock.get(`--scheme-${tone}-active-fg`);
+    if (!rim || !surface || !ink || !activeBg || !activeFg || !schemeCard) continue;
+    const rimOnCard = contrastRatio(rim, schemeCard);
+    if (rimOnCard < 3) {
+      fail(
+        `${selector}: --scheme-${tone}-rim on --surface-card is ${rimOnCard.toFixed(2)}:1 — the unselected ${tone} preview must keep a 3:1 edge`,
+      );
+    }
+    const unselected = contrastRatio(ink, surface);
+    if (unselected < 4.5) {
+      fail(
+        `${selector}: --scheme-${tone}-ink on --scheme-${tone}-surface is ${unselected.toFixed(2)}:1 — the unselected ${tone} label must clear 4.5:1`,
+      );
+    }
+    const selected = contrastRatio(activeFg, activeBg);
+    if (selected < 4.5) {
+      fail(
+        `${selector}: --scheme-${tone}-active-fg on --scheme-${tone}-active-bg is ${selected.toFixed(2)}:1 — the selected ${tone} label must clear 4.5:1`,
+      );
+    }
+  }
+  const daySurface = themeBlock.get("--scheme-day-surface");
+  const dayRim = themeBlock.get("--scheme-day-rim");
+  const dayActiveFg = themeBlock.get("--scheme-day-active-fg");
+  const duskRim = themeBlock.get("--scheme-dusk-rim");
+  const nightSurface = themeBlock.get("--scheme-night-surface");
+  const nightActiveBg = themeBlock.get("--scheme-night-active-bg");
+  if (!daySurface || !dayRim || !dayActiveFg || !duskRim || !nightSurface || !nightActiveBg) continue;
+  const rgb = (hex) => [1, 3, 5].map((index) => parseInt(hex.slice(index, index + 2), 16));
+  if (contrastRatio(daySurface, "#000000") < 12) {
+    fail(`${selector}: --scheme-day-surface ${daySurface} must be a light surface (the Day preview face)`);
+  }
+  if (contrastRatio(nightSurface, "#ffffff") < 12 || contrastRatio(nightActiveBg, "#ffffff") < 15) {
+    fail(`${selector}: the Night preview faces must be dark charcoal (unselected surface, selected fill)`);
+  }
+  const [dayR, dayG, dayB] = rgb(dayActiveFg);
+  if (!(dayG > dayR && dayG > dayB)) {
+    fail(`${selector}: --scheme-day-active-fg ${dayActiveFg} must be the bold green Day selected ink`);
+  }
+  const [duskR, duskG, duskB] = rgb(duskRim);
+  if (!(duskB > duskR && duskB >= duskG)) {
+    fail(`${selector}: --scheme-dusk-rim ${duskRim} must be a blue outline for the Dusk preview`);
+  }
+  const [rimR, rimG, rimB] = rgb(dayRim);
+  if (Math.max(rimR, rimG, rimB) - Math.min(rimR, rimG, rimB) > 40) {
+    fail(`${selector}: --scheme-day-rim ${dayRim} must be a grey outline for the Day preview`);
+  }
+}
+expectDecl(".setup-drawer__scheme-bar", "border-top: 1px solid var(--border);");
+expectDecl(".setup-drawer__scheme-bar", "padding-block-start: var(--space-2);");
+expectDecl(".setup-drawer__scheme", "grid-auto-columns: minmax(0, 1fr);");
+const SCHEME_BUTTON = ".ui-btn.setup-drawer__scheme-button";
+const SCHEME_BUTTON_HOVER =
+  '.ui-btn.setup-drawer__scheme-button:hover:not(:disabled):not([aria-checked="true"])';
+const SCHEME_BUTTON_SELECTED = '.ui-btn.setup-drawer__scheme-button[aria-checked="true"]';
+expectDecl(SCHEME_BUTTON, "background: var(--scheme-surface);");
+expectDecl(SCHEME_BUTTON, "border-color: var(--scheme-rim);");
+expectDecl(SCHEME_BUTTON, "color: var(--scheme-ink);");
+expectDecl(SCHEME_BUTTON, "box-shadow: 0 0 0 1px var(--scheme-rim);");
+expectDecl(SCHEME_BUTTON_HOVER, "background: var(--scheme-surface);");
+expectDecl(SCHEME_BUTTON_HOVER, "color: var(--scheme-ink);");
+expectDecl(SCHEME_BUTTON_HOVER, "box-shadow: 0 0 0 3px var(--scheme-rim);");
+expectDecl(SCHEME_BUTTON_SELECTED, "background: var(--scheme-active-bg);");
+expectDecl(SCHEME_BUTTON_SELECTED, "border-color: var(--scheme-active-fg);");
+expectDecl(SCHEME_BUTTON_SELECTED, "color: var(--scheme-active-fg);");
+expectDecl(SCHEME_BUTTON_SELECTED, "font-weight: var(--weight-bold);");
+for (const tone of SCHEME_TONES) {
+  for (const face of SCHEME_FACES) {
+    expectDecl(
+      `.setup-drawer__scheme-button--${tone}`,
+      `--scheme-${face}: var(--scheme-${tone}-${face});`,
+    );
+  }
+}
+for (const selector of [
+  ".setup-drawer__scheme-bar",
+  ".setup-drawer__scheme",
+  SCHEME_BUTTON,
+  SCHEME_BUTTON_HOVER,
+  SCHEME_BUTTON_SELECTED,
+]) {
+  const body = ruleBody(selector);
+  if (body !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(body)) {
+    fail(`${selector} must read the --scheme-* tokens only — no raw colour literal (Rule 7)`);
+  }
+}
+if (/\[data-theme[^\]]*\]\s*\.ui-btn\.setup-drawer__scheme-button/.test(css)) {
+  fail("the theme preview buttons must not branch on [data-theme] — the light theme remaps the rims");
+}
+
 expectDecl(".chart-hud", "pointer-events: none;");
 expectDecl(".chart-hud", "inset-block-end: var(--space-3);");
 expectDecl(".chart-hud", "inset-inline-start: 50%;");
@@ -850,9 +1074,19 @@ if ((chartView.match(/chart-zoom__btn/g) ?? []).length < 2) {
 }
 
 const displaySection = read(DISPLAY_SECTION);
-for (const label of ['"Day"', '"Dusk"', '"Night"']) {
-  if (!displaySection.includes(label)) {
-    fail(`SetupDisplaySection.tsx must offer the ${label} scheme`);
+// The S-52 scheme is no longer a radio row inside the Display tab: it is the drawer's **theme
+// selector preview buttons**, mounted directly below the four-tab Charts strip (checked in the
+// drawer block below), so it stays visible whichever Charts tab is open.
+for (const gone of [
+  "SCHEME_OPTIONS",
+  "Chart colour scheme",
+  "chart-scheme",
+  "The scheme also sets the application theme",
+]) {
+  if (displaySection.includes(gone)) {
+    fail(
+      `SetupDisplaySection.tsx must not carry the scheme picker "${gone}" — it is the drawer's theme selector preview buttons`,
+    );
   }
 }
 if (!displaySection.includes("Alt+Shift+B")) {
@@ -873,6 +1107,27 @@ for (const category of ['"display_base"', '"display_standard"', '"display_other"
   if (!displaySection.includes(category)) {
     fail(`SetupDisplaySection.tsx must offer the ${category} option`);
   }
+}
+// The display category is a **segmented-button** choice (Rule 7 §8): the `segment` shape of the one
+// radio control — equal-width tiles, no radio circles, the orange `--segment-active-bg` selected
+// state — with its explanation behind the caption row's `ⓘ` disclosure, never an inline paragraph.
+for (const needle of [
+  'variant="segment"',
+  'caption="Display category"',
+  'name="chart-display-category"',
+  "<SetupInfoPopover",
+  'title="Display category"',
+]) {
+  if (!displaySection.includes(needle)) {
+    fail(
+      `SetupDisplaySection.tsx must present the display category as a segmented-button row (${needle})`,
+    );
+  }
+}
+if (/<p className="ui-hint">[^<]{0,400}Base is always drawn/.test(displaySection)) {
+  fail(
+    "SetupDisplaySection.tsx must keep the display-category explanation behind the ⓘ disclosure, not an inline paragraph",
+  );
 }
 // The zoom-buttons switch moved here from the Settings window's Appearance pane: the drawer is
 // the single source of truth for chart operations.
@@ -1078,6 +1333,52 @@ for (const trimmed of ['id: "wrt"', 'label: "WRT Settings"', 'id: "vessel"', 'la
 if (setupDrawer.includes("active={selected}")) {
   fail(
     "SetupDrawer.tsx must mark the selected Charts tab with aria-selected only — `active` would add the blue ui-btn--active state instead of the teal tile",
+  );
+}
+// --- Theme selector preview buttons (Rule 7 §8) -----------------------------------------------
+// One preview button per S-52 palette, directly **below the four-tab Charts strip** and above the
+// tab panel, behind a hairline and light padding: a `radiogroup` of the curated `Button`
+// (role=radio, aria-checked, roving tabindex, Arrow/Home/End through the shared key helper), each
+// wearing its scheme's face class, with the scheme's explanation in the group's `ⓘ` disclosure.
+for (const needle of [
+  "SCHEME_OPTIONS",
+  "setup-drawer__scheme-bar",
+  'className="setup-drawer__scheme"',
+  'role="radiogroup"',
+  'aria-label="Chart colour scheme"',
+  'role="radio"',
+  "aria-checked={selected}",
+  "data-setup-scheme={entry.value}",
+  "setup-drawer__scheme-button--${entry.value}",
+  "handleSchemeKeys",
+  "schemeButtonId",
+  "onDisplayChange(withScheme(entry.value, display.brightness))",
+  "<SetupInfoPopover",
+  'title="Chart colour scheme"',
+  'value: "day", label: "Day"',
+  'value: "dusk", label: "Dusk"',
+  'value: "night", label: "Night"',
+]) {
+  if (!setupDrawer.includes(needle)) {
+    fail(`SetupDrawer.tsx must provide the theme selector preview buttons (${needle})`);
+  }
+}
+const tabsStripAt = setupDrawer.indexOf('className="setup-drawer__tabs"');
+const schemeBarAt = setupDrawer.indexOf('className="setup-drawer__scheme-bar"');
+const tabPanelAt = setupDrawer.indexOf("id={TAB_PANEL_ID}");
+if (
+  tabsStripAt === -1 ||
+  schemeBarAt === -1 ||
+  tabPanelAt === -1 ||
+  !(tabsStripAt < schemeBarAt && schemeBarAt < tabPanelAt)
+) {
+  fail(
+    "SetupDrawer.tsx must mount the theme selector preview buttons directly below the four-tab Charts strip and above the tab panel",
+  );
+}
+if (/setup-drawer__scheme[\s\S]{0,400}description=/.test(setupDrawer)) {
+  fail(
+    "SetupDrawer.tsx must keep the scheme explanation in the group's ⓘ disclosure, not an inline paragraph",
   );
 }
 // The Charts tab content: the actions sit at the top of `Catalog & Overlays` (actions separate
@@ -1635,6 +1936,8 @@ console.log(
     'retired header (app__topbar) gone; persisted display + derived UI theme; ' +
     "SetupDrawer rail = 5 modules (Charts, Voyage Planning, Hydro & Met, Vessel & Resources, Help & Support), Charts = 4 tabs (Display, Depths & Bathymetry, Features & Symbols, Catalog & Overlays); " +
     "submenu tabs: teal active tile (--tab-active-bg/--tab-active-fg/--tab-border in both themes, white-on-teal 4.75:1, tile 3:1 on its card, unselected rim 3:1, hover raised); " +
+    "segmented buttons: equal-width tiles, no radio circles, --tab-border rim + raised hover, orange selected state (--segment-active-bg/--segment-active-fg in both themes, white-on-orange 4.56:1, tile 3.21:1, never --accent or the tab teal); " +
+    "theme selector preview buttons below the four-tab strip (hairline + light padding; Day light face / grey rim / bold green ink, Dusk dark slate / blue rim / bold white ink, Night dark charcoal / charcoal rim ≥3:1 edge / bold white ink); " +
     "Features & Symbols wired (fairway highlight, boundaries, restricted areas, notes, cables, pipelines, Base utilities, text groups, boundary / point-symbol toggles); " +
     "Tides & Currents stub wired under Hydro & Met (no data source configured); " +
     "Units wired as the single Units surface under Vessel & Resources (active units + the eleven saved-for-future-readouts controls: 9 Toggle rows, 2 Combobox selects); " +

@@ -4343,3 +4343,77 @@
   nested-ternary scan of every added code line returns only single (split) ternaries.
   **Not run:** `npm run tauri:dev` visual pass and `npm run tauri build` (no Rust change, so
   `cargo test --lib` was not re-run).
+
+## [2026-12-26] Drawer Polish: Segmented Buttons, Theme Preview Buttons and Disclosure
+
+- **Decision (segmented buttons):** a three-or-more-option choice inside the drawer is the
+  **`segment` shape of the one radio control** (`RadioGroup variant="segment"`), not a new
+  component: the native radio input stays in the DOM (visually hidden, still focusable) so
+  arrow-key traversal and `radiogroup` semantics come free, while the visual is equal-width,
+  evenly distributed tiles (`grid-auto-columns: minmax(0, 1fr)`) with **no radio circle** — the
+  `--tab-border` rim and a raised hover unselected, and an **orange** `--segment-active-bg` fill
+  with `--segment-active-fg` white copy selected.
+- **Rationale:** the Display tab's `Base / Standard / Other` row was radio dots on a sunken pill
+  strip — the shape §8 had just ruled out for a drawer choice. Splitting the control into two
+  presentations (the same rule the switch follows, "one control, two shapes") avoids a second
+  radio primitive, and keeping the native input means no hand-rolled keyboard contract.  The
+  selected state is **orange, never `--accent` and never the tab teal**, so a segmented choice can
+  never be read as a toggle switch, a primary button or a submenu tab.
+- **Measured constraint (why the value is what it is):** the orange has to satisfy two pairs at
+  once — white copy on the tile ≥ 4.5:1 *and* the tile on the dark `--surface-card` (#1e293b)
+  ≥ 3:1.  That window is narrow (luminance 0.165–0.183): #c2410c clears the label (5.18:1) but
+  fails the tile (2.82:1), #ea580c clears the tile but fails the label (3.56:1).  `#c94f08` is the
+  measured balance: white-on-orange **4.56:1**, tile **3.21:1** on the dark card and **4.56:1** on
+  the light card, so one value serves both theme blocks.
+- **Decision (theme selector preview buttons):** `Day / Dusk / Night` is no longer a `RadioGroup`
+  inside the Display tab.  It is a `radiogroup` of the curated `Button` (`variant="ghost"`,
+  `role="radio"`, `aria-checked`, roving tabindex through the shared `nextTabIndex`, `ArrowLeft` /
+  `ArrowRight` / `Home` / `End`) mounted by `SetupDrawer` **directly below the four-tab Charts
+  strip**, behind a hairline and light padding (`.setup-drawer__scheme-bar`), each wearing the
+  `.setup-drawer__scheme-button--<tone>` face in `App.css`.
+- **Rationale:** the scheme also sets the application theme, so it must stay visible whichever
+  Charts tab is open — inside the Display tab it vanished the moment the operator opened Depths,
+  Features or Catalog.  The face is scheme knowledge (five tokens per tone), so it lives in the
+  drawer and `App.css`, not in the component sheet — the same split the tab face already uses.
+  Each button wears its own palette as a **preview**: Day a light surface with a grey outline/halo
+  and bold green selected ink, Dusk a dark slate surface with a blue outline/halo and bold white
+  selected ink, Night a dark charcoal surface with a charcoal outline/halo and bold white selected
+  ink.
+- **Decision (tokens):** 17 new declarations per theme block, mirrored into
+  `docs-site/src/css/tokens.css` — `--segment-active-bg` / `--segment-active-fg` and the five
+  `--scheme-<tone>-*` faces (`surface` / `rim` / `ink` / `active-bg` / `active-fg`) for each of
+  `day` / `dusk` / `night`.  The faces, inks and fills depict the chart palettes and hold across
+  both UI themes; **only the three unselected rims remap** so each outline keeps ≥ 3:1 against the
+  drawer card (Day #94a3b8 5.71:1 dark / #64748b 4.76:1 light, Dusk #38bdf8 6.83:1 / #0369a1
+  5.93:1, Night #7b8ca1 4.25:1 / #334155 10.35:1).  Dark #64748b was rejected for the Night rim:
+  3.07:1 is a margin too thin to defend.
+- **Decision (`ⓘ` fold-in):** the two remaining prose paragraphs in the Display tab — "The scheme
+  also sets the application theme…" and "Base is always drawn: … The chart rebuilds when the
+  category changes." — are gone; each lives in the owning group's `SetupInfoPopover`
+  (`title="Chart colour scheme"` beside the preview bar, `title="Display category"` on the
+  segmented row's `caption` row).  `RadioGroup` gained `caption` / `help` for exactly this,
+  rendered as a `ui-cluster` above the group so a segmented row reads as a titled control.
+
+- **Scope:** no Rust change, no migration, no `AppSettings` field, no dependency, no capability
+  scope.  `src-tauri/Cargo.toml` was already modified in the working tree and was left untouched
+  (not staged).
+- **Gates the mechanism now enforces (`check:telemetry`):** `--segment-active-bg` /
+  `--segment-active-fg` in both theme blocks, a clear orange hue, neither equal to `--accent` nor
+  to `--tab-active-bg`, label ≥ 4.5:1, tile ≥ 3:1; the `.ui-radio-group--segment` /
+  `.ui-radio--segment` rules (grid `minmax(0, 1fr)`, `--tab-border` rim, raised hover, orange
+  selected fill + label, token-only, and `Radio.tsx`'s `variant` / `caption` / `help` plus the
+  no-mark conditional); every `--scheme-<tone>-*` token in both blocks with its rim ≥ 3:1 on the
+  card, unselected ink ≥ 4.5:1 on its face, selected ink ≥ 4.5:1 on its fill, the Day-green /
+  Dusk-blue / Day-grey hues and the Day-light / Night-dark faces; the token-only
+  `.setup-drawer__scheme-bar` / `.setup-drawer__scheme` / `.ui-btn.setup-drawer__scheme-button*`
+  rules with no `[data-theme]` branch; and the drawer's **placement** — the scheme bar sits after
+  the tab strip and before the tab panel — with the scheme picker removed from
+  `SetupDisplaySection`.
+- **Verification:** `npx tsc --noEmit` 0; `npm run check:tokens` 198/4 (was 164/4 — 17 new tokens ×
+  2 blocks); `npm run check:telemetry` OK; `check:view` 436; `check:display` 385; `check:palette`;
+  `check:catalog`; `check:symbols`; `check:settings` 6; `npm run build` exit 0 (CSS 119.58 kB, JS
+  1,616.72 kB — the new rules land in the bundle); `git diff --check` clean; the three authored
+  sheets brace-balanced with no rule nested outside an at-rule wrapper.
+  **Not run:** live `npm run tauri:dev` visual pass (the three faces in Day/Dusk/Night, the orange
+  segment, the scheme bar below the tabs) and `npm run tauri build`; no Rust change, so
+  `cargo test --lib` was not re-run.
