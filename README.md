@@ -84,7 +84,7 @@ Product documentation ships **inside the binary** and opens in its own native wi
   output into `public/docs`; `npm run build` does that first, so `tauri build` always embeds the
   current documentation.
 - **Runtime:** `src-tauri/src/docs_window.rs` opens `WebviewUrl::App("docs/")` in the `docs` window
-  (setup drawer → **Workspace → Documentation…**). The trailing slash is load-bearing: Tauri resolves it to
+  (setup drawer → **Help & Support → Documentation…**). The trailing slash is load-bearing: Tauri resolves it to
   `docs/index.html` while keeping the pathname at `/docs/`, which is the route Docusaurus's router
   expects. No server, no CDN, no analytics.
 - **Palette:** the site mirrors the tokens from `src/styles/theme.css` and a build gate fails if the
@@ -144,7 +144,7 @@ in SQLite and drives remote catalog checks only on explicit operator action — 
   `get_chart_catalog`, `import_chart_catalog`, `refresh_chart_catalog_source`,
   `preview_chart_catalog_install`, `install_chart_catalog_entries`, `activate_installed_chart`.
 - **Front end:** `src/chart.ts` is the guarded door; `src/components/ChartCatalogModal.tsx` (opened
-  from `SetupDrawer` → Charts) offers region / state / scale band / source / kind / install status
+  from `SetupDrawer` → Charts → Catalog & Overlays) offers region / state / scale band / source / kind / install status
   / current-map-view / stale-only filters (state/source/kind appear only when the catalog carries
   them), multi-select + "Select all shown" + "Clear all", an explicit **Review selection** dry-run
   summary, the installed list (`Use`) and a capability-driven **Check NOAA ENC catalog…** action.

@@ -267,6 +267,15 @@ export function SetupUnitsSection({
 }: SetupUnits) {
   return (
     <div className="ui-stack">
+      {/* The units explanation is an `ⓘ` disclosure on the group label: the rows stay titles and
+          value states, and the Settings-window pointer travels with the explanation. */}
+      <div className="ui-cluster">
+        <span className="ui-label">Units</span>
+        <SetupInfoPopover
+          title="Units"
+          detail="Each row shows the unit in effect in parentheses; the switch turns the alternate unit on. The depth unit converts the chart's own sounding and contour labels, the status bar's unit and the click-to-inspect depths (S-57 encodes chart depths in metres). These are the only unit controls in the application — the Settings window carries app-level preferences only."
+        />
+      </div>
       <ToggleList label="Display units">
         <Toggle
           title="Distance"
@@ -318,13 +327,6 @@ export function SetupUnitsSection({
           onChange={onRoundSoundingsChange}
         />
       </ToggleList>
-      <p className="ui-hint">
-        Each row shows the unit in effect in parentheses; the switch turns the alternate unit on.
-        The depth unit converts the chart&apos;s own sounding and contour labels, the status
-        bar&apos;s unit and the click-to-inspect depths (S-57 encodes chart depths in metres). These
-        are the only unit controls in the application — the Settings window carries app-level
-        preferences only.
-      </p>
 
       <span className="ui-label">Saved for future readouts</span>
       <ToggleList label="Height, weather and navigation formats">

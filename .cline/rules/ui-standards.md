@@ -60,6 +60,9 @@ Forbidden, without exception:
 | Ink on an accent fill | `--accent-ink` | `#04121f` |
 | Success / "ok" | `--success` | `#2dd4bf` (seafoam teal — **never** a neon green) |
 | Danger / warning | `--danger` / `--warning` | `#f87171` / `#fbbf24` |
+| Selected submenu tab fill (§8) | `--tab-active-bg` | `#0e8177` (teal — white copy 4.75:1; tile 3.08:1 on the dark card, 4.75:1 on the light) |
+| Ink on a selected submenu tab | `--tab-active-fg` | `#ffffff` |
+| Unselected submenu tab rim | `--tab-border` | `#62768c` on dark, `#7b8ca1` on light (3.13:1 / 3.44:1 on the card) |
 
 - Rounded-rectangle containers only: cards, modals and windows use `--radius-lg`, controls use
   `--radius-md`, micro-elements use `--radius-sm`.
@@ -167,7 +170,7 @@ it would put five concerns back in one component and fail the parity gate's rout
 ## 4d. Opt-in surfaces (mounted by nobody)
 
 The surfaces below ship **unmounted** — with two exceptions: `SetupDrawer` is mounted by the chart
-surface (`ChartView`), and `ChartCatalogModal` is opened from the Charts section of that drawer.
+surface (`ChartView`), and `ChartCatalogModal` is opened from the Charts → Catalog & Overlays tab of that drawer.
 The dashboard's default startup therefore still stays the chart over the map with no rail and no
 panel. They exist because the shape is where the defects live, and re-deriving it per
 fork is how two shells end up disagreeing. They live in `src/components/`
@@ -179,8 +182,8 @@ styled from the `App.css` classes named in §1.
 | `AppShell` | `AppShell.tsx` | the three-slot flex row (`rail` / `main` / `aside`), and the `position: relative` the drawer's edge grip anchors to | the view |
 | `NavRail` | `NavRail.tsx` | collapsible sidebar: 56 px icon column, expansion as an **overlay** that never reflows the canvas, `aria-current` for the active location, collapse-on-select | `entries` / `secondary` / `footer` (`ReactNode`) |
 | `ContextDrawer` | `ContextDrawer.tsx` | slide-over panel: `side` (`left` / `right`), `placement` (`flow` — in flow at width 0, the main column gives the width up — or `overlay` floating inside the positioned parent), `width` (`panel` 420/720 · `rail` 56 · `rail-expanded` 224 · `section` 320), `visibility: hidden` while closed, the edge grip as a **sibling**, optional back chevron, custom `header`, maximise/restore | `open` + `onOpenChange` + `title` + a `ReactNode` body (+ `side` / `placement` / `width` / `header` / `onBack`) |
-| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → section` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `section → rail → closed`, focus restoration, **eight wired sections (no stubs)** — Display (`SetupDisplaySection.tsx`: Day / Dusk / Night, brightness `Slider` with a 35% floor, Night no-op note and the `Alt+Shift+B` bailout shortcut; the scheme also sets the UI theme; the S-52 **display category** Base / Standard / Other with Base always drawn; the map-chrome **zoom-buttons switch** (`chart_zoom_controls`, moved here from the Settings window)), Depths (`SetupDepthsSection.tsx`: the **depth shading** 2 / 4 shades and the three **contour thresholds** shallow / safety / deep in metres as numeric drafts that commit on blur or Enter — the sounding **unit** lives in the Units section, not here), Text & Symbols (`SetupTextSymbolsSection.tsx`: the four **text groups** — important labels, feature and aid names, light descriptions, other text — and the **boundary style** Plain / Symbolized plus the point-symbol style, the latter a documented no-op), Chart Features (`SetupChartFeaturesSection.tsx`: the **Highlight safety fairways** `Toggle`; **Show maritime boundaries** and **Show restricted areas**; **Show cautionary notes**, **Show seabed features** and **Show data accuracy notes**; the independent **Show cables** / **Show pipelines** switches and **Allow utilities in Display Base**; **Full light-sector lines** — five labelled `ToggleList` groups, with a hint that the switches gate geometry only while `mud` / `sand` / `clay` labels stay under `text_other`), Charts (`SetupChartsSection.tsx`: the archive record rows incl. the inventory `Kind`, the coverage sentence, the scale lock, `Chart catalog…`, `Install chart archive file…` and `Return to chart`, the **catalog staleness** threshold (`chart_stale_after_days`, a numeric draft that commits on blur or Enter) and the automatic **ENC conversion** switch (`chart_conversion_auto`) — both moved here from the Settings window — and the **Overlays** group — one compact row per specialty-overlay adapter (`chartOverlays.ts`: BOEM lease blocks, USACE survey), a disabled `… — not installed` row until an archive of its kind is installed, otherwise a `Show …` visibility switch), Units (`SetupUnitsSection.tsx`: **the single Units surface** — the four active chart units first (`Distance`, `Depth & soundings`, `Speed` as compact `Toggle` rows titled with the setting and the **value in effect** in the `state` slot — `Distance (nm)` / `Distance (km)`, `Depth & soundings (m)` / `(ft)`, `Speed (kt)` / `(km/h)` — and `Round soundings` as a plain `Toggle`), then the eleven **saved-for-future-readouts** preferences as interactive controls under that heading — nine `Toggle` rows titled `<Setting> (<active value>)`: `units_height` (`Height (m)` / `Height (ft)`), `units_temperature` (`Temperature (°C)` / `(°F)`), `units_pressure` (`Pressure (hPa)` / `(inHg)`), `units_fuel` (`Fuel volume (L)` / `(gal)`), `date_format` (`Date format (ISO)` / `(US)`), `time_format` (`Time format (24h)` / `(AM/PM)`), `time_zone` (`Time zone (Local)` / `(UTC)`), `bearing_mode` (`Bearings (True)` / `(Magnetic)`), `sailing_calc` (`Sailing (Rhumb line)` / `(Great circle)`) — each with both options in the `ⓘ` popover, and `units_wind_speed` / `position_format` as `Combobox` selects — with one note stating they are saved in settings and nothing consumes them yet; **control shape: two options → `Toggle`, three or more → `Combobox`** — no radio row), Tides & Currents (`SetupTidesCurrentsSection.tsx`: an **honest stub** — the persisted `show_tide_stations` / `show_current_stations` switches and the `tide_current_source` row, with "no tide or current data source is configured" copy; no feed is wired so nothing is drawn) and Workspace (`SetupWorkspaceSection.tsx`: the Settings / Vessel / Support / About / Documentation shortcuts the retired top header bar used to hold); WRT Settings and the Vessel Setup stub were trimmed in Phase 12. **Compact rows:** a drawer `Toggle` carries its title only, and the verbose class-list copy sits in a `ⓘ` `Popover` (`SetupInfoPopover`, `triggerMode="hover"` — opens on hover *or* keyboard focus, Escape closes and returns focus) handed to `Toggle`'s `info` slot, which renders it as a **sibling** of the row's `<label>` (a button nested in a label would be activated together with the switch); `check:telemetry` fails a drawer section that keeps an inline `description` on a toggle | `display` + `onDisplayChange` + `stylePreset` / `onStylePresetChange` (`ChartPreset`: display category, depth shading, contour thresholds, sounding unit/rounding and the mariner toggles — owned by `App.tsx`, derived from the persisted settings record) + `units` (`SetupUnits`: the four active unit preferences, the eleven reserved placeholders and their change handlers) + `tides` (`SetupTidesCurrents`: the two stub switches, the persisted source and their two change handlers) + `chart` (`SetupChartArchive`: active archive, active kind, reason, coverage, busy, `onInstall`, `onOpenCatalog`, `onReturnToChart`, the scale lock, the catalog staleness threshold and the automatic-conversion switch with their writers, the resolved `overlays` and `onOverlayVisibilityChange`) + `workspace` (`SetupWorkspaceActions`: `onOpenSettings`, `onOpenDocs`) + `zoomControls` / `onZoomControlsChange` (the Display section's map-chrome switch) — `ChartDisplay` is owned by `App.tsx` (persisted in `AppSettings`, deriving the UI theme), the archive state stays owned by `ChartView` |
-| `ChartCatalogModal` | `ChartCatalogModal.tsx` | **mounted by `ChartView`** (a `Modal size="lg"` opened from the Charts section, backdrop z-index 8000 above the drawer's 500): catalog-first chart management v1 — manifest import, region / scale band / install status / current-map-view / stale-only filters, multi-select with "Select all shown", an explicit **Review selection** dry-run summary (count, approximate size with unknown counts, overwrites, already installed, blocked) and the installed-archives list with `Use`; facts are plain text, `Badge` only for `Stale` / `Update available` / `Not installable`, `Spinner` for in-flight work (never `Progress`), and no timer — nothing refreshes in the background | `open` + `onClose` + `staleAfterDays` + `installed` + `captureViewBounds`; the catalog itself is read/written through `src/chart.ts` |
+| `SetupDrawer` | `SetupDrawer.tsx` | **mounted on the chart surface** (`ChartView`, inside `.chart-view__map-frame`, a sibling of the MapLibre container): the left floating setup drawer — 3-state `closed → rail (icons \| expanded) → module` with `returnRailMode`, a pointer-captured left-edge handle (8 px drag threshold so clicks stay crisp), `Esc` ladder `module → rail → closed`, focus restoration, **five top-level modules** — `Charts` (default), `Voyage Planning`, `Hydro & Met`, `Vessel & Resources`, `Help & Support` — where `Charts` opens **four simulated tabs** (sub-tab cap 4–5: a further concern joins a tab behind a hairline `setup-drawer__divider` before another tab is added; a real `role="tablist"` with roving tabindex and `ArrowLeft` / `ArrowRight` / `Home` / `End`; the selected tile is the teal `--tab-active-bg` fill with `--tab-active-fg` white copy driven by `aria-selected` (no `active` prop), unselected tiles keep the `--tab-border` rim with a raised hover): **Display** (`SetupDisplaySection.tsx`: Day / Dusk / Night, brightness `Slider` with a 35% floor, Night no-op note and the `Alt+Shift+B` bailout shortcut; the scheme also sets the UI theme; the S-52 **display category** Base / Standard / Other with Base always drawn; the map-chrome **zoom-buttons switch** (`chart_zoom_controls`, moved here from the Settings window)), **Depths & Bathymetry** (`SetupDepthsSection.tsx`: a state-titled **depth shading** `Toggle` — `Depth shading (4 shades)` — and the three **contour thresholds** shallow / safety / deep in metres as numeric drafts that commit on blur or Enter, explanations in each field's `help` disclosure — the sounding **unit** lives in the Units surface, not here), **Features & Symbols** — `SetupTextSymbolsSection.tsx` (the four **text groups** — important labels, feature and aid names, light descriptions, other text — and the state-titled **Boundary style** / **Point symbol style** `Toggle` rows, never radios, the latter a documented no-op) above `SetupChartFeaturesSection.tsx`: the **Highlight safety fairways** `Toggle`; **Show maritime boundaries** and **Show restricted areas**; **Show cautionary notes**, **Show seabed features** and **Show data accuracy notes**; the independent **Show cables** / **Show pipelines** switches and **Allow utilities in Display Base**; **Full light-sector lines** — five labelled `ToggleList` groups, with a hint that the switches gate geometry only while `mud` / `sand` / `clay` labels stay under `text_other`), **Catalog & Overlays** (`SetupChartsSection.tsx`: the archive actions first — `Chart catalog…`, `Install chart archive file…`, `Return to chart` — then the active chart with its full record (incl. the inventory `Kind`) behind the row's `ⓘ` disclosure, the coverage sentence, the scale lock, the **catalog staleness** threshold (`chart_stale_after_days`, a numeric draft that commits on blur or Enter) and the automatic **ENC conversion** switch (`chart_conversion_auto`) — both moved here from the Settings window — and the **Overlays** group — one compact row per specialty-overlay adapter (`chartOverlays.ts`: BOEM lease blocks, USACE survey), a disabled `… — not installed` row until an archive of its kind is installed, otherwise a `Show …` visibility switch), **Vessel & Resources** → Units (`SetupUnitsSection.tsx`: **the single Units surface** — the four active chart units first (`Distance`, `Depth & soundings`, `Speed` as compact `Toggle` rows titled with the setting and the **value in effect** in the `state` slot — `Distance (nm)` / `Distance (km)`, `Depth & soundings (m)` / `(ft)`, `Speed (kt)` / `(km/h)` — and `Round soundings` as a plain `Toggle`), then the eleven **saved-for-future-readouts** preferences as interactive controls under that heading — nine `Toggle` rows titled `<Setting> (<active value>)`: `units_height` (`Height (m)` / `Height (ft)`), `units_temperature` (`Temperature (°C)` / `(°F)`), `units_pressure` (`Pressure (hPa)` / `(inHg)`), `units_fuel` (`Fuel volume (L)` / `(gal)`), `date_format` (`Date format (ISO)` / `(US)`), `time_format` (`Time format (24h)` / `(AM/PM)`), `time_zone` (`Time zone (Local)` / `(UTC)`), `bearing_mode` (`Bearings (True)` / `(Magnetic)`), `sailing_calc` (`Sailing (Rhumb line)` / `(Great circle)`) — each with both options in the `ⓘ` popover, and `units_wind_speed` / `position_format` as `Combobox` selects — with one note stating they are saved in settings and nothing consumes them yet (the unit-list explanation — value in parentheses, the depth unit's chart-label conversion, the Settings-window pointer — is the group label's `ⓘ` disclosure, not a paragraph); **control shape: two options → `Toggle`, three or more → `Combobox`** — no radio row), **Hydro & Met** → Tides & Currents (`SetupTidesCurrentsSection.tsx`: an **honest stub** — the persisted `show_tide_stations` / `show_current_stations` switches and the `tide_current_source` row, with "no tide or current data source is configured" copy; no feed is wired so nothing is drawn) and **Help & Support** → Workspace (`SetupWorkspaceSection.tsx`: the Settings / Vessel / Support / About / Documentation shortcuts the retired top header bar used to hold), with **Voyage Planning** → `SetupPlaceholderSection` (an honest "Not built yet" placeholder) and Vessel Setup opening in the Settings window (Setup → Vessel). A WRT Settings stub was trimmed in Phase 12. **Compact rows:** a drawer `Toggle` carries its title only, and the verbose class-list copy sits in a `ⓘ` `Popover` (`SetupInfoPopover`, `triggerMode="hover"` — opens on hover *or* keyboard focus, Escape closes and returns focus) handed to `Toggle`'s `info` slot, which renders it as a **sibling** of the row's `<label>` (a button nested in a label would be activated together with the switch); `check:telemetry` fails a drawer section that keeps an inline `description` on a toggle | `display` + `onDisplayChange` + `stylePreset` / `onStylePresetChange` (`ChartPreset`: display category, depth shading, contour thresholds, sounding unit/rounding and the mariner toggles — owned by `App.tsx`, derived from the persisted settings record) + `units` (`SetupUnits`: the four active unit preferences, the eleven reserved placeholders and their change handlers) + `tides` (`SetupTidesCurrents`: the two stub switches, the persisted source and their two change handlers) + `chart` (`SetupChartArchive`: active archive, active kind, reason, coverage, busy, `onInstall`, `onOpenCatalog`, `onReturnToChart`, the scale lock, the catalog staleness threshold and the automatic-conversion switch with their writers, the resolved `overlays` and `onOverlayVisibilityChange`) + `workspace` (`SetupWorkspaceActions`: `onOpenSettings`, `onOpenDocs`) + `zoomControls` / `onZoomControlsChange` (the Display section's map-chrome switch) — `ChartDisplay` is owned by `App.tsx` (persisted in `AppSettings`, deriving the UI theme), the archive state stays owned by `ChartView` |
+| `ChartCatalogModal` | `ChartCatalogModal.tsx` | **mounted by `ChartView`** (a `Modal size="lg"` opened from the Charts → Catalog & Overlays tab, backdrop z-index 8000 above the drawer's 500): catalog-first chart management v1 — manifest import, region / scale band / install status / current-map-view / stale-only filters, multi-select with "Select all shown", an explicit **Review selection** dry-run summary (count, approximate size with unknown counts, overwrites, already installed, blocked) and the installed-archives list with `Use`; facts are plain text, `Badge` only for `Stale` / `Update available` / `Not installable`, `Spinner` for in-flight work (never `Progress`), and no timer — nothing refreshes in the background | `open` + `onClose` + `staleAfterDays` + `installed` + `captureViewBounds`; the catalog itself is read/written through `src/chart.ts` |
 | `FormModal` | `FormModal.tsx` | the create/edit dialog shape: a real `<form>`, ghost-Cancel / primary-Submit footer, `busy`, **one** danger `Toast`, and it stays open on refusal | `onSubmit` + `busy` + `failure` |
 | `AuthForm` | `AuthForm.tsx` | identifier + secret, one primary action, the secret cleared on submit whichever way the attempt went | `onSubmit` — verification stays behind the bridge |
 | `ProfileAvatar` | `ProfileAvatar.tsx` | the initials-or-picture disc (`contain`, never `cover`) | `avatar` + `fallbackName` |
@@ -316,11 +319,84 @@ this section: the fixed-width formatting, the 1-2-5 × 10ⁿ nautical-bar maths 
 `pointer-events: none` / `--chart-*` chrome in `App.css` (HUD capsule, frameless ruler with its
 bold label + halo, the full-bleed map container, the status-bar telemetry divider/lamp); the
 `ResizeObserver` / segment / bailout wiring, the notices overlay and the persisted-display
-wiring in `ChartView.tsx`; the wired Display, Depths, Charts and Workspace sections; the retired header
+wiring in `ChartView.tsx`; the wired Display, Depths & Bathymetry, Features & Symbols, Catalog & Overlays, Tides & Currents, Units and Workspace sections and the rail / tab-strip contract (five modules, four Charts tabs, the `setup-drawer__divider` between concerns, the placeholder module); the retired header
 (`app__topbar` absent, `App.tsx` passes the display state and workspace callbacks); and the
 `Badge`-for-warnings rule across `chartStatusTelemetry`, `ChartView.tsx` and `AppStatusBar.tsx`.
 `scripts/check-chart-palette.mjs` (`npm run check:palette`) also checks the scheme → theme pair on
-both sides (TypeScript `themeForScheme` and Rust `theme_for_scheme`).
+both sides (TypeScript `themeForScheme` and Rust `theme_for_scheme`). The submenu-tab tokens and
+rules of §8 are measured by the same gate: `--tab-active-bg` / `--tab-active-fg` / `--tab-border`
+declared in both the dark `:root` and the light remap, white-on-teal ≥ 4.5:1, the tile ≥ 3:1 on its
+card, the unselected rim ≥ 3:1 on its card, a teal hue check, and the three
+`.ui-btn.setup-drawer__tab` rules reading those tokens only (no raw colour, no `[data-theme]`
+branch).
+
+## 8. Navigation & Drawer Layout Standard
+
+**Three-surface model — no 4-border ECDIS chrome.** Navigation is three surfaces, and each surface
+appears only when it has something to say:
+
+1. **Persistent left navigation rail + expandable drawer** — opened via the left-edge handle
+   (`SetupDrawer`: `closed → rail (icons | expanded) → module`, a pointer-captured edge grip, the
+   `Esc` ladder `module → rail → closed`). The rail carries the top-level modules and their
+   configuration.
+2. **Context-sensitive dismissible floating/dockable toolbar** — shown **only** when an active
+   tool/mode demands it: `×` / `Esc` to dismiss, a dock toggle to park it. *(Reserved: no active
+   chart tool exists in this build, so nothing mounts it yet.)*
+3. **Right-click context menu** — spatial, cursor-anchored actions (inspecting the clicked chart
+   tile/object at the current zoom). **Reserved/deferred**; it is the future home of Chart
+   Properties / metadata, which is therefore **not** drawer chrome (see control ergonomics below).
+
+**Top-level menu tree** (`SETUP_MODULES`, in rail order):
+
+| Module | Status | What it owns |
+| --- | --- | --- |
+| `Charts` | **Default, active** | The four simulated tabs below. |
+| `Voyage Planning` | Placeholder | Routes, waypoints and passage tools — an honest "Not built yet" panel. |
+| `Hydro & Met` | Placeholder | Tides, currents and met feeds — mounts the Tides & Currents stub. |
+| `Vessel & Resources` | Placeholder | Vessel Setup, Fuel Consumption and the **global Units** surface (the single Units surface). |
+| `Help & Support` | Placeholder | Workspace actions: Settings, Vessel settings, Support, About, Documentation. |
+
+**Drawer sub-tab cap.** A top-level drawer carries a maximum of **4–5 simulated tabs**
+(`role="tablist"`, roving tabindex, `ArrowLeft` / `ArrowRight` / `Home` / `End`, an
+`aria-labelledby` `role="tabpanel"`). `Charts` is exactly four: `Display`,
+`Depths & Bathymetry`, `Features & Symbols`, `Catalog & Overlays`. A further concern joins a
+tab **behind a subtle section divider** (`setup-drawer__divider` — a hairline) before a new tab is
+added.
+
+**Submenu / Segmented Tab Selection Standard**
+- **Affordance:** an unselected tab is a tile with a subtle border/outline (`--tab-border`, ≥ 3:1 on
+  the card so it reads as a control) and a clear hover state (`--surface-raised` fill,
+  `--border-strong` rim, `--text` ink) — clickability is obvious without heavy chrome.
+- **Active state:** the selected tab (`aria-selected="true"`) is a high-contrast **teal** tile
+  (`--tab-active-bg`) with **white** text (`--tab-active-fg`) and the global `:focus-visible`
+  outline. The tokens are semantic and remapped in the light theme, so Day / Dusk / Night all get
+  the same measured pair. **Teal, never `--accent`** — the operational blue belongs to the toggle
+  switches and primary buttons, and a blue tab would read as one of them.
+- **Mechanics:** the tab is the curated `Button` (`variant="ghost"`, `role="tab"`) with the
+  `.ui-btn.setup-drawer__tab` face in `App.css` (the compound selector outranks `.ui-btn--ghost`);
+  the `active` prop is deliberately **not** passed (it would add the blue `ui-btn--active` ghost
+  state), because `aria-selected` is both the semantics and the styling hook.
+
+**Control ergonomics**
+- **Toggle switches for binary / two-choice options** — a two-option choice is a `Toggle` row, not
+  a radio row; when the choice is not pure On/Off the label states the value in effect (the
+  `Toggle` `state` slot: `Depth shading (4 shades)`, `Boundary style (Symbolized)`,
+  `Point symbol style (Paper chart)`, `Distance (km)`, `Date format (ISO)`). Three or more options
+  are a `Combobox` select (a `RadioGroup` only where a radio row is genuinely the right control).
+- **Explanations behind `ⓘ`** — row explanations live in `SetupInfoPopover` (the `Toggle` `info`
+  slot / the field's `help` disclosure), never an inline paragraph under the title, so a tab reads
+  as titles and value states.
+- **Actions separate from state** — e.g. `Catalog & Overlays`: the archive actions (`Chart
+  catalog…`, `Return to chart`, `Install chart archive file…`) sit at the top, above a hairline
+  divider, and the state (the active chart row, the scale lock, the catalog / ENC preferences, the
+  overlay rows) sits below it, each concern separated by a divider.
+- **Chart Properties / metadata stay out of the drawer** — the archive's record is an on-demand
+  `ⓘ` disclosure interim today and the reserved right-click context menu is its permanent home;
+  a drawer never grows a static description block of record metadata.
+
+`npm run check:telemetry` enforces the mechanical half (§7 paragraph above): the module tree and
+its order, the four-tab cap and routing, `aria-selected` as the tab's state hook, the `--tab-*`
+tokens and their measured contrast, and the actions-before-state / explanation-in-`ⓘ` rules.
 
 ## Enforcement Checklist (pre-flight for any UI change)
 - [ ] No raw styled `<button>` / `<input>` / `<select>` / dialog / card added to a view.
@@ -343,6 +419,14 @@ both sides (TypeScript `themeForScheme` and Rust `theme_for_scheme`).
       readouts use `font-variant-numeric: tabular-nums` in fixed slots; a map-overlay HUD is
       `pointer-events: none`, edge-inset, `aria-hidden` and rAF-coalesced; status-bar / HUD chrome
       reads theme or `--chart-*` tokens only.
+- [ ] Navigation & drawer layout (§8): the three-surface model respected (no 4-border ECDIS chrome);
+      a top-level drawer carries at most 4–5 simulated tabs (`role="tablist"`), and a further
+      concern joins a tab behind a hairline divider before another tab is added; two-choice options
+      are state-titled `Toggle` rows, explanations sit behind `ⓘ`, actions are separated from state,
+      and Chart Properties / metadata stay out of the drawer (reserved for the context menu).
+- [ ] Submenu tab selection (§8): unselected tabs keep the `--tab-border` rim and a clear hover
+      state; the selected tab is the teal `--tab-active-bg` tile with `--tab-active-fg` white text
+      (never `--accent`), driven by `aria-selected` — no raw colour, no `[data-theme]` branch.
 - [ ] `npx tsc --noEmit`, `npm run check:telemetry` (chart telemetry surfaced) and `npm run build`
       pass; visual check through `npm run tauri dev`.
 
@@ -355,4 +439,6 @@ both sides (TypeScript `themeForScheme` and Rust `theme_for_scheme`).
 - `memory-bank/decisionLog.md` — `[2026-12-06] VCN Reusable-Module Port (Rules 11–12, skills, shell)`
   (the reserved §4b vocabulary and the §4c settings structure).
 - `memory-bank/decisionLog.md` — `[2026-12-18] Instrument-Panel & Telemetry Conventions (Rule 7 §7)`.
+- `memory-bank/decisionLog.md` — `[2026-12-25] Navigation & Drawer Layout Standard (Module Rail, Charts Tab Cap, Control Ergonomics)`.
+- `memory-bank/decisionLog.md` — `[2026-12-25] Navigation Polish: Teal Submenu Tabs, Tab Tokens and Units Disclosure` (§8 tab tokens, measured contrast, units explanation behind `ⓘ`).
 - `memory-bank/progress.md` — verified gates for the token sheet and component base.

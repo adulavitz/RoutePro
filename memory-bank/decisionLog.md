@@ -4242,3 +4242,104 @@
   `check:catalog`, `check:telemetry`, `check:symbols`, `check:settings` OK; `git diff --check` clean.
 - **Not verified (owed, unchanged):** live `npm run tauri:dev` sweep with
   `CHART_FLASH_TRACE_ENABLED = true`; `npm run tauri build`.
+
+## [2026-12-25] Navigation & Drawer Layout Standard (Module Rail, Charts Tab Cap, Control Ergonomics)
+
+- **Decision:** The chart's setup drawer is the application's one navigation surface (surface 1 of
+  a three-surface model). Its rail carries the **top-level module tree** — `Charts` (default and
+  first), `Voyage Planning`, `Hydro & Met`, `Vessel & Resources`, `Help & Support` — and every
+  module that is not built yet opens `SetupPlaceholderSection` (an honest "Not built yet" panel)
+  rather than a blank drawer or an invented control. `Hydro & Met` mounts the existing
+  `SetupTidesCurrentsSection` stub, `Vessel & Resources` mounts the single `SetupUnitsSection`
+  surface, `Help & Support` mounts the workspace actions and `Voyage Planning` is the placeholder.
+- **Decision:** `Charts` opens a **simulated tab strip capped at 4–5 tabs** — `Display`,
+  `Depths & Bathymetry`, `Features & Symbols`, `Catalog & Overlays` — built as a real
+  `role="tablist"` (roving tabindex, `ArrowLeft` / `ArrowRight` / `Home` / `End`,
+  `aria-labelledby` panel). `Features & Symbols` merges the two former sections
+  (`SetupTextSymbolsSection` above `SetupChartFeaturesSection`) behind the hairline
+  `setup-drawer__divider`; a further concern joins a tab behind that divider before another tab
+  is added.
+- **Rationale:** Eight flat rail entries made the drawer hard to scan and left no room for the
+  modules the product is heading toward; a module tree plus a four-tab Charts drawer gives each
+  concern a predictable home without adding 4-border ECDIS chrome.
+- **Decision (surfaces 2 & 3):** the context-sensitive tool toolbar and the right-click context
+  menu (the reserved home for chart properties) are documented but **not built** — no active chart
+  tool exists, and the archive's property record moved from static definition rows into the
+  active-chart row's `ⓘ` disclosure (`archiveRecord`) as the on-demand interim.
+- **Decision (control ergonomics):** two-choice options are state-titled `Toggle` rows —
+  `Depth shading (4 shades)`, `Boundary style (Symbolized)`, `Point symbol style (Paper chart)` —
+  never radio rows; explanations live in the row's `ⓘ` `SetupInfoPopover` or the field's `help`
+  disclosure; `Catalog & Overlays` puts the three archive actions at the top and the state below a
+  divider.
+- **Verification:** `tsc` 0; `check:telemetry` (new module-tree / tab-cap / routing / ergonomics
+  assertions), `check:view` 436, `check:display` 385, `check:catalog`, `check:palette`,
+  `check:symbols`, `check:settings`, `check:tokens` 158/4 OK; `npm run build` exit 0.
+  **Not verified:** live `npm run tauri:dev` visual pass, `npm run tauri build`.
+
+## [2026-12-25] Navigation Polish: Teal Submenu Tabs, Tab Tokens and Units Disclosure
+
+- **Decision (submenu tab standard):** a submenu / segmented tab is the curated `Button`
+  (`variant="ghost"`, `role="tab"`) wearing the `.ui-btn.setup-drawer__tab` face in `App.css`. An
+  unselected tab keeps a subtle `--tab-border` rim (≥ 3:1 on the card) and a clear hover
+  (`--surface-raised` fill, `--border-strong` rim, `--text` ink); the selected tab
+  (`aria-selected="true"`) is a high-contrast **teal** tile — `--tab-active-bg: #0e8177`, white
+  `--tab-active-fg: #ffffff` — never `--accent`, which belongs to the toggle switches and primary
+  buttons (a blue tab would read as one of them). The `active` prop is deliberately not passed:
+  `ui-btn--active` (the blue ghost state) would outrank the tab rule; `aria-selected` is both the
+  semantics and the styling hook. `text-wrap: balance` keeps a fallback two-line wrap tidy in the
+  2×2 grid at the 320 px reading width.
+- **Decision (tokens):** `--tab-active-bg`, `--tab-active-fg` and `--tab-border` join
+  `src/styles/theme.css` in the dark `:root` and the `[data-theme="light"]` remap (mirrored into
+  `docs-site/src/css/tokens.css`; `check:tokens` 164 declarations / 4 blocks), so Day / Dusk / Night
+  reach the same measured pair through the theme. Measured: white on `#0e8177` 4.75:1 (AA for the
+  11 px label); tile on the dark card 3.08:1, on the light card 4.75:1; unselected rim 3.13:1
+  (`#62768c`) on dark, 3.44:1 (`#7b8ca1`) on light. `check:telemetry` asserts the tokens, the teal
+  hue, those three contrast pairs, the three tab rules reading tokens only, no `[data-theme]`
+  branch and no `active={selected}` in the drawer.
+- **Decision (units explanation):** the inline paragraph between `Round soundings` and "Saved for
+  future readouts" folded into a `Units` group-label `ⓘ` disclosure (`SetupUnitsSection`), so the
+  module reads as a label, titles and value states; the "saved in settings, nothing consumes them
+  yet" note stays.
+- **Rules / skills:** `ui-standards.md` gains **§8 Navigation & Drawer Layout Standard** (three
+  surfaces — no 4-border ECDIS chrome; the five-module tree; the 4–5-tab cap with a hairline
+  divider; the submenu tab standard; control ergonomics — toggles for two-choice options, `ⓘ`
+  explanations, actions separate from state, Chart Properties out of the drawer), the token-table
+  rows and the enforcement-checklist items. The same rules are condensed into `MASTER_GUARDRAILS`
+  Rule 7 and `tauri-standards` Rule 7 and mirrored into `.agent/skills/interface-design-and-review`
+  (core principles + repository section — the skill snapshot means it lands in a new session).
+- **Verification:** `tsc` 0; `check:tokens` 164/4; `check:telemetry`; `check:palette`;
+  `check:view` 436; `check:display` 385; `check:catalog`; `check:settings`; `check:symbols`;
+  `npm run build` exit 0 (bundle carries the `--tab-*` tokens and the tab rules).
+  **Not verified:** live `npm run tauri:dev` visual pass (tab wrap at 320 px, teal contrast in
+  WebView2 Day/Dusk/Night) and `npm run tauri build`.
+
+## [2026-12-25] Checkpoint: Navigation & Drawer Standard — ocr delegate Review Pass
+
+- **Decision:** the navigation/drawer change set was reviewed with Alibaba Open Code Review in
+  delegate mode (`ocr delegate preview --format json`, `ocr delegate rule --format json`): 23
+  changed files — 11 reviewable code/CSS files under the resolved rule groups (CSS: correctness /
+  security / performance / maintainability / tests; JS/TS: typos, dead code, duplicates, no `var`,
+  strict equality, no `any`, **no nested ternaries**, React hooks / inline components / inline
+  styles, XSS / injection) and 12 `.md` files excluded by the tool as `unsupported_ext` and
+  reviewed by hand. `src-tauri/Cargo.toml` carries no content diff (line-ending stat noise only)
+  and was left out of the staged set.
+- **Findings fixed (High):** two nested ternaries the resolved rule bans — `SetupDrawer.handleTabKeys`
+  (`step` / `next` chains) and the JSX `kicker` expression — rewritten as the pure module-scope
+  helpers `nextTabIndex(key, current, count): number | null` and
+  `drawerKicker(module, tab): string | undefined` (`if` returns; a single ternary remains for the
+  header subtitle).
+- **Findings fixed (Medium / Low):** `nextTabIndex` refuses a negative current index
+  (`current < 0 || count < 1`) instead of doing modular arithmetic on `-1`;
+  `check-chart-telemetry.mjs` guards a missing `export function SetupChartsSection(` before slicing
+  (previously `slice(-1)`); user-help `using-the-dashboard.md` now says *Return to chart* appears
+  "when the view is off the chart".
+- **Findings kept (documented):** `SETUP_MODULES.summary` stays for all five modules — a
+  documented module table, not an unread variable (two entries render as placeholder copy);
+  `chartsTabBody` is still computed before the module branch (element objects only, gate-anchored
+  name); `archiveRecord` keeps its pre-existing single ternary for the sounding datum.
+- **Verification (re-run after the fixes):** `tsc --noEmit` 0; `check:tokens` 164/4;
+  `check:telemetry`; `check:view` 436; `check:display` 385; `check:catalog`; `check:palette`;
+  `check:symbols`; `check:settings` 6; `npm run build` exit 0; `git diff --check` clean; a
+  nested-ternary scan of every added code line returns only single (split) ternaries.
+  **Not run:** `npm run tauri:dev` visual pass and `npm run tauri build` (no Rust change, so
+  `cargo test --lib` was not re-run).

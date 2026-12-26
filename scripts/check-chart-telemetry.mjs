@@ -32,7 +32,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { stripComments } from "./css-blocks.mjs";
+import { parseBlocks, stripComments } from "./css-blocks.mjs";
+import { contrastRatio } from "../src/chartPalette.ts";
 import {
   CHART_SCALE_MAX_SPAN_RATIO,
   CHART_SCALE_MIN_WIDTH_PX,
@@ -57,6 +58,7 @@ import {
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APP_CSS = path.join(REPO_ROOT, "src", "App.css");
+const THEME_CSS = path.join(REPO_ROOT, "src", "styles", "theme.css");
 const UI_CSS = path.join(REPO_ROOT, "src", "components", "ui", "ui.css");
 const CHART_VIEW = path.join(REPO_ROOT, "src", "components", "ChartView.tsx");
 const DISPLAY_SECTION = path.join(
@@ -535,6 +537,81 @@ if (/\[data-theme[^\]]*\]\s*\.ui-btn\.context-grip/.test(css)) {
   fail("the edge grip must not branch on [data-theme] — the light theme remaps the same tokens");
 }
 
+/* Submenu / segmented tab standard (Rule 7 navigation): the selected tab is a TEAL tile with white
+   copy driven by semantic tokens — `--tab-active-bg`, `--tab-active-fg`, `--tab-border` — declared
+   in the dark `:root` and the light remap (Day / Dusk / Night reach them through the theme), never
+   the operational blue (`--accent` belongs to the toggle switches and primary buttons).  The gate
+   measures the three pairs the standard promises: white label on the tile ≥ 4.5:1, the tile on its
+   card ≥ 3:1, and the unselected rim on its card ≥ 3:1 (so an unselected tab reads as a control). */
+const themeBlocks = parseBlocks(read(THEME_CSS), "theme.css");
+const TAB_TOKENS = ["--tab-active-bg", "--tab-active-fg", "--tab-border"];
+for (const selector of [":root", "[data-theme=light]"]) {
+  const themeBlock = themeBlocks.get(selector);
+  if (!themeBlock) {
+    fail(`theme.css must declare the ${selector} token block (submenu tab tokens)`);
+    continue;
+  }
+  for (const token of TAB_TOKENS) {
+    const value = themeBlock.get(token);
+    if (!value) {
+      fail(`theme.css ${selector} must declare ${token} — the submenu-tab standard's semantic token`);
+    } else if (!/^#[0-9a-f]{6}$/i.test(value)) {
+      fail(`${selector} ${token} must be a 6-digit hex colour (found "${value}")`);
+    }
+  }
+  const tabBg = themeBlock.get("--tab-active-bg");
+  const tabFg = themeBlock.get("--tab-active-fg");
+  const tabRim = themeBlock.get("--tab-border");
+  const tabCard = themeBlock.get("--surface-card");
+  const tabAccent = themeBlock.get("--accent");
+  if (!tabBg || !tabFg || !tabRim || !tabCard || !/^#[0-9a-f]{6}$/i.test(tabBg)) continue;
+  if (tabBg.toLowerCase() === (tabAccent ?? "").toLowerCase()) {
+    fail(
+      `${selector}: --tab-active-bg must be the teal tab fill, not --accent — blue belongs to toggle switches and primary buttons`,
+    );
+  }
+  const [tabR, tabG, tabB] = [1, 3, 5].map((index) => parseInt(tabBg.slice(index, index + 2), 16));
+  if (!(tabG > tabR && tabB > tabR && Math.abs(tabG - tabB) <= 40)) {
+    fail(`${selector}: --tab-active-bg ${tabBg} must be a teal tile (green-blue, both above red)`);
+  }
+  const tabLabel = contrastRatio(tabFg, tabBg);
+  if (tabLabel < 4.5) {
+    fail(
+      `${selector}: --tab-active-fg on --tab-active-bg is ${tabLabel.toFixed(2)}:1 — the active tab label must clear 4.5:1`,
+    );
+  }
+  const tabTile = contrastRatio(tabBg, tabCard);
+  if (tabTile < 3) {
+    fail(
+      `${selector}: --tab-active-bg on --surface-card is ${tabTile.toFixed(2)}:1 — the selected tile must clear 3:1`,
+    );
+  }
+  const tabBorder = contrastRatio(tabRim, tabCard);
+  if (tabBorder < 3) {
+    fail(
+      `${selector}: --tab-border on --surface-card is ${tabBorder.toFixed(2)}:1 — an unselected tab must read as a control (3:1)`,
+    );
+  }
+}
+const SETUP_TAB_HOVER = '.ui-btn.setup-drawer__tab:hover:not(:disabled):not([aria-selected="true"])';
+const SETUP_TAB_SELECTED = '.ui-btn.setup-drawer__tab[aria-selected="true"]';
+expectDecl(".ui-btn.setup-drawer__tab", "border-color: var(--tab-border);");
+expectDecl(".ui-btn.setup-drawer__tab", "color: var(--text-dim);");
+expectDecl(SETUP_TAB_HOVER, "background: var(--surface-raised);");
+expectDecl(SETUP_TAB_HOVER, "border-color: var(--border-strong);");
+expectDecl(SETUP_TAB_SELECTED, "background: var(--tab-active-bg);");
+expectDecl(SETUP_TAB_SELECTED, "border-color: var(--tab-active-bg);");
+expectDecl(SETUP_TAB_SELECTED, "color: var(--tab-active-fg);");
+for (const selector of [".ui-btn.setup-drawer__tab", SETUP_TAB_HOVER, SETUP_TAB_SELECTED]) {
+  const tabBody = ruleBody(selector);
+  if (tabBody !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(tabBody)) {
+    fail(`${selector} must read the --tab-* tokens only — no raw colour literal (Rule 7)`);
+  }
+}
+if (/\[data-theme[^\]]*\]\s*\.ui-btn\.setup-drawer__tab/.test(css)) {
+  fail("the submenu tab must not branch on [data-theme] — the light theme remaps the same tokens");
+}
+
 expectDecl(".chart-hud", "pointer-events: none;");
 expectDecl(".chart-hud", "inset-block-end: var(--space-3);");
 expectDecl(".chart-hud", "inset-inline-start: 50%;");
@@ -810,15 +887,28 @@ if (/<Toggle[\s\S]*?description=/.test(displaySection)) {
 const depthsSection = read(DEPTHS_SECTION);
 for (const needle of [
   "Depth shading",
-  "SHADE_OPTIONS",
+  "shadeLabel",
+  "state={`(${shadeLabel(preset.shades)})`}",
+  "checked={preset.shades === 4}",
   "shallow",
   "safety",
   "deep",
   "DEPTH_CONTOUR_LIMITS",
+  "SetupInfoPopover",
 ]) {
   if (!depthsSection.includes(needle)) {
     fail(`SetupDepthsSection.tsx must provide the depth controls (${needle})`);
   }
+}
+// Depth shading is a two-choice option: a state-titled Toggle row with its explanation behind the
+// `ⓘ` disclosure — never a radio row and never an inline paragraph.
+if (depthsSection.includes("RadioGroup")) {
+  fail("SetupDepthsSection.tsx must use a state-titled Toggle row for the 2/4-shade choice — no RadioGroup");
+}
+if (/<Toggle[\s\S]*?description=/.test(depthsSection) || /<Input[\s\S]*?hint=/.test(depthsSection)) {
+  fail(
+    "SetupDepthsSection.tsx must carry its explanations in the info popovers (Toggle info / Input help), not inline paragraphs",
+  );
 }
 // The sounding unit is set in the Units section only — the Depths section must not carry a
 // second `units_depth` control (single Units surface, Phase D Slice C).
@@ -896,19 +986,103 @@ for (const needle of ["depthLabelExpression", "usableDepthFilter", "DEPTH_VALUE_
 }
 
 const setupDrawer = read(SETUP_DRAWER);
-if (!setupDrawer.includes("SetupChartsSection")) {
-  fail("SetupDrawer.tsx must mount SetupChartsSection for the Charts section");
+// --- Navigation & drawer layout standard -------------------------------------------------------
+// One rail tree (five top-level modules, Charts first), a placeholder for every unwired module,
+// and — inside the Charts drawer — at most 4–5 simulated tabs, each routed to its section.
+const MODULE_LABELS = ["Charts", "Voyage Planning", "Hydro & Met", "Vessel & Resources", "Help & Support"];
+for (const label of MODULE_LABELS) {
+  if (!setupDrawer.includes(`label: "${label}"`)) {
+    fail(`SetupDrawer.tsx must carry the "${label}" module in SETUP_MODULES`);
+  }
 }
-if (!/activeSection\.id === "charts"/.test(setupDrawer)) {
-  fail("SetupDrawer.tsx must route the charts section to SetupChartsSection");
+const moduleLabelAt = MODULE_LABELS.map((label) => setupDrawer.indexOf(`label: "${label}"`));
+if (
+  moduleLabelAt.some((index) => index === -1) ||
+  moduleLabelAt.some((index, i) => i > 0 && index <= moduleLabelAt[i - 1])
+) {
+  fail(
+    "SetupDrawer.tsx must keep the module tree in order: Charts, Voyage Planning, Hydro & Met, Vessel & Resources, Help & Support",
+  );
 }
-const chartsEntryStart = setupDrawer.indexOf('id: "charts",');
-const chartsEntryEnd = chartsEntryStart === -1 ? -1 : setupDrawer.indexOf("},", chartsEntryStart);
-if (chartsEntryStart === -1 || chartsEntryEnd === -1) {
-  fail("SetupDrawer.tsx must keep the charts entry in SETUP_SECTIONS");
-} else if (setupDrawer.slice(chartsEntryStart, chartsEntryEnd).includes("stub:")) {
-  fail("the charts section must be wired — no stub text on its entry");
+for (const needle of [
+  "SETUP_MODULES",
+  "CHARTS_TABS",
+  'data-setup-module={entry.id}',
+  'role="group" aria-label="Setup modules"',
+  'role="tablist"',
+  'role="tab"',
+  'role="tabpanel"',
+  "aria-selected={selected}",
+  "aria-controls={TAB_PANEL_ID}",
+  "aria-labelledby={tabButtonId(state.tab)}",
+  "handleTabKeys",
+  "setup-drawer__divider",
+]) {
+  if (!setupDrawer.includes(needle)) {
+    fail(`SetupDrawer.tsx must provide the navigation / tab-strip contract (${needle})`);
+  }
 }
+const tabsStart = setupDrawer.indexOf("const CHARTS_TABS");
+const tabsEnd = tabsStart === -1 ? -1 : setupDrawer.indexOf("];", tabsStart);
+const tabsBlock = tabsStart === -1 || tabsEnd === -1 ? "" : setupDrawer.slice(tabsStart, tabsEnd);
+const tabIds = [...tabsBlock.matchAll(/id: "([a-z-]+)"/g)].map((match) => match[1]);
+if (tabIds.join(",") !== "display,depths,features,catalog") {
+  fail(
+    `SetupDrawer.tsx CHARTS_TABS must be display, depths, features, catalog (found ${tabIds.join(",") || "none"})`,
+  );
+}
+if (tabIds.length > 5) {
+  fail("SetupDrawer.tsx must cap a top-level drawer at 4–5 simulated tabs");
+}
+for (const label of ["Display", "Depths & Bathymetry", "Features & Symbols", "Catalog & Overlays"]) {
+  if (!tabsBlock.includes(`label: "${label}"`)) {
+    fail(`SetupDrawer.tsx must name the "${label}" Charts tab`);
+  }
+}
+for (const needle of [
+  'if (state.tab === "depths") {',
+  "<SetupDepthsSection preset={stylePreset}",
+  '} else if (state.tab === "features") {',
+  "<SetupTextSymbolsSection preset={stylePreset} onPresetChange={onStylePresetChange} />",
+  "<SetupChartFeaturesSection preset={stylePreset} onPresetChange={onStylePresetChange} />",
+  '} else if (state.tab === "catalog") {',
+  "chartsTabBody = <SetupChartsSection display={display} {...chart} />",
+  "<SetupDisplaySection",
+]) {
+  if (!setupDrawer.includes(needle)) {
+    fail(`SetupDrawer.tsx must route the Charts tabs to their sections (${needle})`);
+  }
+}
+for (const needle of [
+  '} else if (activeModule.id === "charts") {',
+  '} else if (activeModule.id === "voyage-planning") {',
+  '<SetupPlaceholderSection headline="Not built yet" detail={activeModule.summary} />',
+  '} else if (activeModule.id === "hydro-met") {',
+  "body = <SetupTidesCurrentsSection {...tides} />;",
+  '} else if (activeModule.id === "vessel-resources") {',
+  "<SetupUnitsSection {...units} />",
+  '} else if (activeModule.id === "help-support") {',
+  "body = <SetupWorkspaceSection {...workspace} />;",
+]) {
+  if (!setupDrawer.includes(needle)) {
+    fail(`SetupDrawer.tsx must route the module tree to its sections (${needle})`);
+  }
+}
+for (const trimmed of ['id: "wrt"', 'label: "WRT Settings"', 'id: "vessel"', 'label: "Vessel Setup"']) {
+  if (setupDrawer.includes(trimmed)) {
+    fail(`SetupDrawer.tsx must not carry the trimmed section entry ${trimmed}`);
+  }
+}
+// The selected tab's visual is the teal `[aria-selected="true"]` rule — the Button's `active` prop
+// would add the blue `ui-btn--active` ghost state (and outrank the tab rule), so it is banned here.
+if (setupDrawer.includes("active={selected}")) {
+  fail(
+    "SetupDrawer.tsx must mark the selected Charts tab with aria-selected only — `active` would add the blue ui-btn--active state instead of the teal tile",
+  );
+}
+// The Charts tab content: the actions sit at the top of `Catalog & Overlays` (actions separate
+// from state), the archive record is on-demand metadata behind the row's `ⓘ` disclosure, and the
+// catalog / ENC preferences the Settings window no longer carries live below the divider.
 const chartsSection = read(CHARTS_SECTION);
 for (const needle of [
   "Install chart archive file",
@@ -928,9 +1102,40 @@ for (const needle of [
   "Convert downloaded bundles automatically",
   "conversionAuto",
   "onConversionAutoChange",
+  // Actions separate from state; chart properties on demand (reserved for the context menu).
+  "setup-drawer__divider",
+  "function archiveRecord(",
+  'title="Chart properties"',
+  "detail={archiveRecord(active, activeKind, palette)}",
+  "on-demand metadata",
 ]) {
   if (!chartsSection.includes(needle)) {
     fail(`SetupChartsSection.tsx must provide ${needle}`);
+  }
+}
+const chartsFnAt = chartsSection.indexOf("export function SetupChartsSection(");
+if (chartsFnAt === -1) {
+  fail("SetupChartsSection.tsx must export SetupChartsSection — the actions-first order cannot be checked");
+} else {
+  const chartsBody = chartsSection.slice(chartsFnAt);
+  if (
+    chartsBody.indexOf("const actions = (") === -1 ||
+    chartsBody.indexOf("const actions = (") > chartsBody.indexOf('title="Scale lock"') ||
+    chartsBody.indexOf("{overlayRows(") <= chartsBody.indexOf("const actions = (")
+  ) {
+    fail(
+      "SetupChartsSection.tsx must put the archive actions at the top of the tab, above the state (Scale lock, Overlays)",
+    );
+  }
+}
+if (chartsSection.includes("The active archive is the one chart that owns")) {
+  // The scope note lives inside the `archiveRecord` disclosure now, so it must precede the helper's
+  // closing brace — an inline copy in the tab body would be the static description this standard retires.
+  const scopeAt = chartsSection.indexOf("The active archive is the one chart that owns");
+  const recordAt = chartsSection.indexOf("function archiveRecord(");
+  const recordEnd = chartsSection.indexOf("export interface SetupChartsSectionProps", recordAt);
+  if (recordAt === -1 || recordEnd === -1 || scopeAt < recordAt || scopeAt > recordEnd) {
+    fail("SetupChartsSection.tsx must keep the single-active-chart scope note inside the chart-properties disclosure");
   }
 }
 if (
@@ -942,17 +1147,6 @@ if (
   )
 ) {
   fail("SetupChartsSection.tsx must carry the automatic-conversion explanation in the info popover, not an inline description");
-}
-if (!setupDrawer.includes("SetupWorkspaceSection")) {
-  fail("SetupDrawer.tsx must mount SetupWorkspaceSection for the Workspace section");
-}
-if (!/activeSection\.id === "workspace"/.test(setupDrawer)) {
-  fail("SetupDrawer.tsx must route the workspace section to SetupWorkspaceSection");
-}
-for (const trimmed of ['id: "wrt"', 'label: "WRT Settings"', 'id: "vessel"', 'label: "Vessel Setup"']) {
-  if (setupDrawer.includes(trimmed)) {
-    fail(`SetupDrawer.tsx must not carry the trimmed section entry ${trimmed}`);
-  }
 }
 const workspaceSection = read(WORKSPACE_SECTION);
 for (const needle of [
@@ -969,24 +1163,13 @@ for (const needle of [
 
 /* Report --------------------------------------------------------------------- */
 
-if (!setupDrawer.includes("SetupDepthsSection")) {
-  fail("SetupDrawer.tsx must mount SetupDepthsSection for the Depths section");
-}
-if (!/activeSection\.id === "depths"/.test(setupDrawer)) {
-  fail("SetupDrawer.tsx must route the depths section to SetupDepthsSection");
-}
-const depthsEntryStart = setupDrawer.indexOf('id: "depths",');
-const depthsEntryEnd = depthsEntryStart === -1 ? -1 : setupDrawer.indexOf("},", depthsEntryStart);
-if (depthsEntryStart === -1 || depthsEntryEnd === -1) {
-  fail("SetupDrawer.tsx must keep the depths entry in SETUP_SECTIONS");
-} else if (setupDrawer.slice(depthsEntryStart, depthsEntryEnd).includes("stub:")) {
-  fail("the depths section must be wired — no stub text on its entry");
-}
+// The Depths tab (SetupDepthsSection) content controls were asserted above; the drawer routes it
+// as the `depths` Charts tab (asserted with the tab strip).
 
-// The mariner toggles: the Text & Symbols section is wired (text groups + boundary / symbol style)
-// and the Chart Features section carries the fairway highlight, the two independent cable /
-// pipeline switches, the Display Base utility override and the full-sector-line no-op.  Cables and
-// pipelines are two separate, labelled switches; the no-op toggle says so in its copy.
+// The mariner toggles: the Text & Symbols half of the Features & Symbols tab is wired (text groups
+// + boundary / symbol style as state-titled Toggle rows — no radio row) and the Chart Features
+// half carries the fairway highlight, the two independent cable / pipeline switches, the Display
+// Base utility override and the full-sector-line no-op.
 const textSymbolsSection = read(TEXT_SYMBOLS_SECTION);
 for (const needle of [
   "Feature and aid names",
@@ -1000,10 +1183,20 @@ for (const needle of [
   "no-op",
   "ToggleList",
   "SetupInfoPopover",
+  // Two-choice options are state-titled Toggle rows, never radio rows:
+  "BOUNDARY_STATE",
+  "POINT_SYMBOL_STATE",
+  "state={`(${BOUNDARY_STATE[toggles.boundaryStyle]})`}",
+  "state={`(${POINT_SYMBOL_STATE[toggles.pointSymbolStyle]})`}",
+  "checked={toggles.boundaryStyle === \"symbolized\"}",
+  "checked={toggles.pointSymbolStyle === \"paper_chart\"}",
 ]) {
   if (!textSymbolsSection.includes(needle)) {
     fail(`SetupTextSymbolsSection.tsx must provide the mariner text/symbol controls (${needle})`);
   }
+}
+if (textSymbolsSection.includes("RadioGroup")) {
+  fail("SetupTextSymbolsSection.tsx must use state-titled Toggle rows for the two-choice styles — no RadioGroup");
 }
 // The compact-row rule: a drawer toggle carries its explanation in the `info` slot, never as an
 // inline `description` paragraph, so the section reads as titles.
@@ -1011,20 +1204,6 @@ if (/<Toggle[\s\S]*?description=/.test(textSymbolsSection)) {
   fail(
     "SetupTextSymbolsSection.tsx must carry toggle explanations in the info popover, not an inline description",
   );
-}
-if (!setupDrawer.includes("SetupTextSymbolsSection")) {
-  fail("SetupDrawer.tsx must mount SetupTextSymbolsSection for the Text & Symbols section");
-}
-if (!/activeSection\.id === "text-symbols"/.test(setupDrawer)) {
-  fail("SetupDrawer.tsx must route the text-symbols section to SetupTextSymbolsSection");
-}
-const textSymbolsEntryStart = setupDrawer.indexOf('id: "text-symbols",');
-const textSymbolsEntryEnd =
-  textSymbolsEntryStart === -1 ? -1 : setupDrawer.indexOf("},", textSymbolsEntryStart);
-if (textSymbolsEntryStart === -1 || textSymbolsEntryEnd === -1) {
-  fail("SetupDrawer.tsx must keep the text-symbols entry in SETUP_SECTIONS");
-} else if (setupDrawer.slice(textSymbolsEntryStart, textSymbolsEntryEnd).includes("stub:")) {
-  fail("the text-symbols section must be wired — no stub text on its entry");
 }
 // The Chart Features section owns the chart-content switches: the safety-fairway highlight, the
 // two independent cable / pipeline switches, the Display Base utility override and the sector-line
@@ -1073,30 +1252,16 @@ if (!/<code>text_other<\/code>/.test(featuresSection)) {
     "SetupChartFeaturesSection.tsx must name text_other as the home of the mud / sand / clay seabed labels",
   );
 }
-if (!setupDrawer.includes("SetupChartFeaturesSection")) {
-  fail("SetupDrawer.tsx must mount SetupChartFeaturesSection for the Chart Features section");
-}
-if (!/activeSection\.id === "chart-features"/.test(setupDrawer)) {
-  fail("SetupDrawer.tsx must route the chart-features section to SetupChartFeaturesSection");
-}
-const featuresEntryStart = setupDrawer.indexOf('id: "chart-features",');
-const featuresEntryEnd =
-  featuresEntryStart === -1 ? -1 : setupDrawer.indexOf("},", featuresEntryStart);
-if (featuresEntryStart === -1 || featuresEntryEnd === -1) {
-  fail("SetupDrawer.tsx must keep the chart-features entry in SETUP_SECTIONS");
-} else if (setupDrawer.slice(featuresEntryStart, featuresEntryEnd).includes("stub:")) {
-  fail("the chart-features section must be wired — no stub text on its entry");
-}
 for (const needle of ["Show cables", "Show pipelines", "Full light-sector lines"]) {
   if (chartsSection.includes(needle)) {
     fail(
-      `SetupChartsSection.tsx must not carry the chart-feature toggle "${needle}" — the archive record and the display toggles are separate sections`,
+      `SetupChartsSection.tsx must not carry the chart-feature toggle "${needle}" — the archive record and the display toggles are separate concerns (Features & Symbols tab)`,
     );
   }
 }
 
-// The Tides & Currents section is an honest stub: no tide or current feed is wired, so the section
-// must state that in plain text beside the two persisted switches, and the drawer must mount it.
+// The Tides & Currents section is an honest stub inside the `Hydro & Met` module: no tide or current
+// feed is wired, so the section must state that in plain text beside the two persisted switches.
 const tidesSection = read(TIDES_CURRENTS_SECTION);
 for (const needle of [
   "Show tide stations",
@@ -1117,17 +1282,6 @@ if (!tidesSection.toLowerCase().includes("no tide or current")) {
   fail(
     "SetupTidesCurrentsSection.tsx must say that no tide or current data source is configured — the stubs are unbacked",
   );
-}
-if (!setupDrawer.includes("SetupTidesCurrentsSection")) {
-  fail("SetupDrawer.tsx must mount SetupTidesCurrentsSection for the Tides & Currents section");
-}
-if (!/activeSection\.id === "tides-currents"/.test(setupDrawer)) {
-  fail("SetupDrawer.tsx must route the tides-currents section to SetupTidesCurrentsSection");
-}
-const tidesEntryStart = setupDrawer.indexOf('id: "tides-currents",');
-const tidesEntryEnd = tidesEntryStart === -1 ? -1 : setupDrawer.indexOf("},", tidesEntryStart);
-if (tidesEntryStart === -1 || tidesEntryEnd === -1) {
-  fail("SetupDrawer.tsx must keep the tides-currents entry in SETUP_SECTIONS");
 }
 if (!appTsx.includes("tides={{")) {
   fail("App.tsx must hand the persisted tide / current settings to ChartView through the `tides` prop");
@@ -1231,6 +1385,21 @@ for (const needle of [
 if (unitsSection.includes("ui-defrow")) {
   fail("SetupUnitsSection.tsx must not render the eleven preferences as read-only ui-defrow rows any more");
 }
+// The units explanation is an `ⓘ` disclosure on the "Units" group label, not an inline paragraph.
+const unitsInfoAt = unitsSection.indexOf('title="Units"');
+if (
+  unitsInfoAt === -1 ||
+  !unitsSection.slice(unitsInfoAt, unitsInfoAt + 800).includes("Each row shows the unit in effect in parentheses")
+) {
+  fail(
+    'SetupUnitsSection.tsx must carry the units explanation in a title="Units" ⓘ disclosure, not an inline paragraph',
+  );
+}
+if (/<p className="ui-hint">\s*Each row shows the unit in effect/.test(unitsSection)) {
+  fail(
+    "SetupUnitsSection.tsx must keep the units explanation behind its ⓘ disclosure, not an inline paragraph",
+  );
+}
 // The active-state token: the Toggle primitive's optional `state` slot, flipped to the accent
 // text role while the switch is on and muted while it is off — existing tokens, no new colour.
 const togglePrimitive = read(path.join(REPO_ROOT, "src", "components", "ui", "Toggle.tsx"));
@@ -1256,17 +1425,6 @@ if (!appTsx.includes("onReservedChange: changeReservedUnit")) {
 }
 if (!appTsx.includes("function changeReservedUnit(")) {
   fail("App.tsx must own the reserved-preference writer (one-key patch through saveSettings)");
-}
-if (!setupDrawer.includes("SetupUnitsSection")) {
-  fail("SetupDrawer.tsx must mount SetupUnitsSection for the Units section");
-}
-if (!/activeSection\.id === "units"/.test(setupDrawer)) {
-  fail("SetupDrawer.tsx must route the units section to SetupUnitsSection");
-}
-const unitsEntryStart = setupDrawer.indexOf('id: "units",');
-const unitsEntryEnd = unitsEntryStart === -1 ? -1 : setupDrawer.indexOf("},", unitsEntryStart);
-if (unitsEntryStart === -1 || unitsEntryEnd === -1) {
-  fail("SetupDrawer.tsx must keep the units entry in SETUP_SECTIONS");
 }
 if (!appTsx.includes("units={{")) {
   fail("App.tsx must hand the persisted units to ChartView through the `units` prop");
@@ -1475,10 +1633,12 @@ console.log(
     "status strip chart telemetry (Chart | Datum | z | Soundings unit — flags as Badges, stats as plain text + dividers); " +
     `sounding readouts (${formatSoundingDepth(12.3, METRES_ROUNDED)} / ${formatSoundingDepth(12.3, FEET_ROUNDED)}); ` +
     'retired header (app__topbar) gone; persisted display + derived UI theme; ' +
-    "SetupDrawer Workspace section wired; " +
-    "Chart Features section wired (fairway highlight, boundaries, restricted areas, notes, cables, pipelines, Base utilities); " +
-    "Tides & Currents section wired as an honest stub (no data source configured); " +
-    "Units section wired as the single Units surface (active units + the eleven saved-for-future-readouts controls: 9 Toggle rows, 2 Combobox selects); " +
+    "SetupDrawer rail = 5 modules (Charts, Voyage Planning, Hydro & Met, Vessel & Resources, Help & Support), Charts = 4 tabs (Display, Depths & Bathymetry, Features & Symbols, Catalog & Overlays); " +
+    "submenu tabs: teal active tile (--tab-active-bg/--tab-active-fg/--tab-border in both themes, white-on-teal 4.75:1, tile 3:1 on its card, unselected rim 3:1, hover raised); " +
+    "Features & Symbols wired (fairway highlight, boundaries, restricted areas, notes, cables, pipelines, Base utilities, text groups, boundary / point-symbol toggles); " +
+    "Tides & Currents stub wired under Hydro & Met (no data source configured); " +
+    "Units wired as the single Units surface under Vessel & Resources (active units + the eleven saved-for-future-readouts controls: 9 Toggle rows, 2 Combobox selects); " +
+    "actions-first Catalog & Overlays with chart properties behind the info disclosure; " +
     "compact toggle rows (info popovers, no inline descriptions); " +
     '"Ready." / mode / Theme readouts retired.',
 );

@@ -9,29 +9,30 @@ import { SetupInfoPopover } from "./SetupInfoPopover";
 import { Button, Input, Toggle, ToggleList } from "./ui";
 
 /**
- * SetupChartsSection.tsx — the wired **Charts** section of `SetupDrawer`.
+ * SetupChartsSection.tsx — the wired **Catalog & Overlays** tab of `SetupDrawer`'s `Charts` module.
  *
- * This is the home the retired in-flow chart bar and note moved into: the archive identity and
- * its full record (kind, datum, layers, palette, data source) as definition rows, the coverage
- * sentence, the single-active-chart scope note (one archive owns status and auto-switch; the rest
- * are coverage outlines, and same-band neighbours may be composited beside it), the session scale
- * lock, the archive actions — `Chart catalog…` (opens the catalog-first manager,
- * `ChartCatalogModal`), `Install chart archive file…` (the native picker — installs a navigation
- * chart archive into the inventory and activates it; a picked specialty overlay archive is refused
- * by name), and `Return to chart` — and the two **catalog / ENC preferences**:
- * the catalog staleness threshold (days; 0 turns the stale flag off) and the automatic post-
- * download conversion switch.  Those two are the controls the Settings window's Appearance pane
- * used to carry: the drawer is the single source of truth for chart operations.  The state
- * itself stays in `ChartView`/`App.tsx` — `ChartArchiveInfo` / coverage / busy are handed down as
- * props, so this section never moves the map and never decides what the chart shows (M1).
+ * **Actions first, state below.**  The top of the tab is the archive actions — `Chart catalog…`
+ * (opens the catalog-first manager, `ChartCatalogModal`), `Install chart archive file…` (the
+ * native picker — installs a navigation chart archive into the inventory and activates it; a
+ * picked specialty overlay archive is refused by name) and `Return to chart` when the view is
+ * outside coverage.  Below a hairline divider sits the state: the active chart (its full record —
+ * kind, datum, layers, palette, data source — behind the row's `ⓘ` disclosure, because chart
+ * properties are on-demand metadata reserved for the context menu), the coverage sentence, the
+ * single-active-chart scope note, the session scale lock, the two **catalog / ENC preferences**
+ * (the catalog staleness threshold — days; 0 turns the stale flag off — and the automatic
+ * post-download conversion switch) and the specialty-overlay rows.  Those two preferences are the
+ * controls the Settings window's Appearance pane used to carry: the drawer is the single source of
+ * truth for chart operations.  The state itself stays in `ChartView`/`App.tsx` —
+ * `ChartArchiveInfo` / coverage / busy are handed down as props, so this section never moves the
+ * map and never decides what the chart shows (M1).
  *
  * The only local state is the staleness **numeric draft** (the `SetupDepthsSection` precedent):
  * the field never rewrites what is being typed, digits only, and it commits on blur or Enter —
  * Rust clamps the authoritative value on save and the shell adopts the reply.
  *
  * What the chart *draws* (fairway highlight, cables, pipelines, Base utilities, light sectors) is
- * the separate **Chart Features** section (`SetupChartFeaturesSection`) — an archive record and a
- * display preference are different concerns and each has its own pane.  It performs no data access
+ * the second half of the **Features & Symbols** tab (`SetupChartFeaturesSection`) — an archive
+ * record and a display preference are different concerns.  It performs no data access
  * of its own (Rules 1/2/11): the picker, the catalog and the activation live behind the chart's
  * command door.
  */
@@ -162,8 +163,73 @@ function scaleLockDescription(scaleLock: SetupChartArchive["scaleLock"]): string
   return `Warn when the view leaves this chart's ${range} band. Pan and zoom stay free.`;
 }
 
+/**
+ * The active archive's full record — rendered **inside** the active-chart row's `ⓘ` disclosure
+ * rather than as a stack of permanent definition rows: chart properties are on-demand metadata
+ * (the right-click context menu is the reserved home for them), not drawer chrome.  The closing
+ * sentence is the single-active-chart scope note.
+ */
+function archiveRecord(active: ChartArchiveInfo, activeKind: string | null, palette: string) {
+  return (
+    <div className="ui-stack ui-stack--tight">
+      <div className="ui-defrow">
+        <span className="ui-defrow__label">ID</span>
+        <span className="ui-defrow__value">{active.archive_id}</span>
+      </div>
+      <div className="ui-defrow">
+        <span className="ui-defrow__label">Zoom</span>
+        <span className="ui-defrow__value">
+          {active.min_zoom}–{active.max_zoom}
+        </span>
+      </div>
+      <div className="ui-defrow">
+        <span className="ui-defrow__label">Tiles</span>
+        <span className="ui-defrow__value">{active.archive_tile_compression}</span>
+      </div>
+      <div className="ui-defrow">
+        <span className="ui-defrow__label">Type</span>
+        <span className="ui-defrow__value">{active.tile_type}</span>
+      </div>
+      <div className="ui-defrow">
+        <span className="ui-defrow__label">Kind</span>
+        <span className="ui-defrow__value">{activeKind ?? "not recorded"}</span>
+      </div>
+      <div className="ui-defrow">
+        <span className="ui-defrow__label">Soundings</span>
+        <span className="ui-defrow__value">
+          {active.has_soundings ? "present (SOUNDG.DEPTH)" : "none recorded"}
+        </span>
+      </div>
+      <div className="ui-defrow">
+        <span className="ui-defrow__label">Datum</span>
+        <span className="ui-defrow__value">
+          {active.sounding_datum ? active.sounding_datum : "not recorded in this cell"}
+        </span>
+      </div>
+      <div className="ui-defrow">
+        <span className="ui-defrow__label">Layers</span>
+        <span className="ui-defrow__value">{active.vector_layers.length}</span>
+      </div>
+      <div className="ui-defrow">
+        <span className="ui-defrow__label">Palette</span>
+        <span className="ui-defrow__value">{palette}</span>
+      </div>
+      <div className="ui-defrow">
+        <span className="ui-defrow__label">Source</span>
+        <span className="ui-defrow__value">tiles from the local archive, no network</span>
+      </div>
+      <p className="ui-hint">
+        The active archive is the one chart that owns status, auto-switch and click-to-inspect.
+        Installed archives of the same band that the view shows are composited beside it, so a
+        feature that crosses a cell edge draws continuously; charts of another band stay on the map
+        as coverage outlines.
+      </p>
+    </div>
+  );
+}
+
 export interface SetupChartsSectionProps extends SetupChartArchive {
-  /** The chart's display state — shown as the palette row; edited in the Display section. */
+  /** The chart's display state — shown as the palette row; edited in the Display tab. */
   display: ChartDisplay;
 }
 
@@ -253,24 +319,43 @@ export function SetupChartsSection({
   overlayInspect,
   onOverlayInspectChange,
 }: SetupChartsSectionProps) {
+  // Actions first, state below: the three archive actions are the only controls at the top of the
+  // tab, and the install note stays one hint line under the primary button.
+  const actions = (
+    <div className="ui-stack ui-stack--tight">
+      <Button variant="secondary" radius="lg" block disabled={busy} onClick={onOpenCatalog}>
+        Chart catalog…
+      </Button>
+      {active !== null && coverage !== "in" ? (
+        <Button variant="secondary" radius="lg" block onClick={onReturnToChart}>
+          Return to chart
+        </Button>
+      ) : null}
+      <Button variant="primary" radius="lg" block disabled={busy} onClick={onInstall}>
+        Install chart archive file…
+      </Button>
+      <span className="ui-hint">
+        Installs a navigation chart archive. A picked specialty overlay archive (BOEM lease blocks,
+        USACE survey) is refused — add those through the Chart catalog… specialty drop zone.
+      </span>
+    </div>
+  );
+
   if (active === null) {
     return (
       <div className="ui-stack">
+        {actions}
         <p className="ui-hint">
           No chart archive is installed.{reason ? ` ${reason}` : ""}
         </p>
-        <Button variant="secondary" radius="lg" block disabled={busy} onClick={onOpenCatalog}>
-          Chart catalog…
-        </Button>
-        <Button variant="primary" radius="lg" block disabled={busy} onClick={onInstall}>
-          Install chart archive file…
-        </Button>
+        <div className="setup-drawer__divider" role="separator" />
         <CatalogPreferences
           staleAfterDays={staleAfterDays}
           onStaleAfterDaysChange={onStaleAfterDaysChange}
           conversionAuto={conversionAuto}
           onConversionAutoChange={onConversionAutoChange}
         />
+        <div className="setup-drawer__divider" role="separator" />
         {overlayRows(overlays, onOverlayVisibilityChange, overlayInspect, onOverlayInspectChange)}
       </div>
     );
@@ -281,67 +366,24 @@ export function SetupChartsSection({
 
   return (
     <div className="ui-stack">
-      <div className="ui-stack ui-stack--tight">
-        <div className="ui-defrow">
-          <span className="ui-defrow__label">Chart</span>
-          <span className="ui-defrow__value">{active.title}</span>
+      {actions}
+
+      <div className="setup-drawer__divider" role="separator" />
+
+      {/* The active chart: its title stays visible and its full record is one `ⓘ` away — chart
+          properties are on-demand metadata (the context menu is their reserved home). */}
+      <div className="ui-cluster">
+        <div className="ui-fill ui-stack ui-stack--tight">
+          <span className="ui-label">Active chart</span>
+          <span className="ui-section-sub">{active.title}</span>
         </div>
-        <div className="ui-defrow">
-          <span className="ui-defrow__label">ID</span>
-          <span className="ui-defrow__value">{active.archive_id}</span>
-        </div>
-        <div className="ui-defrow">
-          <span className="ui-defrow__label">Zoom</span>
-          <span className="ui-defrow__value">
-            {active.min_zoom}–{active.max_zoom}
-          </span>
-        </div>
-        <div className="ui-defrow">
-          <span className="ui-defrow__label">Tiles</span>
-          <span className="ui-defrow__value">{active.archive_tile_compression}</span>
-        </div>
-        <div className="ui-defrow">
-          <span className="ui-defrow__label">Type</span>
-          <span className="ui-defrow__value">{active.tile_type}</span>
-        </div>
-        <div className="ui-defrow">
-          <span className="ui-defrow__label">Kind</span>
-          <span className="ui-defrow__value">{activeKind ?? "not recorded"}</span>
-        </div>
-        <div className="ui-defrow">
-          <span className="ui-defrow__label">Soundings</span>
-          <span className="ui-defrow__value">
-            {active.has_soundings ? "present (SOUNDG.DEPTH)" : "none recorded"}
-          </span>
-        </div>
-        <div className="ui-defrow">
-          <span className="ui-defrow__label">Datum</span>
-          <span className="ui-defrow__value">
-            {active.sounding_datum ? active.sounding_datum : "not recorded in this cell"}
-          </span>
-        </div>
-        <div className="ui-defrow">
-          <span className="ui-defrow__label">Layers</span>
-          <span className="ui-defrow__value">{active.vector_layers.length}</span>
-        </div>
-        <div className="ui-defrow">
-          <span className="ui-defrow__label">Palette</span>
-          <span className="ui-defrow__value">{palette}</span>
-        </div>
-        <div className="ui-defrow">
-          <span className="ui-defrow__label">Source</span>
-          <span className="ui-defrow__value">tiles from the local archive, no network</span>
-        </div>
+        <SetupInfoPopover
+          title="Chart properties"
+          detail={archiveRecord(active, activeKind, palette)}
+        />
       </div>
 
       {coverage !== "in" ? <p className="ui-hint">{coverageNotice(active, coverage)}</p> : null}
-
-      <p className="ui-hint">
-        The active archive is the one chart that owns status, auto-switch and click-to-inspect.
-        Installed archives of the same band that the view shows are composited beside it, so a
-        feature that crosses a cell edge draws continuously; charts of another band stay on the map
-        as coverage outlines.
-      </p>
 
       <Toggle
         title="Scale lock"
@@ -351,24 +393,7 @@ export function SetupChartsSection({
         onChange={onScaleLockChange}
       />
 
-      <div className="ui-stack ui-stack--tight">
-        <Button variant="secondary" radius="lg" block disabled={busy} onClick={onOpenCatalog}>
-          Chart catalog…
-        </Button>
-        {coverage !== "in" ? (
-          <Button variant="secondary" radius="lg" block onClick={onReturnToChart}>
-            Return to chart
-          </Button>
-        ) : null}
-        <Button variant="primary" radius="lg" block disabled={busy} onClick={onInstall}>
-          Install chart archive file…
-        </Button>
-        <span className="ui-hint">
-          Installs a navigation chart archive. A picked specialty overlay archive (BOEM lease
-          blocks, USACE survey) is refused — add those through the Chart catalog… specialty drop
-          zone.
-        </span>
-      </div>
+      <div className="setup-drawer__divider" role="separator" />
 
       <CatalogPreferences
         staleAfterDays={staleAfterDays}
@@ -376,6 +401,8 @@ export function SetupChartsSection({
         conversionAuto={conversionAuto}
         onConversionAutoChange={onConversionAutoChange}
       />
+
+      <div className="setup-drawer__divider" role="separator" />
 
       {overlayRows(overlays, onOverlayVisibilityChange, overlayInspect, onOverlayInspectChange)}
     </div>

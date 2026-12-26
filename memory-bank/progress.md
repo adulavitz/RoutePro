@@ -3193,3 +3193,59 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
       clean.
 - **Owed (unchanged):** live `tauri:dev` sweep with `CHART_FLASH_TRACE_ENABLED = true`;
       `npm run tauri build`.
+
+## What Works — Navigation & Drawer Layout Standard (2026-12-25)
+- [x] **One navigation rail, five top-level modules** (`SetupDrawer.tsx`): `Charts` (default,
+      first), `Voyage Planning`, `Hydro & Met`, `Vessel & Resources`, `Help & Support`. An
+      unwired module opens `SetupPlaceholderSection` (honest "Not built yet") instead of a blank
+      panel; `Hydro & Met` mounts the Tides & Currents stub, `Vessel & Resources` the single
+      Units surface, `Help & Support` the workspace actions.
+- [x] **Charts drawer tab cap** — four simulated tabs (`Display`, `Depths & Bathymetry`,
+      `Features & Symbols`, `Catalog & Overlays`) as a real `role="tablist"` (roving tabindex,
+      Arrow/Home/End, `aria-labelledby` tabpanel); the cap is 4–5 and a further concern joins a
+      tab behind the hairline `setup-drawer__divider` before another tab is added.
+- [x] **Control ergonomics** — two-choice options are state-titled `Toggle` rows (`Depth shading
+      (4 shades)`, `Boundary style (Symbolized)`, `Point symbol style (Paper chart)`), never
+      radios; explanations sit in the `ⓘ` popovers / `help` disclosures; `Catalog & Overlays`
+      puts actions first, then state, with chart properties on demand behind the active-chart
+      row's `ⓘ` (`archiveRecord`). Surfaces 2 (tool toolbar) and 3 (right-click context menu)
+      are documented as reserved / not built.
+- **Verified gates (2026-12-25):** `tsc --noEmit` 0; `check:telemetry` (module-tree / tab-cap /
+  routing / ergonomics / actions-first order / record-in-disclosure assertions) OK; `check:view`
+  436; `check:display` 385; `check:catalog`; `check:palette`; `check:symbols`; `check:settings`
+  6; `check:tokens` 158/4; `npm run build` exit 0.
+- **Not run (owed):** live `npm run tauri:dev` visual pass (rail tree, four tabs, state-titled
+  toggles) and `npm run tauri build`; no Rust change, so `cargo test --lib` was not re-run.
+
+## What Works — Teal Submenu Tab Standard & Drawer Polish (2026-12-25)
+- [x] **Submenu / segmented tab standard** (`ui-standards.md` §8): unselected tabs keep the
+      `--tab-border` rim and a raised hover; the selected tab (`aria-selected="true"`) is the TEAL
+      `--tab-active-bg` tile with `--tab-active-fg` white text — never `--accent`; the `active`
+      prop is not passed to the tab `Button`; `text-wrap: balance` keeps the 2×2 grid tidy at 320 px.
+- [x] **Tab tokens** in `theme.css` (`:root` + `[data-theme="light"]`) mirrored into
+      `docs-site/src/css/tokens.css`: `--tab-active-bg #0e8177`, `--tab-active-fg #ffffff`,
+      `--tab-border #62768c` (dark) / `#7b8ca1` (light) — white-on-teal 4.75:1, tile 3.08:1 / 4.75:1
+      on the card, rim 3.13:1 / 3.44:1.
+- [x] **Units explanation behind `ⓘ`**: the paragraph between `Round soundings` and "Saved for
+      future readouts" is now the `Units` group-label `SetupInfoPopover`; the saved-in-settings
+      note stays.
+- **Verified gates (2026-12-25):** `tsc --noEmit` 0; `check:tokens` 164/4; `check:telemetry` (tab
+  tokens, teal hue, three contrast pairs, token-only tab rules, no `[data-theme]` branch, no
+  `active={selected}`, units `ⓘ`) OK; `check:palette`; `check:view` 436; `check:display` 385;
+  `check:catalog`; `check:settings` 6; `check:symbols`; `npm run build` exit 0.
+- **Not run (owed):** live `npm run tauri:dev` visual pass (tab labels at 320 px, teal tile in
+  Day/Dusk/Night) and `npm run tauri build`.
+
+## Review Pass & Checkpoint — Navigation Standard (2026-12-25)
+- **ocr delegate review** (`ocr delegate preview --format json` + `ocr delegate rule --format json`):
+  23 changed files — 11 reviewable code/CSS files (rule groups: default CSS +
+  `**/*.{ts,js,tsx,jsx,mjs,cjs,mts,cts}`) and 12 `.md` files excluded as `unsupported_ext`
+  (hand-reviewed for factual accuracy).
+- **Fixed:** 2 High (nested ternaries in `SetupDrawer` → `nextTabIndex` / `drawerKicker` helpers),
+  1 Medium (`findIndex === -1` guard in the tab key maths), 2 Low (gate slice guard in
+  `check-chart-telemetry.mjs`; *Return to chart* conditionality in `using-the-dashboard.md`).
+- **Gates after the fixes:** `tsc --noEmit` 0; `check:tokens` 164/4; `check:telemetry` OK;
+  `check:view` 436; `check:display` 385; `check:catalog`; `check:palette`; `check:symbols`;
+  `check:settings` 6; `npm run build` exit 0; `git diff --check` clean.
+- **Checkpoint commit:** staged all reviewed changes except `src-tauri/Cargo.toml` (no content diff).
+  **Not run:** `npm run tauri:dev` visual pass, `npm run tauri build`.

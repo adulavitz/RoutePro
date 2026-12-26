@@ -9,16 +9,31 @@ description: The setup drawer actions, the chart surface, and how notices behave
 ## The setup drawer
 
 There is no top header bar: the chart runs edge to edge and the slide-out setup drawer on
-the chart's left edge carries the workspace actions.
+the chart's left edge is the one navigation surface. Open it with the handle on the chart's
+left edge; its rail carries the top-level modules:
 
-| Control | What it does |
+| Module | What it holds |
 | --- | --- |
-| **Display** | Day / Dusk / Night chart scheme (which also sets the application theme) and the brightness slider. |
-| **Charts** | The active archive record, *Swap chart archive…* and *Return to chart*. |
-| **Workspace** | Opens the Settings window, Vessel settings, Support, About or this documentation in their own native windows. |
+| **Charts** | The chart itself, in four tabs: **Display**, **Depths & Bathymetry**, **Features & Symbols** and **Catalog & Overlays**. |
+| **Voyage Planning** | Reserved — no route, waypoint or passage tools are built yet. |
+| **Hydro & Met** | The tide and current station switches. No tide or current data source is configured, so nothing is drawn. |
+| **Vessel & Resources** | The global **Units** surface (distance, depth, speed, sounding rounding and the saved-for-later formats). Vessel Setup opens in the Settings window. |
+| **Help & Support** | Opens the Settings window, Vessel settings, Support, About or this documentation in their own native windows. |
+
+Inside **Charts**, the four tabs are:
+
+| Tab | What it holds |
+| --- | --- |
+| **Display** | Day / Dusk / Night chart scheme (which also sets the application theme), the brightness slider, the display category and the map's zoom-buttons switch. |
+| **Depths & Bathymetry** | The depth shading and the shallow / safety / deep contour thresholds. |
+| **Features & Symbols** | The chart text groups, the boundary and point-symbol style, and the feature switches (safety fairways, maritime boundaries, restricted areas, cautionary notes, seabed features, data accuracy notes, cables, pipelines, light sectors). |
+| **Catalog & Overlays** | The archive actions first (*Chart catalog…*, *Install chart archive file…*, and *Return to chart* when the view is off the chart), then the active chart — its full properties behind the row's ⓘ button — the scale lock, the catalog staleness threshold, automatic ENC conversion and the overlay switches. |
+
+Every row states the value in effect beside its label, and each ⓘ button explains the row
+without turning the drawer into a page of prose.
 
 Support and diagnostics are a section inside Settings (rail → **Support**), so the
-Workspace section opens that one door rather than a second support surface.
+Help & Support module opens that one door rather than a second support surface.
 
 ## The chart surface
 

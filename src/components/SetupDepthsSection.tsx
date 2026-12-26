@@ -2,20 +2,25 @@ import { useEffect, useState } from "react";
 
 import {
   DEPTH_CONTOUR_LIMITS,
-  DEPTH_SHADE_MODES,
   normalizeDepthContours,
   type ChartPreset,
   type DepthContours,
 } from "../chartPreset";
-import { Input, RadioGroup, type RadioOption } from "./ui";
+import { SetupInfoPopover } from "./SetupInfoPopover";
+import { Input, Toggle, ToggleList } from "./ui";
 
 /**
- * SetupDepthsSection.tsx — the wired **Depths** section of `SetupDrawer`.
+ * SetupDepthsSection.tsx — the wired **Depths & Bathymetry** tab of the `Charts` module.
  *
  * The S-52 depth options: the **depth shading** (2 or 4 shades of water) and the three **contour
  * thresholds** (shallow, safety, deep — metres).  The sounding **unit** is not here: `units_depth`
- * (which is also the preset's sounding unit) is set in the drawer's **Units** section, the one
- * place units live, so it is not repeated as a second control.
+ * (which is also the preset's sounding unit) is set in the drawer's **Vessel & Resources → Units**
+ * surface, the one place units live, so it is not repeated as a second control.
+ *
+ * **Control ergonomics.**  Depth shading is a two-choice option, so it is a compact `Toggle` row
+ * whose `state` slot prints the value in effect (`(4 shades)` / `(2 shades)`) — not a radio row —
+ * and its explanation lives behind the row's `ⓘ` `SetupInfoPopover`.  Each threshold is an `Input`
+ * whose explanation is the field's `help` disclosure, so the tab reads as three short labels.
  *
  * The preset is owned by `App.tsx` (derived from the persisted settings record) and handed down as
  * props, so this section never moves the map and never holds state of its own beyond the contour
@@ -24,18 +29,28 @@ import { Input, RadioGroup, type RadioOption } from "./ui";
  * save reply is adopted by the shell, so the fields show what really persisted.
  */
 
-/** Radio values are strings; the setting is the number 2 or 4 (`DepthShades`). */
-type ShadeChoice = "2" | "4";
+/** The printed form of a shade count — the row's `state` slot reads the value in effect. */
+function shadeLabel(shades: number): string {
+  return shades === 2 ? "2 shades" : "4 shades";
+}
 
-const SHADE_OPTIONS: ReadonlyArray<RadioOption<ShadeChoice>> = DEPTH_SHADE_MODES.map((shades) => ({
-  value: String(shades) as ShadeChoice,
-  label: shades === 2 ? "2 shades" : "4 shades",
-}));
-
-const CONTOUR_FIELDS: ReadonlyArray<{ key: keyof DepthContours; label: string; hint: string }> = [
-  { key: "shallow", label: "Shallow contour (m)", hint: "Depths shallower than this are the shallowest tint." },
-  { key: "safety", label: "Safety contour (m)", hint: "Mid/deep tint boundary and the emphasised contour." },
-  { key: "deep", label: "Deep contour (m)", hint: "At or deeper than this the water is the sea background." },
+const CONTOUR_FIELDS: ReadonlyArray<{ key: keyof DepthContours; label: string; detail: string }> = [
+  {
+    key: "shallow",
+    label: "Shallow contour (m)",
+    detail: `Depths shallower than this are the shallowest tint. Chart metres (${DEPTH_CONTOUR_LIMITS.min}–${DEPTH_CONTOUR_LIMITS.max} m), always kept shallow ≤ safety ≤ deep — a deeper shallow contour raises the safety contour with it.`,
+  },
+  {
+    key: "safety",
+    label: "Safety contour (m)",
+    detail:
+      "Mid/deep tint boundary and the emphasised contour: it is drawn solid and heavier than the other contours.",
+  },
+  {
+    key: "deep",
+    label: "Deep contour (m)",
+    detail: "At or deeper than this the water is the sea background.",
+  },
 ];
 
 /** A numeric contour string, or null when the text is not a usable number. */
@@ -84,25 +99,27 @@ export function SetupDepthsSection({ preset, onPresetChange }: SetupDepthsSectio
     onPresetChange({ ...preset, contours });
   }
 
-  const shades: ShadeChoice = preset.shades === 2 ? "2" : "4";
-
   return (
     <div className="ui-stack">
-      <RadioGroup<ShadeChoice>
-        name="chart-depth-shading"
-        label="Depth shading"
-        value={shades}
-        options={SHADE_OPTIONS}
-        onChange={(choice) => onPresetChange({ ...preset, shades: choice === "2" ? 2 : 4 })}
-      />
-      <p className="ui-hint">
-        Four shades step the water tint on all three contours (shallow → mid → deep → sea); two
-        shades keep the shallow band below the shallow contour and the sea background above it.
-      </p>
+      <ToggleList label="Depth shading">
+        <Toggle
+          title="Depth shading"
+          state={`(${shadeLabel(preset.shades)})`}
+          info={
+            <SetupInfoPopover
+              title="Depth shading"
+              detail="On: four shades — the water tint steps on all three contours (shallow → mid → deep → sea). Off: two shades — the shallow band below the shallow contour and the sea background above it."
+            />
+          }
+          checked={preset.shades === 4}
+          onChange={(next) => onPresetChange({ ...preset, shades: next ? 4 : 2 })}
+        />
+      </ToggleList>
       {CONTOUR_FIELDS.map((field) => (
         <Input
           key={field.key}
           label={field.label}
+          help={<SetupInfoPopover title={field.label} detail={field.detail} />}
           inputMode="decimal"
           mono
           value={drafts[field.key]}
@@ -116,14 +133,8 @@ export function SetupDepthsSection({ preset, onPresetChange }: SetupDepthsSectio
               commitContour(field.key);
             }
           }}
-          hint={field.hint}
         />
       ))}
-      <p className="ui-hint">
-        Thresholds are chart metres ({DEPTH_CONTOUR_LIMITS.min}–{DEPTH_CONTOUR_LIMITS.max} m) and
-        always keep shallow ≤ safety ≤ deep — a deeper shallow contour raises the safety contour
-        with it. The contour at the safety threshold is drawn solid and heavier.
-      </p>
     </div>
   );
 }

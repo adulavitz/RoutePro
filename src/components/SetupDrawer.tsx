@@ -2,6 +2,7 @@ import {
   useEffect,
   useReducer,
   useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -13,6 +14,7 @@ import { SetupChartFeaturesSection } from "./SetupChartFeaturesSection";
 import { SetupChartsSection, type SetupChartArchive } from "./SetupChartsSection";
 import { SetupDepthsSection } from "./SetupDepthsSection";
 import { SetupDisplaySection } from "./SetupDisplaySection";
+import { SetupPlaceholderSection } from "./SetupPlaceholderSection";
 import { SetupTextSymbolsSection } from "./SetupTextSymbolsSection";
 import {
   SetupTidesCurrentsSection,
@@ -29,115 +31,145 @@ import { Button } from "./ui";
  * SetupDrawer.tsx — the chart's left floating setup drawer: a non-modal complementary surface
  * anchored to `.chart-view__map-frame` as a sibling of the MapLibre container.
  *
- * **Three states.**  `closed` → `rail` (`icons` | `expanded`) → `section`.  A section remembers
+ * **Navigation model (three surfaces, no 4-border ECDIS chrome).**  Surface 1 is this drawer —
+ * the persistent left rail plus its expandable panel:
+ *
+ *      rail (symbol)  →  module (320 px reading width)  →  Charts: one of four simulated tabs
+ *
+ * The rail carries the **top-level module tree** in order: `Charts` (default, first),
+ * `Voyage Planning`, `Hydro & Met`, `Vessel & Resources` and `Help & Support`
+ * (`SETUP_MODULES`).  A module that is not built yet opens an honest placeholder
+ * (`SetupPlaceholderSection`) rather than a blank panel or an invented control.  `Charts` opens a
+ * **simulated tab strip** (`CHARTS_TABS`) — `Display`, `Depths & Bathymetry`,
+ * `Features & Symbols`, `Catalog & Overlays` — capped at 4–5 tabs by design: a further concern
+ * joins an existing tab behind a hairline `setup-drawer__divider` before another tab is added.
+ * The strip is a real `role="tablist"` with roving tabindex, `ArrowLeft` / `ArrowRight` / `Home` /
+ * `End` navigation and an `aria-labelledby` panel.  Surface 2 (a dismissible floating/dockable
+ * tool toolbar) and surface 3 (the right-click context menu for chart properties) are reserved:
+ * no active chart tool or context menu exists in this build, and the chart-properties metadata
+ * that used to sit inline in the drawer is an on-demand `ⓘ` disclosure until one does.
+ *
+ * **Wired content, no stubs where a control exists.**
+ *
+ *   • `Charts` → `Display` — `SetupDisplaySection`: Day / Dusk / Night (the scheme also sets the UI
+ *     theme), the brightness slider with the `Alt+Shift+B` bailout, the S-52 display category and
+ *     the map-chrome zoom-buttons switch.
+ *   • `Charts` → `Depths & Bathymetry` — `SetupDepthsSection`: the depth shading and the three
+ *     contour thresholds.
+ *   • `Charts` → `Features & Symbols` — `SetupTextSymbolsSection` (the four measured text groups,
+ *     the boundary style and the point-symbol style) and `SetupChartFeaturesSection` (the safety
+ *     fairway highlight, maritime boundaries, restricted areas, cautionary notes, seabed features,
+ *     data-accuracy notes, the independent cable / pipeline switches, the Display Base utility
+ *     override and the full-sector-line no-op), separated by a hairline divider.
+ *   • `Charts` → `Catalog & Overlays` — `SetupChartsSection`: the archive actions first, then the
+ *     active chart (its full record behind the row's `ⓘ` disclosure), the scale lock, the catalog /
+ *     ENC preferences and the specialty-overlay rows.
+ *   • `Hydro & Met` — `SetupTidesCurrentsSection`, an honest stub: no tide or current feed is
+ *     wired, so its two switches persist and draw nothing.
+ *   • `Vessel & Resources` — `SetupUnitsSection`, the single place units are set (the four active
+ *     chart units first, then the eleven saved-for-future-readouts preferences), followed by a
+ *     placeholder naming Vessel Setup (Settings → Setup → Vessel) and fuel consumption.
+ *   • `Help & Support` — `SetupWorkspaceSection`: Settings, Vessel settings, Support, About and the
+ *     embedded Documentation window.
+ *   • `Voyage Planning` — `SetupPlaceholderSection`: nothing is built yet.
+ *
+ * **Three states.**  `closed` → `rail` (`icons` | `expanded`) → `module`.  A module remembers
  * `returnRailMode`, so the top chevron (or Escape) returns to whichever rail state opened it.
- * `Escape` steps back one level — `section` → `rail` → `closed` — and its listener exists only
- * while the drawer is open, claiming Escape alone: MapLibre's arrow / +/− pan-zoom keys are
- * never touched, and a closed drawer leaves the map's keyboard contract as it was.
+ * `Escape` steps back one level — `module` → `rail` → `closed` — and its listener exists only
+ * while the drawer is open, claiming Escape alone: MapLibre's arrow / +/− pan-zoom keys are never
+ * touched, and a closed drawer leaves the map's keyboard contract as it was.
  *
  * **Edge handle.**  The left-edge `<button>` is a pointer-captured target: a press below the 8 px
  * drag threshold is a plain click (toggle closed ↔ rail), a longer drag opens (right) or closes
  * (left), and the click the browser fires after a drag is suppressed so one gesture never toggles
  * twice.  Keyboard activation uses the same click path.  `aria-expanded` / `aria-controls` /
  * `aria-hidden` keep the non-modal contract; closing returns focus to the handle when focus was
- * inside the panel, opening a section focuses its back chevron, and stepping back lands on the
- * rail entry the section came from.
+ * inside the panel, opening a module focuses the panel's first control, and stepping back lands on
+ * the rail entry the module came from.
  *
- * **Eight wired sections, no stubs.**  The Display section renders the chart's real controls
- * (`SetupDisplaySection`: Day / Dusk / Night, the brightness slider with the `Alt+Shift+B` bailout
- * note and the S-52 display category); the Depths section holds the depth shading (2 / 4 shades)
- * and the three contour thresholds (`SetupDepthsSection`); the Text & Symbols section holds the
- * four mariner text groups and the boundary / point-symbol presentation
- * (`SetupTextSymbolsSection`); the Chart Features section holds what the active chart
- * draws — the safety-fairway highlight, maritime boundaries, restricted areas, cautionary notes,
- * seabed features, data-accuracy notes, the independent cable and pipeline switches, the Display
- * Base utility override and the full-sector-line no-op (`SetupChartFeaturesSection`); the Charts
- * section is the archive record and its actions (`SetupChartsSection`: scale lock, install/swap,
- * return to chart — the home the retired chart bar and note moved into); the **Units** section is
- * the one place units are set — the four active chart units first, then the eleven saved-for-
- * future-readouts preferences as interactive controls (nine `Toggle` rows and two `Combobox`
- * selects, one note saying they are saved in settings and nothing consumes them yet)
- * (`SetupUnitsSection`); the Tides & Currents
- * section is an honest stub — no tide or current feed is wired, so its two switches persist and
- * draw nothing (`SetupTidesCurrentsSection`); the Workspace section carries the Settings / Vessel /
- * Support / About / Documentation shortcuts the retired top header bar used to hold
- * (`SetupWorkspaceSection`).  `ChartDisplay`, the S-52 preset (`ChartPreset`), the units, the tide
- * stubs and the archive state are handed down as props — every section reads or edits the preset,
- * never the map (Rules 1/2/11).  WRT Settings and the Vessel Setup stub were trimmed earlier: the
- * vessel record lives in Settings → Setup → Vessel, and WRT integration belongs to its own testbed.
- *
- * **Compact rows.**  A drawer `Toggle` shows its title and moves the class-list explanation behind
- * an `ⓘ` `SetupInfoPopover` (`Toggle`'s `info` slot) — see `SetupInfoPopover`.
+ * **Control ergonomics.**  A binary or two-choice option is a `Toggle` row whose `state` slot
+ * prints the value in effect (`Depth shading (4 shades)`, `Boundary style (Symbolized)`,
+ * `Point symbol style (Paper chart)`), three or more options are a `RadioGroup` / `Combobox`, and
+ * every explanation lives in the row's `ⓘ` `SetupInfoPopover`, never an inline paragraph.
+ * `ChartDisplay`, the S-52 preset (`ChartPreset`), the units, the tide stubs and the archive state
+ * are handed down as props — every section reads or edits the preset, never the map (Rules 1/2/11).
  */
 
-/** The setup sections, in rail order. */
-export type SetupSectionId =
-  | "display"
-  | "depths"
-  | "text-symbols"
-  | "chart-features"
+/** The top-level navigation modules, in rail order (`Charts` is the default and the first entry). */
+export type SetupModuleId =
   | "charts"
-  | "units"
-  | "tides-currents"
-  | "workspace";
+  | "voyage-planning"
+  | "hydro-met"
+  | "vessel-resources"
+  | "help-support";
 
-interface SetupSection {
-  id: SetupSectionId;
+interface SetupModule {
+  id: SetupModuleId;
   label: string;
   glyph: string;
+  /** What the module owns in one sentence — the placeholder's own honest copy. */
+  summary: string;
 }
 
-const SETUP_SECTIONS: ReadonlyArray<SetupSection> = [
-  {
-    id: "display",
-    label: "Display",
-    glyph: "◐",
-  },
-  {
-    id: "depths",
-    label: "Depths",
-    glyph: "≋",
-  },
-  {
-    id: "text-symbols",
-    label: "Text & Symbols",
-    glyph: "Aa",
-  },
-  {
-    id: "chart-features",
-    label: "Chart Features",
-    glyph: "◈",
-  },
+const SETUP_MODULES: ReadonlyArray<SetupModule> = [
   {
     id: "charts",
     label: "Charts",
     glyph: "▦",
+    summary: "The chart, its S-52 display settings, its layers and the installed archive inventory.",
   },
   {
-    id: "units",
-    label: "Units",
-    glyph: "↔",
+    id: "voyage-planning",
+    label: "Voyage Planning",
+    glyph: "➤",
+    summary:
+      "Voyage planning is not built in this build — there are no routes, waypoints, tracks or passage tools yet. The chart stays read-only.",
   },
   {
-    id: "tides-currents",
-    label: "Tides & Currents",
+    id: "hydro-met",
+    label: "Hydro & Met",
     glyph: "∿",
+    summary: "Tide and current stations. No tide or current data source is configured yet.",
   },
   {
-    id: "workspace",
-    label: "Workspace",
+    id: "vessel-resources",
+    label: "Vessel & Resources",
+    glyph: "↔",
+    summary:
+      "Global units, the vessel record and fuel consumption. Vessel Setup opens in the Settings window (Setup → Vessel); fuel consumption is not built yet.",
+  },
+  {
+    id: "help-support",
+    label: "Help & Support",
     glyph: "⚙",
+    summary: "Settings, support, the vessel record, about and the embedded documentation.",
   },
 ];
 
-type SetupLevel = "closed" | "rail" | "section";
+/** The Charts drawer's simulated tabs, in order.  The drawer's cap is 4–5 tabs. */
+export type ChartsTabId = "display" | "depths" | "features" | "catalog";
+
+interface ChartsTab {
+  id: ChartsTabId;
+  label: string;
+}
+
+const CHARTS_TABS: ReadonlyArray<ChartsTab> = [
+  { id: "display", label: "Display" },
+  { id: "depths", label: "Depths & Bathymetry" },
+  { id: "features", label: "Features & Symbols" },
+  { id: "catalog", label: "Catalog & Overlays" },
+];
+
+type SetupLevel = "closed" | "rail" | "module";
 type RailMode = "icons" | "expanded";
 
 interface SetupState {
   level: SetupLevel;
   railMode: RailMode;
   returnRailMode: RailMode;
-  section: SetupSectionId | null;
+  module: SetupModuleId | null;
+  tab: ChartsTabId;
 }
 
 type SetupAction =
@@ -145,7 +177,8 @@ type SetupAction =
   | { type: "OPEN_RAIL_EXPANDED" }
   | { type: "SET_RAIL_EXPANDED" }
   | { type: "TOGGLE_RAIL_MODE" }
-  | { type: "OPEN_SECTION"; id: SetupSectionId }
+  | { type: "OPEN_MODULE"; id: SetupModuleId }
+  | { type: "SET_TAB"; id: ChartsTabId }
   | { type: "BACK_TO_RAIL" }
   | { type: "CLOSE" };
 
@@ -153,16 +186,17 @@ const INITIAL_SETUP_STATE: SetupState = {
   level: "closed",
   railMode: "icons",
   returnRailMode: "icons",
-  section: null,
+  module: null,
+  tab: "display",
 };
 
 function setupReducer(state: SetupState, action: SetupAction): SetupState {
   switch (action.type) {
     case "OPEN_RAIL":
-      return state.level === "closed" ? { ...state, level: "rail", section: null } : state;
+      return state.level === "closed" ? { ...state, level: "rail", module: null } : state;
     case "OPEN_RAIL_EXPANDED":
       return state.level === "closed"
-        ? { ...state, level: "rail", railMode: "expanded", section: null }
+        ? { ...state, level: "rail", railMode: "expanded", module: null }
         : state;
     case "SET_RAIL_EXPANDED":
       return state.level === "rail" && state.railMode !== "expanded"
@@ -172,16 +206,18 @@ function setupReducer(state: SetupState, action: SetupAction): SetupState {
       return state.level === "rail"
         ? { ...state, railMode: state.railMode === "icons" ? "expanded" : "icons" }
         : state;
-    case "OPEN_SECTION":
+    case "OPEN_MODULE":
       return state.level === "rail"
-        ? { ...state, level: "section", section: action.id, returnRailMode: state.railMode }
+        ? { ...state, level: "module", module: action.id, returnRailMode: state.railMode }
         : state;
+    case "SET_TAB":
+      return state.tab === action.id ? state : { ...state, tab: action.id };
     case "BACK_TO_RAIL":
-      return state.level === "section"
-        ? { ...state, level: "rail", railMode: state.returnRailMode, section: null }
+      return state.level === "module"
+        ? { ...state, level: "rail", railMode: state.returnRailMode, module: null }
         : state;
     case "CLOSE":
-      return state.level === "closed" ? state : { ...state, level: "closed", section: null };
+      return state.level === "closed" ? state : { ...state, level: "closed", module: null };
     default:
       return state;
   }
@@ -189,11 +225,33 @@ function setupReducer(state: SetupState, action: SetupAction): SetupState {
 
 const PANEL_ID = "setup-drawer";
 const HANDLE_ID = "setup-drawer-handle";
+const TAB_PANEL_ID = "setup-drawer-tabpanel";
 const HANDLE_DRAG_THRESHOLD = 8;
 
-/** The panel width for one state: section reading width, else the rail mode's column. */
+/** The tab button's stable id — the tabpanel's `aria-labelledby` target. */
+function tabButtonId(id: ChartsTabId): string {
+  return `setup-drawer-tab-${id}`;
+}
+
+/** The next Charts tab index for one roving-tabindex key, or null when the key is not a tab key. */
+function nextTabIndex(key: string, current: number, count: number): number | null {
+  if (current < 0 || count < 1) return null;
+  if (key === "ArrowRight") return (current + 1) % count;
+  if (key === "ArrowLeft") return (current - 1 + count) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}
+
+/** The header subtitle: the active Charts tab's label, else the drawer's own label. */
+function drawerKicker(module: SetupModule | null, tab: ChartsTab | null): string | undefined {
+  if (module === null) return undefined;
+  return tab === null ? "Chart setup" : tab.label;
+}
+
+/** The panel width for one state: module reading width, else the rail mode's column. */
 function drawerWidthFor(level: SetupLevel, railMode: RailMode): DrawerWidth {
-  if (level === "section") return "section";
+  if (level === "module") return "section";
   return railMode === "expanded" ? "rail-expanded" : "rail";
 }
 
@@ -204,18 +262,18 @@ export interface SetupDrawerProps {
   onDisplayChange: (next: ChartDisplay) => void;
   /** The persisted S-52 preset (display category, depth shading, contour thresholds). */
   stylePreset: ChartPreset;
-  /** Persists the next preset — the Display section edits the category, Depths the rest. */
+  /** Persists the next preset — the Display tab edits the category, Depths the rest. */
   onStylePresetChange: (next: ChartPreset) => void;
-  /** Persisted `chart_zoom_controls`: show the bottom-right `+` / `−` buttons (Display section). */
+  /** Persisted `chart_zoom_controls`: show the bottom-right `+` / `−` buttons (Display tab). */
   zoomControls: boolean;
   /** Persists the next zoom-buttons visibility. */
   onZoomControlsChange: (next: boolean) => void;
-  /** Persisted `units_distance` / `units_depth` / `units_speed` / `round_soundings` and the ten
-   *  reserved placeholders — the Units section, the one place units are set. */
+  /** Persisted `units_distance` / `units_depth` / `units_speed` / `round_soundings` and the eleven
+   *  reserved placeholders — the Units section (Vessel & Resources), the one place units are set. */
   units: SetupUnits;
-  /** Tide / current stubs for the Tides & Currents section — no feed is wired. */
+  /** Tide / current stubs for the Hydro & Met module — no feed is wired. */
   tides: SetupTidesCurrents;
-  /** The archive record and its actions for the wired Charts section — owned by `ChartView`. */
+  /** The archive record and its actions for the Catalog & Overlays tab — owned by `ChartView`. */
   chart: SetupChartArchive;
   /** The workspace shortcuts (Settings / Documentation / …) the retired header carried. */
   workspace: SetupWorkspaceActions;
@@ -237,13 +295,17 @@ export function SetupDrawer({
   const dragRef = useRef<{ pointerId: number; startX: number; dragged: boolean } | null>(null);
   const suppressClickRef = useRef(false);
   const previousLevelRef = useRef<SetupLevel>("closed");
-  const lastSectionRef = useRef<SetupSectionId | null>(null);
+  const lastModuleRef = useRef<SetupModuleId | null>(null);
 
   const open = state.level !== "closed";
   const expanded = state.railMode === "expanded";
-  const activeSection =
-    state.level === "section" && state.section !== null
-      ? SETUP_SECTIONS.find((entry) => entry.id === state.section) ?? null
+  const activeModule =
+    state.level === "module" && state.module !== null
+      ? SETUP_MODULES.find((entry) => entry.id === state.module) ?? null
+      : null;
+  const activeTab =
+    activeModule?.id === "charts"
+      ? CHARTS_TABS.find((entry) => entry.id === state.tab) ?? null
       : null;
 
   useEffect(() => {
@@ -252,7 +314,7 @@ export function SetupDrawer({
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       event.stopPropagation();
-      dispatch({ type: state.level === "section" ? "BACK_TO_RAIL" : "CLOSE" });
+      dispatch({ type: state.level === "module" ? "BACK_TO_RAIL" : "CLOSE" });
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -261,7 +323,7 @@ export function SetupDrawer({
   useEffect(() => {
     const previous = previousLevelRef.current;
     previousLevelRef.current = state.level;
-    if (state.level === "section" && state.section !== null) lastSectionRef.current = state.section;
+    if (state.level === "module" && state.module !== null) lastModuleRef.current = state.module;
     const panel = document.getElementById(PANEL_ID);
     const active = document.activeElement;
     if (state.level === "closed") {
@@ -270,16 +332,16 @@ export function SetupDrawer({
       }
       return;
     }
-    if (state.level === "section" && previous !== "section") {
+    if (state.level === "module" && previous !== "module") {
       panel?.querySelector<HTMLElement>("button")?.focus();
       return;
     }
-    if (state.level === "rail" && previous === "section") {
-      const id = lastSectionRef.current;
-      const entry = id ? panel?.querySelector<HTMLElement>(`[data-setup-section="${id}"]`) : null;
+    if (state.level === "rail" && previous === "module") {
+      const id = lastModuleRef.current;
+      const entry = id ? panel?.querySelector<HTMLElement>(`[data-setup-module="${id}"]`) : null;
       entry?.focus();
     }
-  }, [state.level, state.section]);
+  }, [state.level, state.module]);
 
   function handlePointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
     if (!event.isPrimary) return;
@@ -321,13 +383,55 @@ export function SetupDrawer({
     dispatch({ type: state.level === "closed" ? "OPEN_RAIL" : "CLOSE" });
   }
 
+  /** Roving-tabindex keyboard contract for the Charts tab strip (a real `tablist`). */
+  function handleTabKeys(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const next = nextTabIndex(
+      event.key,
+      CHARTS_TABS.findIndex((entry) => entry.id === state.tab),
+      CHARTS_TABS.length,
+    );
+    if (next === null) return;
+    event.preventDefault();
+    const id = CHARTS_TABS[next].id;
+    dispatch({ type: "SET_TAB", id });
+    document.getElementById(tabButtonId(id))?.focus();
+  }
+
   const handleLabel = open ? "Close chart setup" : "Open chart setup";
 
+  let chartsTabBody: ReactNode;
+  if (state.tab === "depths") {
+    chartsTabBody = (
+      <SetupDepthsSection preset={stylePreset} onPresetChange={onStylePresetChange} />
+    );
+  } else if (state.tab === "features") {
+    chartsTabBody = (
+      <div className="ui-stack">
+        <SetupTextSymbolsSection preset={stylePreset} onPresetChange={onStylePresetChange} />
+        <div className="setup-drawer__divider" role="separator" />
+        <SetupChartFeaturesSection preset={stylePreset} onPresetChange={onStylePresetChange} />
+      </div>
+    );
+  } else if (state.tab === "catalog") {
+    chartsTabBody = <SetupChartsSection display={display} {...chart} />;
+  } else {
+    chartsTabBody = (
+      <SetupDisplaySection
+        display={display}
+        onDisplayChange={onDisplayChange}
+        preset={stylePreset}
+        onPresetChange={onStylePresetChange}
+        zoomControls={zoomControls}
+        onZoomControlsChange={onZoomControlsChange}
+      />
+    );
+  }
+
   let body: ReactNode;
-  if (activeSection === null) {
+  if (activeModule === null) {
     body = (
-      <div className="ui-stack ui-stack--tight" role="group" aria-label="Setup sections">
-        {SETUP_SECTIONS.map((entry) => (
+      <div className="ui-stack ui-stack--tight" role="group" aria-label="Setup modules">
+        {SETUP_MODULES.map((entry) => (
           <Button
             key={entry.id}
             variant="ghost"
@@ -338,45 +442,71 @@ export function SetupDrawer({
             icon={<span className="setup-drawer__glyph" aria-hidden="true">{entry.glyph}</span>}
             aria-label={entry.label}
             title={entry.label}
-            data-setup-section={entry.id}
-            onClick={() => dispatch({ type: "OPEN_SECTION", id: entry.id })}
+            data-setup-module={entry.id}
+            onClick={() => dispatch({ type: "OPEN_MODULE", id: entry.id })}
           >
             {expanded ? <span className="setup-drawer__label">{entry.label}</span> : null}
           </Button>
         ))}
       </div>
     );
-  } else if (activeSection.id === "display") {
+  } else if (activeModule.id === "charts") {
     body = (
-      <SetupDisplaySection
-        display={display}
-        onDisplayChange={onDisplayChange}
-        preset={stylePreset}
-        onPresetChange={onStylePresetChange}
-        zoomControls={zoomControls}
-        onZoomControlsChange={onZoomControlsChange}
-      />
+      <div className="ui-stack">
+        <div
+          className="setup-drawer__tabs"
+          role="tablist"
+          aria-label="Charts tabs"
+          onKeyDown={handleTabKeys}
+        >
+          {CHARTS_TABS.map((entry) => {
+            const selected = state.tab === entry.id;
+            return (
+              <Button
+                key={entry.id}
+                id={tabButtonId(entry.id)}
+                role="tab"
+                variant="ghost"
+                size="sm"
+                block
+                aria-selected={selected}
+                aria-controls={TAB_PANEL_ID}
+                tabIndex={selected ? 0 : -1}
+                className="setup-drawer__tab"
+                data-setup-tab={entry.id}
+                onClick={() => dispatch({ type: "SET_TAB", id: entry.id })}
+              >
+                {entry.label}
+              </Button>
+            );
+          })}
+        </div>
+        <div
+          id={TAB_PANEL_ID}
+          className="setup-drawer__panel"
+          role="tabpanel"
+          aria-labelledby={tabButtonId(state.tab)}
+        >
+          {chartsTabBody}
+        </div>
+      </div>
     );
-  } else if (activeSection.id === "depths") {
-    body = <SetupDepthsSection preset={stylePreset} onPresetChange={onStylePresetChange} />;
-  } else if (activeSection.id === "text-symbols") {
-    body = (
-      <SetupTextSymbolsSection preset={stylePreset} onPresetChange={onStylePresetChange} />
-    );
-  } else if (activeSection.id === "chart-features") {
-    body = (
-      <SetupChartFeaturesSection preset={stylePreset} onPresetChange={onStylePresetChange} />
-    );
-  } else if (activeSection.id === "charts") {
-    body = <SetupChartsSection display={display} {...chart} />;
-  } else if (activeSection.id === "units") {
-    body = <SetupUnitsSection {...units} />;
-  } else if (activeSection.id === "tides-currents") {
+  } else if (activeModule.id === "voyage-planning") {
+    body = <SetupPlaceholderSection headline="Not built yet" detail={activeModule.summary} />;
+  } else if (activeModule.id === "hydro-met") {
     body = <SetupTidesCurrentsSection {...tides} />;
-  } else if (activeSection.id === "workspace") {
+  } else if (activeModule.id === "vessel-resources") {
+    body = (
+      <div className="ui-stack">
+        <SetupUnitsSection {...units} />
+        <div className="setup-drawer__divider" role="separator" />
+        <SetupPlaceholderSection headline="Vessel and fuel" detail={activeModule.summary} />
+      </div>
+    );
+  } else if (activeModule.id === "help-support") {
     body = <SetupWorkspaceSection {...workspace} />;
   } else {
-    // All eight `SetupSectionId` values are handled above — this branch is unreachable.
+    // All five `SetupModuleId` values are handled above — this branch is unreachable.
     body = null;
   }
 
@@ -433,10 +563,10 @@ export function SetupDrawer({
         open={open}
         onOpenChange={(next) => dispatch({ type: next ? "OPEN_RAIL" : "CLOSE" })}
         width={drawerWidthFor(state.level, state.railMode)}
-        title={activeSection ? activeSection.label : "Chart setup"}
-        kicker={activeSection ? "Chart setup" : undefined}
-        header={state.level === "section" ? undefined : railHeader}
-        onBack={state.level === "section" ? () => dispatch({ type: "BACK_TO_RAIL" }) : undefined}
+        title={activeModule ? activeModule.label : "Chart setup"}
+        kicker={drawerKicker(activeModule, activeTab)}
+        header={state.level === "module" ? undefined : railHeader}
+        onBack={state.level === "module" ? () => dispatch({ type: "BACK_TO_RAIL" }) : undefined}
         backLabel="Back to setup rail"
         showMaximize={false}
       >

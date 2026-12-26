@@ -39,6 +39,18 @@
   --control-secondary-border: #334155;
   --control-secondary-ink: #e2e8f0;
 
+  /* --- Submenu / segmented tabs (Rule 7 navigation standard) ------------- */
+  /* The selected submenu tab (`setup-drawer__tab[aria-selected="true"]`) is a high-contrast TEAL
+     tile with white copy — deliberately not `--accent`, so a selected tab can never be mistaken for
+     a toggle switch or a primary button (both of which own the operational blue).  Measured on
+     this block: white on #0e8177 = 4.75:1 (AA for the 11 px tab label), the teal fill against
+     `--surface-card` (#1e293b) = 3.08:1, and the unselected tab's rim `--tab-border` (#62768c)
+     = 3.13:1 on the card — a visible hairline, not heavy chrome.  Day and Dusk/Night reach the
+     same three tokens through the light remap below. */
+  --tab-active-bg: #0e8177;
+  --tab-active-fg: #ffffff;
+  --tab-border: #62768c;
+
   /* --- Borders ---------------------------------------------------------- */
   --border: #334155; /* clean 1px container border (slate-700)           */
   --border-strong: #475569; /* hover / emphasis border (slate-600)        */
@@ -206,6 +218,13 @@
   --control-secondary-bg: #dce6f1;
   --control-secondary-border: #4a6b8c;
   --control-secondary-ink: #10263c;
+
+  /* Submenu / segmented tabs — the same teal tile on the white card.  Measured here: white on
+     #0e8177 = 4.75:1, the fill 4.75:1 against the card, and the unselected rim (#7b8ca1) 3.44:1
+     on white. */
+  --tab-active-bg: #0e8177;
+  --tab-active-fg: #ffffff;
+  --tab-border: #7b8ca1;
 
   --border: #a9b8ca;
   --border-strong: #7b8ca1;

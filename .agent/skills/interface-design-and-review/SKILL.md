@@ -22,6 +22,10 @@ Use this skill when designing, implementing, or reviewing UI components, user wo
 - **Harmonious Color & Contrast:**
   - Enforce visual hierarchy through balanced contrast (e.g., subtle dark background canvas, elevated card surfaces, clear high-contrast active state indicators).
   - Use functional color accents sparingly (e.g., primary action blue, success teal, caution/warning amber, neutral borders).
+- **Navigation & Submenu Tabs (no 4-border ECDIS chrome):**
+  - Three surfaces only: a persistent left rail + expandable drawer for top-level modules and configuration; a context-sensitive, dismissible floating/dockable toolbar shown only when an active tool demands it (`×` / `Esc` to dismiss, dock toggle to park); a right-click context menu (reserved) for spatial, cursor-anchored actions such as inspecting the clicked chart tile/object.
+  - A drawer carries at most 4–5 simulated tabs (`role="tablist"`); a further concern joins a tab behind a subtle section divider before a new tab is added.
+  - Unselected tabs keep a subtle border/outline and a clear hover state; the selected tab is a high-contrast **teal** tile with **white** text — never the primary-action blue, which would read as a button or switch.
 
 ## Mandatory Self-Critique Step
 
@@ -62,6 +66,15 @@ recommendation below is delivered through the primitives that already exist.
   pane-per-concern split is the approved structure — one concern per file behind a barrel, with the
   tab vocabulary in one place so the rail and the validator cannot disagree — so a settings surface
   never becomes one monolithic modal that grows a form, a table and a manager.
+- **Navigation, drawer and tab selection are Rule 7 §8's.** The three-surface model, the top-level
+  module tree (`Charts`, `Voyage Planning`, `Hydro & Met`, `Vessel & Resources`, `Help & Support`),
+  the 4–5-tab drawer cap with a hairline divider before another tab, the teal `--tab-active-bg`
+  selected tile (`--tab-active-fg` white copy, `--tab-border` unselected rim, `aria-selected` as the
+  state hook) and the control ergonomics — state-titled `Toggle` rows for two-choice options,
+  explanations behind `ⓘ`, actions separated from state, Chart Properties / metadata out of the
+  drawer — are stated in `.cline/rules/ui-standards.md` §8 and measured by `npm run check:telemetry`.
+  Never restyle a tab in a view: the tab is the curated `Button` with the `.ui-btn.setup-drawer__tab`
+  face.
 - **Load `references/interface-review-checklist.md` before reviewing a dialog, popover or picker
   with a keyboard**, or when a field's label or unit is in question. It carries the per-check
   verification steps, the greps, and the pitfalls this tree has already been bitten by — focus theft

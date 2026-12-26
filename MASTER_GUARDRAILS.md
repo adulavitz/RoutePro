@@ -159,18 +159,37 @@
   sprite set) — `check:view` asserts their layer group is byte-identical.  The drawer's sections
   own the controls (it is the single source of truth for chart operations — the Settings window
   keeps application-level preferences only and its Appearance pane only states the derived theme
-  and points at the drawer): Display the scheme, brightness, category and the map-chrome
-  zoom-buttons switch, Depths the shading and contours, Text & Symbols the text
-  groups and boundary/symbol style, Chart Features the feature / cable / pipeline / Base-utility /
-  sector-line switches, Charts the archive actions plus the catalog staleness threshold and the
-  automatic ENC conversion switch, Units the active chart units as compact `Toggle` rows (a
-  three-or-more-option vocabulary is a `Combobox` select) and the eleven
-  "Saved for future readouts"
-  preferences as interactive controls — `units_height`, `units_temperature`, `units_pressure`,
-  `units_fuel`, `date_format`, `time_format`, `time_zone`, `bearing_mode`, `sailing_calc` as
-  `Toggle` rows and `units_wind_speed`, `position_format` as `Combobox` selects, typed and
-  validated in Rust, consumed by nothing yet (one note says so) — and Tides & Currents the two
-  honest stubs; `npm run check:view` asserts every layer id is registered in the category table.
+  and points at the drawer), reached through a **navigation rail of five top-level modules** —
+  `Charts` (default), `Voyage Planning`, `Hydro & Met`, `Vessel & Resources`, `Help & Support` —
+  where `Charts` opens **four simulated tabs** (`Display`: scheme, brightness, category and the
+  map-chrome zoom-buttons switch; `Depths & Bathymetry`: the shading and contours;
+  `Features & Symbols`: the text groups, the boundary / point-symbol style and the feature /
+  cable / pipeline / Base-utility / sector-line switches, one hairline divider between the two
+  halves; `Catalog & Overlays`: the archive actions first, then the active chart's record behind
+  its `ⓘ` disclosure, the scale lock, the catalog staleness threshold and the automatic ENC
+  conversion switch, then the overlay rows), `Vessel & Resources` carries the **Units** surface
+  (the active chart units as compact `Toggle` rows — a three-or-more-option vocabulary is a
+  `Combobox` select — and the eleven "Saved for future readouts" preferences as interactive
+  controls — `units_height`, `units_temperature`, `units_pressure`, `units_fuel`, `date_format`,
+  `time_format`, `time_zone`, `bearing_mode`, `sailing_calc` as `Toggle` rows and
+  `units_wind_speed`, `position_format` as `Combobox` selects, typed and validated in Rust,
+  consumed by nothing yet (one note says so)), `Hydro & Met` the two honest tide / current stubs,
+  `Help & Support` the workspace actions and `Voyage Planning` a placeholder.  The sub-tab cap is
+  **4–5 per top-level drawer**: a further concern joins a tab behind a hairline divider before
+  another tab is added, a two-choice option is a state-titled `Toggle` row (never a radio row)
+  and explanations live behind the `ⓘ` disclosures.  **Navigation is three surfaces, no 4-border
+  ECDIS chrome** (`ui-standards.md` §8): this rail + drawer; a context-sensitive, dismissible
+  floating/dockable tool toolbar shown only when an active tool/mode demands it (`×` / `Esc` to
+  dismiss, a dock toggle to park — reserved, no tool exists yet); and a right-click context menu
+  (reserved/deferred) for spatial, cursor-anchored actions such as inspecting the clicked chart
+  tile/object — the future home of Chart Properties, which therefore stays out of the drawer (an
+  on-demand `ⓘ` disclosure is the interim).  The **submenu tab standard**: an unselected tab keeps
+  the `--tab-border` rim and a clear hover state; the selected tab (`aria-selected="true"`) is a
+  high-contrast **teal** tile (`--tab-active-bg`, white `--tab-active-fg`) remapped in the light
+  theme so Day / Dusk / Night share one measured pair — **never `--accent`**, which belongs to the
+  toggle switches and primary buttons.  `npm run check:telemetry` measures those tokens' contrast
+  (white-on-teal ≥ 4.5:1, tile and rim ≥ 3:1 on the card) and the `.ui-btn.setup-drawer__tab`
+  rules; `npm run check:view` asserts every layer id is registered in the category table.
   The **specialty overlay** seam (`src/chartOverlays.ts`: `boem_blocks`, `usace_survey`) is a
   separate installed-archive path, not a chart layer: an archive of kind `boem-blocks` /
   `usace-survey` installs through the ordinary catalog / archive flow (`INSTALLABLE_KINDS`), is
@@ -178,15 +197,15 @@
   (translucent fill + outline, palette roles), is inspected on click beside the chart source
   (`CHART_INSPECT_SOURCE` stays `"chart"`), enters the plan's fixed source order after
   `chart-coverage`, and is NEVER the active chart archive (`is_overlay_kind` refuses it as the
-  active chart; installing one never sets `is_active`).  The Charts section lists each overlay as
-  *not installed* until an archive of its kind exists — the ordinary flow installs one, so no
-  second installer UI exists.  The dashboard
+  active chart; installing one never sets `is_active`).  The Catalog & Overlays tab lists each
+  overlay as *not installed* until an archive of its kind exists — the ordinary flow installs one,
+  so no second installer UI exists.  The dashboard
   has **no top header bar**: the full-bleed chart runs to the window
   edge and the slide-out `SetupDrawer` carries the workspace actions (Settings, Vessel settings,
-  Support, About, Documentation) in its Workspace section. `npm run check:telemetry` and
+  Support, About, Documentation) in its `Help & Support` module. `npm run check:telemetry` and
   `npm run check:palette` enforce the mechanical half.
 - **Chart catalog dialog & chart chrome.** `ChartCatalogModal` (`Modal size="lg"`, opened from the
-  drawer's Charts section, backdrop z-index 8000 above the drawer's 500) is the catalog-first chart
+  drawer's Charts → Catalog & Overlays tab, backdrop z-index 8000 above the drawer's 500) is the catalog-first chart
   manager: `Combobox`/`RadioGroup`/`Checkbox` filters, a multi-select list (plain-text facts,
   `Badge` only for `Stale` / `Update available` / `Not installable`), an explicit Review → dry-run
   summary and the installed-archive list (`Use`). It composes the approved set only, marks in-flight

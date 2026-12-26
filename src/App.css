@@ -769,6 +769,62 @@
   white-space: nowrap;
 }
 
+/* The Charts drawer's simulated tabs (SetupDrawer.tsx).  Four labels at the 320 px reading width
+   do not fit one row, so they form a two-column tile grid and wrap inside the tile instead of
+   clipping; the strip is capped at 4–5 tabs by design. */
+.setup-drawer__tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+/* The tab is a `Button` (Rule 7) wearing the drawer's submenu-tab face: the compound selector
+   outranks `.ui-btn--ghost`'s transparent shell so the standard applies — an unselected tile keeps
+   the `--tab-border` rim (visible clickability, no heavy chrome), hover brightens the tile, and
+   the selected tile (`aria-selected="true"`) takes the TEAL fill with white copy through the
+   `--tab-*` tokens (Day / Dusk / Night via the theme remap — never `--accent`, which belongs to
+   the toggle switches and primary buttons).  `active` is deliberately not passed to this Button:
+   the tab's state is `aria-selected`, and the teal rule is its one visual. */
+.ui-btn.setup-drawer__tab {
+  justify-content: center;
+  min-block-size: 34px;
+  padding-inline: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+  white-space: normal;
+  text-wrap: balance;
+  text-align: center;
+  border-color: var(--tab-border);
+  color: var(--text-dim);
+}
+
+.ui-btn.setup-drawer__tab:hover:not(:disabled):not([aria-selected="true"]) {
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.ui-btn.setup-drawer__tab[aria-selected="true"] {
+  background: var(--tab-active-bg);
+  border-color: var(--tab-active-bg);
+  color: var(--tab-active-fg);
+  font-weight: var(--weight-semibold);
+}
+
+.setup-drawer__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* A hairline between two concerns inside one tab — the alternative the sub-tab cap names: a
+   further concern joins a tab behind this divider before another tab is added. */
+.setup-drawer__divider {
+  border-top: 1px solid var(--border);
+  margin-block: var(--space-1);
+}
+
 /* The slide is a width transition; a reader who asked for less motion gets the states without it. */
 @media (prefers-reduced-motion: reduce) {
   .context-drawer {

@@ -1,16 +1,22 @@
 import type { ChartPreset } from "../chartPreset";
 import type { BoundaryStyle, PointSymbolStyle } from "../types";
 import { SetupInfoPopover } from "./SetupInfoPopover";
-import { RadioGroup, Toggle, ToggleList, type RadioOption } from "./ui";
+import { Toggle, ToggleList } from "./ui";
 
 /**
- * SetupTextSymbolsSection.tsx — the wired **Text & Symbols** section of `SetupDrawer`.
+ * SetupTextSymbolsSection.tsx — the first half of the wired **Features & Symbols** tab of
+ * `SetupDrawer`'s `Charts` module (`SetupChartFeaturesSection` is the second half, below a
+ * hairline divider).
  *
  * Two concerns, both persisted in `AppSettings` (no SQLite, Rule 11): the four mariner **text
  * groups** — important labels, feature and aid names, light descriptions, and other text — and the
- * **boundary** and **point-symbol** presentation.  The preset is owned by `App.tsx` and handed
- * down as props, so this section never moves the map and holds no state of its own beyond the
- * radio choices.
+ * **boundary** and **point-symbol** style.  The preset is owned by `App.tsx` and handed down as
+ * props, so this section never moves the map and holds no state of its own.
+ *
+ * **Control ergonomics.**  Both styles are two-choice options, so each is a compact `Toggle` row
+ * whose `state` slot prints the value in effect — `Boundary style (Plain)` / `(Symbolized)`,
+ * `Point symbol style (Simplified)` / `(Paper chart)` — instead of a radio row, and every
+ * explanation lives behind the row's `ⓘ` `SetupInfoPopover`.
  *
  * The text groups hide measured MLT `text` classes (`MLT_TEXT_IMPORTANT_CLASSES`,
  * `MLT_TEXT_NAME_CLASSES`, `MLT_TEXT_LIGHT_CLASSES`, `MLT_TEXT_OTHER_CLASSES`) through the
@@ -22,15 +28,15 @@ import { RadioGroup, Toggle, ToggleList, type RadioOption } from "./ui";
  * set, and no second (paper-chart) artwork exists to draw.
  */
 
-const BOUNDARY_OPTIONS: ReadonlyArray<RadioOption<BoundaryStyle>> = [
-  { value: "plain", label: "Plain" },
-  { value: "symbolized", label: "Symbolized" },
-];
+const BOUNDARY_STATE: Readonly<Record<BoundaryStyle, string>> = {
+  plain: "Plain",
+  symbolized: "Symbolized",
+};
 
-const POINT_SYMBOL_OPTIONS: ReadonlyArray<RadioOption<PointSymbolStyle>> = [
-  { value: "simplified", label: "Simplified" },
-  { value: "paper_chart", label: "Paper chart" },
-];
+const POINT_SYMBOL_STATE: Readonly<Record<PointSymbolStyle, string>> = {
+  simplified: "Simplified",
+  paper_chart: "Paper chart",
+};
 
 export interface SetupTextSymbolsSectionProps {
   preset: ChartPreset;
@@ -41,6 +47,10 @@ export function SetupTextSymbolsSection({ preset, onPresetChange }: SetupTextSym
   const { toggles } = preset;
   const setToggle = (key: keyof ChartPreset["toggles"], value: boolean): void =>
     onPresetChange({ ...preset, toggles: { ...toggles, [key]: value } });
+  const setBoundaryStyle = (boundaryStyle: BoundaryStyle): void =>
+    onPresetChange({ ...preset, toggles: { ...toggles, boundaryStyle } });
+  const setPointSymbolStyle = (pointSymbolStyle: PointSymbolStyle): void =>
+    onPresetChange({ ...preset, toggles: { ...toggles, pointSymbolStyle } });
 
   return (
     <div className="ui-stack">
@@ -83,7 +93,7 @@ export function SetupTextSymbolsSection({ preset, onPresetChange }: SetupTextSym
           info={
             <SetupInfoPopover
               title="Other text"
-              detail="Seabed nature (mud, sand, clay — SBDARE), dredged-area values (DRGARE), magnetic variation (MAGVAR) and cable clearance labels (CBLOHD). The Chart Features switches never touch this text: they gate geometry only."
+              detail="Seabed nature (mud, sand, clay — SBDARE), dredged-area values (DRGARE), magnetic variation (MAGVAR) and cable clearance labels (CBLOHD). The feature switches below the divider never touch this text: they gate geometry only."
             />
           }
           checked={toggles.textOther}
@@ -91,35 +101,34 @@ export function SetupTextSymbolsSection({ preset, onPresetChange }: SetupTextSym
         />
       </ToggleList>
       <p className="ui-hint">
-        A text class outside the measured groups keeps its label in every mode. The pipeline
-        SEGMENT legends stay suppressed regardless of these switches.
+        A text class outside the measured groups keeps its label; the SEGMENT legends stay suppressed.
       </p>
-      <RadioGroup<BoundaryStyle>
-        name="chart-boundary-style"
-        label="Boundary style"
-        value={toggles.boundaryStyle}
-        options={BOUNDARY_OPTIONS}
-        onChange={(boundaryStyle) =>
-          onPresetChange({ ...preset, toggles: { ...toggles, boundaryStyle } })
-        }
-      />
-      <p className="ui-hint">
-        Symbolized draws the boundary arc of a route or area (the measured bnd flag) as a dash-dot
-        line; plain keeps it in the ordinary linework.
-      </p>
-      <RadioGroup<PointSymbolStyle>
-        name="chart-point-symbol-style"
-        label="Point symbol style"
-        value={toggles.pointSymbolStyle}
-        options={POINT_SYMBOL_OPTIONS}
-        onChange={(pointSymbolStyle) =>
-          onPresetChange({ ...preset, toggles: { ...toggles, pointSymbolStyle } })
-        }
-      />
-      <p className="ui-hint">
-        Simplified uses the current sprite atlas. Paper chart is persisted for parity but is a no-op
-        today — the atlas carries one artwork set, and a paper-chart set does not exist yet.
-      </p>
+      <ToggleList label="Boundary and point symbols">
+        <Toggle
+          title="Boundary style"
+          state={`(${BOUNDARY_STATE[toggles.boundaryStyle]})`}
+          info={
+            <SetupInfoPopover
+              title="Boundary style"
+              detail="On: symbolized — the boundary arc of a route or area (the measured bnd flag) is drawn as a dash-dot line. Off: plain — the boundary stays in the ordinary linework."
+            />
+          }
+          checked={toggles.boundaryStyle === "symbolized"}
+          onChange={(next) => setBoundaryStyle(next ? "symbolized" : "plain")}
+        />
+        <Toggle
+          title="Point symbol style"
+          state={`(${POINT_SYMBOL_STATE[toggles.pointSymbolStyle]})`}
+          info={
+            <SetupInfoPopover
+              title="Point symbol style"
+              detail="Simplified uses the current sprite atlas. Paper chart is persisted for parity but is a no-op today — the atlas carries one artwork set, and a paper-chart set does not exist yet."
+            />
+          }
+          checked={toggles.pointSymbolStyle === "paper_chart"}
+          onChange={(next) => setPointSymbolStyle(next ? "paper_chart" : "simplified")}
+        />
+      </ToggleList>
     </div>
   );
 }

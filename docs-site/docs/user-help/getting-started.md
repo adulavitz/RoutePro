@@ -16,7 +16,7 @@ start-up.
 
 | Window | What it is for |
 | --- | --- |
-| **Dashboard** | The workspace itself: the full-bleed chart surface, the slide-out setup drawer (Display, Charts and Workspace actions), and the status bar. |
+| **Dashboard** | The workspace itself: the full-bleed chart surface, the slide-out setup drawer (the Charts, Voyage Planning, Hydro & Met, Vessel & Resources and Help & Support modules), and the status bar. |
 | **Settings** | A separate native window that opens **on demand** — it is not part of the dashboard. |
 | **Documentation** | This site, in its own window, loaded from assets inside the application. |
 
@@ -27,11 +27,13 @@ instead of opening a duplicate.
 
 ## 3. Change the display scheme and theme
 
-The slide-out setup drawer (open the handle on the left edge of the chart) → **Display**
-carries the Day / Dusk / Night chart scheme, the brightness slider, the S-52 display category
-and the map's zoom-buttons switch. That drawer is the single place the chart's own controls
-live: **Charts** carries the archives, the catalog, the staleness threshold and automatic
-ENC conversion; **Units** carries distance, depth, speed and sounding rounding. The scheme
+The slide-out setup drawer (open the handle on the left edge of the chart) → **Charts** →
+**Display** carries the Day / Dusk / Night chart scheme, the brightness slider, the S-52 display
+category and the map's zoom-buttons switch. That drawer is the single place the chart's own
+controls live: **Depths & Bathymetry** carries the depth shading and contours,
+**Features & Symbols** the text groups and feature switches, **Catalog & Overlays** the archives,
+the catalog, the staleness threshold and automatic ENC conversion, and **Vessel & Resources** the
+global **Units** surface (distance, depth, speed and sounding rounding). The scheme
 also sets the application theme — Day uses the light theme, Dusk and Night use the dark theme
 — and the choice is written straight through to the Rust backend, which stores it and
 broadcasts the change to every window, so the dashboard and the Settings window can never

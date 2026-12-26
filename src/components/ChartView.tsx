@@ -1380,11 +1380,13 @@ export function ChartView({
 
         {/* The left floating setup drawer (`ui-standards.md` §4d): a sibling of the MapLibre
             container, anchored to this frame so it overlays the map and never resizes the canvas.
-            Its Display section edits the persisted `ChartDisplay` state (which also drives the UI
-            theme); Charts is the archive record, its actions and the specialty-overlay rows; Chart
-            Features and Text & Symbols edit the S-52 preset; Units is the single place units are
-            set; Tides & Currents is an honest stub (no feed is wired); Workspace carries the
-            Settings / Documentation / Support / About shortcuts the retired header used to hold. */}
+            Its rail carries the top-level modules (Charts, Voyage Planning, Hydro & Met,
+            Vessel & Resources, Help & Support); Charts opens four tabs — Display edits the
+            persisted `ChartDisplay` state (which also drives the UI theme), Depths & Bathymetry and
+            Features & Symbols edit the S-52 preset, Catalog & Overlays holds the archive actions,
+            the archive record and the specialty-overlay rows. Vessel & Resources carries the single
+            Units surface, Hydro & Met the tide / current stub and Help & Support the Settings /
+            Documentation / Support / About shortcuts the retired header used to hold. */}
         <SetupDrawer
           display={display}
           onDisplayChange={onDisplayChange}

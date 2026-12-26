@@ -40,6 +40,11 @@
   --control-secondary-border: #334155;
   --control-secondary-ink: #e2e8f0;
 
+  /* --- Submenu / segmented tabs (Rule 7 navigation standard) ------------- */
+  --tab-active-bg: #0e8177;
+  --tab-active-fg: #ffffff;
+  --tab-border: #62768c;
+
   /* --- Borders ---------------------------------------------------------- */
   --border: #334155; /* clean 1px container border (slate-700)           */
   --border-strong: #475569; /* hover / emphasis border (slate-600)        */
@@ -161,6 +166,11 @@
   --control-secondary-bg: #dce6f1;
   --control-secondary-border: #4a6b8c;
   --control-secondary-ink: #10263c;
+
+  /* Submenu / segmented tabs — the same teal tile on the white card. */
+  --tab-active-bg: #0e8177;
+  --tab-active-fg: #ffffff;
+  --tab-border: #7b8ca1;
 
   --border: #a9b8ca;
   --border-strong: #7b8ca1;

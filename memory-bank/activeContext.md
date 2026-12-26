@@ -1,7 +1,50 @@
 # Active Context
 
 ## Current Focus
-- **HEAD (this commit) — Chart role separation (Pass 1 `b550463` + Pass 2), pan/zoom flash fixes, overlay labels (2026-12-23).**
+- **HEAD (this commit) — Navigation & drawer layout standard + teal submenu tab polish (2026-12-25).**
+  `SetupDrawer.tsx` restructured to the three-surface model's surface 1: the rail carries the
+  **top-level module tree** `SETUP_MODULES` — `Charts` (default, first), `Voyage Planning`,
+  `Hydro & Met`, `Vessel & Resources`, `Help & Support` — and `Charts` opens a **four-tab
+  simulated strip** `CHARTS_TABS` (`display` / `depths` / `features` / `catalog`, cap 4–5) as a
+  real `role="tablist"` (roving tabindex, Arrow/Home/End, `aria-labelledby` tabpanel,
+  `data-setup-module` / `data-setup-tab`). Module → content: `Charts` tabs → Display
+  (`SetupDisplaySection`), Depths & Bathymetry (`SetupDepthsSection`), Features & Symbols
+  (`SetupTextSymbolsSection` + `setup-drawer__divider` + `SetupChartFeaturesSection`),
+  Catalog & Overlays (`SetupChartsSection`); `Hydro & Met` → `SetupTidesCurrentsSection`;
+  `Vessel & Resources` → `SetupUnitsSection` + `SetupPlaceholderSection`; `Help & Support` →
+  `SetupWorkspaceSection`; `Voyage Planning` → `SetupPlaceholderSection` (new file, honest "Not
+  built yet" state). Reducer: `module` replaces `section`; `tab` state (`SET_TAB`); Esc ladder
+  `module → rail → closed`; focus restores to `[data-setup-module]`. Control ergonomics:
+  `SetupDepthsSection` depth shading is a state-titled `Toggle` — `Depth shading (4 shades)` —
+  with contour explanations in each `Input`'s `help` disclosure (no `RadioGroup`, no inline
+  `hint`); `SetupTextSymbolsSection` boundary / point-symbol styles are state-titled `Toggle`s
+  (`BOUNDARY_STATE` / `POINT_SYMBOL_STATE`, `Paper chart` stays the documented no-op) — no
+  `RadioGroup`. `SetupChartsSection`: `const actions = (` (Chart catalog… / Return to chart /
+  Install chart archive file…) at the top, state below dividers; the 11 static `ui-defrow` rows
+  moved into `archiveRecord(active, activeKind, palette)` behind the active-chart row's
+  **Chart properties** `ⓘ` disclosure. `App.css`: layout-only `setup-drawer__tabs` (2×2 grid),
+  `setup-drawer__tab`, `setup-drawer__panel`, `setup-drawer__divider` (tokens only). Surfaces 2
+  (tool toolbar) and 3 (right-click context menu) documented as reserved/not built. Gates:
+  `check:telemetry` rewritten for the module tree / tab cap / routing / ergonomics / actions-first
+  order / record-in-disclosure; `tsc` 0; `check:view` 436; `check:display` 385; `check:palette`,
+  `check:symbols`, `check:catalog`, `check:settings`, `check:tokens` 158/4 OK. Rules/docs:
+  `MASTER_GUARDRAILS` Rule 7, `ui-standards` §4d (SetupDrawer row, ChartCatalogModal row, §7
+  check list), `tauri-standards` Rule 7, `AGENTS.md`, `README.md`, user-help
+  `using-the-dashboard.md` / `getting-started.md` / `verification.md`. Decision log entry
+  `[2026-12-25] Navigation & Drawer Layout Standard`. **Polish pass:** `--tab-active-bg` (#0e8177
+  teal) / `--tab-active-fg` (#ffffff) / `--tab-border` (#62768c dark, #7b8ca1 light) in `theme.css`
+  `:root` + `[data-theme="light"]` (mirrored to `docs-site/src/css/tokens.css`; `check:tokens`
+  164/4); `.ui-btn.setup-drawer__tab` in `App.css` — `--tab-border` rim + raised hover unselected,
+  teal fill + white text on `[aria-selected="true"]` (`active` no longer passed to the tab
+  `Button`), `text-wrap: balance`; `SetupUnitsSection`'s inline paragraph folded into a `Units`
+  `ⓘ` disclosure; `check:telemetry` measures the token contrast + teal hue + token-only tab rules;
+  `ui-standards.md` gains **§8 Navigation & Drawer Layout Standard** (three surfaces, module tree,
+  4–5-tab cap, submenu tab standard, control ergonomics), mirrored in `MASTER_GUARDRAILS` Rule 7,
+  `tauri-standards` Rule 7 and the `interface-design-and-review` skill; decision log entry
+  `[2026-12-25] Navigation Polish: Teal Submenu Tabs, Tab Tokens and Units Disclosure`. Owed: live
+  `npm run tauri:dev` visual pass (rail tree, four tabs, teal tile, state-titled toggles) +
+  `npm run tauri build`.
+- **Prior HEAD `9687a4a` — Chart role separation (Pass 1 `b550463` + Pass 2), pan/zoom flash fixes, overlay labels (2026-12-23).**
   **Pass 1 (`b550463`):** `chart_manifest.rs` `CHART_ROLES` / `chart_role_for`; `ChartCoverage.role` +
   `ChartStatus.active_role` (derived, no migration); `activate_external` refuses a picked overlay
   archive (specialty-drop-zone sentence, zero writes, +1 test); overlay visibility is
