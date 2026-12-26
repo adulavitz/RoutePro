@@ -3334,3 +3334,43 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Verified gates (2026-12-26):** `tsc --noEmit` 0; `check:tokens` 210/4; `check:telemetry` OK;
   `npm run build` exit 0; `git diff --check` clean.
 - **Not run (owed):** live `npm run tauri:dev` visual pass and `npm run tauri build`.
+
+## What Works — Generic Table-Driven Context Menu (2026-12-26)
+- [x] **Template core** `src/components/ui/contextMenu/` (11 modules): `types`, pure `registry`
+      (`register` / `unregister` / `resolve`), `geometry` (`placeContextMenu` flip / shift / clamp),
+      `keyboard` (`resolveMenuKey` — skip disabled, wrap, Home/End, Enter/Space, one submenu level),
+      `editTarget` (pure classifier + DOM facts), `standardGroups` (baseline Edit table +
+      `propertiesItem` in the reserved `inspect` group), `editActions` (DOM half, opt-in),
+      `ContextMenuSurface` (role=menu/menuitem/separator, aria-activedescendant, aria-disabled),
+      `useContextMenu` (controller, dismissal, focus restoration), `ContextMenuProvider` (window
+      host: document `contextmenu`, native deferral on editable targets, never swallows an empty
+      menu), `index` barrel.  Zero imports from `src/chart*` / `src/contextMenu` (gate-enforced).
+- [x] **CSS** `.ui-context-menu*` appended to `ui.css` (token-only, no new token, `z-index: 8600`,
+      coordinates as `--context-menu-x/-y`, submenu fixed-position sibling of the scroll list).
+- [x] **RoutePro adapter** `src/contextMenu/*` + `src/chartContextMenu.ts`: tables (`chart.view`
+      200, `chart.clipboard` 300, `inspect.properties` 900), the `data-context-menu-owner` policy
+      and `AppContextMenu` mounted in `App.tsx` and `SettingsWindow.tsx`.
+- [x] **ChartView**: single `readInspectResult` helper (`queryRenderedFeatures` count stays 1),
+      `map.on("contextmenu")` + mousedown rotate guard (> 4 px) + `map.once("move", close)`,
+      `data-context-menu-owner` on the map container, `chartMenuActionsRef` (zoom, return-to-chart,
+      open catalog, show properties, notify).
+- [x] **Gate** `npm run check:menu` (327 checks) added to `package.json`; Rule 7 mirrors updated
+      (`MASTER_GUARDRAILS.md`, `tauri-standards.md`, `ui-standards.md` §4/§8/checklist, `AGENTS.md`,
+      barrel doc comment).
+- **Verified gates (2026-12-26):** `tsc --noEmit` 0; `check:menu` 327; `check:tokens` 210/4;
+  `check:telemetry` OK; `check:view` 436; `check:display` 385; `check:palette` / `check:catalog` /
+  `check:settings` OK; `npm run build` exit 0 (CSS 122.12 kB, JS 1,639.43 kB); `git diff --check`
+  clean.
+- **Live evidence (running `npm run tauri dev` window, WebView2):** the persistent log carries two
+  `[context-menu] open: 3 group(s), 7 item(s)` records — the chart right-click opened the shared
+  menu (`chart.view` 4 + `chart.clipboard` 2 + `inspect.properties` 1, the Edit group empty and
+  dropped on a canvas hit) — with no `[context-menu]` warning/error records and no runtime fault.
+- **Release compile:** `cargo build --release` **exit 0** (release exe 11.1 MB).  The first
+  `npm run tauri build` attempt died inside `rustc` with `0xc0000409` / STATUS_STACK_BUFFER_OVERRUN
+  while compiling the third-party `rayon` crate — a transient compiler crash, not a diagnostic; the
+  retry compiled it cleanly.  The MSI/NSIS installer bundling step of `npm run tauri build` is
+  still **owed**.
+- **Not run (owed):** the interactive `npm run tauri:dev` visual checklist (corner clamping,
+  right-drag rotate, Escape / outside / blur / resize / scroll dismissal, keyboard skip-disabled,
+  Properties on a charted feature, native menu inside an input, Day / Dusk / Night faces, real
+  clipboard paste).

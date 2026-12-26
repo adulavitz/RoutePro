@@ -4,6 +4,7 @@ import { ChartView } from "./components/ChartView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import type { SettingsTab } from "./components/settings";
 import { ToastRegion, useToasts } from "./components/ui";
+import { AppContextMenu } from "./contextMenu";
 import {
   DEFAULT_CHART_DISPLAY,
   themeForScheme,
@@ -466,7 +467,12 @@ function Dashboard() {
 
   return (
     <ErrorBoundary label="Dashboard">
-      <div className="app">
+      <AppContextMenu
+        onEditFailed={(reason) =>
+          push({ variant: "warning", title: "Edit refused", message: reason, durationMs: 0 })
+        }
+      >
+        <div className="app">
         <main className="workspace">
           {/* The Tile Manager sandbox surface: the offline chart over the active PMTiles archive.
               The display state is persisted from here, so the chart palette, the UI theme and the
@@ -520,7 +526,8 @@ function Dashboard() {
 
         {/* Transient acknowledgements only — persistent notices are the bar's own flags/message. */}
         <ToastRegion toasts={toasts} onDismiss={dismiss} />
-      </div>
+        </div>
+      </AppContextMenu>
     </ErrorBoundary>
   );
 }

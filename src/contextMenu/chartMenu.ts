@@ -1,0 +1,128 @@
+/**
+ * RoutePro context-menu tables — the declarative menu definitions the generic core renders.
+ *
+ * Every command is a row in a table: id, label, group key, priority and the `when` / `disabled` /
+ * `execute` predicates that read `ctx.data` (the RoutePro payload).  The core evaluates them; no
+ * app-specific conditional lives in the renderer.
+ *
+ * Groups: `edit` (the provider's baseline Edit table) → `chart.view` (200) → `chart.clipboard`
+ * (300) → `inspect` (900, reserved — the `Properties` command).
+ */
+import {
+  propertiesItem,
+  type ContextMenuContext,
+  type ContextMenuItem,
+  type ContextMenuTable,
+} from "../components/ui";
+import { copyFeatureText, copyPositionText, type ChartMenuData, type RouteProMenuData } from "../chartContextMenu";
+import { describeThrowable, logWarn } from "../logging";
+
+function chartDataOf(ctx: ContextMenuContext<RouteProMenuData>): ChartMenuData | null {
+  return ctx.data.kind === "chart" ? ctx.data : null;
+}
+
+function isChart(ctx: ContextMenuContext<RouteProMenuData>): boolean {
+  return ctx.data.kind === "chart";
+}
+
+/** Writes the clipboard; a refusal is recorded (Rule 8) and surfaced honestly, never swallowed. */
+async function copyText(text: string, notify: (reason: string) => void): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (err) {
+    const reason = `The clipboard refused the copy (${describeThrowable(err)}).`;
+    logWarn(`[context-menu] ${reason}`);
+    notify(reason);
+  }
+}
+
+const CHART_VIEW_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = [
+  {
+    id: "chart.zoom-in",
+    group: "chart.view",
+    priority: 10,
+    label: "Zoom in",
+    execute: (ctx) => chartDataOf(ctx)?.actions.zoomBy(1),
+  },
+  {
+    id: "chart.zoom-out",
+    group: "chart.view",
+    priority: 20,
+    label: "Zoom out",
+    execute: (ctx) => chartDataOf(ctx)?.actions.zoomBy(-1),
+  },
+  {
+    id: "chart.return-to-chart",
+    group: "chart.view",
+    priority: 30,
+    label: "Return to active chart",
+    disabled: (ctx) => chartDataOf(ctx)?.hasActiveChart !== true,
+    disabledReason: () => "No active chart archive",
+    execute: (ctx) => chartDataOf(ctx)?.actions.returnToChart(),
+  },
+  {
+    id: "chart.open-catalog",
+    group: "chart.view",
+    priority: 40,
+    label: "Chart catalog…",
+    execute: (ctx) => chartDataOf(ctx)?.actions.openCatalog(),
+  },
+];
+
+const CHART_CLIPBOARD_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = [
+  {
+    id: "chart.copy-position",
+    group: "chart.clipboard",
+    priority: 10,
+    label: "Copy position",
+    when: (ctx) => {
+      const data = chartDataOf(ctx);
+      return data !== null && Number.isFinite(data.latitude) && Number.isFinite(data.longitude);
+    },
+    execute: (ctx) => {
+      const data = chartDataOf(ctx);
+      if (data) void copyText(copyPositionText(data.latitude, data.longitude), data.actions.notify);
+    },
+  },
+  {
+    id: "chart.copy-feature",
+    group: "chart.clipboard",
+    priority: 20,
+    label: "Copy feature summary",
+    when: (ctx) => (chartDataOf(ctx)?.rows.length ?? 0) > 0,
+    execute: (ctx) => {
+      const data = chartDataOf(ctx);
+      if (data) void copyText(copyFeatureText(data.rows), data.actions.notify);
+    },
+  },
+];
+
+/**
+ * The reserved `Properties` command: visible (disabled with a reason) on the chart with nothing
+ * eligible under the pointer, enabled when the hit returned rows — it opens the existing
+ * `ChartFeatureInspector` at that point, which is the Properties surface today.
+ */
+const CHART_PROPERTIES = propertiesItem<RouteProMenuData>({
+  eligible: (ctx) => (chartDataOf(ctx)?.rows.length ?? 0) > 0,
+  when: isChart,
+  disabledReason: "No feature under the pointer",
+  run: (ctx) => {
+    const data = chartDataOf(ctx);
+    if (!data) return;
+    data.actions.showProperties({
+      rows: [...data.rows],
+      dropped: data.dropped,
+      point: { longitude: data.longitude, latitude: data.latitude },
+      zoom: data.zoom,
+    });
+  },
+});
+
+export const ROUTE_PRO_CONTEXT_MENU_TABLE: ContextMenuTable<RouteProMenuData> = {
+  id: "routepro-context-menu",
+  groups: [
+    { id: "chart.view", priority: 200, when: isChart },
+    { id: "chart.clipboard", priority: 300, when: isChart },
+  ],
+  items: [...CHART_VIEW_ITEMS, ...CHART_CLIPBOARD_ITEMS, CHART_PROPERTIES],
+};

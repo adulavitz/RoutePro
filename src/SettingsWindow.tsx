@@ -13,6 +13,7 @@ import {
   type SettingsTab,
 } from "./components/settings";
 import { Badge, Button, Card, Toast } from "./components/ui";
+import { AppContextMenu } from "./contextMenu";
 import { formatFullEpochSecs, relativeTime } from "./format";
 import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
 import { applyTheme, loadTheme } from "./theme";
@@ -164,7 +165,8 @@ export default function SettingsWindow() {
   }
 
   return (
-    <div className="settings-window">
+    <AppContextMenu>
+      <div className="settings-window">
       <header className="settings-window__head">
         <div className="settings-window__heading">
           <h1 className="ui-section-title ui-section-title--hero">Settings</h1>
@@ -258,7 +260,8 @@ export default function SettingsWindow() {
           Done
         </Button>
       </Card>
-    </div>
+      </div>
+    </AppContextMenu>
   );
 }
 

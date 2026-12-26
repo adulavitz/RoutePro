@@ -4551,3 +4551,61 @@
   pass (Day mode row: white Dusk / Night tiles with blue / charcoal rims, hover halos) and
   `npm run tauri build`; no Rust change, so `cargo test --lib` was not re-run.  `src-tauri/Cargo.toml`
   left untouched and excluded from the checkpoint commit.
+
+## [2026-12-26] Generic Table-Driven Context Menu
+- **Decision:** Build the right-click menu as a **generic, table-driven template layer**
+  (`src/components/ui/contextMenu/`) with an application **adapter** (RoutePro: `src/contextMenu/*`
+  + `src/chartContextMenu.ts`).  The core is a pure registry (`register` / `unregister` / `resolve`)
+  that orders groups and items by priority, evaluates every `when` / `disabled` predicate once at
+  open time and hands the renderer a resolved model (strings + booleans + handlers) — no
+  app-specific conditional lives in `ContextMenuSurface`.
+- **Decision:** Baseline safety contract for replacing the WebView menu: the provider registers the
+  standard **Edit** table (Cut / Copy / Paste / Delete) for every window; `when === false` hides a
+  row and `disabled` explains it.  **Editable targets keep the WebView's native menu by default**
+  (`nativeOnEditable`, decision D1 = A) because `document.execCommand("paste")` is blocked in
+  Chromium and `navigator.clipboard.readText()` needs a permission Tauri does not grant; the opt-in
+  replacement path runs through `editActions.ts` with an honest failure reason.  A right-click that
+  resolves to no rows never calls `preventDefault`.
+- **Decision:** `Properties` is the reserved bottom section (`inspect`, priority 900):
+  `propertiesItem({ eligible, run, disabledReason })` — visible-but-disabled on an empty canvas with
+  the reason ("No feature under the pointer", D2), enabled when the hit has rows → the existing
+  `ChartFeatureInspector` is the Properties surface today (the ui-standards §8 reservation is now
+  fulfilled).
+- **Decision:** Scoped interception (D3 = i): the chart owns its pointer source — `ChartView` opens
+  the shared menu from MapLibre's `contextmenu` event (MapLibre already suppresses the native menu
+  on the canvas and supplies `point` / `lngLat`), the container is marked
+  `data-context-menu-owner` and the document host skips that subtree; outside the chart only a
+  static text selection opens the menu (baseline Copy) and everything else keeps the native menu.
+- **Decision:** One submenu level in the core (D4), no new tokens (D5), no `AppSettings` field (D6),
+  provider mounted in `App.tsx` and `SettingsWindow.tsx` (D7).
+- **Mechanics:** pure `geometry.ts` (flip / shift / clamp to an 8 px margin), `keyboard.ts`
+  (`resolveMenuKey`: arrows skip disabled and wrap, Home/End, Enter/Space, ArrowRight/ArrowLeft,
+  Escape/Tab), `editTarget.ts` (classifier unit-tested from a descriptor), `useContextMenu.ts`
+  (Escape claimed in the capture phase, outside press, blur, resize, scroll; focus restored to the
+  previous element or the opening element), `ContextMenuSurface.tsx` (`role="menu"` with
+  `aria-activedescendant`, `role="menuitem"` + `aria-disabled`, `role="separator"`; coordinates
+  written as `--context-menu-x/-y` custom properties — no inline `style`; the submenu is a
+  fixed-position sibling of the scrolling list so `overflow-y: auto` cannot clip it).  CSS:
+  `.ui-context-menu*` in `ui.css`, tokens only, `z-index: 8600` above the modal backdrop (8000).
+- **ChartView wiring:** one shared `readInspectResult` helper keeps a **single**
+  `queryRenderedFeatures` call for click + right-click (`check:view` counts it); a right-button drag
+  (> 4 px) is a rotate, not a menu; `map.once("move", close)` dismisses on pan/zoom.
+- **Gate (`npm run check:menu`, `scripts/check-context-menu.mjs`, 327 checks):** unit matrix
+  (registry ordering/filtering/unregister, geometry, keyboard, classifier, Edit matrix, Properties),
+  core isolation (imports + forbidden identifiers), ARIA/wiring needles, token-only CSS + balanced
+  braces + measured contrast in both theme blocks + z-index vs modal, RoutePro table hygiene and the
+  ChartView / App / SettingsWindow wiring.
+- **Rules/docs:** `MASTER_GUARDRAILS.md` Rule 7, `.cline/rules/tauri-standards.md` Rule 7,
+  `.cline/rules/ui-standards.md` §4 inventory row + template-layer paragraph + §8 surface 3
+  (Mounted) + ergonomics + checklist, `AGENTS.md` row, barrel doc comment.
+- **Verification:** `npx tsc --noEmit` 0; `check:menu` 327; `check:tokens` 210/4; `check:telemetry`
+  OK; `check:view` 436; `check:display` 385; `check:palette` / `check:catalog` / `check:settings`
+  OK; `npm run build` exit 0; `git diff --check` clean; `cargo build --release` exit 0 (release exe
+  11.1 MB).  The running `npm run tauri dev` window logged two `[context-menu] open: 3 group(s),
+  7 item(s)` records — the chart right-click opening the shared menu in WebView2 with no
+  `[context-menu]` warnings or faults.  The first `npm run tauri build` attempt crashed inside
+  `rustc` (`0xc0000409` on the third-party `rayon` crate — transient); its installer-bundling step
+  remains owed.
+- **Not run:** the interactive `npm run tauri:dev` visual checklist (corner clamping, right-drag
+  rotate, dismissal gestures, keyboard skip-disabled, Properties on a charted feature, native menu
+  inside inputs, Day / Dusk / Night faces, real clipboard paste) — owed to the operator.

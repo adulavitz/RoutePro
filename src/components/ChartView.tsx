@@ -108,10 +108,11 @@ import { coverageStateForView } from "../chartViewState";
 import { decideMltBackdrop, describeMltBackdrop } from "../chartMltBackdrop";
 import { attachChartFlashTrace } from "../chartFlashTrace";
 import { describeCompositedCells, selectCompositedCells } from "../chartComposite";
+import { chartMenuDataFromHit, type ChartMenuActions, type RouteProMenuData } from "../chartContextMenu";
 import type { ChartPreset } from "../chartPreset";
 import { pickFile } from "../fileOps";
 import { logDebug, logError, logInfo, logWarn } from "../logging";
-import { useStatusActions } from "../status";
+import { statusMessage, useStatusActions } from "../status";
 import {
   EMPTY_CHART_STATUS,
   type ChartArchiveInfo,
@@ -119,7 +120,7 @@ import {
   type ChartStatus,
 } from "../types";
 import type { SettingsTab } from "./settings";
-import { Button, Toast } from "./ui";
+import { Button, Toast, useContextMenu } from "./ui";
 import { ChartCatalogModal } from "./ChartCatalogModal";
 import { ChartFeatureInspector } from "./ChartFeatureInspector";
 import { SetupDrawer } from "./SetupDrawer";
@@ -139,6 +140,10 @@ const AUTO_SWITCH_DEBOUNCE_MS = 350;
 /** One zoom-button step's animation, milliseconds (short enough to feel immediate, long enough
  *  that a tile boundary is not crossed in a single frame). */
 const ZOOM_BUTTON_MS = 180;
+
+/** A right-button press that moved further than this before the `contextmenu` event was a rotate
+ *  drag, not a menu request — measured in CSS pixels against the press point. */
+const RIGHT_CLICK_DRAG_TOLERANCE_PX = 4;
 
 /**
  * MapLibre tile-cache budget (Step 3).  The Phase 1 spike measured two sources × ~20 visible
@@ -381,7 +386,28 @@ export function ChartView({
    * stale value suppressing the next needed rebuild.
    */
   const [underlayTrigger, setUnderlayTrigger] = useState(0);
-  const { postChart } = useStatusActions();
+  const { postChart, postMessage } = useStatusActions();
+  /**
+   * The shared right-click menu (the provider mounted in `App.tsx`).  Read through refs by the
+   * once-subscribed MapLibre listeners below, so a menu command always acts on this render's
+   * handlers instead of the first render's closures.
+   */
+  const contextMenu = useContextMenu<RouteProMenuData>();
+  const contextMenuRef = useRef(contextMenu);
+  const chartMenuActionsRef = useRef<ChartMenuActions | null>(null);
+  useLayoutEffect(() => {
+    contextMenuRef.current = contextMenu;
+    chartMenuActionsRef.current = {
+      zoomBy: (steps) => zoomBy(steps),
+      returnToChart: () => {
+        const current = statusRef.current.active;
+        if (current) returnToChart(current);
+      },
+      openCatalog: () => setCatalogOpen(true),
+      showProperties: (result) => setInspect(result),
+      notify: (reason) => postMessage(statusMessage("warning", reason)),
+    };
+  });
 
   /**
    * The operator's sounding readout unit and rounding — the preset's own sounding part, derived
@@ -659,7 +685,9 @@ export function ChartView({
     // one place per-pointer work happens and MapLibre's render loop is untouched.  `inspectAt` is
     // pure: the chart's sources (and an installed overlay only when the operator opted in),
     // `pick_areas` dropped, deduped on (layer, class, geometry), capped.
-    const onClick = (event: MapMouseEvent) => {
+    // ONE hit-test call for both gestures: the click-to-inspect panel and the right-click menu
+    // describe the same hit (the gates require a single query in this view).
+    const readInspectResult = (event: MapMouseEvent): ChartInspectResult => {
       const features = map.queryRenderedFeatures(event.point);
       const result = inspectAt(
         features as unknown as ReadonlyArray<InspectFeatureLike>,
@@ -678,9 +706,53 @@ export function ChartView({
       for (const row of result.rows) {
         reportUnknownColorTokens(row.properties, row.source_layer, logWarn);
       }
-      setInspect(result);
+      return result;
+    };
+    const onClick = (event: MapMouseEvent) => {
+      setInspect(readInspectResult(event));
     };
     map.on("click", onClick);
+
+    // Right-click: the chart owns its pointer source (the document host skips this subtree — the
+    // container carries `data-context-menu-owner`), so MapLibre's own `contextmenu` event opens
+    // the shared menu with the hit's position, rows and this view's actions.  A right-button DRAG
+    // rotates the map and must not open it: the press point is compared with the event's point.
+    let rightDown: { x: number; y: number } | null = null;
+    const onMapMouseDown = (event: MapMouseEvent) => {
+      rightDown =
+        event.originalEvent.button === 2 ? { x: event.point.x, y: event.point.y } : null;
+    };
+    const onContextMenu = (event: MapMouseEvent) => {
+      const down = rightDown;
+      rightDown = null;
+      if (
+        down &&
+        Math.hypot(event.point.x - down.x, event.point.y - down.y) > RIGHT_CLICK_DRAG_TOLERANCE_PX
+      ) {
+        return;
+      }
+      const actions = chartMenuActionsRef.current;
+      if (!actions) return;
+      const result = readInspectResult(event);
+      const original = event.originalEvent;
+      const opened = contextMenuRef.current.open({
+        point: { x: original.clientX, y: original.clientY },
+        element: map.getCanvas(),
+        data: chartMenuDataFromHit({
+          longitude: result.point.longitude,
+          latitude: result.point.latitude,
+          zoom: result.zoom,
+          rows: result.rows,
+          dropped: result.dropped,
+          hasActiveChart: statusRef.current.active !== null,
+          actions,
+        }),
+      });
+      // Panning or zooming the chart while the menu is open dismisses it (the map does not scroll).
+      if (opened) map.once("move", () => contextMenuRef.current.close());
+    };
+    map.on("mousedown", onMapMouseDown);
+    map.on("contextmenu", onContextMenu);
 
     logInfo("[chart] MapLibre map created");
     return () => {
@@ -696,6 +768,8 @@ export function ChartView({
       map.off("move", scheduleHud);
       map.off("move", scheduleScale);
       map.off("click", onClick);
+      map.off("mousedown", onMapMouseDown);
+      map.off("contextmenu", onContextMenu);
       map.remove();
       mapRef.current = null;
     };
@@ -1234,11 +1308,15 @@ export function ChartView({
   return (
     <div className="chart-view">
       <div className="chart-view__map-frame" ref={frameRef}>
+        {/* The chart owns its own pointer source (MapLibre's `contextmenu` event): the window
+            context-menu host skips this subtree (`data-context-menu-owner`), so the menu is never
+            opened twice. */}
         <div
           className="chart-view__map"
           ref={containerRef}
           role="application"
           aria-label={chartAriaLabel(active, coverageState, display.scheme)}
+          data-context-menu-owner="true"
         />
         {/* The adaptive nautical ruler: a sibling of the MapLibre container, measured against
             the centered HUD capsule so it never runs underneath it.  Width and label are written

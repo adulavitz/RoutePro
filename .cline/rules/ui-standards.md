@@ -94,12 +94,30 @@ Forbidden, without exception:
 | `Badge` | `Badge.tsx` | `variant` neutral·info·success·warning·danger; `pill`; `uppercase` | actionable states, faults and warnings only — never read-only telemetry (§7) |
 | `Modal` | `Modal.tsx` | `open` / `title` / `footer` / `size` / `dismissible` | in-window confirmations |
 | `Toast` (+ `ToastRegion`, `useToasts`) | `Toast.tsx` | `variant` info·success·warning·danger; `title`; `onDismiss`; region `position` | persistent notices (inline) **and** transient acknowledgements (fixed region) |
+| `ContextMenu*` (the generic right-click menu) | `contextMenu/` (`ContextMenuProvider`, `useContextMenu`, `ContextMenuSurface`, `createContextMenuRegistry`, `standardEditGroup`, `propertiesItem`) | tables of `ContextMenuItem` (`id` / `label` / `icon` / `shortcut` / `group` / `priority` / `when` / `disabled` / `disabledReason` / `tone` / `execute` / `submenu`); `register` / `unregister` / `resolve`; viewport flip/shift clamping; `role="menu"` + `aria-activedescendant`; one submenu level | the spatial right-click surface (§8 surface 3): the chart canvas commands and the `Properties` home — never hand-rolled in a view |
 | `cx` | `cx.ts` | `cx("ui-card", cond && "ui-card--raised")` | class joins inside components only |
 
 Layout/typography primitives available to views (all token-driven, `ui.css`): `ui-stack`,
 `ui-cluster`, `ui-fill`, `ui-scroll`, `ui-field`, `ui-label`, `ui-hint`, `ui-mono`, `ui-defrow`,
 `ui-section-title` (+ `--hero`), `ui-section-sub`, `ui-text--danger`, `ui-notice-stack`
 (+ `--page`), `ui-toggle-list` (the framed switch-group surface).
+
+**The context menu is a template layer with an app adapter.** `src/components/ui/contextMenu/` is
+app-agnostic: the pure `registry` (`register` / `unregister` / `resolve`, the baseline `edit` table
+and the reserved `inspect` group), `geometry` (`placeContextMenu` — flip / shift / clamp),
+`keyboard` (`resolveMenuKey` — arrows skip disabled and wrap, Home/End, Enter/Space, one submenu
+level on ArrowRight/ArrowLeft, Escape/Tab close), `editTarget` / `editActions` (the baseline Edit
+contract) and the DOM layer (`ContextMenuProvider` host + `ContextMenuSurface` renderer).  The
+**provider registers the standard Edit table** (Cut / Copy / Paste / Delete: `when === false` hides
+a row, `disabled` explains it) and by default **defers editable targets to the WebView's native
+menu** (`nativeOnEditable` — the only path that guarantees paste, IME and undo in WebView2), so the
+custom menu owns the surfaces the native menu cannot serve; a right-click that resolves to no rows
+never calls `preventDefault`.  An adapter supplies `contextFor(event)` and its tables (RoutePro:
+`src/contextMenu/*` + `src/chartContextMenu.ts`; the chart opens the same shared menu from
+MapLibre's `contextmenu` event, its frame marked `data-context-menu-owner` so the document host
+does not double-open).  `npm run check:menu` enforces the unit matrix, the core's isolation from app
+imports/identifiers, the ARIA/wiring needles, token-only CSS and the measured contrast in both
+theme blocks.
 
 **Switch treatments — one control, two shapes.** `SwitchControl` owns the markup (hidden
 `role="switch"` checkbox + track + thumb) and `.ui-switch__*` owns the styling, so the switch
@@ -370,8 +388,11 @@ appears only when it has something to say:
    tool/mode demands it: `×` / `Esc` to dismiss, a dock toggle to park it. *(Reserved: no active
    chart tool exists in this build, so nothing mounts it yet.)*
 3. **Right-click context menu** — spatial, cursor-anchored actions (inspecting the clicked chart
-   tile/object at the current zoom). **Reserved/deferred**; it is the future home of Chart
-   Properties / metadata, which is therefore **not** drawer chrome (see control ergonomics below).
+   tile/object at the current zoom). **Mounted** (the generic `src/components/ui/contextMenu/`
+   host, §4): viewport-clamped, keyboard-navigable, `role="menu"`, with the baseline Edit group
+   and a bottom `Properties` item; it is the home of Chart Properties / metadata, which is
+   therefore **not** drawer chrome (see control ergonomics below). An editable target keeps the
+   WebView's native menu by default (`nativeOnEditable`).
 
 **Top-level menu tree** (`SETUP_MODULES`, in rail order):
 
@@ -499,8 +520,8 @@ added.
   divider, and the state (the active chart row, the scale lock, the catalog / ENC preferences, the
   overlay rows) sits below it, each concern separated by a divider.
 - **Chart Properties / metadata stay out of the drawer** — the archive's record is an on-demand
-  `ⓘ` disclosure interim today and the reserved right-click context menu is its permanent home;
-  a drawer never grows a static description block of record metadata.
+  `ⓘ` disclosure interim today and the right-click context menu's `Properties` command is its
+  permanent home; a drawer never grows a static description block of record metadata.
 
 `npm run check:telemetry` enforces the mechanical half (§7 paragraph above): the module tree and
 its order, the four-tab cap and routing, `aria-selected` as the tab's state hook, the `--tab-*`
@@ -531,7 +552,8 @@ tokens and their measured contrast, and the actions-before-state / explanation-i
       a top-level drawer carries at most 4–5 simulated tabs (`role="tablist"`), and a further
       concern joins a tab behind a hairline divider before another tab is added; two-choice options
       are state-titled `Toggle` rows, explanations sit behind `ⓘ`, actions are separated from state,
-      and Chart Properties / metadata stay out of the drawer (reserved for the context menu).
+      and Chart Properties / metadata stay out of the drawer (reachable through the context menu's
+      Properties command).
 - [ ] Submenu tab selection (§8): unselected tabs keep the `--tab-border` rim and a clear hover
       state; the selected tab is the teal `--tab-active-bg` tile with `--tab-active-fg` white text
       (never `--accent`), driven by `aria-selected` — no raw colour, no `[data-theme]` branch.
@@ -551,6 +573,13 @@ tokens and their measured contrast, and the actions-before-state / explanation-i
       application theme, so their settled frame is only seen inside its own theme — the unselected
       dark tiles in Day mode telegraph their target theme, and no separate selected-in-Day state
       exists.
+- [ ] Right-click context menu (§8): the generic `src/components/ui/contextMenu/` host is mounted
+      once per window (`ContextMenuProvider`), the adapter only supplies `contextFor(event)` and
+      tables (no conditionals in the renderer), the baseline Edit group is registered by the
+      provider and editable targets keep the native menu by default; a menu that resolves to
+      nothing never calls `preventDefault`; coordinates are CSS custom properties (no inline
+      `style`), `.ui-context-menu*` rules are token-only, `role="menu"` / `menuitem` / `separator`
+      with `aria-disabled` + `aria-activedescendant`; `npm run check:menu` passes.
 - [ ] `npx tsc --noEmit`, `npm run check:tokens`, `npm run check:telemetry` (chart telemetry
       surfaced) and `npm run build` pass; visual check through `npm run tauri dev`.
 
@@ -566,4 +595,5 @@ tokens and their measured contrast, and the actions-before-state / explanation-i
 - `memory-bank/decisionLog.md` — `[2026-12-25] Navigation & Drawer Layout Standard (Module Rail, Charts Tab Cap, Control Ergonomics)`.
 - `memory-bank/decisionLog.md` — `[2026-12-25] Navigation Polish: Teal Submenu Tabs, Tab Tokens and Units Disclosure` (§8 tab tokens, measured contrast, units explanation behind `ⓘ`).
 - `memory-bank/decisionLog.md` — `[2026-12-26] Drawer Polish: Segmented Buttons, Theme Preview Buttons and Disclosure` (the orange segmented state, the Day / Dusk / Night preview faces, the `--scheme-*` tokens and the `ⓘ` fold-in).
+- `memory-bank/decisionLog.md` — `[2026-12-26] Generic Table-Driven Context Menu` (the template core, the baseline Edit contract with native deferral, the `Properties` reservation, the RoutePro adapter and `npm run check:menu`).
 - `memory-bank/progress.md` — verified gates for the token sheet and component base.

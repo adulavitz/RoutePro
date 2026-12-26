@@ -48,6 +48,7 @@ count rather than claiming coverage.
 | Need | Use |
 | --- | --- |
 | UI control / layout | `src/components/ui/index.ts` + `ui-*` classes; tokens only (Rule 7) |
+| Right-click context menu | template core `src/components/ui/contextMenu/` (`ContextMenuProvider`, `useContextMenu`, `createContextMenuRegistry`, `standardEditGroup`, `propertiesItem`, `ContextMenuSurface`; `.ui-context-menu*` in `ui.css`) + the adapter `src/contextMenu/*` and `src/chartContextMenu.ts` (RoutePro tables; mounted in `App.tsx` and `SettingsWindow.tsx`, the chart opens it from MapLibre's `contextmenu` event); gate `npm run check:menu` |
 | Shell skeleton (rail, drawer, form, auth, profile) | `src/components/{AppShell,NavRail,ContextDrawer,FormModal,AuthForm,ProfileAvatar,ProfileMenu}.tsx` — unmounted, opt-in (ui-standards §4d) |
 | Unit converter surface | `src/components/UnitConverterModal.tsx` — unmounted, opt-in; open it from a trigger `Button` in the view (snippet in its doc comment and ui-standards §4d) |
 | Design tokens | `src/styles/theme.css` — the only file with raw values; `npm run check:tokens` guards the docs copy |

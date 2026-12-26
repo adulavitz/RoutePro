@@ -88,6 +88,17 @@
   `−` zoom buttons are that `Button` in a `chart-zoom` cluster styled from the `--chart-*` chrome
   tokens (visibility = the persisted `chart_zoom_controls` preference).
   (`ui-stack`, `ui-cluster`, `ui-field`, `ui-label`, `ui-hint`, `ui-defrow`, `ui-scroll`).
+  The generic right-click **context menu** (`src/components/ui/contextMenu/` — `ContextMenuProvider`,
+  `useContextMenu`, `createContextMenuRegistry`, `standardEditGroup`, `propertiesItem`, the pure
+  geometry / keyboard / resolver modules and `ContextMenuSurface`; `.ui-context-menu*` in `ui.css`,
+  no new token, `z-index: 8600` above the modal backdrop) is the third navigation surface: a
+  table-driven registry (`register` / `unregister` / `resolve`), viewport flip/shift clamping,
+  `role="menu"` / `menuitem` / `separator` with `aria-activedescendant` + `aria-disabled`, Escape /
+  outside-press / blur / resize / scroll dismissal and focus restoration, plus the baseline **Edit**
+  contract (Cut / Copy / Paste / Delete always evaluated — an editable target keeps the WebView's
+  native menu by default; a `Properties` item is reserved in the bottom `inspect` group). A fork
+  supplies only its own tables; the core carries no app-specific conditional, and `npm run
+  check:menu` enforces the unit matrix, the template-layer isolation and the measured contrast.
   `FieldHeader` is the internal label/help row `Input`, `Textarea`, `Slider` and `Combobox`
   compose — it is deliberately **not** in the barrel, because the inventory is what views build
   from. `Slider` is a native `<input type="range">` with a tabular readout and `aria-valuetext`;
