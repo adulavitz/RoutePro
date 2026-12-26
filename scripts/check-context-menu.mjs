@@ -663,7 +663,8 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     "map.getCanvas()",
     "closeOnMove",
     "map.isMoving()",
-    "map.isRotating()",
+    "mapIsRotating(",
+    'typeof probe === "function"',
     "RIGHT_CLICK_DRAG_TOLERANCE_PX",
     "RIGHT_CLICK_GUARD_TTL_MS",
     "bearing: map.getBearing()",
@@ -673,6 +674,23 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     "chartMenuDataFromHit(",
   ]) {
     expect(chartView.includes(needle), `ChartView.tsx must wire the context menu (${needle})`);
+  }
+  // Runtime-safety regression guard: the context-menu path may only call camera-state methods the
+  // shipped MapLibre build actually carries (`isMoving` / `isRotating`). `isFacing` and `isEasing`
+  // are absent from the bundle (measured in node_modules/maplibre-gl/dist/maplibre-gl.mjs) and one
+  // of them crashed `onContextMenu` at runtime — neither may creep back into any source file.
+  const walk = (dir) =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)],
+    );
+  for (const file of walk(path.join(REPO_ROOT, "src")).filter((name) => /\.(ts|tsx)$/.test(name))) {
+    const source = fs.readFileSync(file, "utf8");
+    for (const banned of ["isFacing", "isEasing"]) {
+      expect(
+        !source.includes(banned),
+        `${path.relative(REPO_ROOT, file)} must not reference ${banned} (absent from the MapLibre build)`,
+      );
+    }
   }
   const queries = chartView.split("queryRenderedFeatures").length - 1;
   expect(queries === 1, `ChartView.tsx keeps a single queryRenderedFeatures call (found ${queries})`);

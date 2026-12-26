@@ -150,6 +150,17 @@ const RIGHT_CLICK_DRAG_TOLERANCE_PX = 4;
 const RIGHT_CLICK_GUARD_TTL_MS = 1500;
 
 /**
+ * `isRotating()` probed at runtime: it is part of the shipped MapLibre 6 build, but the guard runs
+ * inside a pointer handler — a build without the method must degrade to "not rotating" rather than
+ * throw.  An intermediate guard once called a camera-state method the bundle does not carry and
+ * crashed `onContextMenu` at runtime (enforced by `npm run check:menu`).
+ */
+function mapIsRotating(map: MapLibreMap): boolean {
+  const probe = (map as unknown as { isRotating?: unknown }).isRotating;
+  return typeof probe === "function" ? Boolean((probe as () => boolean).call(map)) : false;
+}
+
+/**
  * MapLibre tile-cache budget (Step 3).  The Phase 1 spike measured two sources × ~20 visible
  * tiles × 4 zoom levels ≈ 160 live tiles, so 512 entries leave pan headroom without unbounded
  * history; pending requests are cancelled on a zoom change instead of queued.
@@ -789,8 +800,10 @@ export function ChartView({
       });
       // Panning or zooming the chart while the menu is open dismisses it (the map does not scroll).
       // Skipped while the camera is already moving or rotating — the next frame would close it.
+      // Only runtime-verified camera-state methods are called here (`isMoving` direct, `isRotating`
+      // through the `mapIsRotating` typeof guard).
       clearMoveClose();
-      if (opened && !map.isMoving() && !map.isRotating()) {
+      if (opened && !map.isMoving() && !mapIsRotating(map)) {
         map.on("move", closeOnMove);
         detachMoveClose = () => map.off("move", closeOnMove);
       }
