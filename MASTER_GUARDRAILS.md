@@ -203,7 +203,10 @@
   outline/halo and bold white selected ink, Night a dark charcoal face with a charcoal outline/halo
   — ≥ 3:1 edge separation on the drawer card in both themes — and bold white selected ink; the
   **rest** state is a crisp 1 px rim with no extra ring so an unselected preview sits at the same
-  weight as the unselected tabs above it; **hover** is a ring plus a soft glow (`-halo` / `-glow`)
+  weight as the unselected tabs above it — in **Day mode** (the light theme) the unselected `Dusk` /
+  `Night` tiles *are* the tabs' own surface and ink (`--surface-card` / `--text-dim`) with only
+  their dark-blue / charcoal rim and a matching halo, while their selected frames stay the dark
+  fills, seen only inside the dark theme; **hover** is a ring plus a soft glow (`-halo` / `-glow`)
   that also clears 3:1 on the dark Dusk / Night faces; **selected** is the active fill inside a 2px
   ring of its own ink — never a rim-colour ring).  **Special case:** selecting Dusk or Night switches
   the entire application theme, so a preview button's settled frame is only ever seen inside its own

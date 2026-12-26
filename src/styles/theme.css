@@ -278,11 +278,16 @@
   --segment-active-bg: #c94f08;
   --segment-active-fg: #ffffff;
 
-  /* Theme selector preview buttons — the previews keep their scheme faces, inks and fills; the
-     rims, halos and glows remap so each outline and hover ring separates from the white card:
-     rims Day #7b8ca1 3.44:1 (the light `--tab-border`), Dusk #0369a1 5.93:1, Night #334155 10.35:1;
-     halos Day #64748b 4.76:1, Dusk #0284c7 4.10:1 (3.73:1 on its dark slate face), Night #64748b
-     4.76:1 (3.40:1 on its dark charcoal face). */
+  /* Theme selector preview buttons — Day mode *is* the light theme, so the two **unselected**
+     dark-scheme tiles rest exactly like the unselected Charts tabs: the drawer card's own light
+     surface (`#ffffff`), the tabs' `--text-dim` ink, and only their dark-blue / charcoal rim with a
+     matching hover halo (the hover ring carries no other accent).  Their **selected** frames are
+     untouched — `-active-bg` / `-active-fg` stay the dark fills, because Dusk / Night switch the UI
+     to the dark theme block above, which is where the dark Dusk / Night faces are seen.  Measured
+     here: rims Day #7b8ca1 3.44:1 (the light `--tab-border`), Dusk #0369a1 5.93:1, Night #334155
+     10.35:1 on the white card; inks Day #475569 on #dbe4ee 5.90:1, Dusk / Night #334155 on #ffffff
+     10.35:1; halos Day #64748b 4.76:1, Dusk #0369a1 5.93:1, Night #334155 10.35:1 (each matching
+     its rim, 5.93:1 / 10.35:1 against its own light face). */
   --scheme-day-surface: #dbe4ee;
   --scheme-day-rim: #7b8ca1;
   --scheme-day-ink: #475569;
@@ -290,20 +295,20 @@
   --scheme-day-active-fg: #166534;
   --scheme-day-halo: #64748b;
   --scheme-day-glow: rgba(100, 116, 139, 0.5);
-  --scheme-dusk-surface: #1a2637;
+  --scheme-dusk-surface: #ffffff;
   --scheme-dusk-rim: #0369a1;
-  --scheme-dusk-ink: #cbd5e1;
+  --scheme-dusk-ink: #334155;
   --scheme-dusk-active-bg: #24344c;
   --scheme-dusk-active-fg: #ffffff;
-  --scheme-dusk-halo: #0284c7;
-  --scheme-dusk-glow: rgba(2, 132, 199, 0.5);
-  --scheme-night-surface: #18212f;
+  --scheme-dusk-halo: #0369a1;
+  --scheme-dusk-glow: rgba(3, 105, 161, 0.5);
+  --scheme-night-surface: #ffffff;
   --scheme-night-rim: #334155;
-  --scheme-night-ink: #94a3b8;
+  --scheme-night-ink: #334155;
   --scheme-night-active-bg: #0b1220;
   --scheme-night-active-fg: #ffffff;
-  --scheme-night-halo: #64748b;
-  --scheme-night-glow: rgba(100, 116, 139, 0.5);
+  --scheme-night-halo: #334155;
+  --scheme-night-glow: rgba(51, 65, 85, 0.5);
 
   --border: #a9b8ca;
   --border-strong: #7b8ca1;

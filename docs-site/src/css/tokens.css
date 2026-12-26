@@ -203,7 +203,9 @@
   --segment-active-bg: #c94f08;
   --segment-active-fg: #ffffff;
 
-  /* Theme selector preview buttons — the faces, inks and fills hold; rims, halos and glows remap. */
+  /* Theme selector preview buttons — the faces, inks and fills hold; rims, halos and glows remap.
+     Day mode is the light theme, so the unselected Dusk / Night tiles rest on the card surface with
+     the tabs' ink and only their dark-blue / charcoal rims (halos match the rims). */
   --scheme-day-surface: #dbe4ee;
   --scheme-day-rim: #7b8ca1;
   --scheme-day-ink: #475569;
@@ -211,20 +213,20 @@
   --scheme-day-active-fg: #166534;
   --scheme-day-halo: #64748b;
   --scheme-day-glow: rgba(100, 116, 139, 0.5);
-  --scheme-dusk-surface: #1a2637;
+  --scheme-dusk-surface: #ffffff;
   --scheme-dusk-rim: #0369a1;
-  --scheme-dusk-ink: #cbd5e1;
+  --scheme-dusk-ink: #334155;
   --scheme-dusk-active-bg: #24344c;
   --scheme-dusk-active-fg: #ffffff;
-  --scheme-dusk-halo: #0284c7;
-  --scheme-dusk-glow: rgba(2, 132, 199, 0.5);
-  --scheme-night-surface: #18212f;
+  --scheme-dusk-halo: #0369a1;
+  --scheme-dusk-glow: rgba(3, 105, 161, 0.5);
+  --scheme-night-surface: #ffffff;
   --scheme-night-rim: #334155;
-  --scheme-night-ink: #94a3b8;
+  --scheme-night-ink: #334155;
   --scheme-night-active-bg: #0b1220;
   --scheme-night-active-fg: #ffffff;
-  --scheme-night-halo: #64748b;
-  --scheme-night-glow: rgba(100, 116, 139, 0.5);
+  --scheme-night-halo: #334155;
+  --scheme-night-glow: rgba(51, 65, 85, 0.5);
 
   --border: #a9b8ca;
   --border-strong: #7b8ca1;

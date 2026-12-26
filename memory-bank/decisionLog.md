@@ -4513,3 +4513,41 @@
   `npm run tauri:dev` visual pass (Day rest rim + face, the three faces in both themes) and
   `npm run tauri build`; no Rust change, so `cargo test --lib` was not re-run.
   `src-tauri/Cargo.toml` left untouched and excluded from the checkpoint commit.
+
+## [2026-12-26] Day-Mode Dusk / Night Preview Tiles Rest Like the Unselected Tabs
+
+- **Decision (Day mode only — the light block):** the two **unselected** dark-scheme preview tiles
+  now rest exactly like the unselected `Charts` tabs: `--scheme-dusk-surface` / `--scheme-night-surface`
+  = `--surface-card` (`#ffffff`), `--scheme-dusk-ink` / `--scheme-night-ink` = `--text-dim`
+  (`#334155`), and their hover halos *match* their rims (`--scheme-dusk-halo: #0369a1` =
+  `--scheme-dusk-rim`; `--scheme-night-halo: #334155` = `--scheme-night-rim`) with glows of the same
+  hue (`rgba(3,105,161,.5)` / `rgba(51,65,85,.5)`).  The rims were already the required dark-blue /
+  charcoal (`#0369a1` / `#334155`).
+- **Rationale:** in Day mode (the light theme) the old dark slate / dark charcoal tiles were the only
+  dark blocks in a white drawer, out of step with the unselected tabs directly above them.  Resting
+  them on the card with the tabs' ink and only a coloured rim keeps the two dark themes legible as
+  their target while the row reads as one strip.  Contrast, light block: ink `#334155` on `#ffffff`
+  10.35:1; Dusk rim / halo `#0369a1` 5.93:1 on the card (and vs its own light face); Night rim /
+  halo `#334155` 10.35:1; Day unchanged (`#dbe4ee` face, `--tab-border` rim, 16.34:1 from black).
+- **What is deliberately untouched:** the entire **dark block** (Dusk `#1a2637` / Night `#18212f`
+  faces, their `#cbd5e1` / `#94a3b8` inks, the brighter `#38bdf8` / `#cbd5e1` halos and glows), the
+  **selected frames** (`-active-bg` / `-active-fg`: `#24344c` / `#0b1220` with white ink) in both
+  blocks, the Day selected green frame, `App.css` (no rule changed — the faces already read the
+  tokens), and every Dusk / Night telemetry assertion in its dark-block form.
+- **Gate (`check:telemetry`, Day-mode additions only):** the Night dark-charcoal face assertion is
+  scoped to `:root` (same thresholds, same message — the dark block still enforces it, tamper-tested
+  with `--scheme-night-surface: #ffffff` in `:root`); the light block gains the Day-mode
+  equalities — `--scheme-{dusk,night}-surface` = `--surface-card`, `-ink` = `--text-dim`, `-halo` =
+  `-rim`.  A three-rule tamper test confirms each fires (`#1a2637` surface → "must be the drawer
+  card's own light surface", `#94a3b8` ink → "must be --text-dim", `#0284c7` halo → "must match
+  --scheme-dusk-rim"); restoring returns the gate to OK.
+- **Tokens:** value-only edits in `src/styles/theme.css` and its mirror
+  `docs-site/src/css/tokens.css` — `check:tokens` stays **210/4**, no token added or removed.
+- **Docs:** `.cline/rules/ui-standards.md` §8 (new **Day mode** bullet, special-case cross-reference,
+  token-contract sentence); one sentence mirrored in `MASTER_GUARDRAILS.md` Rule 7 and
+  `tauri-standards.md` Rule 7 so they no longer imply the dark faces render in both themes.
+- **Verification:** `npx tsc --noEmit` 0; `npm run check:tokens` **210/4**; `npm run check:telemetry`
+  OK; `npm run build` exit 0; `git diff --check` clean.  **Not run:** live `npm run tauri:dev` visual
+  pass (Day mode row: white Dusk / Night tiles with blue / charcoal rims, hover halos) and
+  `npm run tauri build`; no Rust change, so `cargo test --lib` was not re-run.  `src-tauri/Cargo.toml`
+  left untouched and excluded from the checkpoint commit.

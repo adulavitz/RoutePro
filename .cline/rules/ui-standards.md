@@ -445,6 +445,12 @@ added.
     the dark theme, 3.40:1 in the light one); selected = the **dark charcoal** fill with **bold
     white** copy.  The rims remap per UI theme so the unselected edge keeps ≥ 3:1 against the
     drawer card in both (dark `#7b8ca1` 4.25:1, light `#334155` 10.35:1).
+  - **Day mode (the light theme)** — the two **unselected** dark-scheme tiles rest exactly like the
+    unselected `Charts` tabs: the card's own surface (`--surface-card`, `#ffffff`), the tabs'
+    `--text-dim` ink, and **only** their dark-blue (`#0369a1`, Dusk) / charcoal (`#334155`, Night)
+    rim with a hover halo that matches the rim (no other accent).  Their selected frames
+    (`-active-bg` / `-active-fg`, the dark fills) are untouched — they are only ever seen inside
+    the dark theme block, where the dark Dusk / Night faces above are what renders.
 - **Special case — theme-switching previews only show their settled frame inside their own theme.**
   Selecting `Dusk` or `Night` immediately switches the **entire application theme** (chart palette,
   both windows, the native frame), so a preview button's selected state (`aria-checked="true"`,
@@ -454,7 +460,9 @@ added.
   — a dark surface plus the blue / charcoal rim, and the hover halo/glow on approach — not to show
   a separate "selected-in-Day" state; there is no such state to design or gate.  The reverse holds
   for the unselected `Day` tile in Dusk / Night mode: it is the light alternative, resting in the
-  tabs' `--tab-border` rim on a quiet light face.  Do not "fix" the missing dark selected frame in
+  tabs' `--tab-border` rim on a quiet light face — and in Day mode the unselected `Dusk` / `Night`
+  tiles are the dark alternatives, resting on the card surface in only their dark-blue / charcoal
+  rims (the **Day mode** bullet above).  Do not "fix" the missing dark selected frame in
   Day mode by inventing a second selected treatment.
 - **Hover vs. selected — two different cues.** At rest a tile is its face inside a **crisp 1 px
   rim** (no extra ring); hover is a **ring plus a soft glow** (it never touches the fill, so the
@@ -465,13 +473,16 @@ added.
   The hover rule also re-asserts the face fill and ink: the `ghost` button's own hover would
   otherwise swap them for `--surface-raised` / `--text`, which is unreadable on the light Day face.
 - **Token contract:** the faces, inks and fills depict the chart palettes and hold across both UI
-  themes; the three **rims, halos and glows** remap, and `--scheme-day-rim` is always the theme's
-  `--tab-border`.  The gate measures each pair (rim ≥ 3:1 on the card, unselected ink ≥ 4.5:1 on
-  its face, selected ink ≥ 4.5:1 on its fill, halo ≥ 3:1 on the card and ≥ 3:1 on the dark Dusk /
-  Night faces), the Day-green / Dusk-blue hues, the Day-light / Night-dark faces, the Day face's
-  12…17.5:1 "quiet light" band, the Day rim = `--tab-border` equality, the rest state carrying no
-  box-shadow, and that hover uses the halo/glow pair while selected frames in its own ink (neither
-  may reference `--scheme-rim`).
+  themes; the three **rims, halos and glows** remap, `--scheme-day-rim` is always the theme's
+  `--tab-border`, and in the light block (Day mode) `--scheme-dusk-*` / `--scheme-night-*`
+  `surface` = `--surface-card`, `ink` = `--text-dim` and `halo` = `rim` — the selected `-active-bg`
+  / `-active-fg` never move.  The gate measures each pair (rim ≥ 3:1 on the card, unselected ink
+  ≥ 4.5:1 on its face, selected ink ≥ 4.5:1 on its fill, halo ≥ 3:1 on the card and ≥ 3:1 on the
+  Dusk / Night faces of whichever block is being read), the Day-green / Dusk-blue hues, the Day
+  face's 12…17.5:1 "quiet light" band, the Day rim = `--tab-border` equality, the **dark block's**
+  dark-charcoal Dusk / Night faces, the **light block's** Day-mode equalities named above, the rest
+  state carrying no box-shadow, and that hover uses the halo/glow pair while selected frames in its
+  own ink (neither may reference `--scheme-rim`).
 
 **Control ergonomics**
 - **Toggle switches for binary / two-choice options** — a two-option choice is a `Toggle` row, not

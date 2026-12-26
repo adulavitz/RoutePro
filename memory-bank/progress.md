@@ -3316,3 +3316,21 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Verified gates (2026-12-26):** `tsc --noEmit` 0; `check:tokens` 210/4; `check:telemetry` OK;
   `npm run build` exit 0; `git diff --check` clean.
 - **Not run (owed):** live `npm run tauri:dev` visual pass and `npm run tauri build`.
+
+## What Works — Day-Mode Dusk / Night Preview Tiles Rest Like the Unselected Tabs (2026-12-26)
+- [x] **Day mode (light block) only**: `--scheme-dusk-surface` / `--scheme-night-surface` =
+      `--surface-card` (`#ffffff`); `-ink` = `--text-dim` (`#334155`); `-halo` = `-rim`
+      (`#0369a1` / `#334155`) with matching glows.  Rims were already dark-blue / charcoal.
+- [x] **Untouched**: the dark block (Dusk `#1a2637`, Night `#18212f` faces; `#cbd5e1` / `#94a3b8`
+      inks; `#38bdf8` / `#cbd5e1` halos), the selected frames (`-active-bg` `#24344c` / `#0b1220`,
+      white ink), the Day selected green frame, and `src/App.css` (no rule change).
+- [x] **Gate**: Night dark-charcoal assertion scoped to `:root` (thresholds/message unchanged);
+      light block gains `surface = --surface-card`, `ink = --text-dim`, `halo = -rim` for dusk /
+      night.  Three-way tamper test passed; tokens 210/4 (value-only edits, mirrored in
+      `docs-site/src/css/tokens.css`).
+- [x] **Docs**: `ui-standards.md` §8 Day mode bullet + special-case cross-reference + token
+      contract; one-sentence accuracy mirrors in `MASTER_GUARDRAILS.md` Rule 7 and
+      `tauri-standards.md` Rule 7.
+- **Verified gates (2026-12-26):** `tsc --noEmit` 0; `check:tokens` 210/4; `check:telemetry` OK;
+  `npm run build` exit 0; `git diff --check` clean.
+- **Not run (owed):** live `npm run tauri:dev` visual pass and `npm run tauri build`.

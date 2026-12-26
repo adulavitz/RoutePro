@@ -1,7 +1,21 @@
 # Active Context
 
 ## Current Focus
-- **Working tree (uncommitted, on top of `2257b44`) — Scheme preview Day baseline + theme-switching special case (2026-12-26).**
+- **Working tree (uncommitted, on top of `9567e20`) — Day-mode Dusk / Night preview tiles rest like the unselected tabs (2026-12-26).**
+  Light-block (`[data-theme="light"]`) value-only edits in `theme.css` + `docs-site/src/css/tokens.css`:
+  `--scheme-dusk/night-surface` = `--surface-card` (#ffffff), `-ink` = `--text-dim` (#334155),
+  `-halo` = `-rim` (#0369a1 / #334155) with matching glows — the unselected `Dusk` / `Night` tiles in
+  Day mode now match the unselected Charts tabs' light surface and text weight with only their
+  dark-blue / charcoal rims.  Dark block, selected frames (`-active-bg` / `-active-fg`), Day's green
+  frame and `App.css` are untouched.  `check:telemetry`: the Night dark-charcoal assertion is scoped
+  to `:root` (unchanged thresholds/message) and the light block gains the Day-mode equalities
+  (surface / ink / halo), tamper-tested three ways; tokens 210/4.  Docs: `ui-standards` §8 Day mode
+  bullet + special-case cross-reference + token contract, one-sentence mirrors in
+  `MASTER_GUARDRAILS` Rule 7 and `tauri-standards` Rule 7.  Gates: `tsc` 0, `check:tokens` 210/4,
+  `check:telemetry` OK, `npm run build` exit 0, `git diff --check` clean.  Decision log:
+  `[2026-12-26] Day-Mode Dusk / Night Preview Tiles Rest Like the Unselected Tabs`.  Owed: live
+  `npm run tauri:dev` visual pass + `npm run tauri build`.
+- **HEAD `9567e20` — Scheme preview halo, selected frame and Day baseline (2026-12-26).**
   The unselected `Day` preview tile now rests like an unselected Charts tab: `--scheme-day-rim` is
   that theme's `--tab-border` (#62768c dark 3.13:1 on the card, #7b8ca1 light 3.44:1) and the resting
   face is a quiet light `#dbe4ee` (16.34:1 from black, ink 5.90:1) instead of the near-white
@@ -17,7 +31,7 @@
   `check:telemetry` OK, `npm run build` exit 0, `git diff --check` clean.  Decision log:
   `[2026-12-26] Scheme Preview Day Baseline and the Theme-Switching Special Case`.  `src-tauri/Cargo.toml`
   untouched.  Owed: live `npm run tauri:dev` visual pass + `npm run tauri build`.
-- **Working tree (uncommitted, on top of `2257b44`) — Scheme preview hover halo + settled selected frame (2026-12-26).**
+- **Committed in `9567e20` — Scheme preview hover halo + settled selected frame (2026-12-26).**
   Follow-up polish on the `Day / Dusk / Night` preview buttons in `SetupDrawer`: the hover cue is
   now a **ring plus a soft glow** (`--scheme-<tone>-halo` + `--scheme-<tone>-glow`,
   `box-shadow: 0 0 0 2px var(--scheme-halo), 0 0 12px 2px var(--scheme-glow)`) instead of a ring in

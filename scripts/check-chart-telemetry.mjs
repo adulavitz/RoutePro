@@ -730,7 +730,8 @@ for (const needle of [
    surface (12…17.5:1 from black — not a near-white glare).  The Day selected ink is green, the Day
    face light and the Dusk / Night faces dark, and the token-only `.setup-drawer__scheme*` rules
    paint the bar below the four-tab strip (rest = crisp 1px rim, hover = ring + glow, selected =
-   fill + ink frame). */
+   fill + ink frame).  Day mode (the light block — the only place the unselected Dusk / Night tiles
+   are seen) rests them on `--surface-card` in `--text-dim` ink with a halo matching the rim. */
 const SCHEME_TONES = ["day", "dusk", "night"];
 const SCHEME_FACES = ["surface", "rim", "ink", "active-bg", "active-fg"];
 for (const selector of [":root", "[data-theme=light]"]) {
@@ -829,8 +830,39 @@ for (const selector of [":root", "[data-theme=light]"]) {
       `${selector}: --scheme-day-surface ${daySurface} is ${dayFaceFromBlack.toFixed(2)}:1 from black — the unselected Day face must stay a quiet light surface, not a near-white glare`,
     );
   }
-  if (contrastRatio(nightSurface, "#ffffff") < 12 || contrastRatio(nightActiveBg, "#ffffff") < 15) {
-    fail(`${selector}: the Night preview faces must be dark charcoal (unselected surface, selected fill)`);
+  // Dusk / Night faces: the DARK block keeps the dark charcoal tiles (unchanged), while Day mode —
+  // the light block, which is the ONLY place the unselected Dusk / Night tiles are seen — rests
+  // them on the drawer card like the unselected Charts tabs: `--surface-card` face, `--text-dim`
+  // ink, and only the dark-blue / charcoal rim with a matching hover halo.  Their selected frames
+  // (`-active-bg` / `-active-fg`) are untouched in both blocks.
+  if (selector === ":root") {
+    if (contrastRatio(nightSurface, "#ffffff") < 12 || contrastRatio(nightActiveBg, "#ffffff") < 15) {
+      fail(`${selector}: the Night preview faces must be dark charcoal (unselected surface, selected fill)`);
+    }
+  } else {
+    const cardFace = themeBlock.get("--surface-card");
+    const tabInk = themeBlock.get("--text-dim");
+    for (const tone of ["dusk", "night"]) {
+      const face = themeBlock.get(`--scheme-${tone}-surface`);
+      const ink = themeBlock.get(`--scheme-${tone}-ink`);
+      const rim = themeBlock.get(`--scheme-${tone}-rim`);
+      const halo = themeBlock.get(`--scheme-${tone}-halo`);
+      if (cardFace && face && face.toLowerCase() !== cardFace.toLowerCase()) {
+        fail(
+          `${selector}: --scheme-${tone}-surface ${face} must be the drawer card's own light surface (${cardFace}) — in Day mode the unselected ${tone} preview matches the unselected Charts tabs`,
+        );
+      }
+      if (tabInk && ink && ink.toLowerCase() !== tabInk.toLowerCase()) {
+        fail(
+          `${selector}: --scheme-${tone}-ink ${ink} must be --text-dim (${tabInk}) — in Day mode the unselected ${tone} preview matches the unselected Charts tabs' label ink`,
+        );
+      }
+      if (rim && halo && halo.toLowerCase() !== rim.toLowerCase()) {
+        fail(
+          `${selector}: --scheme-${tone}-halo ${halo} must match --scheme-${tone}-rim (${rim}) — the Day-mode hover ring carries no other accent`,
+        );
+      }
+    }
   }
   const [dayR, dayG, dayB] = rgb(dayActiveFg);
   if (!(dayG > dayR && dayG > dayB)) {
@@ -2017,7 +2049,7 @@ console.log(
     "SetupDrawer rail = 5 modules (Charts, Voyage Planning, Hydro & Met, Vessel & Resources, Help & Support), Charts = 4 tabs (Display, Depths & Bathymetry, Features & Symbols, Catalog & Overlays); " +
     "submenu tabs: teal active tile (--tab-active-bg/--tab-active-fg/--tab-border in both themes, white-on-teal 4.75:1, tile 3:1 on its card, unselected rim 3:1, hover raised); " +
     "segmented buttons: equal-width tiles, no radio circles, --tab-border rim + raised hover, orange selected state (--segment-active-bg/--segment-active-fg in both themes, white-on-orange 4.56:1, tile 3.21:1, never --accent or the tab teal); " +
-    "theme selector preview buttons below the four-tab strip (hairline + light padding; Day quiet light face #dbe4ee / --tab-border rim / bold green ink, Dusk dark slate / blue rim / bold white ink, Night dark charcoal / charcoal rim ≥3:1 edge / bold white ink; rest = crisp 1px rim, hover = halo ring + glow (--scheme-<tone>-halo/glow, ≥3:1 on the card and on the dark faces), selected = active fill + ink frame (border + inset ring), never a rim-colour ring; special case: Dusk / Night flip the app theme, so their settled frame only shows inside their own theme); " +
+    "theme selector preview buttons below the four-tab strip (hairline + light padding; Day quiet light face #dbe4ee / --tab-border rim / bold green ink, Dusk dark slate / blue rim / bold white ink, Night dark charcoal / charcoal rim ≥3:1 edge / bold white ink; rest = crisp 1px rim, hover = halo ring + glow (--scheme-<tone>-halo/glow, ≥3:1 on the card and on the dark faces), selected = active fill + ink frame (border + inset ring), never a rim-colour ring; special case: Dusk / Night flip the app theme, so their settled frame only shows inside their own theme, and Day mode rests the unselected Dusk / Night tiles on --surface-card in --text-dim ink with only their dark-blue / charcoal rim and a matching halo); " +
     "Features & Symbols wired (fairway highlight, boundaries, restricted areas, notes, cables, pipelines, Base utilities, text groups, boundary / point-symbol toggles); " +
     "Tides & Currents stub wired under Hydro & Met (no data source configured); " +
     "Units wired as the single Units surface under Vessel & Resources (active units + the eleven saved-for-future-readouts controls: 9 Toggle rows, 2 Combobox selects); " +
