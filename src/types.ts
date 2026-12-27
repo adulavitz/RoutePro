@@ -372,6 +372,31 @@ export interface VesselInfo {
   owner_operator: string;
   vessel_type: string;
   notes: string;
+  /** V010 — identity & compliance. */
+  mmsi: string;
+  gross_tonnage: number | null;
+  net_tonnage: number | null;
+  /** Legacy measure, kept beside GT — older paperwork still quotes it. */
+  gross_registered_tonnage: number | null;
+  deadweight_tonnage: number | null;
+  /** V010 — dimensions & clearance, metres (LOA navigates, LBP is the stability dimension). */
+  length_overall_m: number | null;
+  length_between_perpendiculars_m: number | null;
+  breadth_m: number | null;
+  deep_draft_m: number | null;
+  /** Top of mast above the keel, metres. Air draft is derived (height − lightest draft), not stored. */
+  height_m: number | null;
+  /** V010 — propulsion & hydrostatics. */
+  main_engine_type: string;
+  fuel_grade: string;
+  generator_type: string;
+  /** Litres per day. */
+  daily_generator_consumption_l: number | null;
+  /** Activity / operations mode basis (transit, DP, standby in port, …) — free text. */
+  ops_mode: string;
+  /** Block coefficient (Cb), 0 < Cb ≤ 1, for squat calculations. */
+  block_coefficient: number | null;
+  block_coefficient_reference_draft_m: number | null;
   /** Epoch seconds of the last successful save (Rule 3) — stamped in Rust, never sent by a view. */
   updated_epoch_secs: number;
 }
@@ -381,7 +406,8 @@ export interface VesselInfo {
  *
  * Unlike `DEFAULT_SETTINGS` this is **not** a mirror of a Rust default: a fresh installation has no
  * vessel row at all (`get_vessel_info` answers `null`), and "not set up yet" is the honest state.
- * This constant only gives an empty form a shape to bind to.
+ * This constant only gives an empty form a shape to bind to.  A `null` measurement is "not
+ * recorded" — the same absence the row's NULL carries — never a zero.
  */
 export const EMPTY_VESSEL_INFO: VesselInfo = {
   name: "",
@@ -392,6 +418,23 @@ export const EMPTY_VESSEL_INFO: VesselInfo = {
   owner_operator: "",
   vessel_type: "",
   notes: "",
+  mmsi: "",
+  gross_tonnage: null,
+  net_tonnage: null,
+  gross_registered_tonnage: null,
+  deadweight_tonnage: null,
+  length_overall_m: null,
+  length_between_perpendiculars_m: null,
+  breadth_m: null,
+  deep_draft_m: null,
+  height_m: null,
+  main_engine_type: "",
+  fuel_grade: "",
+  generator_type: "",
+  daily_generator_consumption_l: null,
+  ops_mode: "",
+  block_coefficient: null,
+  block_coefficient_reference_draft_m: null,
   updated_epoch_secs: 0,
 };
 

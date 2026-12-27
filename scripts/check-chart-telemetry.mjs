@@ -83,6 +83,7 @@ const TIDES_CURRENTS_SECTION = path.join(
   "SetupTidesCurrentsSection.tsx",
 );
 const UNITS_SECTION = path.join(REPO_ROOT, "src", "components", "SetupUnitsSection.tsx");
+const VESSEL_SECTION = path.join(REPO_ROOT, "src", "components", "SetupVesselSection.tsx");
 const WORKSPACE_SECTION = path.join(
   REPO_ROOT,
   "src",
@@ -1926,6 +1927,149 @@ for (const [field, value] of [
   }
 }
 
+// The Vessel & Resources module is a two-view strip (`Vessel` | `Units`, the same tab pattern as
+// the Charts tabs) and the `Vessel` view is `SetupVesselSection` — the vessel record (SQLite
+// V003 + V010), edited through the `VesselProvider` the drawer mounts around the module.  The view
+// opens on three sub-pages (Identity & Compliance, Dimensions & Clearance, Propulsion &
+// Hydrostatics) selected by a top row of navigation buttons wearing the same teal
+// `--tab-active-bg` / `--tab-active-fg` `setup-drawer__tab` face as the Charts tabs, with every
+// field a 1/3–2/3 `.setup-drawer__field` row.
+for (const needle of [
+  "RESOURCE_TABS",
+  'aria-label="Vessel & Resources views"',
+  "data-setup-resource={entry.id}",
+  "handleResourceKeys",
+  "resourceButtonId",
+  "RESOURCE_PANEL_ID",
+  "<VesselProvider>",
+  "<SetupVesselSection />",
+  '{state.resourceTab === "units" ? (',
+]) {
+  if (!setupDrawer.includes(needle)) {
+    fail(
+      `SetupDrawer.tsx must provide the Vessel & Resources view strip (Vessel | Units) and mount SetupVesselSection (${needle})`,
+    );
+  }
+}
+if (!setupDrawer.includes("RESOURCE_TABS.length") || setupDrawer.includes('id: "vessel"')) {
+  fail(
+    "SetupDrawer.tsx must route the Vessel & Resources strip through RESOURCE_TABS (and keep the trimmed vessel entry out)",
+  );
+}
+const vesselSection = read(VESSEL_SECTION);
+for (const needle of [
+  'id: "identity", label: "Identity & Compliance"',
+  'id: "dimensions", label: "Dimensions & Clearance"',
+  'id: "propulsion", label: "Propulsion & Hydrostatics"',
+  'className="setup-drawer__tabs"',
+  'aria-label="Vessel sections"',
+  'className="setup-drawer__tab"',
+  "aria-selected={selected}",
+  "data-vessel-page={entry.id}",
+  'role="tabpanel"',
+  "handlePageKeys",
+  "vesselPageButtonId",
+  "setup-drawer__field",
+  "SetupInfoPopover",
+  "useVessel()",
+  "EMPTY_VESSEL_INFO",
+  "parseMeasurement",
+  "Save vessel",
+  "label: \"Vessel name\"",
+  'label: "IMO number"',
+  'label: "MMSI"',
+  'label: "GT"',
+  'label: "NT"',
+  'label: "GRT"',
+  'label: "DWT"',
+  'label: "LOA (m)"',
+  'label: "LBP (m)"',
+  'label: "Breadth (m)"',
+  'label: "Deep draft (m)"',
+  'label: "Height (m)"',
+  'label: "Main engine"',
+  'label: "Fuel grade"',
+  'label: "Generators"',
+  'label: "Gen. burn (L/day)"',
+  'label: "Activity mode"',
+  'label: "Cb"',
+  'label: "Cb ref. draft (m)"',
+  "Air draft is derived",
+  "deliberately not",
+]) {
+  if (!vesselSection.includes(needle)) {
+    fail(`SetupVesselSection.tsx must provide the Vessel view (${needle})`);
+  }
+}
+if (vesselSection.includes("active={selected}")) {
+  fail(
+    "SetupVesselSection.tsx must mark the selected sub-page with aria-selected only — `active` would add the blue ui-btn--active state instead of the teal tile",
+  );
+}
+if (vesselSection.includes("RadioGroup")) {
+  fail(
+    "SetupVesselSection.tsx must not carry a RadioGroup — the sub-page strip is the tab pattern and the fields are Inputs",
+  );
+}
+// The two-column field grid (1/3 label, 2/3 control) is layout only and token-driven.
+expectDecl(".setup-drawer__field", "grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);");
+expectDecl(".setup-drawer__field", "gap: var(--space-2);");
+// The Settings window keeps the application-level pointer only: `VesselPane` no longer edits the
+// record — one record, one editor (the drawer's Vessel view).
+const vesselPane = read(path.join(REPO_ROOT, "src", "components", "settings", "VesselPane.tsx"));
+for (const gone of ["<Input", "<Textarea", "onChange=", "save("]) {
+  if (vesselPane.includes(gone)) {
+    fail(
+      `VesselPane.tsx must not carry the vessel editor any more (${gone}) — the drawer's Vessel view is the one editor`,
+    );
+  }
+}
+for (const pointer of ["Vessel &amp; Resources", "setup drawer", "useVessel"]) {
+  if (!vesselPane.includes(pointer)) {
+    fail(`VesselPane.tsx must point at the drawer's Vessel view (${pointer})`);
+  }
+}
+// The vessel record's V010 fields are a mirror (Rule 11): text is `String` / `string`, a
+// measurement is `Option<f64>` / `number | null` (NULL = not recorded, never a zero), and the
+// migration that adds them is registered in `MIGRATIONS` (a two-place change).
+const vesselRs = read(path.join(REPO_ROOT, "src-tauri", "src", "vessel.rs"));
+const dbRs = read(path.join(REPO_ROOT, "src-tauri", "src", "db.rs"));
+if (!dbRs.includes('"V010__vessel_technical_fields.sql"')) {
+  fail("db.rs MIGRATIONS must register V010__vessel_technical_fields.sql");
+}
+for (const field of ["mmsi", "main_engine_type", "fuel_grade", "generator_type", "ops_mode"]) {
+  if (!new RegExp(`pub ${field}: String,`).test(vesselRs)) {
+    fail(`vessel.rs must declare the ${field} text field`);
+  }
+  if (!typesTs.includes(`${field}: string;`)) {
+    fail(`src/types.ts VesselInfo must mirror ${field} as a string`);
+  }
+}
+for (const field of [
+  "gross_tonnage",
+  "net_tonnage",
+  "gross_registered_tonnage",
+  "deadweight_tonnage",
+  "length_overall_m",
+  "length_between_perpendiculars_m",
+  "breadth_m",
+  "deep_draft_m",
+  "height_m",
+  "daily_generator_consumption_l",
+  "block_coefficient",
+  "block_coefficient_reference_draft_m",
+]) {
+  if (!new RegExp(`pub ${field}: Option<f64>,`).test(vesselRs)) {
+    fail(`vessel.rs must declare the ${field} measurement as Option<f64>`);
+  }
+  if (!typesTs.includes(`${field}: number | null;`)) {
+    fail(`src/types.ts VesselInfo must mirror ${field} as number | null`);
+  }
+  if (!vesselSection.includes(field)) {
+    fail(`SetupVesselSection.tsx must edit the ${field} measurement`);
+  }
+}
+
 // The specialty overlay seam (`chartOverlays`): the drawer's Charts section lists one row per
 // adapter — installed with a visibility switch, or disabled and labelled "not installed" until an
 // archive of its kind is installed through the ordinary catalog / file flow.  The view resolves
@@ -2052,6 +2196,7 @@ console.log(
     "theme selector preview buttons below the four-tab strip (hairline + light padding; Day quiet light face #dbe4ee / --tab-border rim / bold green ink, Dusk dark slate / blue rim / bold white ink, Night dark charcoal / charcoal rim ≥3:1 edge / bold white ink; rest = crisp 1px rim, hover = halo ring + glow (--scheme-<tone>-halo/glow, ≥3:1 on the card and on the dark faces), selected = active fill + ink frame (border + inset ring), never a rim-colour ring; special case: Dusk / Night flip the app theme, so their settled frame only shows inside their own theme, and Day mode rests the unselected Dusk / Night tiles on --surface-card in --text-dim ink with only their dark-blue / charcoal rim and a matching halo); " +
     "Features & Symbols wired (fairway highlight, boundaries, restricted areas, notes, cables, pipelines, Base utilities, text groups, boundary / point-symbol toggles); " +
     "Tides & Currents stub wired under Hydro & Met (no data source configured); " +
+    "Vessel & Resources = 2 views (Vessel | Units): Vessel = the V003+V010 record on 3 sub-pages (Identity & Compliance, Dimensions & Clearance, Propulsion & Hydrostatics) behind the setup-drawer__tab pattern with 1/3–2/3 field rows and the teal --tab-active-bg/--tab-active-fg selected tile, edited through VesselProvider (Settings → Vessel is a pointer pane); " +
     "Units wired as the single Units surface under Vessel & Resources (active units + the eleven saved-for-future-readouts controls: 9 Toggle rows, 2 Combobox selects); " +
     "actions-first Catalog & Overlays with chart properties behind the info disclosure; " +
     "compact toggle rows (info popovers, no inline descriptions); " +

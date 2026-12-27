@@ -171,7 +171,8 @@ export default function SettingsWindow() {
         <div className="settings-window__heading">
           <h1 className="ui-section-title ui-section-title--hero">Settings</h1>
           <p className="ui-section-sub">
-            Appearance, alerts, the vessel record and tray behaviour for this workstation.
+            Application-level preferences for this workstation — the chart&apos;s controls and the
+            vessel record live in its setup drawer.
           </p>
         </div>
         {/* One glance at the persistence state, instead of trailing "saving…" text. */}

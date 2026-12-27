@@ -9,6 +9,7 @@ import {
 
 import { withScheme, type ChartDisplay, type ColorScheme } from "../chartPalette";
 import type { ChartPreset } from "../chartPreset";
+import { VesselProvider } from "../vessel";
 import { ContextDrawer, type DrawerWidth } from "./ContextDrawer";
 import { SetupChartFeaturesSection } from "./SetupChartFeaturesSection";
 import { SetupChartsSection, type SetupChartArchive } from "./SetupChartsSection";
@@ -22,10 +23,12 @@ import {
   type SetupTidesCurrents,
 } from "./SetupTidesCurrentsSection";
 import { SetupUnitsSection, type SetupUnits } from "./SetupUnitsSection";
+import { SetupVesselSection } from "./SetupVesselSection";
 import {
   SetupWorkspaceSection,
   type SetupWorkspaceActions,
 } from "./SetupWorkspaceSection";
+import { nextTabIndex } from "./tabKeys";
 import { Button } from "./ui";
 
 /**
@@ -69,9 +72,12 @@ import { Button } from "./ui";
  *     ENC preferences and the specialty-overlay rows.
  *   • `Hydro & Met` — `SetupTidesCurrentsSection`, an honest stub: no tide or current feed is
  *     wired, so its two switches persist and draw nothing.
- *   • `Vessel & Resources` — `SetupUnitsSection`, the single place units are set (the four active
- *     chart units first, then the eleven saved-for-future-readouts preferences), followed by a
- *     placeholder naming Vessel Setup (Settings → Setup → Vessel) and fuel consumption.
+ *   • `Vessel & Resources` — a two-view strip (`Vessel` | `Units`, the same tab pattern): `Vessel`
+ *     is `SetupVesselSection`, the vessel record (SQLite V003 + V010) organised into three
+ *     sub-pages — Identity & Compliance, Dimensions & Clearance, Propulsion & Hydrostatics — edited
+ *     through the `VesselProvider` mounted around this module; `Units` is `SetupUnitsSection`, the
+ *     single place units are set (the four active chart units first, then the eleven
+ *     saved-for-future-readouts preferences).
  *   • `Help & Support` — `SetupWorkspaceSection`: Settings, Vessel settings, Support, About and the
  *     embedded Documentation window.
  *   • `Voyage Planning` — `SetupPlaceholderSection`: nothing is built yet.
@@ -141,7 +147,7 @@ const SETUP_MODULES: ReadonlyArray<SetupModule> = [
     label: "Vessel & Resources",
     glyph: "↔",
     summary:
-      "Global units, the vessel record and fuel consumption. Vessel Setup opens in the Settings window (Setup → Vessel); fuel consumption is not built yet.",
+      "The vessel record — identity and compliance, dimensions and clearance, propulsion and hydrostatics — and the global units. Fuel consumption is not built yet.",
   },
   {
     id: "help-support",
@@ -167,6 +173,23 @@ const CHARTS_TABS: ReadonlyArray<ChartsTab> = [
 ];
 
 /**
+ * The `Vessel & Resources` module's two views, in tab order — the same tab pattern the Charts
+ * strip uses (Rule 7 §8).  `Vessel` opens the vessel record's three sub-pages
+ * (`SetupVesselSection`); `Units` is the single Units surface.
+ */
+export type ResourceTabId = "vessel-record" | "units";
+
+interface ResourceTab {
+  id: ResourceTabId;
+  label: string;
+}
+
+const RESOURCE_TABS: ReadonlyArray<ResourceTab> = [
+  { id: "vessel-record", label: "Vessel" },
+  { id: "units", label: "Units" },
+];
+
+/**
  * The theme selector preview buttons, in order — one per S-52 palette, mounted directly below the
  * Charts tab strip (Rule 7 §8).  Each is the curated `Button` wearing the
  * `.setup-drawer__scheme-button--<scheme>` face: its own scheme's surface, unselected rim/halo and
@@ -189,6 +212,7 @@ interface SetupState {
   returnRailMode: RailMode;
   module: SetupModuleId | null;
   tab: ChartsTabId;
+  resourceTab: ResourceTabId;
 }
 
 type SetupAction =
@@ -198,6 +222,7 @@ type SetupAction =
   | { type: "TOGGLE_RAIL_MODE" }
   | { type: "OPEN_MODULE"; id: SetupModuleId }
   | { type: "SET_TAB"; id: ChartsTabId }
+  | { type: "SET_RESOURCE_TAB"; id: ResourceTabId }
   | { type: "BACK_TO_RAIL" }
   | { type: "CLOSE" };
 
@@ -207,6 +232,7 @@ const INITIAL_SETUP_STATE: SetupState = {
   returnRailMode: "icons",
   module: null,
   tab: "display",
+  resourceTab: "vessel-record",
 };
 
 function setupReducer(state: SetupState, action: SetupAction): SetupState {
@@ -231,6 +257,8 @@ function setupReducer(state: SetupState, action: SetupAction): SetupState {
         : state;
     case "SET_TAB":
       return state.tab === action.id ? state : { ...state, tab: action.id };
+    case "SET_RESOURCE_TAB":
+      return state.resourceTab === action.id ? state : { ...state, resourceTab: action.id };
     case "BACK_TO_RAIL":
       return state.level === "module"
         ? { ...state, level: "rail", railMode: state.returnRailMode, module: null }
@@ -245,6 +273,7 @@ function setupReducer(state: SetupState, action: SetupAction): SetupState {
 const PANEL_ID = "setup-drawer";
 const HANDLE_ID = "setup-drawer-handle";
 const TAB_PANEL_ID = "setup-drawer-tabpanel";
+const RESOURCE_PANEL_ID = "setup-resource-panel";
 const HANDLE_DRAG_THRESHOLD = 8;
 
 /** The tab button's stable id — the tabpanel's `aria-labelledby` target. */
@@ -252,25 +281,26 @@ function tabButtonId(id: ChartsTabId): string {
   return `setup-drawer-tab-${id}`;
 }
 
+/** The Vessel & Resources view button's stable id — the panel's `aria-labelledby` target. */
+function resourceButtonId(id: ResourceTabId): string {
+  return `setup-resource-tab-${id}`;
+}
+
 /** The one theme-preview button's stable id, so the roving tabindex can focus the next scheme. */
 function schemeButtonId(scheme: ColorScheme): string {
   return `setup-drawer-scheme-${scheme}`;
 }
 
-/** The next index for one roving-tabindex key (the Charts tab strip and the scheme group), or null. */
-function nextTabIndex(key: string, current: number, count: number): number | null {
-  if (current < 0 || count < 1) return null;
-  if (key === "ArrowRight") return (current + 1) % count;
-  if (key === "ArrowLeft") return (current - 1 + count) % count;
-  if (key === "Home") return 0;
-  if (key === "End") return count - 1;
-  return null;
-}
-
-/** The header subtitle: the active Charts tab's label, else the drawer's own label. */
-function drawerKicker(module: SetupModule | null, tab: ChartsTab | null): string | undefined {
+/** The header subtitle: the active Charts tab, the active Vessel & Resources view, else nothing. */
+function drawerKicker(
+  module: SetupModule | null,
+  tab: ChartsTab | null,
+  resourceTab: ResourceTab | null,
+): string | undefined {
   if (module === null) return undefined;
-  return tab === null ? "Chart setup" : tab.label;
+  if (module.id === "charts") return tab === null ? "Chart setup" : tab.label;
+  if (module.id === "vessel-resources") return resourceTab === null ? undefined : resourceTab.label;
+  return undefined;
 }
 
 /** The panel width for one state: module reading width, else the rail mode's column. */
@@ -330,6 +360,10 @@ export function SetupDrawer({
   const activeTab =
     activeModule?.id === "charts"
       ? CHARTS_TABS.find((entry) => entry.id === state.tab) ?? null
+      : null;
+  const activeResourceTab =
+    activeModule?.id === "vessel-resources"
+      ? RESOURCE_TABS.find((entry) => entry.id === state.resourceTab) ?? null
       : null;
 
   useEffect(() => {
@@ -433,6 +467,20 @@ export function SetupDrawer({
     const scheme = SCHEME_OPTIONS[next].value;
     onDisplayChange(withScheme(scheme, display.brightness));
     document.getElementById(schemeButtonId(scheme))?.focus();
+  }
+
+  /** The same roving contract for the Vessel & Resources view strip (a real `tablist`). */
+  function handleResourceKeys(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const next = nextTabIndex(
+      event.key,
+      RESOURCE_TABS.findIndex((entry) => entry.id === state.resourceTab),
+      RESOURCE_TABS.length,
+    );
+    if (next === null) return;
+    event.preventDefault();
+    const id = RESOURCE_TABS[next].id;
+    dispatch({ type: "SET_RESOURCE_TAB", id });
+    document.getElementById(resourceButtonId(id))?.focus();
   }
 
   const handleLabel = open ? "Close chart setup" : "Open chart setup";
@@ -571,11 +619,52 @@ export function SetupDrawer({
     body = <SetupTidesCurrentsSection {...tides} />;
   } else if (activeModule.id === "vessel-resources") {
     body = (
-      <div className="ui-stack">
-        <SetupUnitsSection {...units} />
-        <div className="setup-drawer__divider" role="separator" />
-        <SetupPlaceholderSection headline="Vessel and fuel" detail={activeModule.summary} />
-      </div>
+      // The provider wraps the whole module so a save here updates every other surface showing
+      // the vessel (`vessel:changed`), and the record is read when the module opens.
+      <VesselProvider>
+        <div className="ui-stack">
+          <div
+            className="setup-drawer__tabs"
+            role="tablist"
+            aria-label="Vessel & Resources views"
+            onKeyDown={handleResourceKeys}
+          >
+            {RESOURCE_TABS.map((entry) => {
+              const selected = state.resourceTab === entry.id;
+              return (
+                <Button
+                  key={entry.id}
+                  id={resourceButtonId(entry.id)}
+                  role="tab"
+                  variant="ghost"
+                  size="sm"
+                  block
+                  aria-selected={selected}
+                  aria-controls={RESOURCE_PANEL_ID}
+                  tabIndex={selected ? 0 : -1}
+                  className="setup-drawer__tab"
+                  data-setup-resource={entry.id}
+                  onClick={() => dispatch({ type: "SET_RESOURCE_TAB", id: entry.id })}
+                >
+                  {entry.label}
+                </Button>
+              );
+            })}
+          </div>
+          <div
+            id={RESOURCE_PANEL_ID}
+            className="setup-drawer__panel"
+            role="tabpanel"
+            aria-labelledby={resourceButtonId(state.resourceTab)}
+          >
+            {state.resourceTab === "units" ? (
+              <SetupUnitsSection {...units} />
+            ) : (
+              <SetupVesselSection />
+            )}
+          </div>
+        </div>
+      </VesselProvider>
     );
   } else if (activeModule.id === "help-support") {
     body = <SetupWorkspaceSection {...workspace} />;
@@ -638,7 +727,7 @@ export function SetupDrawer({
         onOpenChange={(next) => dispatch({ type: next ? "OPEN_RAIL" : "CLOSE" })}
         width={drawerWidthFor(state.level, state.railMode)}
         title={activeModule ? activeModule.label : "Chart setup"}
-        kicker={drawerKicker(activeModule, activeTab)}
+        kicker={drawerKicker(activeModule, activeTab, activeResourceTab)}
         header={state.level === "module" ? undefined : railHeader}
         onBack={state.level === "module" ? () => dispatch({ type: "BACK_TO_RAIL" }) : undefined}
         backLabel="Back to setup rail"

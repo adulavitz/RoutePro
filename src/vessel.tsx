@@ -152,7 +152,9 @@ export function VesselProvider({ children }: { children: ReactNode }) {
 export function useVessel(): VesselContextValue {
   const value = useContext(VesselContext);
   if (!value) {
-    throw new Error("useVessel must be called inside <VesselProvider> (see src/SettingsWindow.tsx).");
+    throw new Error(
+      "useVessel must be called inside <VesselProvider> (see src/components/SetupDrawer.tsx).",
+    );
   }
   return value;
 }

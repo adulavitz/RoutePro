@@ -17,7 +17,7 @@ left edge; its rail carries the top-level modules:
 | **Charts** | The chart itself, in four tabs: **Display**, **Depths & Bathymetry**, **Features & Symbols** and **Catalog & Overlays**. |
 | **Voyage Planning** | Reserved — no route, waypoint or passage tools are built yet. |
 | **Hydro & Met** | The tide and current station switches. No tide or current data source is configured, so nothing is drawn. |
-| **Vessel & Resources** | The global **Units** surface (distance, depth, speed, sounding rounding and the saved-for-later formats). Vessel Setup opens in the Settings window. |
+| **Vessel & Resources** | Two views: **Vessel** (the vessel record on three sub-pages — Identity & Compliance, Dimensions & Clearance, Propulsion & Hydrostatics) and **Units** (distance, depth, speed, sounding rounding and the saved-for-later formats). |
 | **Help & Support** | Opens the Settings window, Vessel settings, Support, About or this documentation in their own native windows. |
 
 Inside **Charts**, the four tabs are:

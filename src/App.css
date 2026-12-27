@@ -769,9 +769,10 @@
   white-space: nowrap;
 }
 
-/* The Charts drawer's simulated tabs (SetupDrawer.tsx).  Four labels at the 320 px reading width
-   do not fit one row, so they form a two-column tile grid and wrap inside the tile instead of
-   clipping; the strip is capped at 4–5 tabs by design. */
+/* The drawer's simulated tab strips (SetupDrawer.tsx — the four Charts tabs and the two
+   Vessel & Resources views — and SetupVesselSection.tsx's three Vessel sub-pages).  Long labels at
+   the 320 px reading width do not fit one row, so they form a two-column tile grid and wrap inside
+   the tile instead of clipping; a top-level strip is capped at 4–5 tabs by design. */
 .setup-drawer__tabs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -916,6 +917,17 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+}
+
+/* The Vessel view's property-sheet row (SetupVesselSection.tsx): the label in the left third and
+   the control in the right two thirds, so a 320 px drawer still reads as label → value rows.  The
+   label is the `ui-label` primitive and the control the curated `Input`; layout only, and every
+   value below is a token (`--space-*`). */
+.setup-drawer__field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--space-2);
+  align-items: center;
 }
 
 /* A hairline between two concerns inside one tab — the alternative the sub-tab cap names: a

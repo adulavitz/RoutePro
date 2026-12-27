@@ -114,6 +114,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "V009__chart_store_band.sql",
         sql: include_str!("../migrations/V009__chart_store_band.sql"),
     },
+    Migration {
+        version: 10,
+        name: "V010__vessel_technical_fields.sql",
+        sql: include_str!("../migrations/V010__vessel_technical_fields.sql"),
+    },
 ];
 
 /// The shared database handle, managed by Tauri as `Arc<Db>`.
@@ -606,6 +611,44 @@ mod tests {
             )
             .expect("archive revision default");
         assert_eq!(revision, "");
+    }
+
+    #[test]
+    fn v010_migrates_a_v009_vessel_row_forward() {
+        let mut conn = test_connection();
+        for migration in &MIGRATIONS[..9] {
+            conn.execute_batch(migration.sql).expect("v009 step");
+        }
+        conn.pragma_update(None, "user_version", 9_i64).expect("version");
+        conn.execute_batch(
+            "INSERT INTO vessel_info (id, name, imo_number, call_sign, flag)
+             VALUES (1, 'MV Legacy', '9123456', '9HAA9', 'Malta');",
+        )
+        .expect("seed v003 vessel row");
+
+        apply_migrations(&mut conn).expect("v010 applies");
+
+        // The existing row survives: text columns take the '' default (V003's convention) and the
+        // measurements stay NULL — "not recorded", never a fabricated zero (Rule 11).
+        let (name, mmsi, engine, length_overall, block_coefficient): (
+            String,
+            String,
+            String,
+            Option<f64>,
+            Option<f64>,
+        ) = conn
+            .query_row(
+                "SELECT name, mmsi, main_engine_type, length_overall_m, block_coefficient
+                   FROM vessel_info WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .expect("the vessel row survived the migration");
+        assert_eq!(name, "MV Legacy");
+        assert_eq!(mmsi, "");
+        assert_eq!(engine, "");
+        assert_eq!(length_overall, None);
+        assert_eq!(block_coefficient, None);
     }
 
     #[test]

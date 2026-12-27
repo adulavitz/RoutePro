@@ -3399,3 +3399,61 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `check:telemetry` OK; `check:view` 436; `check:display` 385; `check:palette` / `check:catalog` /
   `check:settings` OK; `npm run build` exit 0; `git diff --check` clean.
 - **Not run (owed):** live `npm run tauri:dev` visual checklist and `npm run tauri build`.
+## What Works — Vessel Record in the Drawer's Vessel & Resources Module (2026-12-26)
+
+- [x] **Schema V010** (`src-tauri/migrations/V010__vessel_technical_fields.sql` + the `MIGRATIONS`
+      entry in `db.rs`): 17 `ALTER TABLE vessel_info ADD COLUMN`s — `mmsi`, `main_engine_type`,
+      `fuel_grade`, `generator_type`, `ops_mode` as `TEXT NOT NULL DEFAULT ''`; `gross_tonnage`,
+      `net_tonnage`, `gross_registered_tonnage`, `deadweight_tonnage`, `length_overall_m`,
+      `length_between_perpendiculars_m`, `breadth_m`, `deep_draft_m`, `height_m`,
+      `daily_generator_consumption_l`, `block_coefficient`,
+      `block_coefficient_reference_draft_m` as nullable `REAL`.  V001–V009 untouched; existing rows
+      keep their data and gain `''` / NULL.
+- [x] **`src-tauri/src/vessel.rs`**: `VesselInfo` extended (derives `PartialEq`, no `Eq` — the
+      measurements are `f64`), `normalized()` trims + bounds the 12 text fields and the notes and
+      refuses a non-finite / negative / over-limit measurement or a Cb outside (0, 1], the UPSERT
+      and SELECT carry all 26 columns.  Three new tests: `v010_migrates_a_v009_vessel_row_forward`
+      (in `db.rs`), `an_unrecorded_measurement_stays_unrecorded_in_the_row`,
+      `impossible_measurements_are_refused_and_name_the_field`.
+- [x] **`src/types.ts`**: `VesselInfo` / `EMPTY_VESSEL_INFO` mirror the 17 fields (`number | null`
+      for a measurement, `null` = "not recorded").
+- [x] **`src/components/SetupVesselSection.tsx`** (new): the Vessel view — a top row of navigation
+      buttons (`role="tablist"`, `aria-label="Vessel sections"`, roving tabindex, the curated
+      `Button` wearing `.setup-drawer__tab`, the teal `--tab-active-bg` / `--tab-active-fg` selected
+      tile via `aria-selected`, never `active`) over three sub-pages — **Identity & Compliance**
+      (name, IMO number, call sign, flag, port of registry, owner / operator, vessel type, MMSI,
+      GT, NT, GRT, DWT, notes), **Dimensions & Clearance** (LOA, LBP, breadth, deep draft, height +
+      the derived-air-draft / voyage-plan-drafts note) and **Propulsion & Hydrostatics** (main
+      engine, fuel grade, generators, daily generator consumption, activity mode, Cb, Cb reference
+      draft + the deferred ME fuel-burn / Excel hydrostatic note).  Every field is a 1/3–2/3
+      `.setup-drawer__field` row; the row's `ⓘ` is a `SetupInfoPopover` at the trailing edge.  Save
+      cluster + inline `Toast` + the "Last saved …" line; the record arrives through `useVessel()`
+      and the form never adopts a reload while edited.
+- [x] **`src/components/SetupDrawer.tsx`**: `RESOURCE_TABS` (`vessel-record` | `units`),
+      `resourceTab` in the reducer + `SET_RESOURCE_TAB`, `resourceButtonId`, `RESOURCE_PANEL_ID`,
+      `handleResourceKeys`, a `VesselProvider` around the module, `<SetupVesselSection />` /
+      `<SetupUnitsSection {...units} />` per view, and an honest `drawerKicker` (the Charts tab, the
+      Vessel & Resources view, else nothing — no more "Chart setup" over a non-chart module).
+- [x] **`src/components/SetupVesselSection.tsx` CSS**: `.setup-drawer__field`
+      (`grid-template-columns: minmax(0, 1fr) minmax(0, 2fr)`, `gap: var(--space-2)`,
+      `align-items: center`) in `App.css` — tokens only, no new token.
+- [x] **`src/components/tabKeys.ts`** (new): `nextTabIndex` extracted from `SetupDrawer` so the four
+      tab strips share one roving-tabindex helper.
+- [x] **`src/components/settings/VesselPane.tsx`**: the pointer pane — read-only `DefRow`s (vessel,
+      IMO number, MMSI, last saved) + a paragraph pointing at **Vessel & Resources → Vessel**; no
+      `Input`, no `Textarea`, no `onChange`, no `save(`.  `SettingsWindow.tsx` subtitle updated;
+      `src/vessel.tsx`'s misuse message now names `SetupDrawer`.
+- [x] **Gate (`check:telemetry`)**: new block for the Vessel & Resources strip + `SetupVesselSection`
+      (needles, the sub-page labels, `aria-selected` only, no `RadioGroup`, the field grid decls,
+      the pointer pane's negatives, the Rust↔TS mirror of all 17 fields and the registered V010);
+      tamper-tested (a renamed `data-vessel-page` fails, restored passes).
+- **Verified gates (2026-12-26):** `cargo test --lib` **271 passed / 0 failed / 2 ignored** (one
+  earlier full run had `chart_convert::tests::timeout_terminates_…` fail under parallel load — it
+  passes alone and on the re-run; it times a staging-growth quiet bound); `cargo check --all-targets`
+  zero warnings; `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 6 sections;
+  `check:telemetry` OK; `check:menu` 608; `check:view` 436; `check:display` 385; `check:palette` /
+  `check:catalog` / `check:symbols` OK; `npm run build` exit 0 (CSS 122,243 B, JS 1,651,622 B);
+  `git diff --check` clean.
+- **Not run (owed):** the live `npm run tauri:dev` visual pass — the Vessel & Resources strip, the
+  three sub-pages, the teal selected tile, the 1/3–2/3 rows and the `ⓘ` panel inside the 320 px
+  drawer, plus a save round-trip against a real database — and `npm run tauri build`.

@@ -105,14 +105,22 @@ Settings → Help → **Export report to file…** is the live example.
 
 ## Vessel record & PDF reports (Rules 11/12)
 
-Two stores, on purpose: the vessel is a **record** (SQLite, `vessel_info`, migration **V003**, one
-singleton row) and the preferences stay a small JSON file. Both halves are typed, and neither is
-reachable from the webview as SQL:
+Two stores, on purpose: the vessel is a **record** (SQLite, `vessel_info`, migrations **V003** +
+**V010**, one singleton row) and the preferences stay a small JSON file. Both halves are typed, and
+neither is reachable from the webview as SQL:
 
-- **Rust:** `src-tauri/src/vessel.rs` — `get_vessel_info` / `save_vessel_info` (trim, validate, stamp
-  in Rust, answer with the row that was stored, broadcast `vessel:changed`).
-- **Front end:** `src/vessel.tsx` — the guarded door plus `VesselProvider` / `useVessel()`, mounted on
-  **Settings → Setup → Vessel** (`src/components/settings/VesselPane.tsx`).
+- **Rust:** `src-tauri/src/vessel.rs` — `get_vessel_info` / `save_vessel_info` (trim, bound, refuse
+  an impossible measurement, stamp in Rust, answer with the row that was stored, broadcast
+  `vessel:changed`). V003 holds the identity a report header prints; V010 adds the compliance
+  numbers (MMSI, GT, NT, GRT, DWT), the hull dimensions (LOA, LBP, breadth, deep draft, height) and
+  the propulsion / hydrostatic basis (engine and generator types, fuel grade, daily generator
+  consumption, activity mode, block coefficient and its reference draft) — nullable `REAL` columns,
+  so "not recorded" is NULL and never a fabricated zero.
+- **Front end:** `src/vessel.tsx` — the guarded door plus `VesselProvider` / `useVessel()`, mounted
+  on the chart's **setup drawer → Vessel & Resources → Vessel**
+  (`src/components/SetupVesselSection.tsx`), which edits the record on three sub-pages (Identity &
+  Compliance, Dimensions & Clearance, Propulsion & Hydrostatics). **Settings → Setup → Vessel**
+  (`src/components/settings/VesselPane.tsx`) is a read-only summary that points at the drawer.
 - **Reports:** `src-tauri/src/report.rs` lays a report out (portrait or landscape A4, header, wrapped
   body, `Page N of M` on every page) and `src-tauri/src/report_api.rs` writes it to
   `<local data dir>/reports/` with the vessel's own fields in the header when one is recorded. The

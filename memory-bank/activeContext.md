@@ -1,6 +1,23 @@
 # Active Context
 
 ## Current Focus
+- **HEAD — Vessel record moved into the drawer's Vessel & Resources module (V010) (2026-12-26).**
+  `Vessel & Resources` is now a two-view strip (`Vessel` | `Units`, the Charts tabs' teal
+  `.setup-drawer__tab` pattern) and **Vessel** (`SetupVesselSection.tsx`, new) edits the record on
+  three sub-pages behind a top row of navigation buttons — Identity & Compliance, Dimensions &
+  Clearance, Propulsion & Hydrostatics — with 1/3–2/3 `.setup-drawer__field` rows, `ⓘ`
+  (`SetupInfoPopover`) at each row's trailing edge and `VesselProvider` mounted around the module.
+  Schema **V010** adds 17 `vessel_info` columns (5 text `NOT NULL DEFAULT ''`, 12 nullable `REAL`
+  measurements = `Option<f64>` / `number | null`); `normalized()` bounds every field and refuses
+  negative / non-finite / over-limit measurements and a Cb outside (0, 1].  Air draft is derived and
+  the volatile drafts stay on the voyage plan; ME fuel-burn tables and Excel hydrostatic ingestion
+  are deferred and named on the page.  `VesselPane.tsx` is now a read-only pointer summary; no new
+  token (`check:tokens` 210/4).  Gates: `cargo test --lib` **271 passed / 0 failed / 2 ignored**,
+  `cargo check --all-targets` 0 warnings, `tsc` 0, `check:telemetry` OK (new tamper-tested block),
+  `check:menu` 608, `check:view` 436, `check:display` 385, `check:palette` / `check:catalog` /
+  `check:symbols` / `check:settings` OK, `npm run build` exit 0 (CSS 122,243 B, JS 1,651,622 B),
+  `git diff --check` clean.  `src-tauri/Cargo.toml` untouched, excluded from the commit.  Owed:
+  live `npm run tauri:dev` visual pass + `npm run tauri build`.
 - **Working tree (uncommitted, on top of `9567e20`) — Day-mode Dusk / Night preview tiles rest like the unselected tabs (2026-12-26).**
   Light-block (`[data-theme="light"]`) value-only edits in `theme.css` + `docs-site/src/css/tokens.css`:
   `--scheme-dusk/night-surface` = `--surface-card` (#ffffff), `-ink` = `--text-dim` (#334155),

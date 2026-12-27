@@ -4653,3 +4653,63 @@
   untouched and excluded from the commit.
 - **Not re-run:** live `npm run tauri:dev` checklist and `npm run tauri build` (both remain owed
   from the previous checkpoint).
+## [2026-12-26] Vessel Record Moved to the Drawer's Vessel & Resources Module (V010)
+
+- **Decision:** The vessel record is edited in the chart's **setup drawer**, in **Vessel & Resources
+  → Vessel** (`src/components/SetupVesselSection.tsx`), not in the Settings window.  The module
+  gains a two-view strip (`Vessel` | `Units` — `RESOURCE_TABS` + the `SET_RESOURCE_TAB` reducer
+  action) in the Charts tabs' `.ui-btn.setup-drawer__tab` pattern, and the Vessel view is three
+  **sub-pages** — Identity & Compliance, Dimensions & Clearance, Propulsion & Hydrostatics —
+  selected by a top row of navigation buttons wearing that same face: the selected tile is the teal
+  `--tab-active-bg` fill with `--tab-active-fg` copy driven by `aria-selected` (never `active`),
+  both tokens already declared in the dark `:root` and the light remap and mirrored in
+  `docs-site/src/css/tokens.css` — **zero new tokens, zero hex literals** (`check:tokens` 210/4
+  unchanged).
+- **Decision:** A 1/3–2/3 `.setup-drawer__field` grid (label left, curated `Input` + `ⓘ` right)
+  keeps a 320 px drawer readable; the `ⓘ` (`SetupInfoPopover`) anchors at the row's trailing edge so
+  its 280 px panel stays inside the drawer instead of clipping.  `nextTabIndex` moved out of
+  `SetupDrawer` into `src/components/tabKeys.ts` so the Charts tabs, the scheme previews, the
+  module strip and the Vessel sub-pages share one roving-tabindex implementation (no third copy).
+- **Decision:** Schema **V010** — `src-tauri/migrations/V010__vessel_technical_fields.sql`,
+  registered as version 10 in `db.rs` `MIGRATIONS` (a two-place change; V001–V009 untouched): 17
+  `ALTER TABLE vessel_info ADD COLUMN`s — text `NOT NULL DEFAULT ''` (`mmsi`, `main_engine_type`,
+  `fuel_grade`, `generator_type`, `ops_mode`) and nullable `REAL` measurements (GT, NT, GRT, DWT,
+  LOA, LBP, breadth, deep draft, height, daily generator consumption, block coefficient, its
+  reference draft).  Existing rows stay valid: `''` is "not recorded" (V003's convention) and a
+  measurement is NULL — never a fabricated zero (Rule 11).
+- **Decision:** The measurements are `Option<f64>` in `vessel.rs` and `number | null` in
+  `src/types.ts` (field-for-field mirror, `check:telemetry` asserts both sides).  `normalized()`
+  bounds every field — text ≤ 120 chars, notes ≤ 4 000, tonnage ≤ 2 000 000 t, dimension ≤ 1 000 m,
+  daily fuel ≤ 1 000 000 L, Cb in (0, 1] — and the form applies the same rule first
+  (`parseMeasurement`, blank ⇒ `null`) so an impossible value is refused in place and its page is
+  opened; a refusal from Rust still keeps the form and prints its sentence.
+- **Decision:** Air draft is **derived** (`height − lightest draft`) and the lightest / fore / aft /
+  mean drafts belong to a voyage plan, so neither is a field here — the Dimensions page says so.
+  Main-engine fuel-burn tables and Excel hydrostatic-table ingestion are **deferred** and named as
+  such on the Propulsion page rather than shown as empty controls.
+- **Decision:** `VesselProvider` wraps the Vessel & Resources module inside `SetupDrawer` (one
+  `get_vessel_info` read when the module opens, `vessel:changed` folded in); `SetupVesselSection`
+  reads and saves through `useVessel()` and issues no IPC itself (Rules 1/2/11).
+  **Settings → Setup → Vessel** (`src/components/settings/VesselPane.tsx`) is now a read-only
+  summary (vessel, IMO number, MMSI, last saved — `DefRow`s, never a `Badge`) that points at the
+  drawer; the six Settings sections and the `check:settings` parity are untouched.
+- **Rationale:** One record, one editor — the vessel's operational data belongs beside the chart the
+  operator is working on, and the drawer already carries the chart's display, archive and unit
+  controls.  Keeping the Settings pane as a pointer preserves the six-section Settings window and
+  every deep-link while removing the second, divergent editor.  `Option<f64>` is the honest shape
+  for "not recorded": a `0` draft would be indistinguishable from an unrecorded one and would feed a
+  future squat calculation silently.
+- **Verification:** `cargo test --lib` **271 passed / 0 failed / 2 ignored** (+3: the V009→V010
+  forward migration keeping an existing row, `None` staying `None`, the measurement refusals);
+  `cargo check --all-targets` 0 warnings; `npx tsc --noEmit` 0; `check:tokens` 210/4;
+  `check:settings` 6 sections; `check:telemetry` OK (new block: the two-view strip, the three
+  sub-pages, the field set, the 1/3–2/3 grid, the pointer pane, the Rust↔TS mirror and the
+  registered V010 — tamper-tested); `check:menu` 608; `check:view` 436; `check:display` 385;
+  `check:palette` / `check:catalog` / `check:symbols` OK; `npm run build` exit 0 (CSS 122,243 B,
+  JS 1,651,622 B); `git diff --check` clean.  Docs/rules moved with it: `ui-standards` §4d + §8,
+  `MASTER_GUARDRAILS` Rule 7, `tauri-standards` Rule 7, `AGENTS.md`, `README.md`, user-help
+  `getting-started.md` / `using-the-dashboard.md`.  `src-tauri/Cargo.toml` left untouched and
+  excluded from the commit.
+- **Not re-run:** the live `npm run tauri:dev` visual pass (the three sub-pages, the teal selected
+  tile, the 1/3–2/3 rows, the `ⓘ` panel inside the 320 px drawer) and `npm run tauri build` — both
+  remain owed.

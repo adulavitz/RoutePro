@@ -35,13 +35,15 @@ the map's zoom-buttons switch. That drawer is the single place the chart's own
 controls live: **Depths & Bathymetry** carries the depth shading and contours,
 **Features & Symbols** the text groups and feature switches, **Catalog & Overlays** the archives,
 the catalog, the staleness threshold and automatic ENC conversion, and **Vessel & Resources** the
-global **Units** surface (distance, depth, speed and sounding rounding). The scheme
+vessel record (identity and compliance, dimensions and clearance, propulsion and hydrostatics) and
+the global **Units** surface (distance, depth, speed and sounding rounding). The scheme
 also sets the application theme — Day uses the light theme, Dusk and Night use the dark theme
 — and the choice is written straight through to the Rust backend, which stores it and
 broadcasts the change to every window, so the dashboard and the Settings window can never
 disagree and the native window frame is re-tinted too. Settings → **Appearance** shows the
-resulting theme and points at the drawer; it carries application-level preferences only
-(alerts, the vessel record, tray & startup).
+resulting theme and points at the drawer; the Settings window carries application-level
+preferences only (alerts, tray & startup) — and its **Vessel** pane is a read-only summary that
+points at the drawer's Vessel view.
 
 ## 4. Where your preferences live
 
