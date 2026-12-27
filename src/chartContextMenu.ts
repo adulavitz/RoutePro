@@ -16,6 +16,8 @@ export interface ChartMenuActions {
   returnToChart(): void;
   openCatalog(): void;
   showProperties(result: ChartInspectResult, archiveId: string | null): void;
+  /** Opens the Waypoint Properties modal for the route waypoint under the pointer (seq order). */
+  showWaypointProperties(seqOrder: number): void;
   /** Arms a measurement tool (closes the inspector; click-to-inspect pauses until idle). */
   startMeasure(tool: MeasureTool): void;
   /** Finishes the active polyline draft (no-op unless it has at least one leg). */
@@ -50,6 +52,11 @@ export interface ChartMenuData {
   readonly measure: MeasureSummary;
   /** The VRM/EBL tool state — drives Combined VRM/EBL and its Clear enablement. */
   readonly vrmEbl: VrmEblMenuState;
+  /**
+   * The route waypoint under the pointer (its `seqOrder` in the draft), read from the same
+   * `matches` array as the chart rows — `null` when the pointer is not over a waypoint.
+   */
+  readonly waypointSeqOrder: number | null;
   readonly actions: ChartMenuActions;
 }
 
@@ -73,6 +80,7 @@ export function chartMenuDataFromHit(input: {
   readonly hasActiveChart: boolean;
   readonly measure: MeasureSummary;
   readonly vrmEbl: VrmEblMenuState;
+  readonly waypointSeqOrder: number | null;
   readonly actions: ChartMenuActions;
 }): ChartMenuData {
   return { ...input, kind: "chart" };

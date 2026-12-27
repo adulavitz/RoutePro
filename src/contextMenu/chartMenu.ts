@@ -224,16 +224,24 @@ const CHART_TOOL_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = [
 
 /**
  * The reserved `Properties` command: visible (disabled with a reason) on the chart with nothing
- * eligible under the pointer, enabled when the hit returned rows — it opens the existing
- * `ChartFeatureInspector` at that point, which is the Properties surface today.
+ * eligible under the pointer.  Over a route waypoint it opens the Waypoint Properties modal
+ * (`showWaypointProperties`); otherwise, when the chart hit returned rows, it opens the existing
+ * `ChartFeatureInspector` at that point — the Properties surface for chart content today.
  */
 const CHART_PROPERTIES = propertiesItem<RouteProMenuData>({
-  eligible: (ctx) => (chartDataOf(ctx)?.rows.length ?? 0) > 0,
+  eligible: (ctx) => {
+    const data = chartDataOf(ctx);
+    return (data?.rows.length ?? 0) > 0 || (data?.waypointSeqOrder ?? null) !== null;
+  },
   when: isChart,
   disabledReason: "No feature under the pointer",
   run: (ctx) => {
     const data = chartDataOf(ctx);
     if (!data) return;
+    if (data.waypointSeqOrder !== null) {
+      data.actions.showWaypointProperties(data.waypointSeqOrder);
+      return;
+    }
     data.actions.showProperties(
       {
         rows: [...data.rows],

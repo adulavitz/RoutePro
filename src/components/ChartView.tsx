@@ -120,6 +120,7 @@ import { createVrmEblOverlay, type VrmEblOverlay } from "../vrmEblOverlay";
 import { useVrmEbl } from "../vrmEblProvider";
 import { useRoute } from "../routeProvider";
 import { createVoyageOverlay, type VoyageOverlay } from "../voyageOverlay";
+import { VOYAGE_SOURCE_ID } from "../voyage";
 import type { ChartPreset } from "../chartPreset";
 import { pickFile } from "../fileOps";
 import { logDebug, logError, logInfo, logWarn } from "../logging";
@@ -133,6 +134,7 @@ import {
 import type { SettingsTab } from "./settings";
 import { Button, Toast, useContextMenu } from "./ui";
 import { ChartCatalogModal } from "./ChartCatalogModal";
+import { WaypointPropertiesModal } from "./WaypointPropertiesModal";
 import { ChartFeatureInspector } from "./ChartFeatureInspector";
 import { MeasureScratchpad } from "./MeasureScratchpad";
 import { SetupDrawer } from "./SetupDrawer";
@@ -411,6 +413,8 @@ export function ChartView({
   const scaleLockRef = useRef<ScaleLockState>(SCALE_LOCK_OFF);
   const [scaleLockViolation, setScaleLockViolation] = useState<ScaleLockViolation | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  /** The route waypoint whose properties modal is open (its draft index), or `null`. */
+  const [waypointEdit, setWaypointEdit] = useState<number | null>(null);
   /** The last click's chart features, or `null` when nothing is inspected. */
   const [inspect, setInspect] = useState<ChartInspectResult | null>(null);
   /**
@@ -476,6 +480,7 @@ export function ChartView({
         if ((statusRef.current.active?.archive_id ?? null) !== archiveId) return;
         setInspect(result);
       },
+      showWaypointProperties: (seqOrder) => setWaypointEdit(seqOrder),
       startMeasure: (tool) => {
         setInspect(null);
         vrmEblActionsRef.current.disarm();
@@ -786,11 +791,25 @@ export function ChartView({
     // `pick_areas` dropped, deduped on (layer, class, geometry), capped.
     // ONE hit-test call for both gestures: the click-to-inspect panel and the right-click menu
     // describe the same hit (the gates require a single query in this view).
-    const readInspectResult = (event: MapMouseEvent): ChartInspectResult => {
+    const readInspectResult = (
+      event: MapMouseEvent,
+    ): { result: ChartInspectResult; waypointSeqOrder: number | null } => {
       // Tool chrome is not chart content: drop every tool-overlay source (measurement, VRM/EBL and
       // the voyage route — `isToolOverlaySourceId` is the one boundary) before inspectAt so it
       // never inflates `dropped` or masks Properties.  Still one rendered-feature query in this view.
       const matches = map.queryRenderedFeatures(event.point);
+      // A route WAYPOINT in the same matches array is the one hit that belongs to the route
+      // overlay: it is read here (not queried again) so a click and a right-click describe the
+      // same waypoint, and its seqOrder is the draft index the Waypoint Properties modal edits.
+      const waypointHit = matches.find(
+        (feature) =>
+          feature.source === VOYAGE_SOURCE_ID &&
+          (feature.properties as { kind?: string } | null | undefined)?.kind === "waypoint",
+      );
+      const rawSeqOrder = waypointHit
+        ? Number((waypointHit.properties as { seqOrder?: unknown }).seqOrder)
+        : Number.NaN;
+      const waypointSeqOrder = Number.isFinite(rawSeqOrder) ? rawSeqOrder : null;
       const features = matches.filter((feature) => !isToolOverlaySourceId(feature.source));
       const result = inspectAt(
         features as unknown as ReadonlyArray<InspectFeatureLike>,
@@ -809,7 +828,7 @@ export function ChartView({
       for (const row of result.rows) {
         reportUnknownColorTokens(row.properties, row.source_layer, logWarn);
       }
-      return result;
+      return { result, waypointSeqOrder };
     };
     const onClick = (event: MapMouseEvent) => {
       // While a measurement tool is active the left click belongs to the tool — the inspector
@@ -817,7 +836,12 @@ export function ChartView({
       if (measureOverlayRef.current?.isConsumingClicks()) return;
       // The Combined VRM/EBL placement click is likewise consumed by its overlay.
       if (vrmEblOverlayRef.current?.isConsumingClicks()) return;
-      setInspect(readInspectResult(event));
+      const hit = readInspectResult(event);
+      if (hit.waypointSeqOrder !== null) {
+        setWaypointEdit(hit.waypointSeqOrder);
+        return;
+      }
+      setInspect(hit.result);
     };
     map.on("click", onClick);
 
@@ -867,7 +891,8 @@ export function ChartView({
       }
       const actions = chartMenuActionsRef.current;
       if (!actions) return;
-      const result = readInspectResult(event);
+      const hit = readInspectResult(event);
+      const result = hit.result;
       const original = event.originalEvent;
       const opened = contextMenuRef.current.open({
         point: { x: original.clientX, y: original.clientY },
@@ -884,6 +909,7 @@ export function ChartView({
           hasActiveChart: statusRef.current.active !== null,
           measure: measureOverlayRef.current?.getSummary() ?? EMPTY_MEASURE_SUMMARY,
           vrmEbl: vrmEblMenuState(vrmEblGetStateRef.current()),
+          waypointSeqOrder: hit.waypointSeqOrder,
           actions,
         }),
       });
@@ -1890,6 +1916,21 @@ export function ChartView({
           chartsDirectory={status.charts_directory}
           autoConvert={autoConvert}
           onArchivesChanged={syncChartStatus}
+        />
+
+        {/* The shared Waypoint Properties modal: opened by a click on a route waypoint or by
+            the context menu's Properties command over one; it edits the provider's draft. */}
+        <WaypointPropertiesModal
+          open={waypointEdit !== null}
+          index={waypointEdit}
+          waypoint={waypointEdit !== null ? (route.waypoints[waypointEdit] ?? null) : null}
+          onApply={(next) => {
+            if (waypointEdit === null) return;
+            route.setWaypoints(
+              route.waypoints.map((row, index) => (index === waypointEdit ? next : row)),
+            );
+          }}
+          onClose={() => setWaypointEdit(null)}
         />
       </div>
     </div>

@@ -5163,3 +5163,31 @@
   untouched and excluded from the commit.
 - **Not run (owed):** live `npm run tauri:dev` pass (V012→V013 on an existing DB, route → waypoints
   → overlay → save, voyage create → acknowledge → close PDF) and `npm run tauri build`.
+
+## [2026-12-27] Routes & Voyages — 4-Tab Drawer, Waypoint Properties Modal, Gate Pins (Commit 2)
+- **Decision (drawer):** the `Voyage Planning` module is renamed `Routes & Voyages` (id
+  `routes-voyages`) and opens four simulated tabs under the Charts tab cap — `Routes`
+  (`SetupRoutesSection`: list, duplicate, delete, create), `Route Details`
+  (`SetupRouteDetailsSection`: defaults editor with Combobox selects, the `routeReadiness` verdict
+  and the ordered waypoint editor with `routeLegs` figures, override resets, Save/Discard) and
+  `Voyages` (`SetupVoyagesSection`: dossier list + the `routeVoyageGate` route-first New voyage
+  form, templates refused as a source) and `Voyage Details` (`SetupVoyageDetailsSection`: the
+  passage dossier, the non-blocking route-changed notice with Accept changes, Close voyage and
+  the audit snapshot record).  `SetupVoyageSection.tsx` is deleted; the new strip is a real
+  `role="tablist"` with roving tabindex (`handleRoutesTabKeys`, `SET_ROUTES_TAB`).
+- **Decision (modal):** new `src/components/WaypointPropertiesModal.tsx` — the shared editor for
+  one waypoint (name, lat/lon, leg speed, turn radius, XTD port/stbd, radius circle, chart ref,
+  notes), validated with `validateRouteWaypoints` and applied to the provider's draft.
+  `ChartView` opens it from BOTH gestures using the SINGLE `matches` array: a click on a
+  `routepro-voyage` waypoint feature (`kind === "waypoint"`, `seqOrder` = draft index) and the
+  context menu's `Properties` command when `waypointSeqOrder !== null`
+  (`chartContextMenu` payload + `CHART_PROPERTIES` branch → `actions.showWaypointProperties`).
+- **Verification:** `npx tsc --noEmit` 0; `check:voyage` **404**; `check:telemetry` OK (module tree
+  + ROUTES_TABS pins); `check:menu` **718** (waypointSeqOrder / showWaypointProperties pins);
+  `check:display` 394; `check:tokens` 210/4; `check:catalog` / `check:view` 436 /
+  `check:palette` / `check:settings` 7 OK; `npm run build` exit 0; `cargo check --all-targets` 0;
+  `cargo test --lib` 285 / 0 failed / 2 ignored (no Rust change in this commit).
+  `src-tauri/Cargo.toml` untouched and excluded from the commit.
+- **Not run (owed):** live `npm run tauri:dev` pass (4-tab drawer, waypoint click + right-click
+  Properties modal, route → voyage → close PDF round-trip, V012→V013 migration) and
+  `npm run tauri build`.

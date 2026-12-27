@@ -3814,3 +3814,12 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - [ ] **Owed:** live `npm run tauri:dev` pass and `npm run tauri build`.
 - [ ] **Commit 2:** 4-tab drawer split (Routes / Route Details / Voyages / Voyage Details under
       `Routes & Voyages`), `WaypointPropertiesModal`, `check:menu` / `check:telemetry` pins.
+
+### Routes & Voyages — Commit 2 (4-tab drawer, WaypointPropertiesModal, gate pins)
+- [x] `SetupRoutesSection`, `SetupRouteDetailsSection`, `SetupVoyagesSection`,
+      `SetupVoyageDetailsSection`; `SetupVoyageSection.tsx` deleted.
+- [x] `SetupDrawer`: module `routes-voyages` (`Routes & Voyages`) with ROUTES_TABS + roving keys.
+- [x] `WaypointPropertiesModal` wired from ChartView click + context-menu Properties
+      (`waypointSeqOrder` from the single `matches` array; `showWaypointProperties`).
+- [x] Gates: `check:voyage` **404**, `check:telemetry` OK, `check:menu` **718**.
+- [ ] **Owed:** live `npm run tauri:dev` pass and `npm run tauri build`.

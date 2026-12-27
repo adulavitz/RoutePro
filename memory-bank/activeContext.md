@@ -1,6 +1,20 @@
 # Active Context
 
-## Latest — Routes & Voyages split, Commit 1 (V013, 2026-12-27)
+## Latest — Routes & Voyages, Commit 2 (4-tab drawer, Waypoint Properties modal, 2026-12-27)
+- `SetupDrawer`: module `routes-voyages` (`Routes & Voyages`) with four simulated tabs —
+  `Routes` / `Route Details` / `Voyages` / `Voyage Details` → `SetupRoutesSection`,
+  `SetupRouteDetailsSection`, `SetupVoyagesSection`, `SetupVoyageDetailsSection`
+  (`SetupVoyageSection.tsx` deleted); real `role="tablist"`, roving tabindex, `SET_ROUTES_TAB`.
+- New `WaypointPropertiesModal` opens from a chart CLICK on a `routepro-voyage` waypoint and from
+  the context menu's `Properties` command when the pointer is over one — both read the single
+  `matches` array (`waypointSeqOrder`) and `showWaypointProperties`; Apply updates the draft.
+- Gates: `check:voyage` **404** · `check:telemetry` OK (ROUTES_TABS pins) · `check:menu` **718** ·
+  `check:display` 394 · `tsc` 0 · all other `check:*` OK · `npm run build` 0 ·
+  `cargo check --all-targets` 0 · `cargo test --lib` 285 / 0 failed / 2 ignored.
+- **Owed:** live `npm run tauri:dev` pass (4-tab drawer, waypoint modal from both gestures, route →
+  voyage → close PDF, V012→V013 migration) and `npm run tauri build`.
+
+## Previous — Routes & Voyages split, Commit 1 (V013, 2026-12-27)
 - `V013__routes_and_voyages.sql` turns the V011/V012 rows into `routes` + `route_waypoints`
   (per-waypoint `radius_circle`) and re-homes `voyages` as the dossier (`route_id` FK RESTRICT,
   `route_fingerprint`, ETD/ETA + TZ + drafts, `audit_pdf_relative_path` / `_bytes` / `_sha256`,

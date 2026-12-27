@@ -1485,7 +1485,7 @@ const setupDrawer = read(SETUP_DRAWER);
 // --- Navigation & drawer layout standard -------------------------------------------------------
 // One rail tree (five top-level modules, Charts first), a placeholder for every unwired module,
 // and — inside the Charts drawer — at most 4–5 simulated tabs, each routed to its section.
-const MODULE_LABELS = ["Charts", "Voyage Planning", "Hydro & Met", "Vessel & Resources", "Help & Support"];
+const MODULE_LABELS = ["Charts", "Routes & Voyages", "Hydro & Met", "Vessel & Resources", "Help & Support"];
 for (const label of MODULE_LABELS) {
   if (!setupDrawer.includes(`label: "${label}"`)) {
     fail(`SetupDrawer.tsx must carry the "${label}" module in SETUP_MODULES`);
@@ -1497,7 +1497,7 @@ if (
   moduleLabelAt.some((index, i) => i > 0 && index <= moduleLabelAt[i - 1])
 ) {
   fail(
-    "SetupDrawer.tsx must keep the module tree in order: Charts, Voyage Planning, Hydro & Met, Vessel & Resources, Help & Support",
+    "SetupDrawer.tsx must keep the module tree in order: Charts, Routes & Voyages, Hydro & Met, Vessel & Resources, Help & Support",
   );
 }
 for (const needle of [
@@ -1535,6 +1535,39 @@ for (const label of ["Display", "Depths & Bathymetry", "Features & Symbols", "Ca
     fail(`SetupDrawer.tsx must name the "${label}" Charts tab`);
   }
 }
+// The Routes & Voyages module: the same 4-tab cap applied to the route-first workflow.
+const routesTabsStart = setupDrawer.indexOf("const ROUTES_TABS");
+const routesTabsEnd = routesTabsStart === -1 ? -1 : setupDrawer.indexOf("];", routesTabsStart);
+const routesTabsBlock =
+  routesTabsStart === -1 || routesTabsEnd === -1 ? "" : setupDrawer.slice(routesTabsStart, routesTabsEnd);
+const routesTabIds = [...routesTabsBlock.matchAll(/id: "([a-z-]+)"/g)].map((match) => match[1]);
+if (routesTabIds.join(",") !== "routes,route-details,voyages,voyage-details") {
+  fail(
+    `SetupDrawer.tsx ROUTES_TABS must be routes, route-details, voyages, voyage-details (found ${routesTabIds.join(",") || "none"})`,
+  );
+}
+if (routesTabIds.length > 5) {
+  fail("SetupDrawer.tsx must cap a top-level drawer at 4–5 simulated tabs (Routes & Voyages)");
+}
+for (const label of ["Routes", "Route Details", "Voyages", "Voyage Details"]) {
+  if (!routesTabsBlock.includes(`label: "${label}"`)) {
+    fail(`SetupDrawer.tsx must name the "${label}" Routes & Voyages tab`);
+  }
+}
+for (const needle of [
+  'state.routesTab === "routes"',
+  "<SetupRoutesSection />",
+  "<SetupRouteDetailsSection />",
+  "<SetupVoyagesSection />",
+  "<SetupVoyageDetailsSection />",
+  "handleRoutesTabKeys",
+  "routesTabButtonId",
+  'dispatch({ type: "SET_ROUTES_TAB", id: entry.id })',
+]) {
+  if (!setupDrawer.includes(needle)) {
+    fail(`SetupDrawer.tsx must route the Routes & Voyages tabs to their sections (${needle})`);
+  }
+}
 for (const needle of [
   'if (state.tab === "depths") {',
   "<SetupDepthsSection preset={stylePreset}",
@@ -1551,8 +1584,8 @@ for (const needle of [
 }
 for (const needle of [
   '} else if (activeModule.id === "charts") {',
-  '} else if (activeModule.id === "voyage-planning") {',
-  '<SetupVoyageSection />',
+  '} else if (activeModule.id === "routes-voyages") {',
+  "<SetupRoutesSection />",
   '} else if (activeModule.id === "hydro-met") {',
   "body = <SetupTidesCurrentsSection {...tides} />;",
   '} else if (activeModule.id === "vessel-resources") {',
@@ -3613,7 +3646,7 @@ console.log(
     "status strip chart telemetry (Chart | Datum | z | Soundings unit — flags as Badges, stats as plain text + dividers); " +
     `sounding readouts (${formatSoundingDepth(12.3, METRES_ROUNDED)} / ${formatSoundingDepth(12.3, FEET_ROUNDED)}); ` +
     'retired header (app__topbar) gone; persisted display + derived UI theme; ' +
-    "SetupDrawer rail = 5 modules (Charts, Voyage Planning, Hydro & Met, Vessel & Resources, Help & Support), Charts = 4 tabs (Display, Depths & Bathymetry, Features & Symbols, Catalog & Overlays); " +
+    "SetupDrawer rail = 5 modules (Charts, Routes & Voyages, Hydro & Met, Vessel & Resources, Help & Support), Charts = 4 tabs (Display, Depths & Bathymetry, Features & Symbols, Catalog & Overlays), Routes & Voyages = 4 tabs (Routes, Route Details, Voyages, Voyage Details); " +
     "submenu tabs: teal active tile (--tab-active-bg/--tab-active-fg/--tab-border in both themes, white-on-teal 4.75:1, tile 3:1 on its card, unselected rim 3:1, hover raised); " +
     "segmented buttons: equal-width tiles, no radio circles, --tab-border rim + raised hover, orange selected state (--segment-active-bg/--segment-active-fg in both themes, white-on-orange 4.56:1, tile 3.21:1, never --accent or the tab teal); " +
     "theme selector preview buttons below the four-tab strip (hairline + light padding; Day quiet light face #dbe4ee / --tab-border rim / bold green ink, Dusk dark slate / blue rim / bold white ink, Night dark charcoal / charcoal rim ≥3:1 edge / bold white ink; rest = crisp 1px rim, hover = halo ring + glow (--scheme-<tone>-halo/glow, ≥3:1 on the card and on the dark faces), selected = active fill + ink frame (border + inset ring), never a rim-colour ring; special case: Dusk / Night flip the app theme, so their settled frame only shows inside their own theme, and Day mode rests the unselected Dusk / Night tiles on --surface-card in --text-dim ink with only their dark-blue / charcoal rim and a matching halo); " +

@@ -652,6 +652,11 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     "chart.copy-feature",
     "propertiesItem<RouteProMenuData>",
     'disabledReason: "No feature under the pointer"',
+    // V013 — Properties over a route waypoint opens the Waypoint Properties modal instead of the
+    // prose (`waypointSeqOrder` comes from ChartView's single `matches` array and is the draft index).
+    "data.waypointSeqOrder !== null",
+    "showWaypointProperties(data.waypointSeqOrder)",
+    "(data?.waypointSeqOrder ?? null) !== null",
     'id: "chart.view"',
     'id: "chart.clipboard"',
     'id: "tools"',
@@ -718,6 +723,9 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     "archiveId: statusRef.current.active",
     "useContextMenu<RouteProMenuData>",
     "chartMenuDataFromHit(",
+    // V013 — the waypoint hit travels both ways through the one payload: the chart view reads it
+    // from the single `matches` array and the adapter passes the seq order to the modal action.
+    "waypointSeqOrder",
     "createMeasureOverlay(",
     "measureOverlayRef",
     "chart-measure",

@@ -22,7 +22,7 @@
  * Run directly: `npm run check:voyage`.  TS modules are imported through Node's type stripping,
  * exactly as `check-chart-telemetry.mjs` does.
  */
-import fs from "node:fs";
+import fs, { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -856,14 +856,113 @@ check(!overlayCode.includes("isStyleLoaded"), "voyageOverlay.ts must not gate in
 check(!overlayCode.includes("queryRenderedFeatures"), "voyageOverlay.ts must not query features — ChartView keeps the single query");
 check(!overlayCode.includes("map.setStyle("), "voyageOverlay.ts must not rebuild the chart style");
 
-const sectionTs = read("src/components/SetupVoyageSection.tsx");
-for (const needle of ["useRoute()", "routeLegs(", "resetOverrides([index])", 'resetOverrides("all")', "route.save()", "aria-disabled", "validateRouteWaypoints"]) {
-  check(sectionTs.includes(needle), `SetupVoyageSection.tsx must provide ${needle}`);
-}
-check(!sectionTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(sectionTs), "SetupVoyageSection.tsx performs no data access of its own");
-
 const drawerTs = read("src/components/SetupDrawer.tsx");
-check(drawerTs.includes('import { SetupVoyageSection } from "./SetupVoyageSection";') && drawerTs.includes("body = <SetupVoyageSection />;"), "SetupDrawer must mount SetupVoyageSection for the voyage-planning module");
+check(
+  drawerTs.includes('const ROUTES_TABS: ReadonlyArray<RoutesTab> = [') &&
+    drawerTs.includes('{ id: "routes", label: "Routes" }') &&
+    drawerTs.includes('{ id: "route-details", label: "Route Details" }') &&
+    drawerTs.includes('{ id: "voyages", label: "Voyages" }') &&
+    drawerTs.includes('{ id: "voyage-details", label: "Voyage Details" }') &&
+    drawerTs.includes('id: "routes-voyages"') &&
+    drawerTs.includes('label: "Routes & Voyages"'),
+  "SetupDrawer must carry the Routes & Voyages module with its four tabs",
+);
+for (const section of [
+  "SetupRoutesSection",
+  "SetupRouteDetailsSection",
+  "SetupVoyagesSection",
+  "SetupVoyageDetailsSection",
+]) {
+  check(
+    drawerTs.includes(`import { ${section} } from "./${section}";`) &&
+      drawerTs.includes(`<${section} />`),
+    `SetupDrawer must mount ${section} for the Routes & Voyages tabs`,
+  );
+}
+check(
+  !drawerTs.includes("voyage-planning") && !drawerTs.includes("SetupVoyageSection"),
+  "SetupDrawer must no longer reference voyage-planning / SetupVoyageSection (replaced by Routes & Voyages)",
+);
+check(
+  existsSync(path.join(REPO_ROOT, "src/components/WaypointPropertiesModal.tsx")),
+  "src/components/WaypointPropertiesModal.tsx must exist (the shared waypoint editor)",
+);
+check(
+  !existsSync(path.join(REPO_ROOT, "src/components/SetupVoyageSection.tsx")),
+  "SetupVoyageSection.tsx must be gone — its editor lives in SetupRouteDetailsSection",
+);
+
+const modalTs = read("src/components/WaypointPropertiesModal.tsx");
+for (const needle of [
+  "export function WaypointPropertiesModal",
+  "validateRouteWaypoints",
+  "radius_circle: radiusCircle",
+  "onApply(next)",
+  "<Modal",
+]) {
+  check(modalTs.includes(needle), `WaypointPropertiesModal.tsx must provide ${needle}`);
+}
+check(
+  !modalTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(modalTs),
+  "WaypointPropertiesModal.tsx performs no data access of its own",
+);
+
+/* ---- the Routes & Voyages sections (each owns its tab, no raw data access) ---- */
+const routesSectionTs = read("src/components/SetupRoutesSection.tsx");
+for (const needle of ["useRoute()", "route.create(", "route.duplicate(", "route.remove(", "aria-disabled"]) {
+  check(routesSectionTs.includes(needle), `SetupRoutesSection.tsx must provide ${needle}`);
+}
+const routeDetailsTs = read("src/components/SetupRouteDetailsSection.tsx");
+for (const needle of [
+  "useRoute()",
+  "routeLegs(",
+  "routeReadiness(",
+  "validateRouteDraft(",
+  "validateRouteWaypoints(",
+  "resetOverrides([index])",
+  'resetOverrides("all")',
+  "route.save()",
+  "route.update(",
+  "aria-disabled",
+]) {
+  check(routeDetailsTs.includes(needle), `SetupRouteDetailsSection.tsx must provide ${needle}`);
+}
+const voyagesSectionTs = read("src/components/SetupVoyagesSection.tsx");
+for (const needle of [
+  "useVoyage()",
+  "useRoute()",
+  "routeVoyageGate(",
+  "routeReadiness(",
+  "voyage.create(",
+  "is_template",
+  "aria-disabled",
+]) {
+  check(voyagesSectionTs.includes(needle), `SetupVoyagesSection.tsx must provide ${needle}`);
+}
+const voyageDetailsTs = read("src/components/SetupVoyageDetailsSection.tsx");
+for (const needle of [
+  "useVoyage()",
+  "routeChanged",
+  "voyage.acknowledge(",
+  "voyage.close(",
+  "voyage.update(",
+  "Close voyage",
+  "audit_pdf_relative_path",
+  "audit_pdf_sha256",
+]) {
+  check(voyageDetailsTs.includes(needle), `SetupVoyageDetailsSection.tsx must provide ${needle}`);
+}
+for (const [label, text] of [
+  ["SetupRoutesSection.tsx", routesSectionTs],
+  ["SetupRouteDetailsSection.tsx", routeDetailsTs],
+  ["SetupVoyagesSection.tsx", voyagesSectionTs],
+  ["SetupVoyageDetailsSection.tsx", voyageDetailsTs],
+] ) {
+  check(
+    !text.includes("@tauri-apps/api") && !/\binvoke\(/.test(text),
+    `${label} performs no data access of its own`,
+  );
+}
 const appTs = read("src/App.tsx");
 check(appTs.includes("<VoyageProvider>") && appTs.includes("</VoyageProvider>") && appTs.includes('import { VoyageProvider } from "./voyageProvider";'), "App.tsx must mount VoyageProvider around the dashboard");
 check(appTs.includes("<RouteProvider>") && appTs.includes("</RouteProvider>") && appTs.includes('import { RouteProvider } from "./routeProvider";'), "App.tsx must mount RouteProvider around the dashboard");

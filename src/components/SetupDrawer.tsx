@@ -16,7 +16,10 @@ import { SetupChartsSection, type SetupChartArchive } from "./SetupChartsSection
 import { SetupDepthsSection } from "./SetupDepthsSection";
 import { SetupDisplaySection } from "./SetupDisplaySection";
 import { SetupInfoPopover } from "./SetupInfoPopover";
-import { SetupVoyageSection } from "./SetupVoyageSection";
+import { SetupRoutesSection } from "./SetupRoutesSection";
+import { SetupRouteDetailsSection } from "./SetupRouteDetailsSection";
+import { SetupVoyagesSection } from "./SetupVoyagesSection";
+import { SetupVoyageDetailsSection } from "./SetupVoyageDetailsSection";
 import { SetupTextSymbolsSection } from "./SetupTextSymbolsSection";
 import {
   SetupTidesCurrentsSection,
@@ -80,9 +83,13 @@ import { Button } from "./ui";
  *     saved-for-future-readouts preferences).
  *   • `Help & Support` — `SetupWorkspaceSection`: Settings, Vessel settings, Support, About and the
  *     embedded Documentation window.
- *   • `Voyage Planning` — `SetupVoyageSection`: the voyage list and the ordered waypoint editor
- *     (derived course / distance / elapsed / ETA from `src/voyage.ts`, per-leg override reset,
- *     save through `voyage_waypoints_replace`), with the route drawn by `voyageOverlay.ts`.
+ *   • `Routes & Voyages` — four simulated tabs: `Routes` (`SetupRoutesSection` — the reusable
+ *     route list, duplicate and delete), `Route Details` (`SetupRouteDetailsSection` — the route
+ *     defaults, the readiness verdict and the ordered waypoint editor with the derived course /
+ *     distance / elapsed figures from `src/route.ts`), `Voyages` (`SetupVoyagesSection` — the
+ *     dossier list and the route-first "New voyage" gate) and `Voyage Details`
+ *     (`SetupVoyageDetailsSection` — the passage dossier, the route-changed notice and the
+ *     Close voyage audit snapshot), with the route drawn by `voyageOverlay.ts`.
  *
  * **Three states.**  `closed` → `rail` (`icons` | `expanded`) → `module`.  A module remembers
  * `returnRailMode`, so the top chevron (or Escape) returns to whichever rail state opened it.
@@ -111,7 +118,7 @@ import { Button } from "./ui";
 /** The top-level navigation modules, in rail order (`Charts` is the default and the first entry). */
 export type SetupModuleId =
   | "charts"
-  | "voyage-planning"
+  | "routes-voyages"
   | "hydro-met"
   | "vessel-resources"
   | "help-support";
@@ -132,11 +139,11 @@ const SETUP_MODULES: ReadonlyArray<SetupModule> = [
     summary: "The chart, its S-52 display settings, its layers and the installed archive inventory.",
   },
   {
-    id: "voyage-planning",
-    label: "Voyage Planning",
+    id: "routes-voyages",
+    label: "Routes & Voyages",
     glyph: "➤",
     summary:
-      "Passage planning: the voyage list, the ordered waypoint editor with derived course, distance, elapsed time and ETA, and the route overlay on the chart.",
+      "Routes and voyages: reusable routes with their defaults and ordered waypoints, the voyage dossiers created from them, and the audit snapshot a closed voyage bakes.",
   },
   {
     id: "hydro-met",
@@ -192,6 +199,24 @@ const RESOURCE_TABS: ReadonlyArray<ResourceTab> = [
 ];
 
 /**
+ * The `Routes & Voyages` module's four simulated tabs, in order — the Charts tab cap applied to
+ * the route-first workflow (Routes → Route Details → Voyages → Voyage Details).
+ */
+export type RoutesTabId = "routes" | "route-details" | "voyages" | "voyage-details";
+
+interface RoutesTab {
+  id: RoutesTabId;
+  label: string;
+}
+
+const ROUTES_TABS: ReadonlyArray<RoutesTab> = [
+  { id: "routes", label: "Routes" },
+  { id: "route-details", label: "Route Details" },
+  { id: "voyages", label: "Voyages" },
+  { id: "voyage-details", label: "Voyage Details" },
+];
+
+/**
  * The theme selector preview buttons, in order — one per S-52 palette, mounted directly below the
  * Charts tab strip (Rule 7 §8).  Each is the curated `Button` wearing the
  * `.setup-drawer__scheme-button--<scheme>` face: its own scheme's surface, unselected rim/halo and
@@ -214,6 +239,7 @@ interface SetupState {
   returnRailMode: RailMode;
   module: SetupModuleId | null;
   tab: ChartsTabId;
+  routesTab: RoutesTabId;
   resourceTab: ResourceTabId;
 }
 
@@ -224,6 +250,7 @@ type SetupAction =
   | { type: "TOGGLE_RAIL_MODE" }
   | { type: "OPEN_MODULE"; id: SetupModuleId }
   | { type: "SET_TAB"; id: ChartsTabId }
+  | { type: "SET_ROUTES_TAB"; id: RoutesTabId }
   | { type: "SET_RESOURCE_TAB"; id: ResourceTabId }
   | { type: "BACK_TO_RAIL" }
   | { type: "CLOSE" };
@@ -234,6 +261,7 @@ const INITIAL_SETUP_STATE: SetupState = {
   returnRailMode: "icons",
   module: null,
   tab: "display",
+  routesTab: "routes",
   resourceTab: "vessel-record",
 };
 
@@ -259,6 +287,8 @@ function setupReducer(state: SetupState, action: SetupAction): SetupState {
         : state;
     case "SET_TAB":
       return state.tab === action.id ? state : { ...state, tab: action.id };
+    case "SET_ROUTES_TAB":
+      return state.routesTab === action.id ? state : { ...state, routesTab: action.id };
     case "SET_RESOURCE_TAB":
       return state.resourceTab === action.id ? state : { ...state, resourceTab: action.id };
     case "BACK_TO_RAIL":
@@ -275,6 +305,7 @@ function setupReducer(state: SetupState, action: SetupAction): SetupState {
 const PANEL_ID = "setup-drawer";
 const HANDLE_ID = "setup-drawer-handle";
 const TAB_PANEL_ID = "setup-drawer-tabpanel";
+const ROUTES_PANEL_ID = "setup-routes-tabpanel";
 const RESOURCE_PANEL_ID = "setup-resource-panel";
 const HANDLE_DRAG_THRESHOLD = 8;
 
@@ -286,6 +317,11 @@ function tabButtonId(id: ChartsTabId): string {
 /** The Vessel & Resources view button's stable id — the panel's `aria-labelledby` target. */
 function resourceButtonId(id: ResourceTabId): string {
   return `setup-resource-tab-${id}`;
+}
+
+/** The Routes & Voyages tab's stable id — the tabpanel's `aria-labelledby` target. */
+function routesTabButtonId(id: RoutesTabId): string {
+  return `setup-routes-tab-${id}`;
 }
 
 /** The one theme-preview button's stable id, so the roving tabindex can focus the next scheme. */
@@ -485,6 +521,20 @@ export function SetupDrawer({
     document.getElementById(resourceButtonId(id))?.focus();
   }
 
+  /** The same roving contract for the Routes & Voyages tab strip (a real `tablist`). */
+  function handleRoutesTabKeys(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const next = nextTabIndex(
+      event.key,
+      ROUTES_TABS.findIndex((entry) => entry.id === state.routesTab),
+      ROUTES_TABS.length,
+    );
+    if (next === null) return;
+    event.preventDefault();
+    const id = ROUTES_TABS[next].id;
+    dispatch({ type: "SET_ROUTES_TAB", id });
+    document.getElementById(routesTabButtonId(id))?.focus();
+  }
+
   const handleLabel = open ? "Close chart setup" : "Open chart setup";
   const drawerWidth = drawerWidthFor(state.level, state.railMode);
   // Open, the handle docks to the panel's outer edge (`.setup-drawer__handle--w-*`), so the 72 px
@@ -621,8 +671,57 @@ export function SetupDrawer({
         </div>
       </div>
     );
-  } else if (activeModule.id === "voyage-planning") {
-    body = <SetupVoyageSection />;
+  } else if (activeModule.id === "routes-voyages") {
+    const routesTabBody: ReactNode =
+      state.routesTab === "routes" ? (
+        <SetupRoutesSection />
+      ) : state.routesTab === "route-details" ? (
+        <SetupRouteDetailsSection />
+      ) : state.routesTab === "voyages" ? (
+        <SetupVoyagesSection />
+      ) : (
+        <SetupVoyageDetailsSection />
+      );
+    body = (
+      <div className="ui-stack">
+        <div
+          className="setup-drawer__tabs"
+          role="tablist"
+          aria-label="Routes & Voyages tabs"
+          onKeyDown={handleRoutesTabKeys}
+        >
+          {ROUTES_TABS.map((entry) => {
+            const selected = state.routesTab === entry.id;
+            return (
+              <Button
+                key={entry.id}
+                id={routesTabButtonId(entry.id)}
+                role="tab"
+                variant="ghost"
+                size="sm"
+                block
+                aria-selected={selected}
+                aria-controls={ROUTES_PANEL_ID}
+                tabIndex={selected ? 0 : -1}
+                className="setup-drawer__tab"
+                data-setup-tab={entry.id}
+                onClick={() => dispatch({ type: "SET_ROUTES_TAB", id: entry.id })}
+              >
+                {entry.label}
+              </Button>
+            );
+          })}
+        </div>
+        <div
+          id={ROUTES_PANEL_ID}
+          className="setup-drawer__panel"
+          role="tabpanel"
+          aria-labelledby={routesTabButtonId(state.routesTab)}
+        >
+          {routesTabBody}
+        </div>
+      </div>
+    );
   } else if (activeModule.id === "hydro-met") {
     body = <SetupTidesCurrentsSection {...tides} />;
   } else if (activeModule.id === "vessel-resources") {
