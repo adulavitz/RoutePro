@@ -3646,3 +3646,36 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run (owed):** live `npm run tauri:dev` visual pass (disabled `— not installed` row's `ⓘ`
   popover at full strength, context-menu disabled reasons, `aria-disabled` `Button` styling in
   Day/Dusk/Night) and `npm run tauri build`.
+
+## Feature — Measurement & VRM/EBL UX Tweaks (2026-12-27)
+
+- [x] **VRM/EBL close:** the close Button stops `pointerdown`/`click` propagation and
+      `beginPanelDrag` ignores activatable targets (shared `src/domTargets.ts` predicate), so the
+      header drag never captures and swallows the close; overlay ring/bearing/anchor, panel,
+      handles and status-bar pill clear through the one provider state. `Clear VRM/EBL` is kept
+      and per-instance `Close VRM/EBL <n>` rows are generated from `VrmEblMenuState.instances`
+      (`closeVrmEbl(id)`, cap-bounded) so closing one of two leaves the other intact.
+- [x] **Measurement tag `×`:** reducer `remove` action + overlay `remove(id)`; completed tags
+      render a compact `Button` close (`pointer-events: auto` on the button only, pointer
+      propagation stopped) while the live draft tag stays `aria-hidden` + `pointer-events: none`.
+- [x] **Polyline finish controls:** `Enter` when >= 1 leg (>= 2-vertex guard), `Tools ->
+      Measurement -> Finish polyline` (disabled with reason unless `measure.canFinish`), and a
+      scratchpad `Finish` action; shared `completePolyline()` commit path.
+- [x] **Polyline scratchpad:** `MeasureScratchpad.tsx` — draggable/clamped floating dialog
+      (pointer capture, `ResizeObserver`, `onLostPointerCapture`), token-only `.measure-scratchpad*`
+      CSS, `S1`/`S2` rows with Bearing + Range (`tabular-nums`), Total (`—` when empty), `×` close,
+      `Copy for Excel` TSV (header + rows + Total, clipboard refusal notified); opened by Polyline
+      Measure, shows the draft while previewing then the latest completed polyline; pure
+      `polylineLegLabel` / `polylineScratchpadRows` / `polylineScratchpadTsv`; `MeasureSummary`
+      gains `canFinish` + `draft`.
+- [x] **Open Code review:** `ocr review` had no LLM endpoint; ran the `ocr delegate` workspace spec
+      (12 files) and folded in shared target-predicate extraction, `onLostPointerCapture` drag
+      reset, placeholder Total, plus `setScratchpadOpen(false)` on `armVrmEbl`.
+- **Verified gates (2026-12-27):** `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 7;
+  `check:telemetry` OK; `check:menu` 687; `check:view` 436; `check:display` 394; `check:palette` /
+  `check:catalog` / `check:symbols` OK; `npm run build` exit 0 (CSS 130,449 B, JS 1,694,238 B);
+  `git diff --check` clean. No Rust change; `src-tauri/Cargo.toml` untouched and excluded from the
+  commit.
+- **Not run (owed):** live `npm run tauri:dev` visual pass (VRM/EBL close + per-instance close,
+  completed-tag `×`, Enter / Finish polyline, scratchpad drag/clamp/TSV copy, Day/Dusk/Night) and
+  `npm run tauri build`.

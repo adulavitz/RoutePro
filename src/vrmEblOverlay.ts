@@ -28,6 +28,7 @@ import type {
 import { haloFor, type ChartPalette } from "./chartPalette";
 import { OTHER_OVERLAY_ESCAPE_SELECTOR } from "./chartMeasureOverlay";
 import { acquireMapChrome, releaseMapChrome } from "./chartPointerChrome";
+import { isActivatableTarget } from "./domTargets";
 import { describeThrowable, logDebug, logWarn } from "./logging";
 import type { DistanceUnit } from "./types";
 import type { LngLat } from "./chartMeasure";
@@ -61,6 +62,7 @@ export interface VrmEblPointerStart {
   readonly pointerId: number;
   readonly clientX: number;
   readonly clientY: number;
+  readonly target: EventTarget | null;
   preventDefault(): void;
   stopPropagation(): void;
   readonly currentTarget: EventTarget & Element;
@@ -670,6 +672,9 @@ export function createVrmEblOverlay(options: VrmEblOverlayOptions): VrmEblOverla
       attachPointerListeners();
     },
     beginPanelDrag(instanceId: string, event: VrmEblPointerStart): void {
+      // A press on the header's close control belongs to that button, never to the drag: capturing
+      // the pointer on the header would swallow the click before the Button sees it.
+      if (isActivatableTarget(event.target)) return;
       event.preventDefault();
       event.stopPropagation();
       if (drag) return;

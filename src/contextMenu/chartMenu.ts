@@ -16,6 +16,7 @@ import {
   type ContextMenuTable,
 } from "../components/ui";
 import { copyFeatureText, copyPositionText, type ChartMenuData, type RouteProMenuData } from "../chartContextMenu";
+import { VRM_EBL_MAX_COUNT_MAX } from "../vrmEbl";
 import { describeThrowable, logError, logWarn } from "../logging";
 
 function chartDataOf(ctx: ContextMenuContext<RouteProMenuData>): ChartMenuData | null {
@@ -124,6 +125,26 @@ const CHART_CLIPBOARD_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = 
   },
 ];
 
+/** One `Close VRM/EBL <n>` row per live instance (the cap bounds the static row count). */
+const VRM_EBL_CLOSE_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = Array.from(
+  { length: VRM_EBL_MAX_COUNT_MAX },
+  (_, index): ContextMenuItem<RouteProMenuData> => ({
+    id: `tools.vrm-ebl.close-${index + 1}`,
+    group: "tools",
+    priority: 60 + index,
+    label: (ctx) => {
+      const instance = chartDataOf(ctx)?.vrmEbl.instances[index];
+      return instance ? `Close VRM/EBL ${instance.ordinal}` : "Close VRM/EBL";
+    },
+    when: (ctx) => chartDataOf(ctx)?.vrmEbl.instances[index] !== undefined,
+    execute: (ctx) => {
+      const data = chartDataOf(ctx);
+      const instance = data?.vrmEbl.instances[index];
+      if (data && instance) data.actions.closeVrmEbl(instance.id);
+    },
+  }),
+);
+
 const CHART_TOOL_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = [
   {
     // The one-level `Measurement` submenu: the first real consumer of the core's submenu support.
@@ -145,6 +166,15 @@ const CHART_TOOL_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = [
         priority: 20,
         label: "Polyline Measure",
         execute: (ctx) => chartDataOf(ctx)?.actions.startMeasure("polyline"),
+      },
+      {
+        id: "tools.measure.finish",
+        group: "tools",
+        priority: 25,
+        label: "Finish polyline",
+        disabled: (ctx) => chartDataOf(ctx)?.measure.canFinish !== true,
+        disabledReason: () => "No polyline with a leg to finish.",
+        execute: (ctx) => chartDataOf(ctx)?.actions.finishMeasure(),
       },
       {
         id: "tools.measure.clear",
@@ -187,6 +217,7 @@ const CHART_TOOL_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = [
         disabledReason: () => "No VRM/EBL overlay to clear.",
         execute: (ctx) => chartDataOf(ctx)?.actions.clearVrmEbl(),
       },
+      ...VRM_EBL_CLOSE_ITEMS,
     ],
   },
 ];

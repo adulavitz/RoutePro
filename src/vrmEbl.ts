@@ -80,12 +80,19 @@ export interface VrmEblPatch {
   readonly bearingDeg?: number;
 }
 
+export interface VrmEblMenuInstance {
+  readonly id: string;
+  readonly ordinal: number;
+}
+
 export interface VrmEblMenuState {
   readonly armed: boolean;
   readonly atCap: boolean;
   readonly hasInstances: boolean;
   readonly count: number;
   readonly maxCount: number;
+  /** The live instances in creation order — the context menu's per-instance Close rows read this. */
+  readonly instances: readonly VrmEblMenuInstance[];
 }
 
 export interface VrmEblReadout {
@@ -249,6 +256,10 @@ export function vrmEblMenuState(state: VrmEblState): VrmEblMenuState {
     hasInstances: state.instances.length > 0,
     count: state.instances.length,
     maxCount: state.maxCount,
+    instances: state.instances.map((instance) => ({
+      id: instance.id,
+      ordinal: instance.ordinal,
+    })),
   };
 }
 

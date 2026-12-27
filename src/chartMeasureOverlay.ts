@@ -32,6 +32,7 @@ import type {
 
 import { haloFor, type ChartPalette } from "./chartPalette";
 import { acquireMapChrome, releaseMapChrome } from "./chartPointerChrome";
+import { isActivatableTarget, isEditableTarget } from "./domTargets";
 import {
   EMPTY_MEASURE_STATE,
   MEASUREMENT_SOURCE_ID,
@@ -101,6 +102,10 @@ export interface MeasureOverlay {
   clear(): void;
   /** One Escape step: previewing → armed → idle. */
   cancel(): void;
+  /** Finishes an active polyline draft (no-op unless previewing with at least one leg). */
+  finish(): void;
+  /** Removes one completed measurement (its tag's `×`), leaving the draft and survivors intact. */
+  remove(id: string): void;
   /** Drops any draft and exits to idle (completed measurements stay) — the mutual-exclusion exit. */
   disarm(): void;
   /** Re-reads the unit and re-renders the tags (called after a React summary/unit change). */
@@ -196,21 +201,6 @@ function cssPx(element: Element, property: string): number {
   return Number.isFinite(value) && value >= 0 ? value : MEASURE_TAG_MARGIN_PX;
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    target.closest('input, textarea, select, [contenteditable="true"]') !== null
-  );
-}
-
-function isActivatableTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    target.closest('button, a, input, textarea, select, summary, [contenteditable="true"]') !==
-      null
-  );
-}
-
 /** The measurement overlay controller: one instance per live map (created beside the map). */
 export function createMeasureOverlay(options: MeasureOverlayOptions): MeasureOverlay {
   const { map, getUnit, getPalette, getFrame, getDraftTag, getCompletedTag, onSummary } = options;
@@ -223,7 +213,12 @@ export function createMeasureOverlay(options: MeasureOverlayOptions): MeasureOve
 
   function publish(): void {
     const summary = measureSummary(state);
-    const key = `${summary.active ? 1 : 0}|${summary.tool ?? ""}|${summary.hasDraft ? 1 : 0}|${summary.completed
+    const draftKey = summary.draft
+      ? `${summary.draft.vertexCount}:${summary.draft.legs.length}:${summary.draft.totalMetres.toFixed(3)}`
+      : "";
+    const key = `${summary.active ? 1 : 0}|${summary.tool ?? ""}|${summary.hasDraft ? 1 : 0}|${
+      summary.canFinish ? 1 : 0
+    }|${draftKey}|${summary.completed
       .map((measurement) => measurement.id)
       .join(",")}`;
     if (key === publishedKey) return;
@@ -409,17 +404,23 @@ export function createMeasureOverlay(options: MeasureOverlayOptions): MeasureOve
     scheduleRender();
   };
 
-  const onDblClick = (): void => {
-    if (!isMeasureActive(state) || state.tool !== "polyline" || state.phase !== "previewing") {
-      return;
-    }
+  /** Commits the active polyline draft once it has a leg (Enter / double-click / Finish). */
+  function completePolyline(): void {
     const next = reduceMeasureState(state, { type: "finish" });
     if (next === state) return;
     state = next;
+    leftDown = null;
     suppressClickUntil = performance.now() + MEASURE_FINISH_CLICK_GUARD_MS;
     logDebug(`[measure] completed polyline measurement (${next.completed.length} total)`);
     publish();
     scheduleRender();
+  }
+
+  const onDblClick = (): void => {
+    if (!isMeasureActive(state) || state.tool !== "polyline" || state.phase !== "previewing") {
+      return;
+    }
+    completePolyline();
   };
 
   const onStyleLoad = (): void => {
@@ -451,14 +452,10 @@ export function createMeasureOverlay(options: MeasureOverlayOptions): MeasureOve
     }
     if (isActivatableTarget(event.target)) return;
     if (state.tool !== "polyline" || state.phase !== "previewing") return;
-    const next = reduceMeasureState(state, { type: "finish" });
-    if (next === state) return;
+    if (state.vertices.length < 2) return;
     event.preventDefault();
     event.stopPropagation();
-    state = next;
-    suppressClickUntil = performance.now() + MEASURE_FINISH_CLICK_GUARD_MS;
-    publish();
-    scheduleRender();
+    completePolyline();
   };
 
   map.on("mousedown", onMouseDown);
@@ -505,6 +502,17 @@ export function createMeasureOverlay(options: MeasureOverlayOptions): MeasureOve
         syncInteractionState();
         publish();
       }
+      scheduleRender();
+    },
+    finish(): void {
+      completePolyline();
+    },
+    remove(id: string): void {
+      const next = reduceMeasureState(state, { type: "remove", id });
+      if (next === state) return;
+      state = next;
+      logDebug(`[measure] removed measurement ${id}`);
+      publish();
       scheduleRender();
     },
     refresh(): void {

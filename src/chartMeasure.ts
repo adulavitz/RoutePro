@@ -95,14 +95,29 @@ export type MeasureAction =
   | { readonly type: "pointer"; readonly point: LngLat | null }
   | { readonly type: "click"; readonly point: LngLat }
   | { readonly type: "finish" }
+  | { readonly type: "remove"; readonly id: string }
   | { readonly type: "cancel" }
   | { readonly type: "clear" };
+
+/** The live draft the scratchpad and the Finish command read (committed legs only). */
+export interface MeasureDraftSummary {
+  readonly tool: MeasureTool;
+  readonly vertexCount: number;
+  readonly legs: readonly MeasureLeg[];
+  readonly totalMetres: number;
+  /** True when `finish` would commit this draft (polyline, previewing, ≥ 1 leg). */
+  readonly canFinish: boolean;
+}
 
 /** What the context menu and the view need — published only when a gesture changes it. */
 export interface MeasureSummary {
   readonly active: boolean;
   readonly tool: MeasureTool | null;
   readonly hasDraft: boolean;
+  /** True when a polyline draft has at least one leg (≥ 2 vertices) and can be finished. */
+  readonly canFinish: boolean;
+  /** The current previewing draft, or `null` while idle/armed. */
+  readonly draft: MeasureDraftSummary | null;
   readonly completed: readonly Measurement[];
 }
 
@@ -324,6 +339,10 @@ export function reduceMeasureState(state: MeasureState, action: MeasureAction): 
     }
     case "finish":
       return state.tool === "polyline" ? finishDraft(state) : state;
+    case "remove": {
+      const completed = state.completed.filter((measurement) => measurement.id !== action.id);
+      return completed.length === state.completed.length ? state : { ...state, completed };
+    }
     case "cancel": {
       if (state.phase === "previewing") {
         return { ...state, phase: "armed", vertices: [], preview: null };
@@ -375,10 +394,23 @@ export function hasMeasureDraft(state: MeasureState): boolean {
 
 /** The discrete summary the context menu and the completed-tag list read. */
 export function measureSummary(state: MeasureState): MeasureSummary {
+  let draft: MeasureDraftSummary | null = null;
+  if (state.phase === "previewing" && state.tool !== null) {
+    const draftLegs = legsFor(state.vertices);
+    draft = {
+      tool: state.tool,
+      vertexCount: state.vertices.length,
+      legs: draftLegs,
+      totalMetres: totalMetres(draftLegs),
+      canFinish: state.tool === "polyline" && state.vertices.length >= 2,
+    };
+  }
   return {
     active: isMeasureActive(state),
     tool: state.tool,
     hasDraft: hasMeasureDraft(state),
+    canFinish: draft?.canFinish ?? false,
+    draft,
     completed: state.completed,
   };
 }
@@ -435,6 +467,48 @@ export function measurementTagText(measurement: Measurement, unit: DistanceUnit)
   const legCount = measurement.legs.length;
   const legsLabel = `${legCount} leg${legCount === 1 ? "" : "s"}`;
   return `Total ${formatMeasureDistance(measurement.totalMetres, unit)} · ${legsLabel}`;
+}
+
+/** The 1-based leg label the polyline scratchpad prints: `S1`, `S2`, … */
+export function polylineLegLabel(index: number): string {
+  return `S${index + 1}`;
+}
+
+/** One scratchpad row — a leg's label, bearing and range in the operator's unit. */
+export interface PolylineScratchpadRow {
+  readonly label: string;
+  readonly bearingText: string;
+  readonly rangeText: string;
+}
+
+/** One row per committed leg (bearing + range), in order, for the polyline scratchpad. */
+export function polylineScratchpadRows(
+  legs: ReadonlyArray<MeasureLeg>,
+  unit: DistanceUnit,
+): PolylineScratchpadRow[] {
+  return legs.map((leg, index) => ({
+    label: polylineLegLabel(index),
+    bearingText: formatBearingTrue(leg.bearingDeg),
+    rangeText: formatMeasureDistance(leg.distanceMetres, unit),
+  }));
+}
+
+/**
+ * The `Copy for Excel` payload: a TSV with a header row, one row per leg (`S1`, `S2`, …) and a
+ * final Total row.  Tabs (not commas) land in spreadsheet columns; the Total row's bearing cell is
+ * blank because a total has no bearing.
+ */
+export function polylineScratchpadTsv(
+  legs: ReadonlyArray<MeasureLeg>,
+  total: number,
+  unit: DistanceUnit,
+): string {
+  const rows = polylineScratchpadRows(legs, unit).map(
+    (row) => `${row.label}\t${row.bearingText}\t${row.rangeText}`,
+  );
+  return ["Leg\tBearing\tRange", ...rows, `Total\t\t${formatMeasureDistance(total, unit)}`].join(
+    "\n",
+  );
 }
 
 /** Normalises a longitude into `[-180, 180]`, keeping `+180` rather than folding it to `-180`. */

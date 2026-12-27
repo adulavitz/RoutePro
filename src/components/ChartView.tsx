@@ -133,6 +133,7 @@ import type { SettingsTab } from "./settings";
 import { Button, Toast, useContextMenu } from "./ui";
 import { ChartCatalogModal } from "./ChartCatalogModal";
 import { ChartFeatureInspector } from "./ChartFeatureInspector";
+import { MeasureScratchpad } from "./MeasureScratchpad";
 import { SetupDrawer } from "./SetupDrawer";
 import { VrmEblLayer, pointerStart } from "./VrmEblLayer";
 import type { SetupTidesCurrents } from "./SetupTidesCurrentsSection";
@@ -440,6 +441,8 @@ export function ChartView({
   /** Completed readout tags by measurement id — the controller writes their coordinates. */
   const completedTagRefs = useRef(new Map<string, HTMLDivElement>());
   const [measureSummary, setMeasureSummary] = useState<MeasureSummary>(EMPTY_MEASURE_SUMMARY);
+  /** The polyline scratchpad modal: opened by Polyline Measure, closed by its `×` or idle exit. */
+  const [scratchpadOpen, setScratchpadOpen] = useState(false);
   useLayoutEffect(() => {
     contextMenuRef.current = contextMenu;
     vrmEblGetStateRef.current = vrmEbl.getState;
@@ -461,18 +464,27 @@ export function ChartView({
       startMeasure: (tool) => {
         setInspect(null);
         vrmEblActionsRef.current.disarm();
+        setScratchpadOpen(tool === "polyline");
         measureOverlayRef.current?.start(tool);
       },
+      finishMeasure: () => {
+        measureOverlayRef.current?.finish();
+      },
       clearMeasurements: () => {
+        setScratchpadOpen(false);
         measureOverlayRef.current?.clear();
       },
       armVrmEbl: () => {
         setInspect(null);
+        setScratchpadOpen(false);
         measureOverlayRef.current?.disarm();
         vrmEblActionsRef.current.arm();
       },
       clearVrmEbl: () => {
         vrmEblActionsRef.current.clear();
+      },
+      closeVrmEbl: (id) => {
+        vrmEblActionsRef.current.close(id);
       },
       notify: (reason) => postMessage(statusMessage("warning", reason)),
     };
@@ -1479,6 +1491,27 @@ export function ChartView({
     ],
   );
 
+  // The polyline scratchpad logs the live draft while previewing; once a polyline finishes (the
+  // tool stays armed with an empty draft) it shows the most recent completed polyline so `Copy for
+  // Excel` still works on what was just measured.
+  const lastPolyline = useMemo(() => {
+    for (let index = measureSummary.completed.length - 1; index >= 0; index -= 1) {
+      const measurement = measureSummary.completed[index];
+      if (measurement.tool === "polyline") return measurement;
+    }
+    return null;
+  }, [measureSummary.completed]);
+  const scratchpadDraft =
+    measureSummary.draft !== null && measureSummary.draft.tool === "polyline"
+      ? measureSummary.draft
+      : null;
+  const scratchpadLegs = scratchpadDraft ? scratchpadDraft.legs : lastPolyline?.legs ?? [];
+  const scratchpadTotal = scratchpadDraft
+    ? scratchpadDraft.totalMetres
+    : lastPolyline?.totalMetres ?? 0;
+  const scratchpadVisible =
+    scratchpadOpen && measureSummary.active && measureSummary.tool === "polyline";
+
   return (
     <div className="chart-view">
       <div className="chart-view__map-frame" ref={frameRef}>
@@ -1514,8 +1547,8 @@ export function ChartView({
             `aria-hidden` telemetry like the HUD.  The live draft tag is always mounted and written
             imperatively (text + `--chart-measure-x`/`-y`); completed tags are rendered from the
             discrete summary state and positioned by the overlay controller on every camera move. */}
-        <div className="chart-measure" aria-hidden="true">
-          <div className="chart-measure__tag" ref={draftTagRef} data-visible="false">
+        <div className="chart-measure">
+          <div className="chart-measure__tag" ref={draftTagRef} data-visible="false" aria-hidden="true">
             <span className="chart-measure__field">
               <span className="chart-measure__label">R</span>
               <span
@@ -1540,7 +1573,7 @@ export function ChartView({
           {measureSummary.completed.map((measurement) => (
             <div
               key={measurement.id}
-              className="chart-measure__tag"
+              className="chart-measure__tag chart-measure__tag--completed"
               data-visible="true"
               ref={(element) => {
                 if (element) completedTagRefs.current.set(measurement.id, element);
@@ -1550,9 +1583,35 @@ export function ChartView({
               <span className="chart-measure__value">
                 {measurementTagText(measurement, units.distance)}
               </span>
+              <Button
+                variant="icon"
+                size="sm"
+                className="chart-measure__close"
+                aria-label={`Remove ${measurement.tool === "range_bearing" ? "range & bearing" : "polyline"} measurement`}
+                title="Remove measurement"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  measureOverlayRef.current?.remove(measurement.id);
+                }}
+              >
+                <span aria-hidden="true">×</span>
+              </Button>
             </div>
           ))}
         </div>
+        {scratchpadVisible && (
+          <MeasureScratchpad
+            frameRef={frameRef}
+            legs={scratchpadLegs}
+            totalMetres={scratchpadTotal}
+            unit={units.distance}
+            canFinish={measureSummary.canFinish}
+            onFinish={() => measureOverlayRef.current?.finish()}
+            onClose={() => setScratchpadOpen(false)}
+            onNotify={(reason) => postMessage(statusMessage("warning", reason))}
+          />
+        )}
         {/* The Combined VRM/EBL floating LED readout panels (upper-right default, draggable) and the
             active instance's anchor / range / bearing handles.  The overlay controller writes their
             `--vrm-ebl-x`/`-y` coordinates and live LED digits through refs; pointer capture starts

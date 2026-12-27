@@ -1257,6 +1257,25 @@
   display: none;
 }
 
+/* Completed measurement tags carry a compact `×` dismiss Button.  The tag layer and the tag stay
+   `pointer-events: none` so a placement click passes straight through to the map; only the close
+   control opts back in.  Token-only chart chrome, compact geometry over the icon Button default. */
+.chart-measure__close.ui-btn--icon {
+  inline-size: 18px;
+  block-size: 18px;
+  padding: 0;
+  border-color: var(--chart-rim);
+  color: var(--chart-text);
+  font-size: var(--text-xs);
+  line-height: 1;
+  pointer-events: auto;
+}
+
+.chart-measure__close.ui-btn--icon:hover:not(:disabled):not([aria-disabled="true"]) {
+  border-color: var(--chart-text);
+  color: var(--chart-text);
+}
+
 /* Combined VRM/EBL (Slice 2): floating LED readout panels + active-instance drag handles.  The
    panel plate, rim and ink reuse the scheme-switched `--chart-*` chrome trio (`--chart-hud-surface`,
    `--chart-rim`, `--chart-text`) so Day, Dusk and Night keep their contrast floors; LED digits are
@@ -1383,6 +1402,139 @@
 
 .vrm-ebl__handle:not([data-positioned="true"]) {
   visibility: hidden;
+}
+
+/* Polyline scratchpad modal (MeasureScratchpad.tsx): a draggable, clamped floating panel logging
+   S1, S2, … with Bearing and Range, the total at the bottom and Finish / Copy for Excel actions.
+   A sibling of the MapLibre container; the plate, rim and ink reuse the scheme-switched `--chart-*`
+   chrome trio so Day, Dusk and Night keep their measured contrast floors.  Position is two CSS
+   custom properties written imperatively by the component (`--measure-scratchpad-x` / `-y`) — no
+   inline style prop, no raw colour literal, radii/spacing/type from the token scale only; numeric
+   columns are `tabular-nums`. */
+.measure-scratchpad {
+  position: absolute;
+  left: var(--measure-scratchpad-x, 0px);
+  top: var(--measure-scratchpad-y, 0px);
+  z-index: 135;
+  inline-size: 232px;
+  pointer-events: auto;
+}
+
+.measure-scratchpad:not([data-positioned="true"]) {
+  visibility: hidden;
+}
+
+.measure-scratchpad .measure-scratchpad__card {
+  background: var(--chart-hud-surface);
+  border: 1px solid var(--chart-rim);
+  color: var(--chart-text);
+  box-shadow: var(--shadow-raised);
+}
+
+.measure-scratchpad__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-end: var(--space-1);
+  border-block-end: 1px solid var(--chart-rim);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.measure-scratchpad__head:active {
+  cursor: grabbing;
+}
+
+.measure-scratchpad__title {
+  color: var(--chart-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.measure-scratchpad__head .ui-btn--icon {
+  border-color: var(--chart-rim);
+  color: var(--chart-text);
+}
+
+.measure-scratchpad__rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-block-size: 220px;
+  overflow-y: auto;
+  padding-block: var(--space-1);
+}
+
+.measure-scratchpad__row {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
+  color: var(--chart-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-body);
+}
+
+.measure-scratchpad__row--head {
+  color: var(--text-faint);
+  font-family: var(--font-sans);
+}
+
+.measure-scratchpad__leg {
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.measure-scratchpad__bearing,
+.measure-scratchpad__range {
+  text-align: end;
+  white-space: nowrap;
+}
+
+.measure-scratchpad__empty {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+}
+
+.measure-scratchpad__total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-start: var(--space-1);
+  border-block-start: 1px solid var(--chart-rim);
+  font-size: var(--text-xs);
+}
+
+.measure-scratchpad__total-label {
+  color: var(--chart-text);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.measure-scratchpad__total-value {
+  color: var(--chart-text);
+  font-family: var(--font-mono);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.measure-scratchpad__actions {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
 }
 
 /* Status-bar VRM/EBL LED pills (left slot, before the warning Badges): a round pill whose 7 px LED

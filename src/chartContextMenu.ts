@@ -18,12 +18,16 @@ export interface ChartMenuActions {
   showProperties(result: ChartInspectResult, archiveId: string | null): void;
   /** Arms a measurement tool (closes the inspector; click-to-inspect pauses until idle). */
   startMeasure(tool: MeasureTool): void;
+  /** Finishes the active polyline draft (no-op unless it has at least one leg). */
+  finishMeasure(): void;
   /** Empties the draft and every completed measurement and exits to idle. */
   clearMeasurements(): void;
   /** Arms Combined VRM/EBL placement (one click drops the anchor; refuses at the cap). */
   armVrmEbl(): void;
   /** Closes every VRM/EBL instance (overlays, panels and pills) and disarms placement. */
   clearVrmEbl(): void;
+  /** Closes one VRM/EBL instance, leaving every other instance intact. */
+  closeVrmEbl(id: string): void;
   /** Honest acknowledgement when a clipboard write is refused (a status message). */
   notify(reason: string): void;
 }

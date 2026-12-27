@@ -78,6 +78,9 @@ import {
   measureSummary,
   measurementTagText,
   midpointLngLat,
+  polylineLegLabel,
+  polylineScratchpadRows,
+  polylineScratchpadTsv,
   reduceMeasureState,
   totalMetres,
   wrapBearingDeg,
@@ -2501,9 +2504,55 @@ for (const needle of [
   if (EMPTY_MEASURE_SUMMARY.active || EMPTY_MEASURE_SUMMARY.hasDraft) {
     fail("EMPTY_MEASURE_SUMMARY must be idle with no draft");
   }
+  if (EMPTY_MEASURE_SUMMARY.canFinish || EMPTY_MEASURE_SUMMARY.draft !== null) {
+    fail("EMPTY_MEASURE_SUMMARY must report no finishable draft");
+  }
   const summary = measureSummary(p3);
   if (!summary.active || !summary.hasDraft || summary.tool !== "polyline") {
     fail("measureSummary must reflect the active tool and draft");
+  }
+  if (
+    summary.canFinish !== true ||
+    summary.draft === null ||
+    summary.draft.legs.length !== 2 ||
+    summary.draft.vertexCount !== 3
+  ) {
+    fail("measureSummary must expose the polyline draft legs and canFinish");
+  }
+  if (measureSummary(p2).canFinish !== true || measureSummary(p2).draft?.legs.length !== 1) {
+    fail("a polyline draft with one leg (two vertices) can finish");
+  }
+  if (measureSummary(p1).canFinish !== false || measureSummary(p1).draft?.legs.length !== 0) {
+    fail("a one-vertex polyline draft has no leg to finish");
+  }
+  if (measureSummary(armedPoly).draft !== null || measureSummary(armedPoly).canFinish !== false) {
+    fail("an armed tool has no draft summary");
+  }
+  if (measureSummary(rbPreview).canFinish !== false) {
+    fail("a range & bearing draft is never finishable");
+  }
+
+  // Completed-tag dismiss: removes exactly one completed measurement and keeps everything else.
+  const removedMeasurement = reduceMeasureState(secondRbDone, { type: "remove", id: "m-1" });
+  if (
+    removedMeasurement.completed.length !== 1 ||
+    removedMeasurement.completed[0].id !== "m-2"
+  ) {
+    fail("remove must drop only the named completed measurement");
+  }
+  if (reduceMeasureState(secondRbDone, { type: "remove", id: "missing" }) !== secondRbDone) {
+    fail("removing an unknown measurement must be a no-op");
+  }
+  const removedKeepsDraft = reduceMeasureState(
+    { ...p3, completed: polyDone.completed },
+    { type: "remove", id: "m-1" },
+  );
+  if (
+    removedKeepsDraft.phase !== p3.phase ||
+    removedKeepsDraft.vertices.length !== p3.vertices.length ||
+    removedKeepsDraft.completed.length !== 0
+  ) {
+    fail("remove must keep the active draft and exit with the named row gone");
   }
 
   const rbDraftReadout = draftReadout(rbPreview, "nm");
@@ -2528,6 +2577,43 @@ for (const needle of [
   }
   if (formatRangeBearing(measureLeg(a, b), "nm") !== rbText) {
     fail("formatRangeBearing must match the R&B completed tag text");
+  }
+
+  // Polyline scratchpad rows + Excel/TSV export.
+  if (polylineLegLabel(0) !== "S1" || polylineLegLabel(9) !== "S10") {
+    fail("polylineLegLabel must be 1-based S1, S2, …");
+  }
+  const scratchRows = polylineScratchpadRows(polyDone.completed[0].legs, "nm");
+  if (
+    scratchRows.length !== 2 ||
+    scratchRows[0].label !== "S1" ||
+    scratchRows[1].label !== "S2"
+  ) {
+    fail("the polyline scratchpad must label its legs S1, S2, …");
+  }
+  if (
+    !scratchRows[0].bearingText.endsWith("°T") ||
+    !scratchRows[0].rangeText.endsWith(" nm")
+  ) {
+    fail("a scratchpad row must carry the bearing and range readouts");
+  }
+  const scratchTsv = polylineScratchpadTsv(
+    polyDone.completed[0].legs,
+    polyDone.completed[0].totalMetres,
+    "km",
+  );
+  const tsvLines = scratchTsv.split("\n");
+  if (tsvLines.length !== 4 || tsvLines[0] !== "Leg\tBearing\tRange") {
+    fail("Copy for Excel must emit a header row, one row per leg and a Total row");
+  }
+  if (tsvLines[1].split("\t").length !== 3 || !tsvLines[1].startsWith("S1\t")) {
+    fail("a TSV leg row must be <S label>, <bearing>, <range>");
+  }
+  if (!tsvLines[3].startsWith("Total\t\t") || !tsvLines[3].endsWith(" km")) {
+    fail("the TSV Total row must carry the total in the operator's unit");
+  }
+  if (polylineScratchpadTsv([], 0, "nm").split("\n").length !== 2) {
+    fail("an empty scratchpad still exports its header and a zero Total row");
   }
   const anchor = labelAnchor(polyDone.completed[0]);
   if (!(Math.abs(anchor.longitude - (b.longitude + c.longitude) / 2) < 1e-12)) {
@@ -2587,6 +2673,10 @@ for (const needle of [
     "ESCAPE_CLAIMING_SELECTOR",
     "MEASURE_FINISH_CLICK_GUARD_MS",
     ".setData(",
+    "completePolyline",
+    'reduceMeasureState(state, { type: "remove", id })',
+    "event.key !== \"Enter\"",
+    "./domTargets",
   ]) {
     if (!overlaySource.includes(needle)) fail(`chartMeasureOverlay.ts must provide ${needle}`);
   }
@@ -2620,6 +2710,64 @@ for (const needle of [
       fail(`.chart-measure__value--${slot} must reserve a fixed ch slot`);
     }
   }
+  // Completed-tag `×`: the tag stays click-through and only the dismiss Button opts back in.
+  expectDecl(".chart-measure__close.ui-btn--icon", "pointer-events: auto;");
+  expectDecl(".chart-measure__close.ui-btn--icon", "border-color: var(--chart-rim);");
+  expectDecl(".chart-measure__close.ui-btn--icon", "color: var(--chart-text);");
+  // Polyline scratchpad modal: floating, draggable, clamped, token-only, tabular numbers.
+  expectDecl(".measure-scratchpad", "position: absolute;");
+  expectDecl(".measure-scratchpad", "pointer-events: auto;");
+  expectDecl(".measure-scratchpad .measure-scratchpad__card", "background: var(--chart-hud-surface);");
+  expectDecl(".measure-scratchpad .measure-scratchpad__card", "border: 1px solid var(--chart-rim);");
+  expectDecl(".measure-scratchpad__head", "cursor: grab;");
+  expectDecl(".measure-scratchpad__head", "touch-action: none;");
+  expectDecl(".measure-scratchpad__row", "font-variant-numeric: tabular-nums;");
+  expectDecl(".measure-scratchpad__total-value", "font-variant-numeric: tabular-nums;");
+  for (const selector of [
+    ".chart-measure",
+    ".chart-measure__tag",
+    ".chart-measure__close.ui-btn--icon",
+    ".measure-scratchpad",
+    ".measure-scratchpad .measure-scratchpad__card",
+    ".measure-scratchpad__head",
+    ".measure-scratchpad__title",
+    ".measure-scratchpad__row",
+    ".measure-scratchpad__row--head",
+    ".measure-scratchpad__total",
+    ".measure-scratchpad__total-value",
+  ]) {
+    const body = ruleBody(selector);
+    if (body !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(body)) {
+      fail(`${selector} must read tokens only — no raw colour literal (Rule 7)`);
+    }
+  }
+  const scratchpadSource = read(
+    path.join(REPO_ROOT, "src", "components", "MeasureScratchpad.tsx"),
+  );
+  for (const needle of [
+    'role="dialog"',
+    'aria-label="Polyline scratchpad"',
+    "polylineScratchpadRows(",
+    "polylineScratchpadTsv(",
+    "navigator.clipboard.writeText(tsv)",
+    '"Copy for Excel"',
+    "Finish",
+    "setPointerCapture",
+    "hasPointerCapture",
+    "onLostPointerCapture",
+    'onPointerDown={(event) => event.stopPropagation()}',
+    "ResizeObserver",
+    "--measure-scratchpad-x",
+    "TELEMETRY_PLACEHOLDER",
+    "../domTargets",
+  ]) {
+    if (!scratchpadSource.includes(needle)) {
+      fail(`MeasureScratchpad.tsx must provide ${needle}`);
+    }
+  }
+  if (/style=\{\{/.test(scratchpadSource)) {
+    fail("MeasureScratchpad.tsx must not use inline style props");
+  }
   const measureHiddenRule = ruleBodyContaining('.chart-measure__tag[data-visible="false"]');
   if (measureHiddenRule === null || !measureHiddenRule.includes("visibility: hidden;")) {
     fail('.chart-measure__tag[data-visible="false"] must hide the tag');
@@ -2641,6 +2789,7 @@ for (const needle of [
     "createMeasureOverlay(",
     "chart-measure",
     "startMeasure: (tool)",
+    "finishMeasure: () =>",
     "clearMeasurements: () =>",
     "isConsumingClicks()",
     "measurementTagText(",
@@ -2648,6 +2797,11 @@ for (const needle of [
     "measureOverlayRef.current?.refresh();",
     "data-context-menu-owner",
     "(feature) => feature.source !== MEASUREMENT_SOURCE_ID",
+    "<MeasureScratchpad",
+    "chart-measure__close",
+    "measureOverlayRef.current?.remove(measurement.id)",
+    "setScratchpadOpen(tool === \"polyline\")",
+    "closeVrmEbl: (id) =>",
   ]) {
     if (!chartViewSource.includes(needle)) {
       fail(`ChartView.tsx must wire the measurement tools (${needle})`);
@@ -2800,6 +2954,14 @@ for (const needle of [
     fail("instances accumulate with stable ordinals");
   }
   if (vrmEblMenuState(withTwo).atCap !== true) fail("two of two instances must report atCap");
+  const menuInstances = vrmEblMenuState(withTwo).instances;
+  if (
+    menuInstances.length !== 2 ||
+    menuInstances[0].id !== "v1" ||
+    menuInstances[1].ordinal !== 2
+  ) {
+    fail("vrmEblMenuState must list the live instances for the per-instance Close rows");
+  }
   if (armVrmEblPlacement(withTwo) !== withTwo) fail("arm at the cap must be refused");
   if (createVrmEblInstance(withTwo, anchor) !== withTwo) {
     fail("create at the cap must be refused");
@@ -3018,6 +3180,8 @@ for (const needle of [
     'map.on("idle", onIdle)',
     'window.addEventListener("focus", onWindowFocus)',
     'window.addEventListener("blur", onWindowBlur)',
+    "isActivatableTarget(event.target)",
+    "./domTargets",
   ]) {
     if (!vrmOverlaySource.includes(needle)) {
       fail(`vrmEblOverlay.ts must provide ${needle}`);
@@ -3077,6 +3241,8 @@ for (const needle of [
     "Card",
     "Button",
     "role=\"dialog\"",
+    'onPointerDown={(event) => event.stopPropagation()}',
+    "onClose(instance.id)",
   ]) {
     if (!layerSource.includes(needle)) fail(`VrmEblLayer.tsx must provide ${needle}`);
   }

@@ -110,7 +110,11 @@ export function VrmEblLayer({
                   size="sm"
                   aria-label={`Close ${label}`}
                   title={`Close ${label}`}
-                  onClick={() => onClose(instance.id)}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onClose(instance.id);
+                  }}
                 >
                   <span aria-hidden="true">✕</span>
                 </Button>

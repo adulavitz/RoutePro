@@ -4942,3 +4942,41 @@
 - **Not re-run:** live `npm run tauri:dev` visual pass of the disabled `— not installed` row's `ⓘ`
   popover, the context-menu disabled reasons and the `aria-disabled` `Button` styling in Day / Dusk /
   Night, and `npm run tauri build` — both remain owed.
+
+## [2026-12-27] Measurement & VRM/EBL UX Tweaks (Close, Tag Dismiss, Finish, Scratchpad)
+
+- **Decision (VRM/EBL close):** the close control lives inside the draggable header, so it stops
+  `pointerdown`/`click` propagation and `beginPanelDrag` refuses any activatable target
+  (`isActivatableTarget`). The drag therefore never captures the pointer the click needs, and
+  closing an instance clears the panel, handles, overlay features and status pill through the
+  single provider state. `Clear VRM/EBL` stays; per-instance rows `Close VRM/EBL <ordinal>` are
+  generated up to `VRM_EBL_MAX_COUNT_MAX` and read `VrmEblMenuState.instances`, so closing one of
+  two leaves the other intact.
+- **Decision (tag dismiss):** the pure reducer gains `remove`; the overlay exposes `remove(id)`;
+  completed tags mount a compact `Button` `×` with `pointer-events: auto` while the tag layer, tag
+  and live draft stay click-through (`pointer-events: none`, draft `aria-hidden`), and the click
+  stops propagation so placement never sees it.
+- **Decision (finish):** one `completePolyline()` commit path serves `Enter` (only once >= 2
+  vertices = >= 1 leg), the `Finish polyline` context-menu row (`measure.canFinish`) and the
+  scratchpad `Finish`; `Escape` remains cancel / step-back.
+- **Decision (scratchpad):** a new `MeasureScratchpad` floating dialog opens with `Polyline
+  Measure`; it logs committed legs as `S1`, `S2`, … with Bearing and Range (`tabular-nums`), shows
+  the total (`—` when empty), exports TSV (header + leg rows + Total) for Excel with a
+  clipboard-refusal notification, closes with `×`, and drags via pointer capture clamped to the map
+  frame with `onLostPointerCapture` resetting a stuck drag. After a finish it shows the most
+  recent completed polyline so the export still works; it hides on idle. Pure helpers in
+  `chartMeasure.ts` (`polylineLegLabel`, `polylineScratchpadRows`, `polylineScratchpadTsv`) are
+  gate-tested.
+- **Decision (shared target predicate):** `src/domTargets.ts` owns `isEditableTarget` /
+  `isActivatableTarget`; the measurement overlay, VRM/EBL overlay and scratchpad import them so a
+  control press is never swallowed.
+- **Verification:** `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 7;
+  `check:telemetry` OK (new pure / row / TSV / remove / summary tests, CSS and wiring checks);
+  `check:menu` 687; `check:view` 436; `check:display` 394; `check:palette` / `check:catalog` /
+  `check:symbols` OK; `npm run build` exit 0 (CSS 130,449 B, JS 1,694,238 B); `git diff --check`
+  clean. `ocr review` had no LLM endpoint; the `ocr delegate` workspace spec (12 files) was
+  reviewed against the resolved rules and the valid items folded in. No Rust change;
+  `src-tauri/Cargo.toml` untouched and excluded from the commit.
+- **Not re-run:** live `npm run tauri:dev` visual pass (VRM/EBL close + per-instance close, tag
+  `×`, Enter / Finish, scratchpad drag/clamp/TSV copy, Day/Dusk/Night) and `npm run tauri build` —
+  both remain owed.

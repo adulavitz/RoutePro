@@ -1,6 +1,40 @@
 # Active Context
 
 ## Current Focus
+- **Working tree (uncommitted) — Measurement & VRM/EBL UX tweaks (2026-12-27).** Four targeted
+  fixes before Voyage Plan Milestone 1. **VRM/EBL close:** the panel `×` Button stops
+  `pointerdown`/`click` propagation and `vrmEblOverlay.beginPanelDrag` refuses an activatable
+  pointer start (`isActivatableTarget`, now one shared helper in `src/domTargets.ts`), so the drag
+  no longer captures and swallows the close; closing an instance removes its overlay ring/bearing/
+  anchor, panel, handles and status-bar pill in one provider transaction; `Clear VRM/EBL` remains
+  and the Tools submenu now generates one `Close VRM/EBL <n>` row per live instance
+  (`VrmEblMenuState.instances`, `closeVrmEbl(id)`, capped by `VRM_EBL_MAX_COUNT_MAX`) so closing
+  one of two leaves the other intact. **Completed-tag dismiss:** `reduceMeasureState` gains a
+  `remove` action + overlay `remove(id)`; completed tags carry a compact `Button` `×`
+  (`chart-measure__close`, `pointer-events: auto` on the button only) that stops pointer
+  propagation and removes that measurement immediately; the live draft tag stays
+  `aria-hidden` + `pointer-events: none`. **Polyline finish controls:** `Enter` finishes once ≥ 1
+  leg exists (explicit ≥ 2-vertex guard before `preventDefault`), `Tools → Measurement` gains
+  `Finish polyline` (disabled with reason unless `measure.canFinish`), and the scratchpad has a
+  `Finish` action; `completePolyline()` is the one shared commit path. **Scratchpad:** new
+  `src/components/MeasureScratchpad.tsx` — draggable header (pointer capture + clamp against
+  `.chart-view__map-frame` via `ResizeObserver`, `onLostPointerCapture` resets a stuck drag),
+  token-only `.measure-scratchpad*` rules using the `--chart-*` chrome trio, rows `S1`, `S2`, …
+  with Bearing + Range (`tabular-nums`), Total at the bottom (`—` when there are no legs),
+  `×` close, `Copy for Excel` TSV (header + leg rows + Total row, clipboard refusal notified) and
+  `Finish`. Opens with `Polyline Measure`, logs the live draft, then shows the most recent
+  completed polyline after a finish so the TSV copy still works; hidden on idle. Pure helpers
+  `polylineLegLabel` / `polylineScratchpadRows` / `polylineScratchpadTsv`; `MeasureSummary` gains
+  `canFinish` + `draft`. Open Code review: native `ocr review` had no LLM endpoint configured, so
+  the `ocr delegate` workspace spec (12 files) was reviewed against the resolved rules; three
+  valid fixes folded in (shared `src/domTargets.ts` dedupe, `onLostPointerCapture`, placeholder
+  Total) plus `setScratchpadOpen(false)` on `armVrmEbl`. Gates: `npx tsc --noEmit` 0;
+  `check:tokens` 210/4; `check:settings` 7; `check:telemetry` OK; `check:menu` 687; `check:view`
+  436; `check:display` 394; `check:palette` / `check:catalog` / `check:symbols` OK; `npm run build`
+  exit 0 (CSS 130,449 B, JS 1,694,238 B); `git diff --check` clean. No Rust change;
+  `src-tauri/Cargo.toml` untouched and excluded from the commit. Owed: live `npm run tauri:dev`
+  visual pass (VRM/EBL close + per-instance close, tag `×`, Enter / Finish polyline, scratchpad
+  drag/clamp/TSV copy, Day/Dusk/Night) and `npm run tauri build`.
 - **Working tree (uncommitted) — Tooltip & disabled-reason readability promoted to a global Rule 7
   rule (2026-12-26).** Audit: no bespoke tooltip component exists — tooltips are native `title`
   attributes plus the hover `Popover` (`SetupInfoPopover`), no `role="tooltip"`/`.ui-tooltip`, no
