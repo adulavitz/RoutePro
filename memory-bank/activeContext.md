@@ -1,6 +1,20 @@
 # Active Context
 
 ## Current Focus
+- **HEAD — Voyage Plan M2: Route Editor, `routepro-voyage` overlay, calc method + override reset
+  (2026-12-27).** `src/voyage.ts`: `resolveCalcMethod` / `rhumbLineLeg` + `voyageLegs(calcMethod?)`
+  + `default_calc_method` (composite_gc = great-circle shortcut), `resetWaypointOverrides` /
+  `waypointHasOverride` / `waypointInputFromRecord`.  New `src/voyageApi.ts` (guarded door),
+  `src/voyageProvider.tsx` (mounted in `App.tsx`), `src/voyageOverlay.ts` (`routepro-voyage` +
+  `voyage-line-casing`/`voyage-line`/`voyage-vertex`, `styleReady` + `map.getStyle()` probe) and
+  `src/components/SetupVoyageSection.tsx` (mounted by `SetupDrawer` for `voyage-planning`).
+  `ChartView` wires the overlay and filters inspect hits through `isToolOverlaySourceId`.  Gates:
+  `check:voyage` 256; `check:telemetry` OK; `tsc` 0; `check:tokens` 210/4; `check:settings` 7;
+  `check:display` 394; `check:view` 436; `check:menu` 700; `check:palette` / `check:catalog` /
+  `check:symbols` OK; `npm run build` exit 0; `git diff --check` clean; Rust unchanged (293
+  passed).  `src-tauri/Cargo.toml` untouched and excluded.  Owed: live `npm run tauri:dev` pass
+  + `npm run tauri build`.
+
 - **HEAD — Startup chart render fix (`getStyle()` probe) + V012 voyage defaults (2026-12-27).**
   ChartView's style effect, its paint effect and `chartSymbols.waitForStyle()` stopped consulting
   `map.isStyleLoaded()` (false while any tile loads, including after `style.load` — the dead-end

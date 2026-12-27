@@ -5092,3 +5092,42 @@
   `git diff --check` clean.  `src-tauri/Cargo.toml` untouched and excluded from the commit.
 - **Not run (owed):** live `npm run tauri:dev` pass confirming the chart renders at startup without
   a scheme change and that V012 applies once (`schema version 12`), plus `npm run tauri build`.
+
+## [2026-12-27] Voyage Plan M2: Route Editor, `routepro-voyage` Overlay, Calc Method and Override Reset
+
+- **Decision (calc method + reset, pure):** `src/voyage.ts` gains `resolveCalcMethod`,
+  `rhumbLineLeg` (Mercator rhumb-line distance `R·√(Δφ² + q²·Δλ²)` and `atan2(Δλ, Δψ)` course),
+  the `voyageLegs` `calcMethod` argument + `default_calc_method` support (`composite_gc` currently
+  uses the great-circle leg maths — documented `shortcut:`), `resetWaypointOverrides(waypoints,
+  rows | "all")` (clears only `leg_speed_kn` / `turn_radius_nm` / `xtd_port_nm` / `xtd_stbd_nm`,
+  same order, other fields and unselected rows untouched), `waypointHasOverride` and
+  `waypointInputFromRecord`.  `chartMeasure.ts` untouched (the rhumb maths lives in voyage.ts).
+- **Decision (guarded door + session state):** new `src/voyageApi.ts` (`safeInvokeDetailed`;
+  `voyage_list` / `voyage_get` / `voyage_create` / `voyage_update` / `voyage_delete` /
+  `voyage_waypoints_replace` with camelCase `voyageId`) and `src/voyageProvider.tsx`
+  (`VoyageProvider` mounted in `App.tsx` beside `VrmEblProvider`): voyages list, selected detail
+  and the waypoint draft (index = order), `resetOverrides` through the pure helper, `save` =
+  validate → replace → adopt the stored rows, `discard` re-seeds from the stored detail.
+- **Decision (overlay):** new `src/voyageOverlay.ts` — `routepro-voyage` source + three token-only
+  layers (`voyage-line-casing`, `voyage-line` dashed, `voyage-vertex`) from the palette roles,
+  `styleReady` + `map.getStyle()` probe (never `isStyleLoaded()`), `style.load` reinstall + `idle`
+  retry, `setData(voyageFeatureCollection(...))`; created beside the map in `ChartView`, refreshed
+  on `voyage.waypoints`, disposed with the map.  `ChartView` now filters tool-overlay hits through
+  `isToolOverlaySourceId(feature.source)` (one boundary for measure / VRM-EBL / voyage) — no
+  `MEASUREMENT_SOURCE_ID` in the view any more.  `isToolOverlaySourceId` itself unchanged.
+- **Decision (UI):** new `src/components/SetupVoyageSection.tsx` mounted by `SetupDrawer` for the
+  `voyage-planning` module (the placeholder is gone there; `SetupPlaceholderSection` stays for
+  Hydro & Met's half): voyage list + create card + selected-voyage editor showing derived course /
+  distance / elapsed per leg and the total/ETA (`voyageLegs` with the voyage's stored method),
+  add/remove waypoint, per-row and route-wide override reset, Save (disabled via `aria-disabled` +
+  title when clean or invalid) and Discard; approved primitives only, no data access in the view.
+- **Verification:** `cargo test --lib` 293 passed / 0 failed / 2 ignored (unchanged — no Rust
+  change in this commit); `npx tsc --noEmit` 0; `check:voyage` **256** checks (reset, rhumb/course
+  maths, composite shortcut, api/provider/overlay/section/drawer/App/ChartView wiring,
+  `chartMeasure.ts` untouched); `check:telemetry` OK (voyage-planning branch + `isToolOverlaySourceId`
+  filter needles updated); `check:tokens` 210/4; `check:settings` 7; `check:display` 394;
+  `check:view` 436; `check:menu` 700; `check:palette` / `check:catalog` / `check:symbols` OK;
+  `npm run build` exit 0; `git diff --check` clean.  `src-tauri/Cargo.toml` untouched and excluded
+  from the commit.
+- **Not run (owed):** live `npm run tauri:dev` pass (voyage create → add waypoints → overlay
+  draws → reset overrides → save round-trip; startup chart render check) and `npm run tauri build`.

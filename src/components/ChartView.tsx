@@ -111,14 +111,15 @@ import { describeCompositedCells, selectCompositedCells } from "../chartComposit
 import { chartMenuDataFromHit, type ChartMenuActions, type RouteProMenuData } from "../chartContextMenu";
 import {
   EMPTY_MEASURE_SUMMARY,
-  MEASUREMENT_SOURCE_ID,
   measurementTagText,
   type MeasureSummary,
 } from "../chartMeasure";
 import { createMeasureOverlay, type MeasureOverlay } from "../chartMeasureOverlay";
-import { vrmEblMenuState } from "../vrmEbl";
+import { vrmEblMenuState, isToolOverlaySourceId } from "../vrmEbl";
 import { createVrmEblOverlay, type VrmEblOverlay } from "../vrmEblOverlay";
 import { useVrmEbl } from "../vrmEblProvider";
+import { useVoyage } from "../voyageProvider";
+import { createVoyageOverlay, type VoyageOverlay } from "../voyageOverlay";
 import type { ChartPreset } from "../chartPreset";
 import { pickFile } from "../fileOps";
 import { logDebug, logError, logInfo, logWarn } from "../logging";
@@ -389,13 +390,17 @@ export function ChartView({
   const overlayControlsRef = useRef(overlays);
   /** The persisted distance unit, read by the once-created overlay controller through a ref. */
   const unitsRef = useRef(units);
+  /** The voyage provider (mounted in App): the draft waypoints the route overlay draws. */
+  const voyage = useVoyage();
+  const voyageWaypointsRef = useRef(voyage.waypoints);
   useLayoutEffect(() => {
     displayRef.current = display;
     onDisplayChangeRef.current = onDisplayChange;
     statusRef.current = status;
     overlayControlsRef.current = overlays;
     unitsRef.current = units;
-  }, [display, onDisplayChange, status, overlays, units]);
+    voyageWaypointsRef.current = voyage.waypoints;
+  }, [display, onDisplayChange, status, overlays, units, voyage.waypoints]);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [protocolReady, setProtocolReady] = useState(true);
@@ -433,6 +438,8 @@ export function ChartView({
   const measureOverlayRef = useRef<MeasureOverlay | null>(null);
   /** The Combined VRM/EBL overlay controller (created beside the map, disposed with it). */
   const vrmEblOverlayRef = useRef<VrmEblOverlay | null>(null);
+  /** The voyage route overlay controller (created beside the map, disposed with it). */
+  const voyageOverlayRef = useRef<VoyageOverlay | null>(null);
   /** The live draft readout tag (always mounted; the controller toggles `data-visible`). */
   const draftTagRef = useRef<HTMLDivElement | null>(null);
   const draftRangeRef = useRef<HTMLSpanElement | null>(null);
@@ -780,12 +787,11 @@ export function ChartView({
     // ONE hit-test call for both gestures: the click-to-inspect panel and the right-click menu
     // describe the same hit (the gates require a single query in this view).
     const readInspectResult = (event: MapMouseEvent): ChartInspectResult => {
-      // Measurement chrome is not chart content: drop its hits before inspectAt so they never
-      // inflate `dropped` or mask Properties.  Still one rendered-feature query in this view.
+      // Tool chrome is not chart content: drop every tool-overlay source (measurement, VRM/EBL and
+      // the voyage route — `isToolOverlaySourceId` is the one boundary) before inspectAt so it
+      // never inflates `dropped` or masks Properties.  Still one rendered-feature query in this view.
       const matches = map.queryRenderedFeatures(event.point);
-      const features = matches.filter(
-        (feature) => feature.source !== MEASUREMENT_SOURCE_ID,
-      );
+      const features = matches.filter((feature) => !isToolOverlaySourceId(feature.source));
       const result = inspectAt(
         features as unknown as ReadonlyArray<InspectFeatureLike>,
         { longitude: event.lngLat.lng, latitude: event.lngLat.lat },
@@ -931,6 +937,15 @@ export function ChartView({
       onDisarm: () => vrmEblActionsRef.current.disarm(),
     });
 
+    // The voyage route overlay: a third chrome source outside the display plan (`routepro-voyage`,
+    // covered by `isToolOverlaySourceId`), driven by the draft waypoints through a ref so a step
+    // edit never needs the map re-created.
+    voyageOverlayRef.current = createVoyageOverlay({
+      map,
+      getPalette: () => readChartPalette(),
+      getWaypoints: () => voyageWaypointsRef.current,
+    });
+
     logInfo("[chart] MapLibre map created");
     return () => {
       cancelAnimationFrame(hudFrame);
@@ -953,6 +968,8 @@ export function ChartView({
       measureOverlayRef.current = null;
       vrmEblOverlayRef.current?.dispose();
       vrmEblOverlayRef.current = null;
+      voyageOverlayRef.current?.dispose();
+      voyageOverlayRef.current = null;
       map.remove();
       mapRef.current = null;
     };
@@ -971,6 +988,12 @@ export function ChartView({
   useEffect(() => {
     vrmEblOverlayRef.current?.refresh();
   }, [vrmEbl.state, units.distance]);
+
+  // The voyage route re-pushes the draft waypoints on every draft change (add / remove / reset /
+  // save) — the overlay reads the current list through the layout-effect ref.
+  useEffect(() => {
+    voyageOverlayRef.current?.refresh();
+  }, [voyage.waypoints]);
 
   const active: ChartArchiveInfo | null = status.active;
 

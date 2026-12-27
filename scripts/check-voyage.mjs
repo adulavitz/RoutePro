@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 
 import { METRES_PER_NAUTICAL_MILE, TELEMETRY_PLACEHOLDER } from "../src/chartTelemetry.ts";
 import {
+  EARTH_MEAN_RADIUS_M,
   MEASUREMENT_SOURCE_ID,
   formatBearingTrue,
   formatMeasureDistance,
@@ -46,10 +47,14 @@ import {
   formatVoyageCourse,
   formatVoyageDistance,
   formatVoyageElapsed,
+  resetWaypointOverrides,
+  resolveCalcMethod,
   validateVoyageDraft,
   validateVoyageWaypoints,
   voyageFeatureCollection,
   voyageLegs,
+  waypointHasOverride,
+  waypointInputFromRecord,
 } from "../src/voyage.ts";
 import { VRM_EBL_SOURCE_ID, isToolOverlaySourceId } from "../src/vrmEbl.ts";
 
@@ -527,6 +532,100 @@ for (const field of [
   check(voyageRs.includes(`pub ${field}:`), `voyage.rs must declare the field ${field}`);
   check(typesTs.includes(field), `src/types.ts must mirror the field ${field}`);
 }
+
+/* --------------------------------------------- 8 — M2 reset, calc method, wiring -- */
+
+const wpInput = (patch = {}) => ({ ...validWaypoint, ...patch });
+const toRadiansGate = (degrees) => (degrees * Math.PI) / 180;
+const three = [
+  wpInput({ name: "A", leg_speed_kn: 8, turn_radius_nm: 0.3 }),
+  wpInput({ name: "B", lat: 36.0, lon: 14.6 }),
+  wpInput({ name: "C", lat: 36.1, lon: 14.7, xtd_port_nm: 1.5, xtd_stbd_nm: 2 }),
+];
+check(waypointHasOverride(three[0]) && !waypointHasOverride(three[1]) && waypointHasOverride(three[2]), "waypointHasOverride reports the four override fields only");
+const selectedReset = resetWaypointOverrides(three, [0]);
+check(selectedReset[0].leg_speed_kn === null && selectedReset[0].turn_radius_nm === null, "resetting a selected row clears its leg speed and turn radius");
+check(selectedReset[0].name === "A" && selectedReset[0].lat === three[0].lat, "a reset keeps name, position, chart ref and notes");
+check(selectedReset[1] === three[1], "an unselected row is untouched (same object, same overrides)");
+check(selectedReset[2] === three[2], "resetting one row leaves the other rows' overrides intact");
+check(JSON.stringify(selectedReset.map((row) => row.name)) === JSON.stringify(["A", "B", "C"]), "a reset preserves the row order (seq_order stays the array order)");
+check(three[0].leg_speed_kn === 8, "the reset returns a new list — the input is not mutated");
+const allReset = resetWaypointOverrides(three, "all");
+check(allReset.every((row) => !waypointHasOverride(row)), "the route-wide reset clears every override");
+const mapped = waypointInputFromRecord({ id: 9, voyage_id: 4, seq_order: 2, name: "WP", lat: 35.9, lon: 14.5, leg_speed_kn: 7, turn_radius_nm: null, xtd_port_nm: null, xtd_stbd_nm: null, chart_ref: "101", notes: "n" });
+check(!("id" in mapped) && !("seq_order" in mapped) && mapped.name === "WP" && mapped.leg_speed_kn === 7, "the draft shape drops id / voyage_id / seq_order and keeps the editable fields");
+
+check(resolveCalcMethod(undefined) === "great_circle", "an absent calc method keeps the M1 great-circle maths");
+check(resolveCalcMethod("rhumb") === "great_circle", "an unknown calc method falls back to great_circle");
+check(resolveCalcMethod("mercator") === "mercator", "a valid calc method passes through");
+
+// Due-east leg on one parallel: the Mercator (rhumb) course is 090° and the distance is
+// R·cos(φ)·Δλ; the great-circle distance over the same pair is shorter.
+const dLon = toRadiansGate(14.6 - 14.5);
+const mercatorEast = voyageLegs({ planned_etd_epoch_secs: 0, planned_speed_kn: 12, default_calc_method: "mercator" }, [wp(0, 35.9, 14.5), wp(1, 35.9, 14.6)]);
+const expectedRhumbNm = (EARTH_MEAN_RADIUS_M * Math.cos(toRadiansGate(35.9)) * dLon) / METRES_PER_NAUTICAL_MILE;
+check(close(mercatorEast.legs[0].distanceNm, expectedRhumbNm), `a due-east rhumb leg is R·cos(φ)·Δλ (${mercatorEast.legs[0].distanceNm} vs ${expectedRhumbNm})`);
+check(close(mercatorEast.legs[0].courseDeg, 90), `a due-east rhumb course is 090° (got ${mercatorEast.legs[0].courseDeg})`);
+const gcEastNm = haversineMetres({ longitude: 14.5, latitude: 35.9 }, { longitude: 14.6, latitude: 35.9 }) / METRES_PER_NAUTICAL_MILE;
+check(mercatorEast.legs[0].distanceNm > gcEastNm, `the rhumb east leg is longer than the great-circle one over the same pair (${mercatorEast.legs[0].distanceNm} vs ${gcEastNm})`);
+// Due-north leg: the rhumb course is 000° and the distance is R·Δφ.
+const mercatorNorth = voyageLegs({ planned_etd_epoch_secs: 0, planned_speed_kn: null, default_calc_method: "mercator" }, [wp(0, 35.9, 14.5), wp(1, 36.0, 14.5)]);
+check(close(mercatorNorth.legs[0].courseDeg, 0), "a due-north rhumb course is 000°");
+const expectedNorthNm = (EARTH_MEAN_RADIUS_M * toRadiansGate(0.1)) / METRES_PER_NAUTICAL_MILE;
+check(close(mercatorNorth.legs[0].distanceNm, expectedNorthNm), "a due-north rhumb leg is R·Δφ");
+// An explicit argument overrides the voyage default; a voyage without a stored method keeps M1.
+const overridden = voyageLegs({ planned_etd_epoch_secs: 0, planned_speed_kn: 12, default_calc_method: "great_circle" }, [wp(0, 35.9, 14.5), wp(1, 35.9, 14.6)], "mercator");
+check(close(overridden.legs[0].distanceNm, expectedRhumbNm), "an explicit calcMethod argument beats the voyage default");
+check(close(simple.legs[0].distanceNm, expectedNm), "a voyage without a stored method keeps the great-circle maths");
+// Coincident + composite: no NaN; composite_gc equals the great-circle geometry (documented shortcut).
+const mercatorCoincident = voyageLegs({ planned_etd_epoch_secs: 0, planned_speed_kn: 12, default_calc_method: "mercator" }, [wp(0, 35.9, 14.5), wp(1, 35.9, 14.5)]);
+check(mercatorCoincident.legs[0].courseDeg === null && mercatorCoincident.legs[0].distanceNm === 0, "a coincident rhumb leg has a null course and zero distance");
+check(planIsNanFree(mercatorEast) && planIsNanFree(mercatorCoincident), "the Mercator maths is NaN-free");
+const composite = voyageLegs({ planned_etd_epoch_secs: 0, planned_speed_kn: 12, default_calc_method: "composite_gc" }, [wp(0, 35.9, 14.5), wp(1, 36.0, 14.6)]);
+check(close(composite.legs[0].distanceNm, expectedNm), "composite_gc currently uses the great-circle leg maths (documented shortcut)");
+
+// Static wiring — the guarded door, the provider, the overlay, the drawer and the chart.
+const apiTs = read("src/voyageApi.ts");
+for (const needle of ["safeInvokeDetailed", '"voyage_list"', '"voyage_get"', '"voyage_create"', '"voyage_update"', '"voyage_delete"', '"voyage_waypoints_replace"', "voyageId", "export async function loadVoyageList", "export async function replaceVoyageWaypoints"]) {
+  check(apiTs.includes(needle), `voyageApi.ts must provide ${needle}`);
+}
+check(!apiTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(apiTs), "voyageApi.ts must go through the guarded bridge only (no raw invoke)");
+
+const providerTs = read("src/voyageProvider.tsx");
+for (const needle of ["export function VoyageProvider", "export function useVoyage", "resetWaypointOverrides", "validateVoyageWaypoints", "useVoyage must be called inside", "replaceVoyageWaypoints"]) {
+  check(providerTs.includes(needle), `voyageProvider.tsx must provide ${needle}`);
+}
+
+const overlayTs = read("src/voyageOverlay.ts");
+for (const needle of ['"voyage-line-casing"', '"voyage-line"', '"voyage-vertex"', "export const VOYAGE_LAYER_IDS", "styleReady", "map.getStyle()", 'map.on("style.load", onStyleLoad)', 'map.on("idle", onIdle)', "voyageFeatureCollection(waypoints)", "setData("]) {
+  check(overlayTs.includes(needle), `voyageOverlay.ts must provide ${needle}`);
+}
+const overlayCode = overlayTs
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .split(/\r?\n/)
+  .map((line) => line.replace(/\/\/.*$/, ""))
+  .join("\n");
+check(!overlayCode.includes("isStyleLoaded"), "voyageOverlay.ts must not gate installs on map.isStyleLoaded() — probe map.getStyle() (the styleReady lesson)");
+check(!overlayCode.includes("queryRenderedFeatures"), "voyageOverlay.ts must not query features — ChartView keeps the single query");
+check(!overlayCode.includes("map.setStyle("), "voyageOverlay.ts must not rebuild the chart style");
+
+const sectionTs = read("src/components/SetupVoyageSection.tsx");
+for (const needle of ["useVoyage()", "voyageLegs(", "resetOverrides([index])", 'resetOverrides("all")', "voyage.save()", "aria-disabled", "validateVoyageWaypoints"]) {
+  check(sectionTs.includes(needle), `SetupVoyageSection.tsx must provide ${needle}`);
+}
+check(!sectionTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(sectionTs), "SetupVoyageSection.tsx performs no data access of its own");
+
+const drawerTs = read("src/components/SetupDrawer.tsx");
+check(drawerTs.includes('import { SetupVoyageSection } from "./SetupVoyageSection";') && drawerTs.includes("body = <SetupVoyageSection />;"), "SetupDrawer must mount SetupVoyageSection for the voyage-planning module");
+const appTs = read("src/App.tsx");
+check(appTs.includes("<VoyageProvider>") && appTs.includes("</VoyageProvider>") && appTs.includes('import { VoyageProvider } from "./voyageProvider";'), "App.tsx must mount VoyageProvider around the dashboard");
+const chartViewTs = read("src/components/ChartView.tsx");
+for (const needle of ["createVoyageOverlay(", "voyageOverlayRef.current?.refresh();", "voyageOverlayRef.current?.dispose();", "isToolOverlaySourceId(feature.source)", "useVoyage()"]) {
+  check(chartViewTs.includes(needle), `ChartView.tsx must wire the voyage overlay (${needle})`);
+}
+check(!chartViewTs.includes("MEASUREMENT_SOURCE_ID"), "ChartView.tsx must filter tool-overlay hits through isToolOverlaySourceId (not a single source id)");
+const measureTs = read("src/chartMeasure.ts");
+check(!measureTs.includes("rhumb") && !measureTs.includes("resetWaypointOverrides"), "chartMeasure.ts stays untouched by the voyage maths (rhumb + reset live in voyage.ts)");
 
 if (problems.length > 0) {
   console.error("Voyage gate FAILED:");

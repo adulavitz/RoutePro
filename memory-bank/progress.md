@@ -3771,3 +3771,32 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `check:display` 394; `check:view` 436; `check:menu` 692; `check:palette` / `check:catalog` /
   `check:symbols` OK.
 - `src-tauri/Cargo.toml` untouched and excluded from the commit.
+
+## What Works — Voyage Plan M2: Route Editor, `routepro-voyage` Overlay, Calc Method, Override Reset (2026-12-27)
+
+- [x] **Pure maths + reset (`src/voyage.ts`):** `resolveCalcMethod` / `rhumbLineLeg` (Mercator
+      rhumb-line distance + constant course), `voyageLegs(..., calcMethod?)` honouring the voyage's
+      `default_calc_method` (`composite_gc` = great-circle maths, documented shortcut),
+      `resetWaypointOverrides` (selected rows or `"all"`, four override fields to null, order and
+      other fields preserved), `waypointHasOverride`, `waypointInputFromRecord`;
+      `chartMeasure.ts` untouched.
+- [x] **Door + provider:** `src/voyageApi.ts` (guarded `safeInvokeDetailed` door, camelCase
+      `voyageId`), `src/voyageProvider.tsx` (`VoyageProvider` in `App.tsx`: list, selected detail,
+      waypoint draft, reset/save/discard, validate before replace, adopt stored rows).
+- [x] **Overlay:** `src/voyageOverlay.ts` — `routepro-voyage` source + `voyage-line-casing` /
+      `voyage-line` / `voyage-vertex` token-only layers, `styleReady` + `map.getStyle()` probe,
+      `style.load` reinstall + `idle` retry; `ChartView` creates/refreshes/disposes it and filters
+      tool-overlay hits through `isToolOverlaySourceId` (no `MEASUREMENT_SOURCE_ID` in the view).
+- [x] **UI:** `src/components/SetupVoyageSection.tsx` mounted by `SetupDrawer` for
+      `voyage-planning` (voyage list + create, per-leg derived course/distance/elapsed + total/ETA,
+      add/remove waypoint, row + route override reset, Save/Discard with `aria-disabled` reasons).
+- [ ] **Owed:** live `npm run tauri:dev` pass (create → add waypoints → overlay draws → reset →
+      save round-trip; startup chart render) and `npm run tauri build`.
+
+### Verified Gates (2026-12-27, commit 2)
+- `npx tsc --noEmit` 0; `npm run build` exit 0; `git diff --check` clean.
+- `check:voyage` **256**; `check:telemetry` OK; `check:tokens` 210/4; `check:settings` 7;
+  `check:display` 394; `check:view` 436; `check:menu` 700; `check:palette` / `check:catalog` /
+  `check:symbols` OK.
+- Rust unchanged: `cargo test --lib` 293 passed / 0 failed / 2 ignored stands.
+- `src-tauri/Cargo.toml` untouched and excluded from the commit.

@@ -18,6 +18,7 @@ import { stylePresetFromSettings, stylePresetSettingsPatch, type ChartPreset } f
 import { StatusProvider, statusMessage, useStatusActions } from "./status";
 import { applyTheme, loadTheme } from "./theme";
 import { VrmEblProvider } from "./vrmEblProvider";
+import { VoyageProvider } from "./voyageProvider";
 import { DEFAULT_SETTINGS, type AppSettings, type DepthUnit, type DistanceUnit, type SpeedUnit, type Theme, type UnitPlaceholderSettings } from "./types";
 
 /** Event Rust broadcasts after a successful save (see src-tauri/src/lib.rs). */
@@ -469,6 +470,7 @@ function Dashboard() {
   return (
     <ErrorBoundary label="Dashboard">
       <VrmEblProvider maxCount={settings.vrm_ebl_max_count}>
+        <VoyageProvider>
         <AppContextMenu
           onEditFailed={(reason) =>
             push({ variant: "warning", title: "Edit refused", message: reason, durationMs: 0 })
@@ -530,6 +532,7 @@ function Dashboard() {
         <ToastRegion toasts={toasts} onDismiss={dismiss} />
         </div>
         </AppContextMenu>
+        </VoyageProvider>
       </VrmEblProvider>
     </ErrorBoundary>
   );

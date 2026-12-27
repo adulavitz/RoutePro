@@ -22,10 +22,12 @@
  */
 import { METRES_PER_NAUTICAL_MILE, TELEMETRY_PLACEHOLDER } from "./chartTelemetry.ts";
 import {
+  EARTH_MEAN_RADIUS_M,
   formatBearingTrue,
   formatMeasureDistance,
   haversineMetres,
   initialTrueBearingDeg,
+  wrapBearingDeg,
   type LngLat,
 } from "./chartMeasure.ts";
 import type {
@@ -139,6 +141,67 @@ function legSpeed(override: number | null | undefined, voyageDefault: number | n
   return usableSpeed(override) ?? usableSpeed(voyageDefault);
 }
 
+function toRadians(degrees: number): number {
+  return (degrees * Math.PI) / 180;
+}
+
+/**
+ * The method a voyage's legs are calculated with.  An absent value keeps the M1 great-circle
+ * maths; a stored voyage carries `default_calc_method` (V012, default `mercator`) and an explicit
+ * argument (the editor's per-view choice) wins over both.
+ */
+export function resolveCalcMethod(
+  method: VoyageCalcMethod | null | undefined,
+): VoyageCalcMethod {
+  return method === "mercator" || method === "great_circle" || method === "composite_gc"
+    ? method
+    : "great_circle";
+}
+
+/** Great-circle leg geometry — spherical haversine distance and the initial true course. */
+function greatCircleLeg(from: LngLat, to: LngLat): {
+  readonly distanceNm: number | null;
+  readonly courseDeg: number | null;
+} {
+  const metres = haversineMetres(from, to);
+  const distanceNm = Number.isFinite(metres) ? metres / METRES_PER_NAUTICAL_MILE : null;
+  const bearing = initialTrueBearingDeg(from, to);
+  // Coincident fixes have no initial bearing (`initialTrueBearingDeg` answers NaN): the leg
+  // carries `null`, never NaN, so no formatter or MapLibre expression can ever see it.
+  const courseDeg = Number.isFinite(bearing) ? bearing : null;
+  return { distanceNm, courseDeg };
+}
+
+/**
+ * Mercator (rhumb-line) leg geometry — one constant true course from `from` to `to`, the
+ * straight line the chart's own projection draws.  Distance is the spherical rhumb-line formula
+ * (`R·√(Δφ² + q²·Δλ²)`, with `q = Δφ/Δψ` across the Mercator meridional parts and the due-east/west
+ * limit `q = cos φ`); the course is `atan2(Δλ, Δψ)` wrapped into `[0, 360)`.
+ */
+function rhumbLineLeg(from: LngLat, to: LngLat): {
+  readonly distanceNm: number | null;
+  readonly courseDeg: number | null;
+} {
+  const phi1 = toRadians(from.latitude);
+  const phi2 = toRadians(to.latitude);
+  const dPhi = phi2 - phi1;
+  let dLambda = toRadians(to.longitude - from.longitude);
+  if (dLambda > Math.PI) dLambda -= 2 * Math.PI;
+  if (dLambda < -Math.PI) dLambda += 2 * Math.PI;
+  if (dPhi === 0 && dLambda === 0) {
+    // Coincident fixes: zero distance, no course — null, never NaN.
+    return { distanceNm: 0, courseDeg: null };
+  }
+  const dPsi = Math.log(
+    Math.tan(Math.PI / 4 + phi2 / 2) / Math.tan(Math.PI / 4 + phi1 / 2),
+  );
+  const q = Math.abs(dPsi) > 1e-12 ? dPhi / dPsi : Math.cos(phi1);
+  const metres = EARTH_MEAN_RADIUS_M * Math.sqrt(dPhi * dPhi + q * q * dLambda * dLambda);
+  const distanceNm = Number.isFinite(metres) ? metres / METRES_PER_NAUTICAL_MILE : null;
+  const course = wrapBearingDeg((Math.atan2(dLambda, dPsi) * 180) / Math.PI);
+  return { distanceNm, courseDeg: Number.isFinite(course) ? course : null };
+}
+
 /**
  * The voyage's legs, computed on the fly — nothing here is stored.
  *
@@ -147,10 +210,14 @@ function legSpeed(override: number | null | undefined, voyageDefault: number | n
  * leg: every total is `null` rather than a fabricated `0`.
  */
 export function voyageLegs(
-  voyage: Pick<Voyage, "planned_etd_epoch_secs" | "planned_speed_kn">,
+  voyage: Pick<Voyage, "planned_etd_epoch_secs" | "planned_speed_kn"> & {
+    readonly default_calc_method?: VoyageCalcMethod;
+  },
   waypoints: ReadonlyArray<Pick<VoyageWaypoint, "seq_order" | "lat" | "lon" | "leg_speed_kn">>,
+  calcMethod?: VoyageCalcMethod,
 ): VoyagePlan {
   const ordered = [...waypoints].sort((a, b) => a.seq_order - b.seq_order);
+  const method = resolveCalcMethod(calcMethod ?? voyage.default_calc_method);
   const etd = voyage.planned_etd_epoch_secs;
   const etdUsable = Number.isFinite(etd) && etd > 0;
   const legs: VoyageLeg[] = [];
@@ -168,12 +235,13 @@ export function voyageLegs(
     let courseDeg: number | null = null;
     let distanceNm: number | null = null;
     if (computable) {
-      const metres = haversineMetres(from, to);
-      distanceNm = Number.isFinite(metres) ? metres / METRES_PER_NAUTICAL_MILE : null;
-      const bearing = initialTrueBearingDeg(from, to);
-      // Coincident fixes have no initial bearing (`initialTrueBearingDeg` answers NaN): the leg
-      // carries `null`, never NaN, so no formatter or MapLibre expression can ever see it.
-      courseDeg = Number.isFinite(bearing) ? bearing : null;
+      // `composite_gc` uses the great-circle leg maths for now: the composite splice (a great
+      // circle limited to a latitude band, then a rhumb run) is a later calculation slice.
+      // shortcut: composite_gc == great_circle leg geometry until the composite model lands;
+      // upgrade when the route editor needs banded great-circle segments.
+      const legGeometry = method === "mercator" ? rhumbLineLeg(from, to) : greatCircleLeg(from, to);
+      distanceNm = legGeometry.distanceNm;
+      courseDeg = legGeometry.courseDeg;
     }
 
     cumulativeNm =
@@ -478,6 +546,64 @@ export function voyageFeatureCollection(
     });
   }
   return { type: "FeatureCollection", features };
+}
+
+/** True when a waypoint carries at least one per-leg override. */
+export function waypointHasOverride(
+  waypoint: Pick<VoyageWaypointInput, "leg_speed_kn" | "turn_radius_nm" | "xtd_port_nm" | "xtd_stbd_nm">,
+): boolean {
+  return (
+    waypoint.leg_speed_kn !== null ||
+    waypoint.turn_radius_nm !== null ||
+    waypoint.xtd_port_nm !== null ||
+    waypoint.xtd_stbd_nm !== null
+  );
+}
+
+/**
+ * Resets the per-leg overrides on the selected rows (0-based indices), or on the whole route when
+ * `rows === "all"`.
+ *
+ * Returns a NEW list in the SAME order: a selected row gets `leg_speed_kn`, `turn_radius_nm`,
+ * `xtd_port_nm` and `xtd_stbd_nm` cleared to `null` (its speed falls back to the voyage default);
+ * every other field — name, position, chart reference, notes — and the row order are preserved,
+ * so the `seq_order` Rust assigns from array position on the next `voyage_waypoints_replace` is
+ * the same order.  A reset is a whole-list replace (there is no partial-update command): the
+ * caller sends this list through `replaceVoyageWaypoints`.
+ */
+export function resetWaypointOverrides<
+  T extends Pick<
+    VoyageWaypointInput,
+    "leg_speed_kn" | "turn_radius_nm" | "xtd_port_nm" | "xtd_stbd_nm"
+  >,
+>(waypoints: ReadonlyArray<T>, rows: "all" | ReadonlyArray<number>): T[] {
+  const selected = rows === "all" ? null : new Set(rows);
+  return waypoints.map((waypoint, index) =>
+    selected === null || selected.has(index)
+      ? {
+          ...waypoint,
+          leg_speed_kn: null,
+          turn_radius_nm: null,
+          xtd_port_nm: null,
+          xtd_stbd_nm: null,
+        }
+      : waypoint,
+  );
+}
+
+/** The editable form of a stored waypoint (the draft carries no id / voyage_id / seq_order). */
+export function waypointInputFromRecord(waypoint: VoyageWaypoint): VoyageWaypointInput {
+  return {
+    name: waypoint.name,
+    lat: waypoint.lat,
+    lon: waypoint.lon,
+    leg_speed_kn: waypoint.leg_speed_kn,
+    turn_radius_nm: waypoint.turn_radius_nm,
+    xtd_port_nm: waypoint.xtd_port_nm,
+    xtd_stbd_nm: waypoint.xtd_stbd_nm,
+    chart_ref: waypoint.chart_ref,
+    notes: waypoint.notes,
+  };
 }
 
 

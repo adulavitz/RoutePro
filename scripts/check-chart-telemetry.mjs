@@ -1552,7 +1552,7 @@ for (const needle of [
 for (const needle of [
   '} else if (activeModule.id === "charts") {',
   '} else if (activeModule.id === "voyage-planning") {',
-  '<SetupPlaceholderSection headline="Not built yet" detail={activeModule.summary} />',
+  '<SetupVoyageSection />',
   '} else if (activeModule.id === "hydro-met") {',
   "body = <SetupTidesCurrentsSection {...tides} />;",
   '} else if (activeModule.id === "vessel-resources") {',
@@ -2829,7 +2829,7 @@ for (const needle of [
     "measure: measureOverlayRef.current?.getSummary() ?? EMPTY_MEASURE_SUMMARY",
     "measureOverlayRef.current?.refresh();",
     "data-context-menu-owner",
-    "(feature) => feature.source !== MEASUREMENT_SOURCE_ID",
+    "(feature) => !isToolOverlaySourceId(feature.source)",
     "<MeasureScratchpad",
     "chart-measure__close",
     "measureOverlayRef.current?.remove(measurement.id)",

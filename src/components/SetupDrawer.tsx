@@ -16,7 +16,7 @@ import { SetupChartsSection, type SetupChartArchive } from "./SetupChartsSection
 import { SetupDepthsSection } from "./SetupDepthsSection";
 import { SetupDisplaySection } from "./SetupDisplaySection";
 import { SetupInfoPopover } from "./SetupInfoPopover";
-import { SetupPlaceholderSection } from "./SetupPlaceholderSection";
+import { SetupVoyageSection } from "./SetupVoyageSection";
 import { SetupTextSymbolsSection } from "./SetupTextSymbolsSection";
 import {
   SetupTidesCurrentsSection,
@@ -80,7 +80,9 @@ import { Button } from "./ui";
  *     saved-for-future-readouts preferences).
  *   • `Help & Support` — `SetupWorkspaceSection`: Settings, Vessel settings, Support, About and the
  *     embedded Documentation window.
- *   • `Voyage Planning` — `SetupPlaceholderSection`: nothing is built yet.
+ *   • `Voyage Planning` — `SetupVoyageSection`: the voyage list and the ordered waypoint editor
+ *     (derived course / distance / elapsed / ETA from `src/voyage.ts`, per-leg override reset,
+ *     save through `voyage_waypoints_replace`), with the route drawn by `voyageOverlay.ts`.
  *
  * **Three states.**  `closed` → `rail` (`icons` | `expanded`) → `module`.  A module remembers
  * `returnRailMode`, so the top chevron (or Escape) returns to whichever rail state opened it.
@@ -134,7 +136,7 @@ const SETUP_MODULES: ReadonlyArray<SetupModule> = [
     label: "Voyage Planning",
     glyph: "➤",
     summary:
-      "Voyage planning is not built in this build — there are no routes, waypoints, tracks or passage tools yet. The chart stays read-only.",
+      "Passage planning: the voyage list, the ordered waypoint editor with derived course, distance, elapsed time and ETA, and the route overlay on the chart.",
   },
   {
     id: "hydro-met",
@@ -620,7 +622,7 @@ export function SetupDrawer({
       </div>
     );
   } else if (activeModule.id === "voyage-planning") {
-    body = <SetupPlaceholderSection headline="Not built yet" detail={activeModule.summary} />;
+    body = <SetupVoyageSection />;
   } else if (activeModule.id === "hydro-met") {
     body = <SetupTidesCurrentsSection {...tides} />;
   } else if (activeModule.id === "vessel-resources") {
