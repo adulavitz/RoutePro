@@ -426,7 +426,7 @@ export function ChartView({
   const chartMenuActionsRef = useRef<ChartMenuActions | null>(null);
   /** The Combined VRM/EBL session state (provider mounted once in App) + stable action bag. */
   const vrmEbl = useVrmEbl();
-  const vrmEblStateRef = useRef(vrmEbl.state);
+  const vrmEblGetStateRef = useRef(vrmEbl.getState);
   const vrmEblActionsRef = useRef(vrmEbl.actions);
   /** The Range & Bearing / Polyline tool controller (created beside the map, disposed with it). */
   const measureOverlayRef = useRef<MeasureOverlay | null>(null);
@@ -442,7 +442,7 @@ export function ChartView({
   const [measureSummary, setMeasureSummary] = useState<MeasureSummary>(EMPTY_MEASURE_SUMMARY);
   useLayoutEffect(() => {
     contextMenuRef.current = contextMenu;
-    vrmEblStateRef.current = vrmEbl.state;
+    vrmEblGetStateRef.current = vrmEbl.getState;
     vrmEblActionsRef.current = vrmEbl.actions;
     chartMenuActionsRef.current = {
       zoomBy: (steps) => zoomBy(steps),
@@ -854,7 +854,7 @@ export function ChartView({
           dropped: result.dropped,
           hasActiveChart: statusRef.current.active !== null,
           measure: measureOverlayRef.current?.getSummary() ?? EMPTY_MEASURE_SUMMARY,
-          vrmEbl: vrmEblMenuState(vrmEblStateRef.current),
+          vrmEbl: vrmEblMenuState(vrmEblGetStateRef.current()),
           actions,
         }),
       });
@@ -900,7 +900,7 @@ export function ChartView({
       map,
       getPalette: () => readChartPalette(),
       getFrame: () => frameRef.current,
-      getState: () => vrmEblStateRef.current,
+      getState: () => vrmEblGetStateRef.current(),
       getUnit: () => unitsRef.current.distance,
       onCreate: (anchor) => vrmEblActionsRef.current.create(anchor),
       onUpdate: (id, patch) => vrmEblActionsRef.current.update(id, patch),

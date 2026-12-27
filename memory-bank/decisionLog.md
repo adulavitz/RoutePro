@@ -4857,3 +4857,35 @@
 - **Not re-run:** live `npm run tauri:dev` visual pass (VRM/EBL handles, panel drag/clamp, pill
   focus/close, cap eviction, Day/Dusk/Night, Escape ladder, Slice 1 review fixes) and
   `npm run tauri build` — both remain owed.
+
+## [2026-12-26] VRM/EBL Focus-Loss Fix — Layer Reinstall Gate and Authoritative Snapshot
+
+- **Root cause:** `vrmEblOverlay.installLayers()` returned early when `map.isStyleLoaded()` was
+  false. MapLibre's `Map.isStyleLoaded()` delegates to `Style.loaded()`, which also requires every
+  tile manager (and in-view tiles) to be loaded; it is false during `style.load` and while chart
+  tiles load. So after a style rebuild (or a focus-refresh window) the `routepro-vrm-ebl` source
+  and four layers were never re-created and `setData` was skipped, while the provider-driven DOM
+  panels/handles stayed visible. A partial layer re-add would also put the 6 px casing halo above
+  the line and hide it.
+- **Decision:** the overlay now tracks `styleReady` (set by `style.load`, with a one-time
+  `map.getStyle()` probe if the listener attached after the initial load) and never consults
+  `map.isStyleLoaded()`. If any of the four layers is missing, all existing VRM/EBL layers are
+  removed and the group is re-created in paint order from the current palette. A deferred install
+  sets `dataPending`; map `idle` retries it, window `focus` re-renders the overlay, and window
+  `blur` cancels any in-flight drag so no live patch is left behind. `pushData` refuses an empty
+  FeatureCollection while provider instances exist.
+- **Decision:** `VrmEblProvider` now publishes a synchronous `getState()` (its ref) and `ChartView`
+  passes that to the overlay controller and context menu instead of the post-render state ref — a
+  focus/create/clear transition cannot hand the controller a stale or empty snapshot between React
+  commits. The active opacity expressions use `["boolean", ["get", "active"], false]` with visible
+  fallbacks (0.95/0.55 line, 1/0.7 anchor).
+- **Verification:** `check:telemetry` gains the focus-flip feature-integrity unit checks (same
+  count/kinds/geometry, only `active` flips; cleared focus keeps all features) and source
+  regressions (no `map.isStyleLoaded()`, whole-group reinstall, idle/focus/blur repair, empty
+  guard, boolean expressions, provider getter wiring). `npx tsc --noEmit` 0; `check:tokens` 210/4;
+  `check:settings` 7; `check:telemetry` OK; `check:menu` 666; `check:view` 436; `check:display` 394;
+  `check:palette` / `check:catalog` / `check:symbols` OK; `cargo test --lib` 273 passed / 0 failed /
+  2 ignored; `cargo check --all-targets` 0 warnings; `npm run build` exit 0 (197 modules, CSS
+  127.23 kB, JS 1,687.18 kB); `git diff --check` clean. `src-tauri/Cargo.toml` untouched.
+- **Not re-run:** live `npm run tauri:dev` confirmation of the focus-loss scenario and
+  `npm run tauri build` — both remain owed.

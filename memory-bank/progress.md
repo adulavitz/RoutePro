@@ -3575,3 +3575,30 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run (owed):** live `npm run tauri:dev` visual pass (VRM/EBL handles, panel drag/clamp, pill
   focus/close, cap eviction, Day/Dusk/Night, Escape ladder, Slice 1 review fixes) and
   `npm run tauri build`.
+
+## Fix — VRM/EBL Focus-Loss Layer Disappearance (2026-12-26, on `1797d7b`)
+
+- [x] **Root cause:** `installLayers()` gated on `map.isStyleLoaded()`, which MapLibre reports false
+      while any source/tile is loading (and inside `style.load`), so `style.load` reinstalls and
+      focus-refresh `setData` quietly returned without re-creating `routepro-vrm-ebl` layers/data —
+      the DOM handles/panel (provider state) stayed visible while the ring/bearing lines vanished.
+      A partial re-add could also place the casing above the line and occlude it.
+- [x] **Fix (`src/vrmEblOverlay.ts`):** `styleReady` flag + one lazy `map.getStyle()` probe; whole
+      four-layer group re-created in order when any layer is missing; `dataPending` + `idle` retry;
+      window `focus` repair and `blur` drag cancel; empty-FeatureCollection guard while instances
+      exist; boolean-coerced active expressions with safe 0.55/0.7 fallbacks.
+- [x] **Authoritative snapshot (`src/vrmEblProvider.tsx`, `src/components/ChartView.tsx`):**
+      provider exposes synchronous `getState()` (ref) and `ChartView` passes it to the overlay and
+      context menu instead of the post-render ref, so focus/create/clear transitions cannot emit a
+      stale or empty snapshot.
+- [x] **Regression gate (`check:telemetry`):** focus-flip feature integrity (same count/kinds/
+      geometry, only `active` flips; null focus keeps all features) and source assertions (no
+      `map.isStyleLoaded()` gate, group reinstall, idle/focus/blur repair, empty guard, boolean
+      expressions, provider getter wiring).
+- **Verified gates (2026-12-26):** `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 7;
+  `check:telemetry` OK; `check:menu` 666; `check:view` 436; `check:display` 394; `check:palette` /
+  `check:catalog` / `check:symbols` OK; `cargo test --lib` 273 passed / 0 failed / 2 ignored;
+  `cargo check --all-targets` 0 warnings; `npm run build` exit 0 (197 modules, CSS 127.23 kB, JS
+  1,687.18 kB); `git diff --check` clean. `src-tauri/Cargo.toml` untouched.
+- **Not run (owed):** live `npm run tauri:dev` confirmation of the focus-loss scenario and
+  `npm run tauri build`.

@@ -1,7 +1,26 @@
 # Active Context
 
 ## Current Focus
-- **HEAD — Combined VRM/EBL tool (Slice 2) + seven Slice 1 review fixes (2026-12-26).**
+- **HEAD — VRM/EBL focus-loss fix: layer reinstall no longer gated on `map.isStyleLoaded()` (2026-12-26).**
+  Root cause: `vrmEblOverlay.installLayers()` returned early when `map.isStyleLoaded()` was false.
+  MapLibre reports that false while any source/tile is loading — including inside `style.load` —
+  so after a style rebuild (or during a focus-refresh window) the four `routepro-vrm-ebl` layers
+  were never re-created and `setData` was skipped, while the provider-backed DOM panels/handles
+  stayed visible. Fix: install keyed on a `styleReady` flag set by `style.load` (one lazy
+  `map.getStyle()` probe if the listener attached late), whole four-layer group re-created in paint
+  order when any layer is missing (so casing is never re-added above the line), `dataPending` +
+  `idle` retry, window `focus` repair / `blur` drag cancel, authoritative provider `getState()`
+  read by `ChartView` (no stale ref snapshot), empty-collection guard while instances exist, and
+  boolean-coerced opacity expressions (`["boolean", ["get", "active"], false]`, 0.95/0.55 line,
+  1/0.7 anchor). Regression checks added to `check:telemetry` (no `map.isStyleLoaded()` gate,
+  whole-group reinstall, repair/guard wiring, focus-flip pure feature integrity). Gates:
+  `tsc` 0; `check:tokens` 210/4; `check:settings` 7; `check:telemetry` OK; `check:menu` 666;
+  `check:view` 436; `check:display` 394; `check:palette` / `check:catalog` / `check:symbols` OK;
+  `cargo test --lib` 273 passed / 0 failed / 2 ignored; `cargo check --all-targets` 0 warnings;
+  `npm run build` exit 0 (197 modules, CSS 127.23 kB, JS 1,687.18 kB); `git diff --check` clean.
+  `src-tauri/Cargo.toml` untouched and excluded from the commit. Owed: live `npm run tauri:dev`
+  confirmation of the focus-loss scenario + `npm run tauri build`.
+- **HEAD `1797d7b` — Combined VRM/EBL tool (Slice 2) + seven Slice 1 review fixes (2026-12-26).**
   New pure `src/vrmEbl.ts` (spherical `destinationPoint`, 72-segment closed ring, handle points,
   `VrmEblInstance`/state helpers with stable non-reused ordinals, newest-first
   `enforceVrmEblMaxCount`, readouts via `units_distance`, GeoJSON FeatureCollection,

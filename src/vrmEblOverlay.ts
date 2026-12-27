@@ -99,8 +99,11 @@ function vrmEblSourceSpec(): SourceSpecification {
 /** The four layers, painted from existing chart-chrome tokens (zero new tokens). */
 export function vrmEblLayers(palette: ChartPalette): LayerSpecification[] {
   const halo = haloFor(palette);
-  const lineOpacity = ["case", ["==", ["get", "active"], true], 0.95, 0.45];
-  const anchorOpacity = ["case", ["==", ["get", "active"], true], 1, 0.55];
+  // `boolean` coerces a missing or non-boolean `active` to false, so a focus change can only dim
+  // the line (0.55) — never drop it to zero.
+  const activeFlag = ["boolean", ["get", "active"], false];
+  const lineOpacity = ["case", activeFlag, 0.95, 0.55];
+  const anchorOpacity = ["case", activeFlag, 1, 0.7];
   return [
     {
       id: "vrm-ebl-line-casing",
@@ -200,6 +203,10 @@ export function createVrmEblOverlay(options: VrmEblOverlayOptions): VrmEblOverla
   let live: { readonly id: string; readonly patch: VrmEblPatch } | null = null;
   let drag: DragState | null = null;
   const panelPositions = new Map<string, { x: number; y: number }>();
+  /** True once a style.load has fired; addLayer is legal from then on even while tiles load. */
+  let styleReady = false;
+  /** Set when an install/data wait was deferred (style not loaded yet) so idle can retry it. */
+  let dataPending = false;
 
   function syncInteractionState(): void {
     if (getState().placementArmed) {
@@ -209,22 +216,68 @@ export function createVrmEblOverlay(options: VrmEblOverlayOptions): VrmEblOverla
     releaseMapChrome(map, "vrm-ebl");
   }
 
-  function installLayers(): boolean {
-    if (!map.isStyleLoaded()) return false;
-    const sourceReady = Boolean(map.getSource(VRM_EBL_SOURCE_ID));
-    if (sourceReady && VRM_EBL_LAYER_IDS.every((id) => map.getLayer(id))) return true;
-    if (!sourceReady) map.addSource(VRM_EBL_SOURCE_ID, vrmEblSourceSpec());
-    for (const layer of vrmEblLayers(getPalette())) {
-      if (!map.getLayer(layer.id)) map.addLayer(layer);
+  function layersReady(): boolean {
+    try {
+      return (
+        Boolean(map.getSource(VRM_EBL_SOURCE_ID)) &&
+        VRM_EBL_LAYER_IDS.every((id) => Boolean(map.getLayer(id)))
+      );
+    } catch (err: unknown) {
+      logDebug(`[vrm-ebl] layer probe skipped: ${describeThrowable(err)}`);
+      return false;
     }
-    return true;
+  }
+
+  /**
+   * Ensures the source and the four layers exist.  `map.isStyleLoaded()` is deliberately NOT used:
+   * MapLibre reports it false while any source/tile is still loading, including inside the
+   * `style.load` event, which skipped the re-install after a style rebuild and left the ring/bearing
+   * lines missing.  `styleReady` flips on `style.load`; a failed add is caught and retried on idle.
+   * If any layer is missing, the whole four-layer group is re-created in paint order — adding only
+   * the casing back would put its 6 px halo above the line and hide it.
+   */
+  function installLayers(): boolean {
+    if (!styleReady) {
+      // `style.load` can fire before the controller's listener attaches; probe once until loaded.
+      if (!map.getStyle()) return false;
+      styleReady = true;
+    }
+    try {
+      const sourceReady = Boolean(map.getSource(VRM_EBL_SOURCE_ID));
+      if (sourceReady && VRM_EBL_LAYER_IDS.every((id) => Boolean(map.getLayer(id)))) {
+        return true;
+      }
+      if (!sourceReady) map.addSource(VRM_EBL_SOURCE_ID, vrmEblSourceSpec());
+      for (const id of [...VRM_EBL_LAYER_IDS].reverse()) {
+        if (map.getLayer(id)) map.removeLayer(id);
+      }
+      for (const layer of vrmEblLayers(getPalette())) {
+        map.addLayer(layer);
+      }
+      return true;
+    } catch (err: unknown) {
+      logDebug(`[vrm-ebl] layer install deferred: ${describeThrowable(err)}`);
+      return false;
+    }
   }
 
   function pushData(state: VrmEblState): void {
-    if (!installLayers()) return;
+    if (!installLayers()) {
+      dataPending = true;
+      return;
+    }
     const source = map.getSource(VRM_EBL_SOURCE_ID) as GeoJSONSource | undefined;
-    if (!source) return;
+    if (!source) {
+      dataPending = true;
+      return;
+    }
     const collection = vrmEblFeatureCollection(state);
+    // Never let an empty/stale snapshot clobber the source while the provider still owns instances.
+    if (state.instances.length > 0 && collection.features.length === 0) {
+      logWarn("[vrm-ebl] refused an empty feature collection while instances exist");
+      return;
+    }
+    dataPending = false;
     void source
       .setData(collection as unknown as Parameters<GeoJSONSource["setData"]>[0])
       .catch((err: unknown) => {
@@ -475,10 +528,30 @@ export function createVrmEblOverlay(options: VrmEblOverlayOptions): VrmEblOverla
   };
 
   const onStyleLoad = (): void => {
+    styleReady = true;
     const state = getState();
     if (!state.placementArmed && state.instances.length === 0) return;
     installLayers();
     scheduleRender();
+  };
+
+  const onIdle = (): void => {
+    const state = getState();
+    if (state.instances.length === 0 && !state.placementArmed) return;
+    // Self-heal a deferred install (style was still loading) or a partially missing layer group.
+    if (dataPending || !layersReady()) scheduleRender();
+  };
+
+  const onWindowFocus = (): void => {
+    const state = getState();
+    if (state.instances.length === 0 && !state.placementArmed) return;
+    scheduleRender();
+  };
+
+  const onWindowBlur = (): void => {
+    // A window focus loss can swallow pointerup; finish the drag cleanly instead of leaving a live
+    // patch (or stuck drag) behind.
+    if (drag) cancelDrag();
   };
 
   const onMove = (): void => {
@@ -532,9 +605,12 @@ export function createVrmEblOverlay(options: VrmEblOverlayOptions): VrmEblOverla
   map.on("mousemove", onMouseMove);
   map.on("click", onClick);
   map.on("style.load", onStyleLoad);
+  map.on("idle", onIdle);
   map.on("move", onMove);
   map.on("resize", onResize);
   window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("focus", onWindowFocus);
+  window.addEventListener("blur", onWindowBlur);
 
   return {
     refresh(): void {
@@ -557,9 +633,12 @@ export function createVrmEblOverlay(options: VrmEblOverlayOptions): VrmEblOverla
       map.off("mousemove", onMouseMove);
       map.off("click", onClick);
       map.off("style.load", onStyleLoad);
+      map.off("idle", onIdle);
       map.off("move", onMove);
       map.off("resize", onResize);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("focus", onWindowFocus);
+      window.removeEventListener("blur", onWindowBlur);
       releaseMapChrome(map, "vrm-ebl");
     },
     isConsumingClicks(): boolean {

@@ -52,6 +52,8 @@ export interface VrmEblActions {
 export interface VrmEblContextValue {
   readonly state: VrmEblState;
   readonly actions: VrmEblActions;
+  /** Synchronous authoritative snapshot (the provider's ref), safe to read between React commits. */
+  getState(): VrmEblState;
 }
 
 const VrmEblContext = createContext<VrmEblContextValue | null>(null);
@@ -102,7 +104,10 @@ export function VrmEblProvider({ maxCount, children }: VrmEblProviderProps) {
     apply(next);
   }, [maxCount, apply]);
 
-  const value = useMemo<VrmEblContextValue>(() => ({ state, actions }), [state, actions]);
+  const value = useMemo<VrmEblContextValue>(
+    () => ({ state, actions, getState: () => stateRef.current }),
+    [state, actions],
+  );
 
   return <VrmEblContext.Provider value={value}>{children}</VrmEblContext.Provider>;
 }

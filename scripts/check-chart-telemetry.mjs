@@ -2919,6 +2919,47 @@ for (const needle of [
   if (isToolOverlaySourceId("chart") || isToolOverlaySourceId("chart-coverage")) {
     fail("isToolOverlaySourceId must leave chart sources alone");
   }
+
+  // Focus flip regression: changing activeId (or clearing it) must never remove or move the
+  // ring/bearing/anchor features; only the `active` flag flips.
+  const beforeFlip = vrmEblFeatureCollection(focused);
+  const afterFlip = vrmEblFeatureCollection(setActiveVrmEbl(focused, "v2"));
+  const noFocus = vrmEblFeatureCollection(setActiveVrmEbl(focused, null));
+  const summarize = (collection) =>
+    collection.features.map(
+      (feature) =>
+        `${feature.properties.kind}:${feature.properties.instanceId}:${JSON.stringify(feature.geometry.coordinates)}`,
+    );
+  if (
+    beforeFlip.features.length !== 6 ||
+    afterFlip.features.length !== beforeFlip.features.length ||
+    noFocus.features.length !== beforeFlip.features.length
+  ) {
+    fail("a focus flip or cleared focus must keep every ring/bearing/anchor feature");
+  }
+  if (JSON.stringify(summarize(afterFlip)) !== JSON.stringify(summarize(beforeFlip))) {
+    fail("a focus flip must not alter any VRM/EBL feature geometry or kind");
+  }
+  if (JSON.stringify(summarize(noFocus)) !== JSON.stringify(summarize(beforeFlip))) {
+    fail("clearing activeId must not alter VRM/EBL geometry");
+  }
+  const flippedRing = afterFlip.features.find(
+    (feature) => feature.properties.kind === "ring" && feature.properties.instanceId === "v1",
+  );
+  if (flippedRing.properties.active !== false) {
+    fail("the previously focused instance flips to active: false after a focus change");
+  }
+  const flippedRingBearing = afterFlip.features.find(
+    (feature) => feature.properties.kind === "bearing" && feature.properties.instanceId === "v2",
+  );
+  if (flippedRingBearing.properties.active !== true) {
+    fail("the newly focused instance flips to active: true");
+  }
+  for (const feature of noFocus.features) {
+    if (feature.properties.active !== false) {
+      fail("every feature is inactive when activeId is null");
+    }
+  }
 }
 
 {
@@ -2963,10 +3004,28 @@ for (const needle of [
     "beginPanelDrag",
     "withVrmEblPatch",
     ".setData(",
+    '["boolean", ["get", "active"], false]',
+    '"case", activeFlag, 0.95, 0.55',
+    '"case", activeFlag, 1, 0.7',
+    "line-dasharray",
+    "styleReady",
+    "map.getStyle()",
+    "layersReady()",
+    "dataPending",
+    "refused an empty feature collection while instances exist",
+    "[...VRM_EBL_LAYER_IDS].reverse()",
+    'map.on("idle", onIdle)',
+    'window.addEventListener("focus", onWindowFocus)',
+    'window.addEventListener("blur", onWindowBlur)',
   ]) {
     if (!vrmOverlaySource.includes(needle)) {
       fail(`vrmEblOverlay.ts must provide ${needle}`);
     }
+  }
+  if (vrmOverlaySource.includes("map.isStyleLoaded()")) {
+    fail(
+      "vrmEblOverlay.ts must not gate layer installs on map.isStyleLoaded() — MapLibre reports it false while tiles load, which skipped style.load re-install",
+    );
   }
   if (vrmOverlaySource.includes("queryRenderedFeatures")) {
     fail("vrmEblOverlay.ts must not query features — ChartView keeps the single query");
@@ -2989,7 +3048,14 @@ for (const needle of [
     }
   }
   const providerSource = read(path.join(REPO_ROOT, "src", "vrmEblProvider.tsx"));
-  for (const needle of ["enforceVrmEblMaxCount", "vrmEblLabel", "newest first", "VrmEblProvider", "useVrmEbl"]) {
+  for (const needle of [
+    "enforceVrmEblMaxCount",
+    "vrmEblLabel",
+    "newest first",
+    "VrmEblProvider",
+    "useVrmEbl",
+    "getState: () => stateRef.current",
+  ]) {
     if (!providerSource.includes(needle)) fail(`vrmEblProvider.tsx must provide ${needle}`);
   }
   const appSource = read(APP_TSX);
@@ -3029,7 +3095,8 @@ for (const needle of [
     "createVrmEblOverlay(",
     "<VrmEblLayer",
     "vrmEblOverlayRef.current?.refresh();",
-    "vrmEblMenuState(vrmEblStateRef.current)",
+    "vrmEbl: vrmEblMenuState(vrmEblGetStateRef.current())",
+    "getState: () => vrmEblGetStateRef.current()",
     "vrmEblOverlayRef.current?.isConsumingClicks()",
     "vrmEblOverlayRef.current?.dispose();",
   ]) {
