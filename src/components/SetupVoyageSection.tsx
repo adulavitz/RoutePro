@@ -1,66 +1,55 @@
 /**
- * SetupVoyageSection.tsx — the `Voyage Planning` drawer module: the voyage list and the Route
- * Setup / Editor for the selected voyage's ordered waypoints.
+ * SetupVoyageSection.tsx — the drawer's route editor: the route list and the Route Setup /
+ * waypoint editor for the selected route's ordered waypoints (V013).
  *
  * Everything here composes the approved primitives only (`Button`, `Input`, `Card`, `Badge`,
  * `Toast`, `Spinner`) and the `ui-*` layout classes; no data access lives in the view (Rules 1/2/
- * 11) — the `VoyageProvider` (mounted in `App.tsx`) owns the list, the selected detail and the
- * waypoint draft, and every write goes through the guarded door (`src/voyageApi.ts`).
+ * 11) — the `RouteProvider` (mounted in `App.tsx`) owns the list, the selected detail and the
+ * waypoint draft, and every write goes through the guarded door (`src/routeApi.ts`).
  *
  * The derived leg figures (course, leg distance, cumulative distance, elapsed time, ETA) are the
- * pure `voyageLegs` maths from `src/voyage.ts`, computed with the voyage's own stored
+ * pure `routeLegs` maths from `src/route.ts`, computed with the route's own stored
  * `default_calc_method` and never stored (Rule 11).  A per-leg override reset is a pure helper
  * (`resetWaypointOverrides`) applied to the draft; Save submits the whole draft through
- * `voyage_waypoints_replace`, so `seq_order` stays the row order and the stored rows are read back.
+ * `route_waypoints_replace`, so `seq_order` stays the row order and the stored rows are read back.
  */
 import { useMemo, useState } from "react";
 
 import { formatEpochSecs } from "../format";
-import type { VoyageDraft } from "../types";
+import type { RouteDraft } from "../types";
 import {
-  formatVoyageCourse,
-  formatVoyageDistance,
-  formatVoyageElapsed,
-  validateVoyageWaypoints,
-  voyageLegs,
+  formatRouteCourse,
+  formatRouteDistance,
+  formatRouteElapsed,
+  validateRouteWaypoints,
   waypointHasOverride,
-} from "../voyage";
-import { useVoyage } from "../voyageProvider";
+} from "../route";
+import { routeLegs } from "../route";
+import { useRoute } from "../routeProvider";
 import { Badge, Button, Card, CardBody, CardHeader, Input, Spinner, Toast } from "./ui";
 
-/** The blank shape a new voyage is created from (V012 defaults; nothing is invented). */
-const NEW_VOYAGE_DRAFT: VoyageDraft = {
+/** The blank shape a new route is created from (schema defaults; nothing is invented). */
+const NEW_ROUTE_DRAFT: RouteDraft = {
   name: "",
-  vessel_id: null,
-  departure_port: "",
-  destination_port: "",
-  planned_etd_epoch_secs: 0,
-  planned_speed_kn: null,
-  status: "draft",
-  notes: "",
   default_calc_method: "mercator",
   default_wp_symbol: "",
+  planned_speed_kn: null,
   departure_tz: "",
-  arrival_tz: "",
-  fore_draft_m: null,
-  aft_draft_m: null,
-  mean_draft_m: null,
-  lightest_draft_m: null,
+  is_template: false,
+  notes: "",
 };
 
 /** The leg into waypoint `index` (legs[i] spans waypoint i → i+1), or `null` for the first row. */
-function legInto(plan: ReturnType<typeof voyageLegs> | null, index: number) {
+function legInto(plan: ReturnType<typeof routeLegs> | null, index: number) {
   if (!plan || index === 0) return null;
   return plan.legs[index - 1] ?? null;
 }
 
 export function SetupVoyageSection() {
-  const voyage = useVoyage();
-  const { voyages, loadingList, selectedId, detail, loadingDetail, waypoints, dirty } = voyage;
+  const route = useRoute();
+  const { routes, loadingList, selectedId, detail, loadingDetail, waypoints, dirty } = route;
 
   const [name, setName] = useState("");
-  const [fromPort, setFromPort] = useState("");
-  const [toPort, setToPort] = useState("");
   const [createFailure, setCreateFailure] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [newLat, setNewLat] = useState("");
@@ -73,29 +62,28 @@ export function SetupVoyageSection() {
   const plan = useMemo(
     () =>
       detail
-        ? voyageLegs(
-            detail.voyage,
+        ? routeLegs(
+            detail.route,
             waypoints.map((row, index) => ({ ...row, seq_order: index })),
           )
         : null,
     [detail, waypoints],
   );
-  const validation = useMemo(() => validateVoyageWaypoints(waypoints), [waypoints]);
+  const validation = useMemo(() => validateRouteWaypoints(waypoints), [waypoints]);
   const anyOverride = waypoints.some((row) => waypointHasOverride(row));
 
   async function onCreate() {
     setCreateFailure(null);
     setBusy(true);
-    const outcome = await voyage.create({ ...NEW_VOYAGE_DRAFT, name, departure_port: fromPort, destination_port: toPort });
+    const outcome = await route.create({ ...NEW_ROUTE_DRAFT, name });
     setBusy(false);
     if (!outcome.value) {
-      setCreateFailure(outcome.failure ?? "the voyage could not be created");
+      setCreateFailure(outcome.failure ?? "the route could not be created");
       return;
     }
     setName("");
-    setFromPort("");
-    setToPort("");
   }
+
 
   function onAddWaypoint() {
     setAddFailure(null);
@@ -111,7 +99,7 @@ export function SetupVoyageSection() {
       setAddFailure("the leg speed must be a number or left blank");
       return;
     }
-    voyage.setWaypoints([
+    route.setWaypoints([
       ...waypoints,
       {
         name: newName.trim(),
@@ -123,6 +111,7 @@ export function SetupVoyageSection() {
         xtd_stbd_nm: null,
         chart_ref: "",
         notes: "",
+        radius_circle: false,
       },
     ]);
     setNewName("");
@@ -134,41 +123,40 @@ export function SetupVoyageSection() {
   async function onSave() {
     setSaveFailure(null);
     setBusy(true);
-    const outcome = await voyage.save();
+    const outcome = await route.save();
     setBusy(false);
     if (!outcome.value) setSaveFailure(outcome.failure ?? "the waypoints could not be saved");
   }
 
   return (
     <div className="ui-stack">
-      {voyage.error ? (
-        <Toast variant="danger" title="Voyage problem" onDismiss={voyage.dismissError}>
-          {voyage.error}
+      {route.error ? (
+        <Toast variant="danger" title="Route problem" onDismiss={route.dismissError}>
+          {route.error}
         </Toast>
       ) : null}
 
       <Card variant="surface" padding="md">
-        <CardHeader title="Voyages" />
+        <CardHeader title="Routes" />
         <CardBody>
           <div className="ui-stack ui-stack--tight">
             {loadingList ? (
-              <Spinner label="Reading the voyage list" />
-            ) : voyages.length === 0 ? (
-              <p className="ui-hint">No voyages saved yet — create one below.</p>
+              <Spinner label="Reading the route list" />
+            ) : routes.length === 0 ? (
+              <p className="ui-hint">No routes saved yet — create one below.</p>
             ) : (
-              voyages.map((summary) => (
+              routes.map((summary) => (
                 <div key={summary.id} className="ui-cluster">
                   <Button
                     variant={selectedId === summary.id ? "secondary" : "ghost"}
                     size="sm"
                     aria-current={selectedId === summary.id ? "page" : undefined}
-                    onClick={() => void voyage.select(summary.id)}
+                    onClick={() => void route.select(summary.id)}
                   >
                     {summary.name}
                   </Button>
-                  <Badge variant="neutral">{summary.status}</Badge>
+                  {summary.is_template ? <Badge variant="info">template</Badge> : null}
                   <span className="ui-hint">
-                    {summary.departure_port || "—"} → {summary.destination_port || "—"} ·{" "}
                     {summary.waypoint_count} waypoint
                     {summary.waypoint_count === 1 ? "" : "s"} ·{" "}
                     {formatEpochSecs(summary.updated_epoch_secs)}
@@ -181,32 +169,22 @@ export function SetupVoyageSection() {
       </Card>
 
       <Card variant="sunken" padding="md">
-        <CardHeader title="New voyage" />
+        <CardHeader title="New route" />
         <CardBody>
           <div className="ui-stack ui-stack--tight">
             <Input label="Name" value={name} onChange={(event) => setName(event.target.value)} />
-            <Input
-              label="Departure port"
-              value={fromPort}
-              onChange={(event) => setFromPort(event.target.value)}
-            />
-            <Input
-              label="Destination port"
-              value={toPort}
-              onChange={(event) => setToPort(event.target.value)}
-            />
             {createFailure ? <p className="ui-hint ui-text--danger">{createFailure}</p> : null}
             <div className="ui-cluster">
               <Button
                 variant="primary"
                 size="sm"
                 aria-disabled={busy || name.trim() === "" ? "true" : undefined}
-                title={name.trim() === "" ? "A voyage needs a name" : undefined}
+                title={name.trim() === "" ? "A route needs a name" : undefined}
                 onClick={() => {
                   if (!busy && name.trim() !== "") void onCreate();
                 }}
               >
-                Create voyage
+                Create route
               </Button>
             </div>
           </div>
@@ -215,28 +193,22 @@ export function SetupVoyageSection() {
 
       {selectedId !== null ? (
         <Card variant="surface" padding="md">
-          <CardHeader title={detail ? detail.voyage.name : "Selected voyage"} />
+          <CardHeader title={detail ? detail.route.name : "Selected route"} />
           <CardBody>
             {loadingDetail ? (
-              <Spinner label="Reading the voyage" />
+              <Spinner label="Reading the route" />
             ) : detail ? (
               <div className="ui-stack ui-stack--tight">
                 <div className="ui-defrow">
-                  <span className="ui-defrow__label">Route</span>
-                  <span className="ui-defrow__value">
-                    {detail.voyage.departure_port || "—"} → {detail.voyage.destination_port || "—"}
-                  </span>
-                </div>
-                <div className="ui-defrow">
                   <span className="ui-defrow__label">Calculation</span>
-                  <span className="ui-defrow__value">{detail.voyage.default_calc_method}</span>
+                  <span className="ui-defrow__value">{detail.route.default_calc_method}</span>
                 </div>
                 <div className="ui-defrow">
                   <span className="ui-defrow__label">Planned speed</span>
                   <span className="ui-defrow__value">
-                    {detail.voyage.planned_speed_kn === null
+                    {detail.route.planned_speed_kn === null
                       ? "—"
-                      : `${detail.voyage.planned_speed_kn} kn`}
+                      : `${detail.route.planned_speed_kn} kn`}
                   </span>
                 </div>
 
@@ -254,7 +226,7 @@ export function SetupVoyageSection() {
                             {waypoint.name || "—"} {waypoint.lat.toFixed(4)},{" "}
                             {waypoint.lon.toFixed(4)}
                             {leg
-                              ? ` · ${formatVoyageCourse(leg.courseDeg)} · ${formatVoyageDistance(leg.distanceNm)} · ${formatVoyageElapsed(leg.elapsedHours)}`
+                              ? ` · ${formatRouteCourse(leg.courseDeg)} · ${formatRouteDistance(leg.distanceNm)} · ${formatRouteElapsed(leg.elapsedHours)}`
                               : ""}
                           </span>
                           <Button
@@ -267,7 +239,7 @@ export function SetupVoyageSection() {
                                 : "No override on this waypoint"
                             }
                             onClick={() => {
-                              if (overridden) voyage.resetOverrides([index]);
+                              if (overridden) route.resetOverrides([index]);
                             }}
                           >
                             Reset overrides
@@ -276,7 +248,7 @@ export function SetupVoyageSection() {
                             variant="ghost"
                             size="sm"
                             onClick={() =>
-                              voyage.setWaypoints(waypoints.filter((_, row) => row !== index))
+                              route.setWaypoints(waypoints.filter((_, row) => row !== index))
                             }
                           >
                             Remove
@@ -287,8 +259,8 @@ export function SetupVoyageSection() {
                     <div className="ui-defrow">
                       <span className="ui-defrow__label">Total</span>
                       <span className="ui-defrow__value ui-mono">
-                        {formatVoyageDistance(plan?.totalNm ?? null)} ·{" "}
-                        {formatVoyageElapsed(plan?.totalHours ?? null)} · ETA{" "}
+                        {formatRouteDistance(plan?.totalNm ?? null)} ·{" "}
+                        {formatRouteElapsed(plan?.totalHours ?? null)} · ETA{" "}
                         {plan?.etaEpochSecs ? formatEpochSecs(plan.etaEpochSecs) : "—"}
                       </span>
                     </div>
@@ -337,7 +309,7 @@ export function SetupVoyageSection() {
                           : "No overrides on this route"
                       }
                       onClick={() => {
-                        if (anyOverride) voyage.resetOverrides("all");
+                        if (anyOverride) route.resetOverrides("all");
                       }}
                     >
                       Reset all overrides
@@ -374,23 +346,23 @@ export function SetupVoyageSection() {
                     aria-disabled={dirty ? undefined : "true"}
                     title={dirty ? undefined : "No changes to discard"}
                     onClick={() => {
-                      if (dirty) voyage.discard();
+                      if (dirty) route.discard();
                     }}
                   >
                     Discard
                   </Button>
-                  <Button variant="ghost" size="sm" onClick={() => void voyage.remove(detail.voyage.id)}>
-                    Delete voyage
+                  <Button variant="ghost" size="sm" onClick={() => void route.remove(detail.route.id)}>
+                    Delete route
                   </Button>
                 </div>
               </div>
             ) : (
-              <p className="ui-hint">This voyage could not be read.</p>
+              <p className="ui-hint">This route could not be read.</p>
             )}
           </CardBody>
         </Card>
       ) : (
-        <p className="ui-hint">Select a voyage above, or create one, to plan its waypoints.</p>
+        <p className="ui-hint">Select a route above, or create one, to plan its waypoints.</p>
       )}
     </div>
   );

@@ -31,6 +31,7 @@ mod pdf_classify;
 mod qr;
 mod report;
 mod report_api;
+mod route;
 mod settings;
 mod settings_window;
 mod units;
@@ -352,16 +353,26 @@ pub fn run() {
             // every save, broadcast as `vessel:changed` so no window keeps a stale copy.
             vessel::get_vessel_info,
             vessel::save_vessel_info,
-            // Voyage plans (src/voyage.rs, V011): the voyage record, its ordered waypoint list and
-            // the atomic whole-list replace that keeps `(voyage_id, seq_order)` deterministic.
-            // Derived values (course, distance, elapsed, ETA) are computed on the fly in
-            // `src/voyage.ts` and are never stored.
+            // Routes (src/route.rs, V013): the reusable planning product — defaults plus the
+            // ordered waypoint list, duplicable and flag-able as a template.  Waypoints are
+            // replaced whole in one transaction; a route a voyage uses cannot be deleted.
+            route::route_list,
+            route::route_get,
+            route::route_create,
+            route::route_update,
+            route::route_delete,
+            route::route_duplicate,
+            route::route_waypoints_replace,
+            // Voyages (src/voyage.rs, V013): the operational BRM dossier created from a route —
+            // it references the route (route-fingerprint notice when the route changes) and, on
+            // close, bakes a hardcopy audit PDF into the data root and archives the row.
             voyage::voyage_list,
             voyage::voyage_get,
             voyage::voyage_create,
             voyage::voyage_update,
             voyage::voyage_delete,
-            voyage::voyage_waypoints_replace,
+            voyage::voyage_acknowledge_route,
+            voyage::close_voyage,
             // Report generation (src/report_api.rs): a portrait or landscape layout from
             // `src-tauri/src/report.rs`, written by Rust into `<local data dir>/reports/`, with the
             // vessel's own fields in the header when one is recorded.

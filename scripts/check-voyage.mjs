@@ -56,6 +56,14 @@ import {
   waypointHasOverride,
   waypointInputFromRecord,
 } from "../src/voyage.ts";
+import {
+  WAYPOINT_SYMBOLS,
+  routeFingerprint,
+  routeReadiness,
+  routeSetupIssues,
+  routeVoyageGate,
+  validateRouteDraft,
+} from "../src/route.ts";
 import { VRM_EBL_SOURCE_ID, isToolOverlaySourceId } from "../src/vrmEbl.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -250,24 +258,6 @@ check(formatVoyageElapsed(0) === "0 m", "0 h prints 0 m");
 
 /* ------------------------------------------------------------- 4 — validation -- */
 
-const validDraft = {
-  name: "Passage one",
-  vessel_id: null,
-  departure_port: "Valletta",
-  destination_port: "Marsaxlokk",
-  planned_etd_epoch_secs: 1_800_000_000,
-  planned_speed_kn: 12,
-  status: "draft",
-  notes: "",
-  default_calc_method: "great_circle",
-  default_wp_symbol: "wp_circle",
-  departure_tz: "Europe/Malta",
-  arrival_tz: "Europe/Rome",
-  fore_draft_m: 5.2,
-  aft_draft_m: 5.6,
-  mean_draft_m: 5.4,
-  lightest_draft_m: 5.1,
-};
 const validWaypoint = {
   name: "WP1",
   lat: 35.9,
@@ -278,9 +268,39 @@ const validWaypoint = {
   xtd_stbd_nm: null,
   chart_ref: "",
   notes: "",
+  radius_circle: false,
+};
+
+/** A voyage dossier draft (V013 — the passage data; the route carries the geometry + defaults). */
+const validDraft = {
+  route_id: 1,
+  name: "Voyage one",
+  departure_port: "Valletta",
+  destination_port: "Marsaxlokk",
+  planned_etd_epoch_secs: 1_800_000_000,
+  planned_eta_epoch_secs: 1_800_003_600,
+  departure_tz: "Europe/Malta",
+  arrival_tz: "Europe/Rome",
+  fore_draft_m: 5.2,
+  aft_draft_m: 5.6,
+  mean_draft_m: 5.4,
+  lightest_draft_m: 5.1,
+  notes: "",
+};
+
+/** A route draft (V013 — the defaults; the waypoints are the ordered geometry). */
+const validRouteDraft = {
+  name: "Passage one",
+  default_calc_method: "great_circle",
+  default_wp_symbol: "wp_circle",
+  planned_speed_kn: 12,
+  departure_tz: "Europe/Malta",
+  is_template: false,
+  notes: "",
 };
 
 check(validateVoyageDraft(validDraft).length === 0, "a valid voyage draft produces no refusal");
+check(validateRouteDraft(validRouteDraft).length === 0, "a valid route draft produces no refusal");
 check(validateVoyageWaypoints([validWaypoint, validWaypoint]).length === 0, "valid waypoints produce no refusal");
 check(VOYAGE_STATUSES.join(",") === "draft,active,archived", "the status vocabulary stays draft/active/archived");
 
@@ -292,46 +312,13 @@ check(
   ),
   "an over-long port is refused by name",
 );
-check(
-  draftErrors({ status: "planned" }).some((m) => m.includes("status")),
-  "a status outside the vocabulary is refused",
-);
+check(draftErrors({ route_id: 0 }).some((m) => m.includes("needs a route")), "a voyage without a route is refused");
 check(
   draftErrors({ planned_etd_epoch_secs: 1_800_000_000_000 }).some((m) => m.includes("milliseconds")),
   "a millisecond-scale ETD is refused",
 );
 check(draftErrors({ planned_etd_epoch_secs: -5 }).some((m) => m.includes("ETD")), "a negative ETD is refused");
-check(draftErrors({ planned_speed_kn: 0 }).some((m) => m.includes("planned speed")), "a zero speed is refused");
-check(draftErrors({ planned_speed_kn: 61 }).some((m) => m.includes("planned speed")), "a 61 kn speed is refused");
-check(
-  draftErrors({ planned_speed_kn: Number.NaN }).some((m) => m.includes("planned speed")),
-  "a NaN speed is refused",
-);
-
-// V012 — the voyage-level defaults and expected drafts.
-check(
-  VOYAGE_CALC_METHODS.join(",") === "mercator,great_circle,composite_gc",
-  "the calc-method vocabulary stays mercator / great_circle / composite_gc",
-);
-check(
-  validateVoyageDraft({ ...validDraft, default_calc_method: "" }).length === 0,
-  "an absent calc method takes the schema default (mercator)",
-);
-check(
-  draftErrors({ default_calc_method: "rhumb" }).some((m) => m.includes("calculation method")),
-  "a calc method outside the vocabulary is refused",
-);
-check(
-  validateVoyageDraft({ ...validDraft, default_wp_symbol: "W".repeat(VOYAGE_MAX_SYMBOL_CHARS) })
-    .length === 0,
-  "a waypoint symbol at the field limit is accepted",
-);
-check(
-  draftErrors({ default_wp_symbol: "W".repeat(VOYAGE_MAX_SYMBOL_CHARS + 1) }).some((m) =>
-    m.includes("waypoint symbol"),
-  ),
-  "an over-long waypoint symbol is refused",
-);
+check(draftErrors({ planned_eta_epoch_secs: -5 }).some((m) => m.includes("ETA")), "a negative ETA is refused");
 check(
   draftErrors({ departure_tz: "Europe Malta" }).some((m) => m.includes("departure time zone")),
   "a time zone with a space is refused",
@@ -358,6 +345,43 @@ check(
   "an unrecorded draft stays null and valid (never a fabricated zero)",
 );
 
+// V013 — the route defaults.
+const routeErrors = (patch) => validateRouteDraft({ ...validRouteDraft, ...patch });
+check(
+  VOYAGE_CALC_METHODS.join(",") === "mercator,great_circle,composite_gc",
+  "the calc-method vocabulary stays mercator / great_circle / composite_gc",
+);
+check(
+  validateRouteDraft({ ...validRouteDraft, default_calc_method: "" }).length === 0,
+  "an absent calc method takes the schema default (mercator)",
+);
+check(
+  routeErrors({ default_calc_method: "rhumb" }).some((m) => m.includes("calculation method")),
+  "a calc method outside the vocabulary is refused",
+);
+check(
+  validateRouteDraft({ ...validRouteDraft, default_wp_symbol: "W".repeat(VOYAGE_MAX_SYMBOL_CHARS) })
+    .length === 0,
+  "a waypoint symbol at the field limit is accepted",
+);
+check(
+  routeErrors({ default_wp_symbol: "W".repeat(VOYAGE_MAX_SYMBOL_CHARS + 1) }).some((m) =>
+    m.includes("waypoint symbol"),
+  ),
+  "an over-long waypoint symbol is refused",
+);
+check(routeErrors({ name: "   " }).some((m) => m.includes("route name is required")), "a blank route name is refused");
+check(routeErrors({ planned_speed_kn: 0 }).some((m) => m.includes("planned speed")), "a zero route speed is refused");
+check(routeErrors({ planned_speed_kn: 61 }).some((m) => m.includes("planned speed")), "a 61 kn route speed is refused");
+check(
+  routeErrors({ planned_speed_kn: Number.NaN }).some((m) => m.includes("planned speed")),
+  "a NaN route speed is refused",
+);
+check(
+  routeErrors({ departure_tz: "Europe Malta" }).some((m) => m.includes("departure time zone")),
+  "a route time zone with a space is refused",
+);
+
 const waypointErrors = (patch) => validateVoyageWaypoints([{ ...validWaypoint, ...patch }]);
 check(
   waypointErrors({ lat: 91 })
@@ -379,6 +403,109 @@ check(
     m.includes("limit is 1000"),
   ),
   "a waypoint list past the cap is refused",
+);
+
+/* -------------------------------------------- 4b — gates and the fingerprint -- */
+
+check(
+  WAYPOINT_SYMBOLS.join(",") === "wp_circle,wp_triangle,wp_diamond,wp_cross",
+  "the waypoint-symbol vocabulary stays the four text glyphs",
+);
+const readyRoute = { ...validRouteDraft };
+const twoWaypoints = [validWaypoint, { ...validWaypoint, name: "WP2", lat: 36.1, lon: 14.7 }];
+check(routeSetupIssues(readyRoute).length === 0, "a complete route setup raises no issue");
+check(
+  routeSetupIssues({ ...readyRoute, planned_speed_kn: null }).some((m) => m.includes("planned speed")),
+  "an unstated planned speed is a setup issue",
+);
+check(
+  routeSetupIssues({ ...readyRoute, default_wp_symbol: "" }).some((m) => m.includes("waypoint symbol")),
+  "an unset waypoint symbol is a setup issue",
+);
+check(
+  routeSetupIssues({ ...readyRoute, default_wp_symbol: "s57-xyz" }).some((m) => m.includes("not one of")),
+  "a waypoint symbol outside the vocabulary is a setup issue",
+);
+check(
+  routeSetupIssues({ ...readyRoute, name: "  " }).some((m) => m.includes("name the route")),
+  "a nameless route setup is an issue",
+);
+check(
+  routeReadiness(readyRoute, twoWaypoints).ready &&
+    routeReadiness(readyRoute, twoWaypoints).reasons.length === 0,
+  "a complete route with two valid waypoints is ready",
+);
+check(
+  !routeReadiness(readyRoute, [validWaypoint]).ready &&
+    routeReadiness(readyRoute, [validWaypoint]).reasons.some((m) => m.includes("at least two")),
+  "a one-waypoint route is not ready",
+);
+check(
+  !routeReadiness(readyRoute, []).ready &&
+    routeReadiness(readyRoute, []).reasons.some((m) => m.includes("at least two")),
+  "a route with no waypoints is not ready",
+);
+check(
+  !routeReadiness({ ...readyRoute, name: " " }, twoWaypoints).ready,
+  "a route with a nameless setup is not ready",
+);
+
+const gateNone = routeVoyageGate([]);
+check(
+  !gateNone.allowed && gateNone.reason.includes("no route yet") && gateNone.readyRouteId === null,
+  "the voyage gate refuses with no routes and names Routes",
+);
+const gateReady = routeVoyageGate([
+  { id: 4, name: "Passage one", readiness: routeReadiness(readyRoute, twoWaypoints) },
+]);
+check(
+  gateReady.allowed && gateReady.readyRouteId === 4 && gateReady.reason === null,
+  "the voyage gate allows a ready route and preselects it",
+);
+const gateBlocked = routeVoyageGate([
+  { id: 4, name: "Passage one", readiness: routeReadiness(readyRoute, [validWaypoint]) },
+]);
+check(
+  !gateBlocked.allowed &&
+    gateBlocked.reason.includes("Passage one") &&
+    gateBlocked.reason.includes("at least two"),
+  "the voyage gate names the first route and its first reason",
+);
+
+// The shared golden fingerprint vector — the same value the Rust test asserts (b6ae79dd).
+const goldenRoute = {
+  name: "Passage one",
+  default_calc_method: "great_circle",
+  default_wp_symbol: "wp_circle",
+  planned_speed_kn: 12.5,
+  departure_tz: "Europe/Malta",
+};
+const goldenWaypoints = [
+  { ...validWaypoint, name: "Start", lat: 35.9, lon: 14.5, leg_speed_kn: 8 },
+  {
+    ...validWaypoint,
+    name: "End",
+    lat: 36.1,
+    lon: 14.7,
+    turn_radius_nm: 0.3,
+    xtd_port_nm: 1.5,
+    xtd_stbd_nm: 2,
+    chart_ref: "101",
+    radius_circle: true,
+  },
+];
+check(
+  routeFingerprint(goldenRoute, goldenWaypoints) === "b6ae79dd",
+  `routeFingerprint must match the shared golden vector (got ${routeFingerprint(goldenRoute, goldenWaypoints)})`,
+);
+check(
+  routeFingerprint({ ...goldenRoute, notes: "a longer note" }, goldenWaypoints) === "b6ae79dd",
+  "route notes are excluded from the fingerprint",
+);
+check(
+  routeFingerprint(goldenRoute, [{ ...goldenWaypoints[0], lat: 35.91 }, goldenWaypoints[1]]) !==
+    "b6ae79dd",
+  "moving a waypoint moves the fingerprint",
 );
 
 /* --------------------------------------------------------------- 5 — GeoJSON -- */
@@ -476,18 +603,81 @@ check(
   "db.rs must register V012",
 );
 
+// V013 — the Routes / Voyages split: routes + route_waypoints become the reusable planning
+// product, the re-homed voyages table is the dossier (route FK RESTRICT, fingerprint, audit PDF).
+const schemaV013 = read("src-tauri/migrations/V013__routes_and_voyages.sql");
+for (const needle of [
+  "CREATE TABLE routes",
+  "CREATE TABLE route_waypoints",
+  "REFERENCES routes(id) ON DELETE CASCADE",
+  "UNIQUE INDEX route_waypoints_order ON route_waypoints (route_id, seq_order)",
+  "CREATE TABLE voyages",
+  "route_id                INTEGER NOT NULL REFERENCES routes(id) ON DELETE RESTRICT",
+  "route_fingerprint       TEXT    NOT NULL DEFAULT ''",
+  "CHECK (status IN ('draft', 'active', 'archived'))",
+  "radius_circle  INTEGER NOT NULL DEFAULT 0 CHECK (radius_circle IN (0, 1))",
+  "CHECK (is_template IN (0, 1))",
+  "audit_pdf_relative_path TEXT    NOT NULL DEFAULT ''",
+  "audit_pdf_bytes         INTEGER NOT NULL DEFAULT 0 CHECK (audit_pdf_bytes >= 0)",
+  "audit_pdf_sha256        TEXT    NOT NULL DEFAULT ''",
+  "closed_epoch_secs       INTEGER NOT NULL DEFAULT 0",
+  "INSERT INTO routes",
+  "INSERT INTO route_waypoints",
+  "DROP TABLE voyage_waypoints",
+  "DROP TABLE voyages",
+]) {
+  check(schemaV013.includes(needle), `V013 must carry: ${needle}`);
+}
+const schemaV013Statements = schemaV013
+  .split(/\r?\n/)
+  .filter((line) => !line.trimStart().startsWith("--"))
+  .join("\n");
+// The dossier's `planned_eta_epoch_secs` is a PLANNED INPUT (the voyage's own ETA), so the derived
+// scan looks for the computed-figure words only.
+for (const derived of ["course", "distance", "elapsed", "cumulative"]) {
+  check(
+    !schemaV013Statements.toLowerCase().includes(derived),
+    `V013 must not store a derived value (found "${derived}") — it is computed on the fly`,
+  );
+}
+check(
+  dbRs.includes('name: "V013__routes_and_voyages.sql"') && dbRs.includes("version: 13"),
+  "db.rs must register V013",
+);
+check(
+  dbRs.includes("fn v013_turns_a_v012_voyage_into_a_route_and_an_empty_dossier_table"),
+  "db.rs must carry the V013 forward-migration test",
+);
+
 const libRs = read("src-tauri/src/lib.rs");
 check(libRs.includes("mod voyage;"), "lib.rs must declare `mod voyage;`");
+check(libRs.includes("mod route;"), "lib.rs must declare `mod route;`");
 for (const command of [
   "voyage_list",
   "voyage_get",
   "voyage_create",
   "voyage_update",
   "voyage_delete",
-  "voyage_waypoints_replace",
+  "voyage_acknowledge_route",
+  "close_voyage",
 ]) {
   check(libRs.includes(`voyage::${command}`), `lib.rs must register voyage::${command}`);
 }
+for (const command of [
+  "route_list",
+  "route_get",
+  "route_create",
+  "route_update",
+  "route_delete",
+  "route_duplicate",
+  "route_waypoints_replace",
+]) {
+  check(libRs.includes(`route::${command}`), `lib.rs must register route::${command}`);
+}
+check(
+  !libRs.includes("voyage::voyage_waypoints_replace"),
+  "lib.rs must no longer register voyage_waypoints_replace (waypoints belong to route_waypoints_replace)",
+);
 
 const voyageRs = read("src-tauri/src/voyage.rs");
 for (const command of [
@@ -496,19 +686,57 @@ for (const command of [
   "pub async fn voyage_create",
   "pub async fn voyage_update",
   "pub async fn voyage_delete",
-  "pub async fn voyage_waypoints_replace",
+  "pub async fn voyage_acknowledge_route",
+  "pub async fn close_voyage",
 ]) {
   check(voyageRs.includes(command), `voyage.rs must define ${command}`);
 }
-check(voyageRs.includes('rename_all = "camelCase"'), "voyage_waypoints_replace must declare its camelCase arg");
+check(!voyageRs.includes("voyage_waypoints_replace"), "voyage.rs must not define voyage_waypoints_replace");
+check(
+  voyageRs.includes("pub(crate) fn close_voyage_record") && voyageRs.includes("fn audit_spec") && voyageRs.includes("fn sha256_hex"),
+  "voyage.rs must bake the audit PDF (close_voyage_record + audit_spec + sha256_hex)",
+);
+check(
+  voyageRs.includes("report::render(&spec)") && voyageRs.includes("db::flush_to_disk"),
+  "close_voyage must render through report.rs and flush to disk",
+);
+
+const routeRs = read("src-tauri/src/route.rs");
+for (const command of [
+  "pub async fn route_list",
+  "pub async fn route_get",
+  "pub async fn route_create",
+  "pub async fn route_update",
+  "pub async fn route_delete",
+  "pub async fn route_duplicate",
+  "pub async fn route_waypoints_replace",
+]) {
+  check(routeRs.includes(command), `route.rs must define ${command}`);
+}
+check(
+  routeRs.includes('rename_all = "camelCase"'),
+  "route_waypoints_replace must declare its camelCase arg",
+);
+check(
+  routeRs.includes("pub(crate) fn route_fingerprint") && routeRs.includes('"b6ae79dd"'),
+  "route.rs must define the fingerprint and pin the shared golden vector",
+);
+check(
+  routeRs.includes("ON DELETE RESTRICT") || routeRs.includes("is used by {used} voyage(s)"),
+  "route_delete must refuse a route a voyage still uses",
+);
 
 // Field-name parity: every record field exists in the Rust structs AND the TS mirror (Rule 11).
 const typesTs = read("src/types.ts");
+const rustSources = `${voyageRs}\n${routeRs}`;
 for (const field of [
-  "vessel_id",
+  "name",
+  "route_id",
+  "route_fingerprint",
   "departure_port",
   "destination_port",
   "planned_etd_epoch_secs",
+  "planned_eta_epoch_secs",
   "planned_speed_kn",
   "status",
   "created_epoch_secs",
@@ -528,10 +756,18 @@ for (const field of [
   "aft_draft_m",
   "mean_draft_m",
   "lightest_draft_m",
+  "is_template",
+  "radius_circle",
+  "audit_pdf_relative_path",
+  "audit_pdf_bytes",
+  "audit_pdf_sha256",
+  "closed_epoch_secs",
+  "route_name",
 ]) {
-  check(voyageRs.includes(`pub ${field}:`), `voyage.rs must declare the field ${field}`);
+  check(rustSources.includes(`pub ${field}:`), `route.rs / voyage.rs must declare the field ${field}`);
   check(typesTs.includes(field), `src/types.ts must mirror the field ${field}`);
 }
+check(!rustSources.includes("pub vessel_id:"), "vessel_id left the voyage record with V013 (the vessel table owns identity)");
 
 /* --------------------------------------------- 8 — M2 reset, calc method, wiring -- */
 
@@ -552,8 +788,8 @@ check(JSON.stringify(selectedReset.map((row) => row.name)) === JSON.stringify(["
 check(three[0].leg_speed_kn === 8, "the reset returns a new list — the input is not mutated");
 const allReset = resetWaypointOverrides(three, "all");
 check(allReset.every((row) => !waypointHasOverride(row)), "the route-wide reset clears every override");
-const mapped = waypointInputFromRecord({ id: 9, voyage_id: 4, seq_order: 2, name: "WP", lat: 35.9, lon: 14.5, leg_speed_kn: 7, turn_radius_nm: null, xtd_port_nm: null, xtd_stbd_nm: null, chart_ref: "101", notes: "n" });
-check(!("id" in mapped) && !("seq_order" in mapped) && mapped.name === "WP" && mapped.leg_speed_kn === 7, "the draft shape drops id / voyage_id / seq_order and keeps the editable fields");
+const mapped = waypointInputFromRecord({ id: 9, route_id: 4, seq_order: 2, name: "WP", lat: 35.9, lon: 14.5, leg_speed_kn: 7, turn_radius_nm: null, xtd_port_nm: null, xtd_stbd_nm: null, chart_ref: "101", notes: "n", radius_circle: true });
+check(!("id" in mapped) && !("seq_order" in mapped) && mapped.name === "WP" && mapped.leg_speed_kn === 7 && mapped.radius_circle === true, "the draft shape drops id / route_id / seq_order and keeps the editable fields (incl. radius_circle)");
 
 check(resolveCalcMethod(undefined) === "great_circle", "an absent calc method keeps the M1 great-circle maths");
 check(resolveCalcMethod("rhumb") === "great_circle", "an unknown calc method falls back to great_circle");
@@ -584,16 +820,27 @@ check(planIsNanFree(mercatorEast) && planIsNanFree(mercatorCoincident), "the Mer
 const composite = voyageLegs({ planned_etd_epoch_secs: 0, planned_speed_kn: 12, default_calc_method: "composite_gc" }, [wp(0, 35.9, 14.5), wp(1, 36.0, 14.6)]);
 check(close(composite.legs[0].distanceNm, expectedNm), "composite_gc currently uses the great-circle leg maths (documented shortcut)");
 
-// Static wiring — the guarded door, the provider, the overlay, the drawer and the chart.
+// Static wiring — the guarded doors, the providers, the overlay, the drawer and the chart.
 const apiTs = read("src/voyageApi.ts");
-for (const needle of ["safeInvokeDetailed", '"voyage_list"', '"voyage_get"', '"voyage_create"', '"voyage_update"', '"voyage_delete"', '"voyage_waypoints_replace"', "voyageId", "export async function loadVoyageList", "export async function replaceVoyageWaypoints"]) {
+for (const needle of ["safeInvokeDetailed", '"voyage_list"', '"voyage_get"', '"voyage_create"', '"voyage_update"', '"voyage_delete"', '"voyage_acknowledge_route"', '"close_voyage"', "export async function loadVoyageList", "export async function acknowledgeVoyageRoute", "export async function closeVoyage"]) {
   check(apiTs.includes(needle), `voyageApi.ts must provide ${needle}`);
 }
 check(!apiTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(apiTs), "voyageApi.ts must go through the guarded bridge only (no raw invoke)");
+check(!apiTs.includes("voyage_waypoints_replace"), "voyageApi.ts must not call voyage_waypoints_replace — waypoints belong to routeApi.ts");
+
+const routeApiTs = read("src/routeApi.ts");
+for (const needle of ["safeInvokeDetailed", '"route_list"', '"route_get"', '"route_create"', '"route_update"', '"route_delete"', '"route_duplicate"', '"route_waypoints_replace"', "routeId", "export async function replaceRouteWaypoints", "export async function duplicateRoute"]) {
+  check(routeApiTs.includes(needle), `routeApi.ts must provide ${needle}`);
+}
+check(!routeApiTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(routeApiTs), "routeApi.ts must go through the guarded bridge only (no raw invoke)");
 
 const providerTs = read("src/voyageProvider.tsx");
-for (const needle of ["export function VoyageProvider", "export function useVoyage", "resetWaypointOverrides", "validateVoyageWaypoints", "useVoyage must be called inside", "replaceVoyageWaypoints"]) {
+for (const needle of ["export function VoyageProvider", "export function useVoyage", "acknowledgeVoyageRoute", "closeVoyage", "routeChanged", "useVoyage must be called inside"]) {
   check(providerTs.includes(needle), `voyageProvider.tsx must provide ${needle}`);
+}
+const routeProviderTs = read("src/routeProvider.tsx");
+for (const needle of ["export function RouteProvider", "export function useRoute", "resetWaypointOverrides", "validateRouteWaypoints", "replaceRouteWaypoints", "useRoute must be called inside"]) {
+  check(routeProviderTs.includes(needle), `routeProvider.tsx must provide ${needle}`);
 }
 
 const overlayTs = read("src/voyageOverlay.ts");
@@ -610,7 +857,7 @@ check(!overlayCode.includes("queryRenderedFeatures"), "voyageOverlay.ts must not
 check(!overlayCode.includes("map.setStyle("), "voyageOverlay.ts must not rebuild the chart style");
 
 const sectionTs = read("src/components/SetupVoyageSection.tsx");
-for (const needle of ["useVoyage()", "voyageLegs(", "resetOverrides([index])", 'resetOverrides("all")', "voyage.save()", "aria-disabled", "validateVoyageWaypoints"]) {
+for (const needle of ["useRoute()", "routeLegs(", "resetOverrides([index])", 'resetOverrides("all")', "route.save()", "aria-disabled", "validateRouteWaypoints"]) {
   check(sectionTs.includes(needle), `SetupVoyageSection.tsx must provide ${needle}`);
 }
 check(!sectionTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(sectionTs), "SetupVoyageSection.tsx performs no data access of its own");
@@ -619,9 +866,10 @@ const drawerTs = read("src/components/SetupDrawer.tsx");
 check(drawerTs.includes('import { SetupVoyageSection } from "./SetupVoyageSection";') && drawerTs.includes("body = <SetupVoyageSection />;"), "SetupDrawer must mount SetupVoyageSection for the voyage-planning module");
 const appTs = read("src/App.tsx");
 check(appTs.includes("<VoyageProvider>") && appTs.includes("</VoyageProvider>") && appTs.includes('import { VoyageProvider } from "./voyageProvider";'), "App.tsx must mount VoyageProvider around the dashboard");
+check(appTs.includes("<RouteProvider>") && appTs.includes("</RouteProvider>") && appTs.includes('import { RouteProvider } from "./routeProvider";'), "App.tsx must mount RouteProvider around the dashboard");
 const chartViewTs = read("src/components/ChartView.tsx");
-for (const needle of ["createVoyageOverlay(", "voyageOverlayRef.current?.refresh();", "voyageOverlayRef.current?.dispose();", "isToolOverlaySourceId(feature.source)", "useVoyage()"]) {
-  check(chartViewTs.includes(needle), `ChartView.tsx must wire the voyage overlay (${needle})`);
+for (const needle of ["createVoyageOverlay(", "voyageOverlayRef.current?.refresh();", "voyageOverlayRef.current?.dispose();", "isToolOverlaySourceId(feature.source)", "useRoute()"]) {
+  check(chartViewTs.includes(needle), `ChartView.tsx must wire the route overlay (${needle})`);
 }
 check(!chartViewTs.includes("MEASUREMENT_SOURCE_ID"), "ChartView.tsx must filter tool-overlay hits through isToolOverlaySourceId (not a single source id)");
 const measureTs = read("src/chartMeasure.ts");
@@ -635,8 +883,8 @@ if (problems.length > 0) {
 
 console.log(
   `Voyage gate OK — ${checks} checks: leg maths agree with chartMeasure, no NaN crosses the ` +
-    `boundary, validation + V011 schema + command registrations pinned, routepro-voyage excluded ` +
-    `from the display plan.`,
+    `boundary, validation + V011–V013 schema + command registrations pinned, the shared fingerprint ` +
+    `golden vector holds on both sides, routepro-voyage excluded from the display plan.`,
 );
 
 

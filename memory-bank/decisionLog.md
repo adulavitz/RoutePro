@@ -5131,3 +5131,35 @@
   from the commit.
 - **Not run (owed):** live `npm run tauri:dev` pass (voyage create → add waypoints → overlay
   draws → reset overrides → save round-trip; startup chart render check) and `npm run tauri build`.
+
+## [2026-12-27] Routes & Voyages Split — V013 (Commit 1)
+- **Decision (schema):** `V013__routes_and_voyages.sql` separates the reusable planning product
+  (`routes` + `route_waypoints` — per-waypoint `radius_circle`, unique `(route_id, seq_order)`,
+  cascade FK) from the operational dossier (`voyages`: `route_id` FK `ON DELETE RESTRICT`,
+  `route_fingerprint`, ETD/ETA, time zones, nullable drafts, notes, `audit_pdf_relative_path` /
+  `_bytes` / `_sha256`, `closed_epoch_secs`).  Existing V011/V012 rows become ROUTES (same ids;
+  waypoints keep ids + order); the old tables are dropped and the dossier table starts empty — no
+  voyage rows are invented from routes.
+- **Decision (Rust):** new `src-tauri/src/route.rs` owns the shared validators and bounds
+  (`pub(crate)`, imported by `voyage.rs`), the route CRUD (`route_list/get/create/update/delete/
+  duplicate/waypoints_replace`), the FNV-1a `route_fingerprint`, and refuses a delete while a
+  voyage still uses the route.  `voyage.rs` is the dossier: create (fingerprint stamped from the
+  route), update (re-baselines; archived is frozen), `voyage_acknowledge_route`, and `close_voyage`
+  — renders the audit PDF through `report.rs`, writes it under `<data_root>/voyages/<route_id>/`,
+  records relative path/bytes/SHA-256 + close stamp and archives the row; the file is removed again
+  if the row update fails (compensable write).
+- **Decision (pure):** new `src/route.ts` is the shared pure core — `routeSetupIssues`,
+  `routeReadiness`, `routeVoyageGate`, `routeFingerprint` (same canonical text + FNV-1a over UTF-8
+  as Rust, pinned to the one golden vector `b6ae79dd` by the Rust test AND `check:voyage`),
+  `WAYPOINT_SYMBOLS` (four text glyphs), the leg maths and validation, the overlay builder.
+  `src/voyage.ts` keeps the dossier draft validation plus re-exports of the earlier names.
+- **Decision (providers):** `src/routeProvider.tsx` owns route list/detail/waypoint draft;
+  `src/voyageProvider.tsx` owns the dossiers (`routeChanged` from the two fingerprints,
+  `acknowledge`, `close`); both mounted in `App.tsx`; `ChartView` reads the draft via `useRoute()`.
+- **Verification:** `cargo test --lib` 285 passed / 0 failed / 2 ignored; `cargo check --all-targets`
+  exit 0; `npx tsc --noEmit` 0; `check:voyage` 365; `check:display` 394; `check:telemetry` OK;
+  `check:tokens` 210/4; `check:menu` 706; `check:catalog` / `check:view` 436 / `check:palette` /
+  `check:settings` 7 OK; `npm run build` exit 0; `git diff --check` clean. `src-tauri/Cargo.toml`
+  untouched and excluded from the commit.
+- **Not run (owed):** live `npm run tauri:dev` pass (V012→V013 on an existing DB, route → waypoints
+  → overlay → save, voyage create → acknowledge → close PDF) and `npm run tauri build`.

@@ -118,7 +118,7 @@ import { createMeasureOverlay, type MeasureOverlay } from "../chartMeasureOverla
 import { vrmEblMenuState, isToolOverlaySourceId } from "../vrmEbl";
 import { createVrmEblOverlay, type VrmEblOverlay } from "../vrmEblOverlay";
 import { useVrmEbl } from "../vrmEblProvider";
-import { useVoyage } from "../voyageProvider";
+import { useRoute } from "../routeProvider";
 import { createVoyageOverlay, type VoyageOverlay } from "../voyageOverlay";
 import type { ChartPreset } from "../chartPreset";
 import { pickFile } from "../fileOps";
@@ -391,16 +391,16 @@ export function ChartView({
   /** The persisted distance unit, read by the once-created overlay controller through a ref. */
   const unitsRef = useRef(units);
   /** The voyage provider (mounted in App): the draft waypoints the route overlay draws. */
-  const voyage = useVoyage();
-  const voyageWaypointsRef = useRef(voyage.waypoints);
+  const route = useRoute();
+  const voyageWaypointsRef = useRef(route.waypoints);
   useLayoutEffect(() => {
     displayRef.current = display;
     onDisplayChangeRef.current = onDisplayChange;
     statusRef.current = status;
     overlayControlsRef.current = overlays;
     unitsRef.current = units;
-    voyageWaypointsRef.current = voyage.waypoints;
-  }, [display, onDisplayChange, status, overlays, units, voyage.waypoints]);
+    voyageWaypointsRef.current = route.waypoints;
+  }, [display, onDisplayChange, status, overlays, units, route.waypoints]);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [protocolReady, setProtocolReady] = useState(true);
@@ -993,7 +993,7 @@ export function ChartView({
   // save) — the overlay reads the current list through the layout-effect ref.
   useEffect(() => {
     voyageOverlayRef.current?.refresh();
-  }, [voyage.waypoints]);
+  }, [route.waypoints]);
 
   const active: ChartArchiveInfo | null = status.active;
 

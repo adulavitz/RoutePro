@@ -3800,3 +3800,17 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   `check:symbols` OK.
 - Rust unchanged: `cargo test --lib` 293 passed / 0 failed / 2 ignored stands.
 - `src-tauri/Cargo.toml` untouched and excluded from the commit.
+
+### Routes & Voyages — Commit 1 (V013 schema, route.rs, reworked voyage.rs, pure route.ts)
+- [x] `V013__routes_and_voyages.sql` + registry + forward-migration test (V012 voyage → route).
+- [x] `src-tauri/src/route.rs`: shared validators, route CRUD + duplicate + atomic waypoint
+      replace, `route_fingerprint` + 6 tests (golden vector included).
+- [x] `src-tauri/src/voyage.rs` reworked as the dossier: create/update/delete/acknowledge +
+      `close_voyage` (PDF bake + SHA-256 + archive) with 4 tests; `lib.rs` registrations.
+- [x] `src/route.ts` (pure gates + fingerprint + symbols + leg maths), `src/voyage.ts` dossier +
+      re-exports, `src/types.ts` mirrors, `routeApi.ts` / `voyageApi.ts`, `routeProvider.tsx` /
+      `voyageProvider.tsx` mounted in `App.tsx`, `SetupVoyageSection` re-pointed at routes.
+- [x] `check:voyage` extended to **365** checks (V013 pins, golden fingerprint, gates, wiring).
+- [ ] **Owed:** live `npm run tauri:dev` pass and `npm run tauri build`.
+- [ ] **Commit 2:** 4-tab drawer split (Routes / Route Details / Voyages / Voyage Details under
+      `Routes & Voyages`), `WaypointPropertiesModal`, `check:menu` / `check:telemetry` pins.

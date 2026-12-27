@@ -1,17 +1,14 @@
 /**
- * voyageProvider.tsx — the voyage plan's session state, shared by the drawer editor and the chart
- * overlay.
+ * voyageProvider.tsx — the voyage dossier's session state (V013), shared by the drawer editor and
+ * the chart overlay.
  *
- * Mounted once in `App.tsx` (beside `VrmEblProvider`) so two surfaces read one state: the
- * `Voyage Planning` drawer module edits the voyage list and the waypoint draft through
- * `src/voyageApi.ts`, and `ChartView` draws the same draft waypoints through `voyageOverlay.ts`.
- * Nothing here persists anything — every write goes to Rust through the guarded door and the
- * store's answer (the rows read back) is what this provider holds (Rules 1/2/11).
+ * Mounted once in `App.tsx` beside `RouteProvider`.  Nothing here persists anything — every write
+ * goes to Rust through the guarded door and the store's answer (the rows read back) is what this
+ * provider holds (Rules 1/2/11).  The route-changed condition is derived from the detail's two
+ * fingerprints (`voyage.route_fingerprint` vs the route's CURRENT `route_fingerprint`) — the
+ * notice is non-blocking; `acknowledge` re-baselines it.
  *
- * The waypoint draft is the editable list (`VoyageWaypointInput[]`, no ids): its index IS the
- * order, so a reorder or a reset is a new array and `voyage_waypoints_replace` stamps `seq_order`
- * from position.  `dirty` marks changes that have not been saved; `discard` re-seeds from the
- * stored detail.
+ * The route rows themselves live in `RouteProvider`; this provider only holds the dossiers.
  */
 import {
   createContext,
@@ -25,64 +22,46 @@ import {
 } from "react";
 
 import type { DetailedInvoke } from "./ipc";
-import type {
-  Voyage,
-  VoyageDetail,
-  VoyageDraft,
-  VoyageSummary,
-  VoyageWaypoint,
-  VoyageWaypointInput,
-} from "./types";
+import type { Voyage, VoyageDetail, VoyageDraft, VoyageSummary } from "./types";
 import {
+  acknowledgeVoyageRoute as acknowledgeRequest,
+  closeVoyage as closeRequest,
   createVoyage as createVoyageRequest,
   deleteVoyage as deleteVoyageRequest,
   loadVoyage,
   loadVoyageList,
-  replaceVoyageWaypoints,
+  updateVoyage as updateVoyageRequest,
 } from "./voyageApi";
-import {
-  resetWaypointOverrides,
-  validateVoyageWaypoints,
-  waypointInputFromRecord,
-} from "./voyage";
 
 /** What a consumer of `useVoyage` sees. */
 export interface VoyageContextValue {
   /** The stored voyages, newest-touched first; `[]` with `loadingList === false` means none yet. */
   voyages: VoyageSummary[];
   loadingList: boolean;
-  /** The last failure (list load, detail load, delete, save) — dismissed by the operator. */
+  /** The last failure (list load, detail load, delete, save, close) — dismissed by the operator. */
   error: string | null;
   /** The voyage the editor has selected, or `null` when none is. */
   selectedId: number | null;
-  /** The selected voyage's stored record + ordered waypoints, or `null` while loading/absent. */
+  /** The selected voyage's dossier + its route's name and current fingerprint. */
   detail: VoyageDetail | null;
   loadingDetail: boolean;
-  /** The editable waypoint draft (index = order); empty until a voyage is selected. */
-  waypoints: VoyageWaypointInput[];
-  /** True when the draft differs from the stored rows. */
-  dirty: boolean;
+  /** True when the selected voyage's route changed since the voyage was created/acknowledged. */
+  routeChanged: boolean;
   refresh: () => Promise<void>;
   select: (id: number | null) => Promise<void>;
   create: (draft: VoyageDraft) => Promise<DetailedInvoke<Voyage | null>>;
+  update: (draft: VoyageDraft) => Promise<DetailedInvoke<Voyage | null>>;
   remove: (id: number) => Promise<boolean>;
-  setWaypoints: (next: VoyageWaypointInput[]) => void;
-  /** Clears the four per-leg overrides on the selected rows (or the whole route). */
-  resetOverrides: (rows: "all" | ReadonlyArray<number>) => void;
-  /** Validates the draft, then replaces the voyage's waypoint list and adopts the stored rows. */
-  save: () => Promise<DetailedInvoke<VoyageWaypoint[] | null>>;
-  discard: () => void;
+  /** Re-baselines the selected voyage onto its route's current fingerprint. */
+  acknowledge: () => Promise<DetailedInvoke<Voyage | null>>;
+  /** Closes the selected voyage: bakes the audit PDF and archives the dossier. */
+  close: () => Promise<DetailedInvoke<Voyage | null>>;
   dismissError: () => void;
 }
 
 const VoyageContext = createContext<VoyageContextValue | null>(null);
 
-/** The draft rows a stored detail seeds (the editable shape: no id / voyage_id / seq_order). */
-function draftFromDetail(detail: VoyageDetail | null): VoyageWaypointInput[] {
-  return detail ? detail.waypoints.map(waypointInputFromRecord) : [];
-}
-
-/** Holds the voyage plan for the subtree that renders it. */
+/** Holds the voyage list and the selected dossier for the subtree below it. */
 export function VoyageProvider({ children }: { children: ReactNode }) {
   const [voyages, setVoyages] = useState<VoyageSummary[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -90,23 +69,14 @@ export function VoyageProvider({ children }: { children: ReactNode }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detail, setDetailState] = useState<VoyageDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [waypoints, setWaypointsState] = useState<VoyageWaypointInput[]>([]);
-  const [dirty, setDirty] = useState(false);
 
   /** Refs are the synchronous truth the callbacks compare and submit against. */
   const selectedRef = useRef<number | null>(null);
   const detailRef = useRef<VoyageDetail | null>(null);
-  const waypointsRef = useRef<VoyageWaypointInput[]>([]);
 
   const applyDetail = useCallback((next: VoyageDetail | null) => {
     detailRef.current = next;
     setDetailState(next);
-  }, []);
-
-  const applyWaypoints = useCallback((next: VoyageWaypointInput[], nextDirty: boolean) => {
-    waypointsRef.current = next;
-    setWaypointsState(next);
-    setDirty(nextDirty);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -125,7 +95,6 @@ export function VoyageProvider({ children }: { children: ReactNode }) {
       selectedRef.current = id;
       setSelectedId(id);
       applyDetail(null);
-      applyWaypoints([], false);
       if (id === null) return;
       setLoadingDetail(true);
       const { value, failure } = await loadVoyage(id);
@@ -141,14 +110,28 @@ export function VoyageProvider({ children }: { children: ReactNode }) {
         return;
       }
       applyDetail(value);
-      applyWaypoints(draftFromDetail(value), false);
     },
-    [applyDetail, applyWaypoints],
+    [applyDetail],
   );
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  /** Adopts a freshly written row: re-reads the detail (the route fingerprint may differ). */
+  const adopt = useCallback(
+    async (id: number) => {
+      await refresh();
+      const current = detailRef.current;
+      if (selectedRef.current === id && current) {
+        const { value } = await loadVoyage(id);
+        if (value && selectedRef.current === id) applyDetail(value);
+      } else {
+        await select(id);
+      }
+    },
+    [applyDetail, refresh, select],
+  );
 
   const create = useCallback(
     async (draft: VoyageDraft) => {
@@ -160,6 +143,17 @@ export function VoyageProvider({ children }: { children: ReactNode }) {
       return outcome;
     },
     [refresh, select],
+  );
+
+  const update = useCallback(
+    async (draft: VoyageDraft) => {
+      const id = selectedRef.current;
+      if (id === null) return { value: null, failure: "no voyage is selected" };
+      const outcome = await updateVoyageRequest(id, draft);
+      if (outcome.value) await adopt(id);
+      return outcome;
+    },
+    [adopt],
   );
 
   const remove = useCallback(
@@ -176,44 +170,31 @@ export function VoyageProvider({ children }: { children: ReactNode }) {
     [refresh, select],
   );
 
-  const setWaypoints = useCallback(
-    (next: VoyageWaypointInput[]) => {
-      applyWaypoints(next, true);
-    },
-    [applyWaypoints],
-  );
-
-  const resetOverrides = useCallback(
-    (rows: "all" | ReadonlyArray<number>) => {
-      const current = waypointsRef.current;
-      const next = resetWaypointOverrides(current, rows);
-      const changed = next.some((waypoint, index) => waypoint !== current[index]);
-      if (changed) applyWaypoints(next, true);
-    },
-    [applyWaypoints],
-  );
-
-  const save = useCallback(async () => {
+  const acknowledge = useCallback(async () => {
     const id = selectedRef.current;
     if (id === null) return { value: null, failure: "no voyage is selected" };
-    const errors = validateVoyageWaypoints(waypointsRef.current);
-    if (errors.length > 0) return { value: null, failure: errors.join("; ") };
-    const outcome = await replaceVoyageWaypoints(id, waypointsRef.current);
-    if (outcome.value) {
-      const stored = outcome.value;
-      const current = detailRef.current;
-      if (current) applyDetail({ ...current, waypoints: stored });
-      applyWaypoints(stored.map(waypointInputFromRecord), false);
-      void refresh();
-    }
+    const outcome = await acknowledgeRequest(id);
+    if (outcome.value) await adopt(id);
     return outcome;
-  }, [applyDetail, applyWaypoints, refresh]);
+  }, [adopt]);
 
-  const discard = useCallback(() => {
-    applyWaypoints(draftFromDetail(detailRef.current), false);
-  }, [applyWaypoints]);
+  const close = useCallback(async () => {
+    const id = selectedRef.current;
+    if (id === null) return { value: null, failure: "no voyage is selected" };
+    const outcome = await closeRequest(id);
+    if (outcome.failure) {
+      setError(`Voyage could not be closed: ${outcome.failure}`);
+      return outcome;
+    }
+    if (outcome.value) await adopt(id);
+    return outcome;
+  }, [adopt]);
 
   const dismissError = useCallback(() => setError(null), []);
+
+  const routeChanged = Boolean(
+    detail && detail.route_fingerprint !== detail.voyage.route_fingerprint,
+  );
 
   const value = useMemo<VoyageContextValue>(
     () => ({
@@ -223,16 +204,14 @@ export function VoyageProvider({ children }: { children: ReactNode }) {
       selectedId,
       detail,
       loadingDetail,
-      waypoints,
-      dirty,
+      routeChanged,
       refresh,
       select,
       create,
+      update,
       remove,
-      setWaypoints,
-      resetOverrides,
-      save,
-      discard,
+      acknowledge,
+      close,
       dismissError,
     }),
     [
@@ -242,16 +221,14 @@ export function VoyageProvider({ children }: { children: ReactNode }) {
       selectedId,
       detail,
       loadingDetail,
-      waypoints,
-      dirty,
+      routeChanged,
       refresh,
       select,
       create,
+      update,
       remove,
-      setWaypoints,
-      resetOverrides,
-      save,
-      discard,
+      acknowledge,
+      close,
       dismissError,
     ],
   );
@@ -269,5 +246,4 @@ export function useVoyage(): VoyageContextValue {
   }
   return value;
 }
-
 

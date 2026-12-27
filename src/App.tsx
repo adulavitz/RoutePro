@@ -18,6 +18,7 @@ import { stylePresetFromSettings, stylePresetSettingsPatch, type ChartPreset } f
 import { StatusProvider, statusMessage, useStatusActions } from "./status";
 import { applyTheme, loadTheme } from "./theme";
 import { VrmEblProvider } from "./vrmEblProvider";
+import { RouteProvider } from "./routeProvider";
 import { VoyageProvider } from "./voyageProvider";
 import { DEFAULT_SETTINGS, type AppSettings, type DepthUnit, type DistanceUnit, type SpeedUnit, type Theme, type UnitPlaceholderSettings } from "./types";
 
@@ -470,6 +471,7 @@ function Dashboard() {
   return (
     <ErrorBoundary label="Dashboard">
       <VrmEblProvider maxCount={settings.vrm_ebl_max_count}>
+        <RouteProvider>
         <VoyageProvider>
         <AppContextMenu
           onEditFailed={(reason) =>
@@ -533,6 +535,7 @@ function Dashboard() {
         </div>
         </AppContextMenu>
         </VoyageProvider>
+        </RouteProvider>
       </VrmEblProvider>
     </ErrorBoundary>
   );

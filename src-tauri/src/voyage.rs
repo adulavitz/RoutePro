@@ -1,307 +1,142 @@
 // src-tauri/src/voyage.rs
-// The voyage plan: a named passage, its ordered waypoint list and the per-leg overrides (V011).
+// The voyage: the operational BRM dossier created from a route (V013).
 //
-// Rule 11 owns the shape — records live in SQLite, are written and read in Rust, and reach the
-// webview only as JSON over the guarded bridge.  Rule 3 owns the clock: `created_epoch_secs` and
-// `updated_epoch_secs` are i64 epoch seconds stamped HERE, never a value the front end sends.
+// A voyage is NOT a second copy of the route.  It REFERENCES one (`route_id`, ON DELETE RESTRICT),
+// remembers the route's fingerprint at creation/last acknowledge (`route_fingerprint`) so an open
+// voyage can show a non-blocking "the route changed" notice, and carries the passage data: ETD,
+// ETA, time zones, expected drafts and notes.  Closing a voyage (`close_voyage`) bakes a
+// hardcopy-ready PDF audit snapshot into the data root and archives the row — the dossier is
+// frozen behind that PDF and refuses further edits; the PDF's relative path, byte count and
+// SHA-256 are recorded on the row.  Closing never clones waypoints: the route stays the one
+// geometry, the PDF is the frozen record.
 //
-// Four decisions are load-bearing:
-//
-//   * **Derived values are never stored.**  A leg's true course, its distance, the cumulative
-//     passage distance, the elapsed time at the planned speed and the ETA are computed on the fly
-//     in `src/voyage.ts`.  This module stores the INPUTS (positions, speeds, the planned ETD) so a
-//     moved waypoint can never leave a stale derivation behind.
-//
-//   * **The waypoint list is replaced whole.**  `voyage_waypoints_replace` deletes the voyage's
-//     rows and inserts the new list inside one `BEGIN IMMEDIATE` transaction, with `seq_order`
-//     assigned from ARRAY POSITION (0..n-1) — the webview never sends an order, so a gap or a
-//     duplicate is unrepresentable, and a failure halfway leaves the previous list intact.  The
-//     schema's `UNIQUE (voyage_id, seq_order)` is the second guard behind that discipline.
-//
-//   * **Validation happens before the write.**  `VoyageDraft::normalized()` and
-//     `VoyageWaypointInput::normalized()` trim every field, refuse a blank name, a status outside
-//     the vocabulary, a speed outside (0, 60] kn, a coordinate off the sphere and an epoch that
-//     looks like milliseconds.  The schema repeats the rules, because "the caller remembered to
-//     validate" is not a guarantee.  `NULL` stays "not stated" — never a fabricated zero.
-//
-//   * **A write answers with what it stored,** read back from the rows.  The webview then shows
-//     what is actually in the database instead of what it hoped it wrote.
-//
-// Nothing here logs a field value beyond the voyage's name, id and stamp: a free-text note can
-// carry something private, and a log is a support artefact that gets mailed.
+// Rule 11 owns the shape (rows in SQLite, records over the bridge); Rule 3 the clock (timestamps
+// stamped here).  Every write answers with the row read back; nothing here logs a field value
+// beyond the voyage's name, id and stamp.
 
+use std::fs;
 use std::sync::Arc;
 
-use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::State;
 
-use crate::db::Db;
+use crate::db::{self, Db};
+use crate::report::{self, ReportMeta, ReportOrientation, ReportSpec};
+use crate::route::{
+    self, bounded_draft, bounded_text, valid_tz, Route, RouteWaypoint, MAX_FIELD_CHARS,
+    MAX_NOTES_CHARS, MAX_TZ_CHARS,
+};
 use crate::settings::get_current_epoch_secs;
+use crate::vessel;
 
-/// The one status vocabulary — mirrored by the schema's `CHECK` and by `VoyageStatus` in
-/// `src/types.ts`.
-const VOYAGE_STATUSES: [&str; 3] = ["draft", "active", "archived"];
-
-/// Longest a single identity field (voyage or waypoint name, port, chart reference) may be —
-/// the V003 vessel convention.
-const MAX_FIELD_CHARS: usize = 120;
-
-/// Notes are free text, so they get room — but still a bound.
-const MAX_NOTES_CHARS: usize = 4_000;
-
-/// The widest a planned or per-leg speed may be, in knots.  A faster number is a typo, not a
-/// passage; zero is refused outright because it would divide an elapsed time by nothing.
-const MAX_SPEED_KN: f64 = 60.0;
-
-/// The widest an XTD or turn radius may be, in nautical miles.
-const MAX_CLEARANCE_NM: f64 = 1_000.0;
-
-/// The most waypoints one voyage may carry — a guard against a pasted document becoming a list
-/// nobody can render or measure.
-const MAX_WAYPOINTS: usize = 1_000;
-
-/// The latest plausible planned ETD (2100-01-01T00:00:00Z, epoch seconds).  A larger value is a
-/// millisecond timestamp sent where seconds were expected, and refusing it is the only way that
-/// mistake surfaces instead of silently landing in the year 58000.
+/// The latest plausible planned ETD/ETA (2100-01-01T00:00:00Z, epoch seconds).  A larger value is
+/// a millisecond timestamp sent where seconds were expected.
 const MAX_PLANNED_EPOCH_SECS: i64 = 4_102_444_800;
 
-/// The leg-calculation vocabulary (V012) — mirrored by the schema CHECK and `VoyageCalcMethod` in
-/// `src/types.ts`.
-const CALC_METHODS: [&str; 3] = ["mercator", "great_circle", "composite_gc"];
+/// Subdirectory of the data root that holds baked voyage audit PDFs (relative in the row).
+const AUDIT_DIR: &str = "voyages";
 
-/// Longest an IANA time-zone identifier may be (`America/Argentina/Buenos_Aires` is 32).
-const MAX_TZ_CHARS: usize = 64;
-
-/// Longest a waypoint-symbol id may be.
-const MAX_SYMBOL_CHARS: usize = 64;
-
-/// The deepest a draft may be, in metres (twice the deepest ship ever afloat).
-const MAX_DRAFT_M: f64 = 100.0;
-
-/// One voyage record — the mirror in `src/types.ts` is field-for-field (Rule 11).
+/// One voyage dossier — the mirror in `src/types.ts` is field-for-field (Rule 11).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Voyage {
     pub id: i64,
+    /// The route this voyage was created from (`route_delete` refuses while a voyage uses it).
+    pub route_id: i64,
+    /// The route's fingerprint when this voyage was created or last acknowledged (or updated).
+    pub route_fingerprint: String,
     pub name: String,
-    /// Reserved for a future `vessels` table; `None` when the voyage names no vessel.
-    pub vessel_id: Option<i64>,
-    pub departure_port: String,
-    pub destination_port: String,
-    /// i64 epoch seconds; `0` = an ETD that has not been planned.
-    pub planned_etd_epoch_secs: i64,
-    /// Default speed for legs that carry no override; `None` = not stated.
-    pub planned_speed_kn: Option<f64>,
     /// One of `draft`, `active`, `archived`.
     pub status: String,
-    pub notes: String,
-    /// Epoch seconds of the first save (Rule 3).  Stamped in Rust and preserved by every update.
-    pub created_epoch_secs: i64,
-    /// Epoch seconds of the last save (Rule 3).  Stamped in Rust.
-    pub updated_epoch_secs: i64,
-    /// V012 — the voyage's default leg-calculation method (`mercator` | `great_circle` |
-    /// `composite_gc`).
-    pub default_calc_method: String,
-    /// V012 — the waypoint symbol default; `''` = not stated (the renderer's standard symbol).
-    pub default_wp_symbol: String,
-    /// V012 — IANA time-zone identifiers as recorded; `''` = not stated.
+    pub departure_port: String,
+    pub destination_port: String,
+    /// i64 epoch seconds; `0` = not planned.
+    pub planned_etd_epoch_secs: i64,
+    /// i64 epoch seconds; `0` = not planned.
+    pub planned_eta_epoch_secs: i64,
+    /// IANA identifiers as recorded; `''` = not stated.
     pub departure_tz: String,
     pub arrival_tz: String,
-    /// V012 — expected drafts of the passage, in metres; `None` = "not recorded" (NULL).
+    /// Expected drafts of the passage, in metres; `None` = "not recorded" (NULL).
     pub fore_draft_m: Option<f64>,
     pub aft_draft_m: Option<f64>,
     pub mean_draft_m: Option<f64>,
     pub lightest_draft_m: Option<f64>,
+    pub notes: String,
+    pub created_epoch_secs: i64,
+    pub updated_epoch_secs: i64,
+    /// The baked audit snapshot (relative to the data root, `/`-separated); `''` until closed.
+    pub audit_pdf_relative_path: String,
+    pub audit_pdf_bytes: i64,
+    pub audit_pdf_sha256: String,
+    /// Epoch seconds the voyage was closed; `0` = still open.
+    pub closed_epoch_secs: i64,
 }
 
 /// The editable half of a voyage — the input for `voyage_create` and `voyage_update`.
-///
-/// No `id` (an update carries its id as a command argument) and no timestamps (Rust owns the
-/// clock, Rule 3).
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct VoyageDraft {
+    pub route_id: i64,
     pub name: String,
-    pub vessel_id: Option<i64>,
     pub departure_port: String,
     pub destination_port: String,
     pub planned_etd_epoch_secs: i64,
-    pub planned_speed_kn: Option<f64>,
-    pub status: String,
-    pub notes: String,
-    /// V012 — defaults and expected drafts; see `Voyage` for the bounds.
-    pub default_calc_method: String,
-    pub default_wp_symbol: String,
+    pub planned_eta_epoch_secs: i64,
     pub departure_tz: String,
     pub arrival_tz: String,
     pub fore_draft_m: Option<f64>,
     pub aft_draft_m: Option<f64>,
     pub mean_draft_m: Option<f64>,
     pub lightest_draft_m: Option<f64>,
+    pub notes: String,
 }
 
-/// One row of `voyage_list`: the header plus the measured waypoint count.
+/// One row of `voyage_list`: the dossier header plus its route's name.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct VoyageSummary {
     pub id: i64,
+    pub route_id: i64,
+    pub route_name: String,
     pub name: String,
     pub status: String,
     pub departure_port: String,
     pub destination_port: String,
     pub planned_etd_epoch_secs: i64,
-    pub planned_speed_kn: Option<f64>,
-    /// `COUNT(*)` of the voyage's waypoints — measured, not assumed.
-    pub waypoint_count: i64,
     pub updated_epoch_secs: i64,
 }
 
-/// One ordered waypoint — a fix plus the optional leg overrides that shape the leg INTO it.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct VoyageWaypoint {
-    pub id: i64,
-    pub voyage_id: i64,
-    /// 0-based position in the voyage's list, contiguous from 0 (assigned by Rust).
-    pub seq_order: i64,
-    pub name: String,
-    pub lat: f64,
-    pub lon: f64,
-    /// Speed override for the leg ending at this waypoint; `None` = use the voyage default.
-    pub leg_speed_kn: Option<f64>,
-    /// Stored for a later wheel-over calculation; not used in the M1 leg maths.
-    pub turn_radius_nm: Option<f64>,
-    pub xtd_port_nm: Option<f64>,
-    pub xtd_stbd_nm: Option<f64>,
-    pub chart_ref: String,
-    pub notes: String,
-}
-
-/// A waypoint as `voyage_waypoints_replace` accepts it — no `id`, no `voyage_id`, no `seq_order`
-/// (the array position IS the order, assigned by Rust).
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-pub struct VoyageWaypointInput {
-    pub name: String,
-    pub lat: f64,
-    pub lon: f64,
-    pub leg_speed_kn: Option<f64>,
-    pub turn_radius_nm: Option<f64>,
-    pub xtd_port_nm: Option<f64>,
-    pub xtd_stbd_nm: Option<f64>,
-    pub chart_ref: String,
-    pub notes: String,
-}
-
-/// The voyage plus its ordered waypoints — what `voyage_get` answers.
+/// The dossier plus the route's name and its CURRENT fingerprint — the view compares
+/// `route_fingerprint` with `voyage.route_fingerprint` to raise the route-changed notice.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct VoyageDetail {
     pub voyage: Voyage,
-    pub waypoints: Vec<VoyageWaypoint>,
-}
-
-/// Refuses a speed that is not a finite number in `(0, 60]` knots; `None` is "not stated".
-fn bounded_speed(label: &str, value: Option<f64>) -> Result<Option<f64>, String> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    if !value.is_finite() {
-        return Err(format!("the {label} must be a number"));
-    }
-    if value <= 0.0 {
-        return Err(format!(
-            "the {label} must be greater than 0 (read {value}) — a zero speed has no arrival time"
-        ));
-    }
-    if value > MAX_SPEED_KN {
-        return Err(format!(
-            "the {label} is {value} kn; the limit is {MAX_SPEED_KN}"
-        ));
-    }
-    Ok(Some(value))
-}
-
-/// Refuses a clearance distance that is not a finite number in `[0, 1000]` nm; `None` is unstated.
-fn bounded_clearance_nm(label: &str, value: Option<f64>) -> Result<Option<f64>, String> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    if !value.is_finite() {
-        return Err(format!("the {label} must be a number"));
-    }
-    if value < 0.0 {
-        return Err(format!("the {label} cannot be negative (read {value})"));
-    }
-    if value > MAX_CLEARANCE_NM {
-        return Err(format!(
-            "the {label} is {value} nm; the limit is {MAX_CLEARANCE_NM}"
-        ));
-    }
-    Ok(Some(value))
-}
-
-/// Refuses a text field longer than `limit` characters, naming the field and the count.
-fn bounded_text(label: &str, value: &str, limit: usize) -> Result<(), String> {
-    let characters = value.chars().count();
-    if characters > limit {
-        return Err(format!(
-            "the {label} is {characters} characters; the limit is {limit}"
-        ));
-    }
-    Ok(())
-}
-
-/// Whether an IANA time-zone identifier has a plausible shape — empty ("not stated") or up to 64
-/// characters of `A–Z a–z 0–9 _ + - /` (e.g. `Europe/Malta`, `Etc/GMT+3`).  There is no time-zone
-/// database in this crate, so the identifier is shape-checked and stored verbatim.
-fn valid_tz(value: &str) -> bool {
-    value.is_empty()
-        || (value.chars().count() <= MAX_TZ_CHARS
-            && value
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-' | '/')))
-}
-
-/// Refuses a draft that is not a finite number in `[0, 100]` metres; `None` is "not recorded".
-fn bounded_draft(label: &str, value: Option<f64>) -> Result<Option<f64>, String> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    if !value.is_finite() {
-        return Err(format!("the {label} must be a number"));
-    }
-    if value < 0.0 {
-        return Err(format!("the {label} cannot be negative (read {value})"));
-    }
-    if value > MAX_DRAFT_M {
-        return Err(format!(
-            "the {label} is {value} m; the limit is {MAX_DRAFT_M}"
-        ));
-    }
-    Ok(Some(value))
+    pub route_name: String,
+    pub route_fingerprint: String,
 }
 
 impl VoyageDraft {
     /// Trims every field and refuses what cannot describe a voyage — the trust boundary.
-    ///
-    /// Every refusal names the field so the operator can act on it instead of guessing which
-    /// entry was refused.
-    fn normalized(self) -> Result<Self, String> {
-        let mut trimmed = Self {
+    pub(crate) fn normalized(self) -> Result<Self, String> {
+        let trimmed = Self {
+            route_id: self.route_id,
             name: self.name.trim().to_string(),
-            vessel_id: self.vessel_id,
             departure_port: self.departure_port.trim().to_string(),
             destination_port: self.destination_port.trim().to_string(),
             planned_etd_epoch_secs: self.planned_etd_epoch_secs,
-            planned_speed_kn: self.planned_speed_kn,
-            status: self.status.trim().to_string(),
-            notes: self.notes.trim().to_string(),
-            default_calc_method: self.default_calc_method.trim().to_string(),
-            default_wp_symbol: self.default_wp_symbol.trim().to_string(),
+            planned_eta_epoch_secs: self.planned_eta_epoch_secs,
             departure_tz: self.departure_tz.trim().to_string(),
             arrival_tz: self.arrival_tz.trim().to_string(),
             fore_draft_m: self.fore_draft_m,
             aft_draft_m: self.aft_draft_m,
             mean_draft_m: self.mean_draft_m,
             lightest_draft_m: self.lightest_draft_m,
+            notes: self.notes.trim().to_string(),
         };
 
+        if trimmed.route_id <= 0 {
+            return Err("a voyage needs a route — pick one from Routes".to_string());
+        }
         if trimmed.name.is_empty() {
             return Err("a voyage name is required".to_string());
         }
@@ -310,40 +145,19 @@ impl VoyageDraft {
         bounded_text("destination port", &trimmed.destination_port, MAX_FIELD_CHARS)?;
         bounded_text("notes", &trimmed.notes, MAX_NOTES_CHARS)?;
 
-        if !VOYAGE_STATUSES.contains(&trimmed.status.as_str()) {
-            return Err(format!(
-                "the voyage status must be one of draft, active or archived (read \"{}\")",
-                trimmed.status
-            ));
+        for (label, value) in [
+            ("planned ETD", trimmed.planned_etd_epoch_secs),
+            ("planned ETA", trimmed.planned_eta_epoch_secs),
+        ] {
+            if value < 0 {
+                return Err(format!("the {label} cannot be negative (read {value})"));
+            }
+            if value > MAX_PLANNED_EPOCH_SECS {
+                return Err(format!(
+                    "the {label} is {value}; an epoch in seconds is at most {MAX_PLANNED_EPOCH_SECS} (year 2100) — a larger value looks like milliseconds"
+                ));
+            }
         }
-
-        let etd = trimmed.planned_etd_epoch_secs;
-        if etd < 0 {
-            return Err(format!(
-                "the planned ETD cannot be negative (read {etd})"
-            ));
-        }
-        if etd > MAX_PLANNED_EPOCH_SECS {
-            return Err(format!(
-                "the planned ETD is {etd}; an epoch in seconds is at most {MAX_PLANNED_EPOCH_SECS} (year 2100) — a larger value looks like milliseconds"
-            ));
-        }
-
-        bounded_speed("planned speed", trimmed.planned_speed_kn)?;
-
-        // V012 — the voyage-level defaults.  An absent method means the schema default (`mercator`)
-        // so a draft built from `VoyageDraft::default()` is valid; anything else must be one of the
-        // three vocabulary values.
-        if trimmed.default_calc_method.is_empty() {
-            trimmed.default_calc_method = CALC_METHODS[0].to_string();
-        }
-        if !CALC_METHODS.contains(&trimmed.default_calc_method.as_str()) {
-            return Err(format!(
-                "the calculation method must be one of mercator, great_circle or composite_gc (read \"{}\")",
-                trimmed.default_calc_method
-            ));
-        }
-        bounded_text("waypoint symbol", &trimmed.default_wp_symbol, MAX_SYMBOL_CHARS)?;
         for (label, value) in [
             ("departure time zone", &trimmed.departure_tz),
             ("arrival time zone", &trimmed.arrival_tz),
@@ -363,97 +177,40 @@ impl VoyageDraft {
     }
 }
 
-impl VoyageWaypointInput {
-    /// Trims every field and refuses a fix off the sphere or a value outside its band.
-    fn normalized(self) -> Result<Self, String> {
-        let trimmed = Self {
-            name: self.name.trim().to_string(),
-            lat: self.lat,
-            lon: self.lon,
-            leg_speed_kn: self.leg_speed_kn,
-            turn_radius_nm: self.turn_radius_nm,
-            xtd_port_nm: self.xtd_port_nm,
-            xtd_stbd_nm: self.xtd_stbd_nm,
-            chart_ref: self.chart_ref.trim().to_string(),
-            notes: self.notes.trim().to_string(),
-        };
-
-        bounded_text("waypoint name", &trimmed.name, MAX_FIELD_CHARS)?;
-        bounded_text("chart reference", &trimmed.chart_ref, MAX_FIELD_CHARS)?;
-        bounded_text("waypoint notes", &trimmed.notes, MAX_NOTES_CHARS)?;
-
-        if !trimmed.lat.is_finite() || trimmed.lat < -90.0 || trimmed.lat > 90.0 {
-            return Err(format!(
-                "the latitude must be a number between -90 and 90 (read {})",
-                trimmed.lat
-            ));
-        }
-        if !trimmed.lon.is_finite() || trimmed.lon < -180.0 || trimmed.lon > 180.0 {
-            return Err(format!(
-                "the longitude must be a number between -180 and 180 (read {})",
-                trimmed.lon
-            ));
-        }
-
-        bounded_speed("leg speed", trimmed.leg_speed_kn)?;
-        bounded_clearance_nm("turn radius", trimmed.turn_radius_nm)?;
-        bounded_clearance_nm("port XTD", trimmed.xtd_port_nm)?;
-        bounded_clearance_nm("starboard XTD", trimmed.xtd_stbd_nm)?;
-
-        Ok(trimmed)
-    }
-}
-
-const VOYAGE_COLUMNS: &str = "id, name, vessel_id, departure_port, destination_port, \
-    planned_etd_epoch_secs, planned_speed_kn, status, notes, created_epoch_secs, updated_epoch_secs, \
-    default_calc_method, default_wp_symbol, departure_tz, arrival_tz, \
-    fore_draft_m, aft_draft_m, mean_draft_m, lightest_draft_m";
-
-const WAYPOINT_COLUMNS: &str = "id, voyage_id, seq_order, name, lat, lon, leg_speed_kn, \
-    turn_radius_nm, xtd_port_nm, xtd_stbd_nm, chart_ref, notes";
+const VOYAGE_COLUMNS: &str = "id, route_id, route_fingerprint, name, status, departure_port, \
+    destination_port, planned_etd_epoch_secs, planned_eta_epoch_secs, departure_tz, arrival_tz, \
+    fore_draft_m, aft_draft_m, mean_draft_m, lightest_draft_m, notes, created_epoch_secs, \
+    updated_epoch_secs, audit_pdf_relative_path, audit_pdf_bytes, audit_pdf_sha256, \
+    closed_epoch_secs";
 
 fn voyage_from_row(row: &Row<'_>) -> rusqlite::Result<Voyage> {
     Ok(Voyage {
         id: row.get(0)?,
-        name: row.get(1)?,
-        vessel_id: row.get(2)?,
-        departure_port: row.get(3)?,
-        destination_port: row.get(4)?,
-        planned_etd_epoch_secs: row.get(5)?,
-        planned_speed_kn: row.get(6)?,
-        status: row.get(7)?,
-        notes: row.get(8)?,
-        created_epoch_secs: row.get(9)?,
-        updated_epoch_secs: row.get(10)?,
-        default_calc_method: row.get(11)?,
-        default_wp_symbol: row.get(12)?,
-        departure_tz: row.get(13)?,
-        arrival_tz: row.get(14)?,
-        fore_draft_m: row.get(15)?,
-        aft_draft_m: row.get(16)?,
-        mean_draft_m: row.get(17)?,
-        lightest_draft_m: row.get(18)?,
-    })
-}
-
-fn waypoint_from_row(row: &Row<'_>) -> rusqlite::Result<VoyageWaypoint> {
-    Ok(VoyageWaypoint {
-        id: row.get(0)?,
-        voyage_id: row.get(1)?,
-        seq_order: row.get(2)?,
+        route_id: row.get(1)?,
+        route_fingerprint: row.get(2)?,
         name: row.get(3)?,
-        lat: row.get(4)?,
-        lon: row.get(5)?,
-        leg_speed_kn: row.get(6)?,
-        turn_radius_nm: row.get(7)?,
-        xtd_port_nm: row.get(8)?,
-        xtd_stbd_nm: row.get(9)?,
-        chart_ref: row.get(10)?,
-        notes: row.get(11)?,
+        status: row.get(4)?,
+        departure_port: row.get(5)?,
+        destination_port: row.get(6)?,
+        planned_etd_epoch_secs: row.get(7)?,
+        planned_eta_epoch_secs: row.get(8)?,
+        departure_tz: row.get(9)?,
+        arrival_tz: row.get(10)?,
+        fore_draft_m: row.get(11)?,
+        aft_draft_m: row.get(12)?,
+        mean_draft_m: row.get(13)?,
+        lightest_draft_m: row.get(14)?,
+        notes: row.get(15)?,
+        created_epoch_secs: row.get(16)?,
+        updated_epoch_secs: row.get(17)?,
+        audit_pdf_relative_path: row.get(18)?,
+        audit_pdf_bytes: row.get(19)?,
+        audit_pdf_sha256: row.get(20)?,
+        closed_epoch_secs: row.get(21)?,
     })
 }
 
-/// The one read of a voyage header, or `None` when the id does not exist.
+/// The one read of a voyage, or `None` when the id does not exist.
 fn read_voyage(conn: &Connection, id: i64) -> rusqlite::Result<Option<Voyage>> {
     conn.query_row(
         &format!("SELECT {VOYAGE_COLUMNS} FROM voyages WHERE id = ?1"),
@@ -463,36 +220,25 @@ fn read_voyage(conn: &Connection, id: i64) -> rusqlite::Result<Option<Voyage>> {
     .optional()
 }
 
-/// One voyage's waypoints in their stored order (`seq_order`, then `id` as a deterministic tie).
-fn read_waypoints(conn: &Connection, voyage_id: i64) -> rusqlite::Result<Vec<VoyageWaypoint>> {
-    let mut statement = conn.prepare(&format!(
-        "SELECT {WAYPOINT_COLUMNS} FROM voyage_waypoints WHERE voyage_id = ?1 \
-         ORDER BY seq_order ASC, id ASC"
-    ))?;
-    let rows = statement.query_map(params![voyage_id], waypoint_from_row)?;
-    rows.collect()
-}
-
-/// The list query: every voyage, newest-touched first, with its measured waypoint count.
+/// The list query: every voyage, newest-touched first, with its route's name.
 fn list_voyages_in(conn: &Connection) -> rusqlite::Result<Vec<VoyageSummary>> {
     let mut statement = conn.prepare(
-        "SELECT v.id, v.name, v.status, v.departure_port, v.destination_port, \
-                v.planned_etd_epoch_secs, v.planned_speed_kn, \
-                (SELECT COUNT(*) FROM voyage_waypoints w WHERE w.voyage_id = v.id), \
-                v.updated_epoch_secs \
+        "SELECT v.id, v.route_id, COALESCE(r.name, ''), v.name, v.status, v.departure_port, \
+                v.destination_port, v.planned_etd_epoch_secs, v.updated_epoch_secs \
            FROM voyages v \
+           LEFT JOIN routes r ON r.id = v.route_id \
           ORDER BY v.updated_epoch_secs DESC, v.id DESC",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(VoyageSummary {
             id: row.get(0)?,
-            name: row.get(1)?,
-            status: row.get(2)?,
-            departure_port: row.get(3)?,
-            destination_port: row.get(4)?,
-            planned_etd_epoch_secs: row.get(5)?,
-            planned_speed_kn: row.get(6)?,
-            waypoint_count: row.get(7)?,
+            route_id: row.get(1)?,
+            route_name: row.get(2)?,
+            name: row.get(3)?,
+            status: row.get(4)?,
+            departure_port: row.get(5)?,
+            destination_port: row.get(6)?,
+            planned_etd_epoch_secs: row.get(7)?,
             updated_epoch_secs: row.get(8)?,
         })
     })?;
@@ -500,70 +246,71 @@ fn list_voyages_in(conn: &Connection) -> rusqlite::Result<Vec<VoyageSummary>> {
 }
 
 /// Inserts one voyage and answers with its id; `created` and `updated` are both `now`.
-fn insert_voyage(conn: &Connection, draft: &VoyageDraft, now: i64) -> rusqlite::Result<i64> {
+fn insert_voyage(
+    conn: &Connection,
+    draft: &VoyageDraft,
+    fingerprint: &str,
+    now: i64,
+) -> rusqlite::Result<i64> {
     conn.execute(
-        "INSERT INTO voyages (name, vessel_id, departure_port, destination_port, \
-                              planned_etd_epoch_secs, planned_speed_kn, status, notes, \
-                              default_calc_method, default_wp_symbol, departure_tz, arrival_tz, \
-                              fore_draft_m, aft_draft_m, mean_draft_m, lightest_draft_m, \
-                              created_epoch_secs, updated_epoch_secs) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)",
+        "INSERT INTO voyages (route_id, route_fingerprint, name, departure_port, destination_port, \
+                              planned_etd_epoch_secs, planned_eta_epoch_secs, departure_tz, \
+                              arrival_tz, fore_draft_m, aft_draft_m, mean_draft_m, \
+                              lightest_draft_m, notes, created_epoch_secs, updated_epoch_secs) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)",
         params![
+            draft.route_id,
+            fingerprint,
             draft.name,
-            draft.vessel_id,
             draft.departure_port,
             draft.destination_port,
             draft.planned_etd_epoch_secs,
-            draft.planned_speed_kn,
-            draft.status,
-            draft.notes,
-            draft.default_calc_method,
-            draft.default_wp_symbol,
+            draft.planned_eta_epoch_secs,
             draft.departure_tz,
             draft.arrival_tz,
             draft.fore_draft_m,
             draft.aft_draft_m,
             draft.mean_draft_m,
             draft.lightest_draft_m,
+            draft.notes,
             now,
         ],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
-/// Overwrites one voyage's editable fields; `created_epoch_secs` is never touched.  `false` when
-/// the id does not exist.
+/// Overwrites one voyage's editable fields and re-baselines the route fingerprint (the operator
+/// is looking at the voyage, so an explicit save accepts the route as it stands).  Never touches
+/// an archived row: `false` when the id does not exist OR the voyage is frozen.
 fn update_voyage(
     conn: &Connection,
     id: i64,
     draft: &VoyageDraft,
+    fingerprint: &str,
     now: i64,
 ) -> rusqlite::Result<bool> {
     let changed = conn.execute(
         "UPDATE voyages \
-            SET name = ?1, vessel_id = ?2, departure_port = ?3, destination_port = ?4, \
-                planned_etd_epoch_secs = ?5, planned_speed_kn = ?6, status = ?7, notes = ?8, \
-                default_calc_method = ?9, default_wp_symbol = ?10, departure_tz = ?11, \
-                arrival_tz = ?12, fore_draft_m = ?13, aft_draft_m = ?14, mean_draft_m = ?15, \
-                lightest_draft_m = ?16, updated_epoch_secs = ?17 \
-          WHERE id = ?18",
+            SET route_id = ?1, route_fingerprint = ?2, name = ?3, departure_port = ?4, \
+                destination_port = ?5, planned_etd_epoch_secs = ?6, planned_eta_epoch_secs = ?7, \
+                departure_tz = ?8, arrival_tz = ?9, fore_draft_m = ?10, aft_draft_m = ?11, \
+                mean_draft_m = ?12, lightest_draft_m = ?13, notes = ?14, updated_epoch_secs = ?15 \
+          WHERE id = ?16 AND status <> 'archived'",
         params![
+            draft.route_id,
+            fingerprint,
             draft.name,
-            draft.vessel_id,
             draft.departure_port,
             draft.destination_port,
             draft.planned_etd_epoch_secs,
-            draft.planned_speed_kn,
-            draft.status,
-            draft.notes,
-            draft.default_calc_method,
-            draft.default_wp_symbol,
+            draft.planned_eta_epoch_secs,
             draft.departure_tz,
             draft.arrival_tz,
             draft.fore_draft_m,
             draft.aft_draft_m,
             draft.mean_draft_m,
             draft.lightest_draft_m,
+            draft.notes,
             now,
             id,
         ],
@@ -571,131 +318,91 @@ fn update_voyage(
     Ok(changed > 0)
 }
 
-/// Deletes one voyage (its waypoints go with it through `ON DELETE CASCADE`); `false` when the
-/// id did not exist.
+/// Deletes one voyage; `false` when the id did not exist.  The row goes; a baked audit PDF stays
+/// on disk as the record.
 fn delete_voyage_in(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
     let removed = conn.execute("DELETE FROM voyages WHERE id = ?1", params![id])?;
     Ok(removed > 0)
 }
 
-/// Replaces one voyage's waypoint list inside a single `BEGIN IMMEDIATE` transaction.
-///
-/// Order is assigned HERE from array position (0..n-1) — the caller cannot express a gap or a
-/// duplicate.  The delete and the inserts commit together or not at all, so a failure halfway
-/// (an INSERT a `CHECK` refuses, a constraint, a kill) leaves the previous list intact.  The
-/// voyage's `updated_epoch_secs` moves in the same transaction because its content changed.
-fn write_waypoints_tx(
-    conn: &mut Connection,
-    voyage_id: i64,
-    inputs: &[VoyageWaypointInput],
-) -> Result<Vec<VoyageWaypoint>, String> {
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|err| format!("the waypoint transaction could not begin ({err})"))?;
-
-    let exists: Option<i64> = tx
-        .query_row(
-            "SELECT id FROM voyages WHERE id = ?1",
-            params![voyage_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|err| format!("the voyage could not be looked up ({err})"))?;
-    if exists.is_none() {
-        return Err(format!("voyage {voyage_id} does not exist"));
-    }
-
-    tx.execute(
-        "DELETE FROM voyage_waypoints WHERE voyage_id = ?1",
-        params![voyage_id],
-    )
-    .map_err(|err| format!("the previous waypoints could not be cleared ({err})"))?;
-
-    {
-        let mut insert = tx
-            .prepare(
-                "INSERT INTO voyage_waypoints (voyage_id, seq_order, name, lat, lon, leg_speed_kn, \
-                                               turn_radius_nm, xtd_port_nm, xtd_stbd_nm, \
-                                               chart_ref, notes) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            )
-            .map_err(|err| format!("the waypoint insert could not be prepared ({err})"))?;
-        for (index, waypoint) in inputs.iter().enumerate() {
-            insert
-                .execute(params![
-                    voyage_id,
-                    index as i64,
-                    waypoint.name,
-                    waypoint.lat,
-                    waypoint.lon,
-                    waypoint.leg_speed_kn,
-                    waypoint.turn_radius_nm,
-                    waypoint.xtd_port_nm,
-                    waypoint.xtd_stbd_nm,
-                    waypoint.chart_ref,
-                    waypoint.notes,
-                ])
-                .map_err(|err| format!("waypoint {} could not be stored ({err})", index + 1))?;
-        }
-    }
-
-    tx.execute(
-        "UPDATE voyages SET updated_epoch_secs = ?1 WHERE id = ?2",
-        params![get_current_epoch_secs(), voyage_id],
-    )
-    .map_err(|err| format!("the voyage stamp could not be moved ({err})"))?;
-
-    let stored = read_waypoints(&tx, voyage_id)
-        .map_err(|err| format!("the waypoints could not be read back ({err})"))?;
-    tx.commit()
-        .map_err(|err| format!("the waypoint transaction could not be committed ({err})"))?;
-    Ok(stored)
+/// The route's current fingerprint, refusing a route that does not exist.
+fn current_fingerprint(conn: &Connection, route_id: i64) -> Result<String, String> {
+    let route_row = route::read_route(conn, route_id)
+        .map_err(|err| format!("the route could not be read ({err})"))?
+        .ok_or_else(|| format!("route {route_id} does not exist"))?;
+    let waypoints = route::read_waypoints(conn, route_id)
+        .map_err(|err| format!("the route's waypoints could not be read ({err})"))?;
+    Ok(route::route_fingerprint(&route_row, &waypoints))
 }
 
-/// The stored voyages, newest-touched first.
+/// The stored voyages, newest-touched first (with each route's name).
 pub(crate) fn list_voyages(db: &Db) -> Result<Vec<VoyageSummary>, String> {
     db.with_conn("list voyages", |conn| list_voyages_in(conn))
 }
 
-/// One voyage with its ordered waypoints, or `None` when the id does not exist.
+/// One voyage with its route's name and the route's CURRENT fingerprint.
 pub(crate) fn load_voyage_detail(db: &Db, id: i64) -> Result<Option<VoyageDetail>, String> {
     db.with_conn(
         "load voyage detail",
-        |conn| -> rusqlite::Result<Option<VoyageDetail>> {
-            let Some(voyage) = read_voyage(conn, id)? else {
+        |conn| -> Result<Option<VoyageDetail>, String> {
+            let Some(voyage) = read_voyage(conn, id).map_err(|err| err.to_string())? else {
                 return Ok(None);
             };
-            let waypoints = read_waypoints(conn, id)?;
-            Ok(Some(VoyageDetail { voyage, waypoints }))
+            let route_row =
+                route::read_route(conn, voyage.route_id).map_err(|err| err.to_string())?;
+            let waypoints =
+                route::read_waypoints(conn, voyage.route_id).map_err(|err| err.to_string())?;
+            let route_name = route_row
+                .as_ref()
+                .map(|row| row.name.clone())
+                .unwrap_or_default();
+            let route_fingerprint = route_row
+                .as_ref()
+                .map(|row| route::route_fingerprint(row, &waypoints))
+                .unwrap_or_default();
+            Ok(Some(VoyageDetail {
+                voyage,
+                route_name,
+                route_fingerprint,
+            }))
         },
     )
 }
 
-/// Writes one voyage and answers with the row as it was stored.
+/// Writes one voyage from a route and answers with the row as it was stored.  The stored
+/// fingerprint is the route's fingerprint at creation.
 pub(crate) fn create_voyage(db: &Db, draft: &VoyageDraft) -> Result<Voyage, String> {
-    db.with_conn(
-        "create voyage",
-        |conn| -> rusqlite::Result<Option<Voyage>> {
-            let id = insert_voyage(conn, draft, get_current_epoch_secs())?;
-            read_voyage(conn, id)
-        },
-    )?
-    .ok_or_else(|| "the voyage record could not be read back after it was created".to_string())
+    db.with_conn("create voyage", |conn| -> Result<Option<Voyage>, String> {
+        let fingerprint = current_fingerprint(conn, draft.route_id)?;
+        let now = get_current_epoch_secs();
+        let id = insert_voyage(conn, draft, &fingerprint, now).map_err(|err| err.to_string())?;
+        read_voyage(conn, id).map_err(|err| err.to_string())
+    })?
+    .ok_or_else(|| "the voyage could not be read back after it was created".to_string())
 }
 
-/// Overwrites one voyage's editable fields and answers with the row as it was stored.
+/// Overwrites one open voyage's editable fields; an archived voyage is frozen and refused.
 pub(crate) fn update_voyage_record(db: &Db, id: i64, draft: &VoyageDraft) -> Result<Voyage, String> {
-    db.with_conn(
-        "update voyage",
-        |conn| -> rusqlite::Result<Option<Voyage>> {
-            let changed = update_voyage(conn, id, draft, get_current_epoch_secs())?;
-            if !changed {
-                return Ok(None);
-            }
-            read_voyage(conn, id)
-        },
-    )?
-    .ok_or_else(|| format!("voyage {id} does not exist"))
+    db.with_conn("update voyage", |conn| -> Result<Option<Voyage>, String> {
+        let existing = read_voyage(conn, id)
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| format!("voyage {id} does not exist"))?;
+        if existing.status == "archived" {
+            return Err(format!(
+                "voyage {id} is archived — its audit snapshot is frozen"
+            ));
+        }
+        let fingerprint = current_fingerprint(conn, draft.route_id)?;
+        let changed = update_voyage(conn, id, draft, &fingerprint, get_current_epoch_secs())
+            .map_err(|err| err.to_string())?;
+        if !changed {
+            return Err(format!(
+                "voyage {id} is archived — its audit snapshot is frozen"
+            ));
+        }
+        read_voyage(conn, id).map_err(|err| err.to_string())
+    })?
+    .ok_or_else(|| "the voyage could not be read back after it was updated".to_string())
 }
 
 /// Deletes one voyage; `false` when the id did not exist.
@@ -703,66 +410,316 @@ pub(crate) fn delete_voyage(db: &Db, id: i64) -> Result<bool, String> {
     db.with_conn("delete voyage", |conn| delete_voyage_in(conn, id))
 }
 
-/// Validates the whole list, then replaces the voyage's waypoints atomically and answers with
-/// the stored list (ordered, with the ids and `seq_order` the database actually holds).
-pub(crate) fn replace_voyage_waypoints(
-    db: &Db,
-    voyage_id: i64,
-    inputs: Vec<VoyageWaypointInput>,
-) -> Result<Vec<VoyageWaypoint>, String> {
-    if inputs.len() > MAX_WAYPOINTS {
-        return Err(format!(
-            "the waypoint list has {} entries; the limit is {MAX_WAYPOINTS}",
-            inputs.len()
-        ));
-    }
-    let mut normalized = Vec::with_capacity(inputs.len());
-    for (index, input) in inputs.into_iter().enumerate() {
-        normalized.push(
-            input
-                .normalized()
-                .map_err(|err| format!("waypoint {}: {err}", index + 1))?,
-        );
-    }
-    db.with_conn("replace voyage waypoints", |conn| {
-        write_waypoints_tx(conn, voyage_id, &normalized)
-    })
+/// Re-baselines an open voyage onto its route's current fingerprint (the "Accept changes" action
+/// of the route-changed notice).  An archived voyage is frozen and refused.
+pub(crate) fn acknowledge_route_change(db: &Db, id: i64) -> Result<Voyage, String> {
+    db.with_conn(
+        "acknowledge route change",
+        |conn| -> Result<Option<Voyage>, String> {
+            let existing = read_voyage(conn, id)
+                .map_err(|err| err.to_string())?
+                .ok_or_else(|| format!("voyage {id} does not exist"))?;
+            if existing.status == "archived" {
+                return Err(format!(
+                    "voyage {id} is archived — its audit snapshot is frozen"
+                ));
+            }
+            let fingerprint = current_fingerprint(conn, existing.route_id)?;
+            let changed = conn
+                .execute(
+                    "UPDATE voyages SET route_fingerprint = ?1, updated_epoch_secs = ?2 \
+                      WHERE id = ?3 AND status <> 'archived'",
+                    params![fingerprint, get_current_epoch_secs(), id],
+                )
+                .map_err(|err| err.to_string())?;
+            if changed == 0 {
+                return Err(format!(
+                    "voyage {id} is archived — its audit snapshot is frozen"
+                ));
+            }
+            read_voyage(conn, id).map_err(|err| err.to_string())
+        },
+    )?
+    .ok_or_else(|| "the voyage could not be read back after it was acknowledged".to_string())
 }
 
-/// The stored voyages, newest-touched first (ids, names, statuses and measured waypoint counts).
+/// Civil date from days since the Unix epoch (Howard Hinnant's algorithm — no dependency).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    (year + i64::from(month <= 2), month, day)
+}
+
+/// `YYYY-MM-DD HH:MM UTC`, or `not recorded` for the zero sentinel.
+fn format_utc(epoch: i64) -> String {
+    if epoch <= 0 {
+        return "not recorded".to_string();
+    }
+    let days = epoch.div_euclid(86_400);
+    let secs = epoch.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        secs / 3_600,
+        (secs % 3_600) / 60
+    )
+}
+
+/// Lowercase hex SHA-256 of the PDF bytes (what the row records as the snapshot's identity).
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    hex
+}
+
+/// `12.5 m`, or `not recorded` — a NULL draft never prints as a fabricated zero.
+fn measurement_text(value: Option<f64>, unit: &str) -> String {
+    match value {
+        Some(number) => format!("{number}{unit}"),
+        None => "not recorded".to_string(),
+    }
+}
+
+/// The hardcopy audit snapshot: header facts, the waypoint list with its overrides, the notes.
+/// Derived leg figures are computed on the fly elsewhere and are deliberately not baked — the
+/// snapshot shows the stored inputs the voyage was closed on.
+fn audit_spec(
+    voyage: &Voyage,
+    route_row: &Route,
+    waypoints: &[RouteWaypoint],
+    vessel_rows: Vec<ReportMeta>,
+    closed_epoch_secs: i64,
+) -> ReportSpec {
+    let mut metadata = vessel_rows;
+    metadata.extend([
+        ReportMeta { label: "Voyage".to_string(), value: voyage.name.clone() },
+        ReportMeta { label: "Route".to_string(), value: route_row.name.clone() },
+        ReportMeta { label: "Calculation".to_string(), value: route_row.default_calc_method.clone() },
+        ReportMeta { label: "Route speed (kn)".to_string(), value: measurement_text(route_row.planned_speed_kn, "") },
+        ReportMeta { label: "Departure port".to_string(), value: if voyage.departure_port.is_empty() { "not recorded".to_string() } else { voyage.departure_port.clone() } },
+        ReportMeta { label: "Destination port".to_string(), value: if voyage.destination_port.is_empty() { "not recorded".to_string() } else { voyage.destination_port.clone() } },
+        ReportMeta { label: "ETD (UTC)".to_string(), value: format_utc(voyage.planned_etd_epoch_secs) },
+        ReportMeta { label: "ETA (UTC)".to_string(), value: format_utc(voyage.planned_eta_epoch_secs) },
+        ReportMeta { label: "Departure TZ".to_string(), value: if voyage.departure_tz.is_empty() { "not stated".to_string() } else { voyage.departure_tz.clone() } },
+        ReportMeta { label: "Arrival TZ".to_string(), value: if voyage.arrival_tz.is_empty() { "not stated".to_string() } else { voyage.arrival_tz.clone() } },
+        ReportMeta { label: "Draft (fore)".to_string(), value: measurement_text(voyage.fore_draft_m, " m") },
+        ReportMeta { label: "Draft (aft)".to_string(), value: measurement_text(voyage.aft_draft_m, " m") },
+        ReportMeta { label: "Draft (mean)".to_string(), value: measurement_text(voyage.mean_draft_m, " m") },
+        ReportMeta { label: "Draft (lightest)".to_string(), value: measurement_text(voyage.lightest_draft_m, " m") },
+        ReportMeta { label: "Closed (UTC)".to_string(), value: format_utc(closed_epoch_secs) },
+    ]);
+
+    let mut body = vec![format!("Waypoints ({}):", waypoints.len()), String::new()];
+    for waypoint in waypoints {
+        let name = if waypoint.name.is_empty() { "—" } else { waypoint.name.as_str() };
+        let mut line = format!(
+            "W{}  {}  {:.4}, {:.4}",
+            waypoint.seq_order + 1,
+            name,
+            waypoint.lat,
+            waypoint.lon
+        );
+        let mut extra: Vec<String> = Vec::new();
+        if let Some(speed) = waypoint.leg_speed_kn {
+            extra.push(format!("speed {speed} kn"));
+        }
+        if let Some(radius) = waypoint.turn_radius_nm {
+            extra.push(format!("turn radius {radius} nm"));
+        }
+        if let Some(x) = waypoint.xtd_port_nm {
+            extra.push(format!("XTD port {x} nm"));
+        }
+        if let Some(x) = waypoint.xtd_stbd_nm {
+            extra.push(format!("XTD stbd {x} nm"));
+        }
+        if waypoint.radius_circle {
+            extra.push("radius circle".to_string());
+        }
+        if !waypoint.chart_ref.is_empty() {
+            extra.push(format!("chart {}", waypoint.chart_ref));
+        }
+        if !extra.is_empty() {
+            line.push_str("  (");
+            line.push_str(&extra.join(", "));
+            line.push(')');
+        }
+        body.push(line);
+    }
+    if !voyage.notes.is_empty() {
+        body.push(String::new());
+        body.push(format!("Notes: {}", voyage.notes));
+    }
+
+    ReportSpec {
+        orientation: ReportOrientation::Portrait,
+        title: format!("Voyage audit — {}", voyage.name),
+        subtitle: Some(format!("Route: {}", route_row.name)),
+        metadata,
+        body,
+        footer: Some(format!("Voyage {} — audit snapshot", voyage.id)),
+    }
+}
+
+/// Closes a voyage: renders the hardcopy audit PDF, writes it under the data root, records its
+/// relative path/bytes/SHA-256 and the close stamp, and archives the row.
+///
+/// The file is written before the row update; a failed update removes the file again, so either
+/// the voyage is archived with its snapshot on disk, or nothing changed (Rule 11 §6).  A PDF
+/// render or write failure refuses the close — nothing is archived without its snapshot.
+pub(crate) fn close_voyage_record(db: &Db, id: i64) -> Result<Voyage, String> {
+    // 1) Read the dossier, the route and the waypoints together (short lock).
+    let (voyage, route_row, waypoints) = db.with_conn(
+        "read voyage for close",
+        |conn| -> Result<(Voyage, Route, Vec<RouteWaypoint>), String> {
+            let voyage = read_voyage(conn, id)
+                .map_err(|err| err.to_string())?
+                .ok_or_else(|| format!("voyage {id} does not exist"))?;
+            if voyage.status == "archived" {
+                return Err(format!("voyage {id} is already archived"));
+            }
+            let route_row = route::read_route(conn, voyage.route_id)
+                .map_err(|err| err.to_string())?
+                .ok_or_else(|| format!("route {} does not exist", voyage.route_id))?;
+            let waypoints =
+                route::read_waypoints(conn, voyage.route_id).map_err(|err| err.to_string())?;
+            Ok((voyage, route_row, waypoints))
+        },
+    )?;
+
+    // 2) Compose and render the audit snapshot (no lock held while rendering or writing).
+    let vessel_rows = match vessel::load_vessel_info(db) {
+        Ok(Some(record)) => record
+            .report_rows()
+            .into_iter()
+            .map(|(label, value)| ReportMeta {
+                label: label.to_string(),
+                value,
+            })
+            .collect(),
+        Ok(None) => Vec::new(),
+        Err(reason) => {
+            log::warn!(
+                "voyage: the vessel record could not be read ({reason}); the audit PDF goes out without it"
+            );
+            Vec::new()
+        }
+    };
+    let closed = get_current_epoch_secs();
+    let spec = audit_spec(&voyage, &route_row, &waypoints, vessel_rows, closed);
+    let rendered = report::render(&spec)?;
+
+    let relative = format!(
+        "{AUDIT_DIR}/{}/voyage-{id}-audit-{closed}.pdf",
+        voyage.route_id
+    );
+    let target = db.data_root().join(&relative);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "the audit folder {} could not be created ({err})",
+                parent.display()
+            )
+        })?;
+    }
+    fs::write(&target, &rendered.bytes)
+        .map_err(|err| format!("{} could not be written ({err})", target.display()))?;
+    if let Err(err) = db::flush_to_disk(&target) {
+        log::warn!(
+            "voyage: the audit PDF {} could not be flushed to disk ({err})",
+            target.display()
+        );
+    }
+    let sha = sha256_hex(&rendered.bytes);
+    let bytes = rendered.bytes.len() as i64;
+
+    // 3) Archive the row; a failure removes the file again (compensable write).
+    let updated = db.with_conn("close voyage", |conn| -> Result<Option<Voyage>, String> {
+        let changed = conn
+            .execute(
+                "UPDATE voyages SET status = 'archived', audit_pdf_relative_path = ?1, \
+                                    audit_pdf_bytes = ?2, audit_pdf_sha256 = ?3, \
+                                    closed_epoch_secs = ?4, updated_epoch_secs = ?4 \
+                  WHERE id = ?5 AND status <> 'archived'",
+                params![relative, bytes, sha, closed, id],
+            )
+            .map_err(|err| err.to_string())?;
+        if changed == 0 {
+            return Err(format!("voyage {id} is already archived"));
+        }
+        read_voyage(conn, id).map_err(|err| err.to_string())
+    });
+
+    match updated {
+        Ok(Some(stored)) => {
+            log::info!(
+                "voyage: closed id {id} — audit PDF {relative} ({bytes} bytes, sha {})",
+                stored.audit_pdf_sha256
+            );
+            Ok(stored)
+        }
+        Ok(None) => {
+            if let Err(err) = fs::remove_file(&target) {
+                log::warn!(
+                    "voyage: the orphaned audit PDF {} could not be removed ({err})",
+                    target.display()
+                );
+            }
+            Err("the voyage could not be read back after closing".to_string())
+        }
+        Err(err) => {
+            if let Err(remove_err) = fs::remove_file(&target) {
+                log::warn!(
+                    "voyage: the orphaned audit PDF {} could not be removed ({remove_err})",
+                    target.display()
+                );
+            }
+            Err(err)
+        }
+    }
+}
+
+/// The stored voyages, newest-touched first (with each route's name).
 #[tauri::command]
 pub async fn voyage_list(db: State<'_, Arc<Db>>) -> Result<Vec<VoyageSummary>, String> {
     let db = Arc::clone(&db);
     list_voyages(&db)
 }
 
-/// One voyage with its ordered waypoints, or `null` when the id does not exist.
-///
-/// Async for the same reason every relational command here is: a synchronous body would run the
-/// reads on the UI thread inside the calling webview's IPC callback.
+/// One voyage with its route's name and current fingerprint, or `null` when the id is unknown.
 #[tauri::command]
 pub async fn voyage_get(db: State<'_, Arc<Db>>, id: i64) -> Result<Option<VoyageDetail>, String> {
     let db = Arc::clone(&db);
     load_voyage_detail(&db, id)
 }
 
-/// Creates a voyage from its draft, stamps `created`/`updated` and answers with what was stored.
+/// Creates a voyage from a route's draft and answers with the row as stored.
 #[tauri::command]
 pub async fn voyage_create(db: State<'_, Arc<Db>>, draft: VoyageDraft) -> Result<Voyage, String> {
     let draft = draft.normalized()?;
     let db = Arc::clone(&db);
     let stored = create_voyage(&db, &draft)?;
     log::info!(
-        "voyage: created \"{}\" (id {}, epoch {})",
+        "voyage: created \"{}\" (id {}, route {})",
         stored.name,
         stored.id,
-        stored.updated_epoch_secs
+        stored.route_id
     );
     Ok(stored)
 }
 
-/// Overwrites a voyage's editable fields, re-stamps `updated` (never `created`) and answers with
-/// what was stored.  A missing id is a refusal naming the id.
+/// Overwrites an open voyage's editable fields and re-baselines its route fingerprint.
 #[tauri::command]
 pub async fn voyage_update(
     db: State<'_, Arc<Db>>,
@@ -781,7 +738,7 @@ pub async fn voyage_update(
     Ok(stored)
 }
 
-/// Deletes a voyage and its waypoints (`ON DELETE CASCADE`); `false` when the id did not exist.
+/// Deletes a voyage row (a baked audit PDF stays on disk); `false` when the id was already gone.
 #[tauri::command]
 pub async fn voyage_delete(db: State<'_, Arc<Db>>, id: i64) -> Result<bool, String> {
     let db = Arc::clone(&db);
@@ -792,34 +749,33 @@ pub async fn voyage_delete(db: State<'_, Arc<Db>>, id: i64) -> Result<bool, Stri
     Ok(removed)
 }
 
-/// Replaces a voyage's whole waypoint list in one transaction and answers with the stored list.
-///
-/// `rename_all = "camelCase"` is stated explicitly because the argument is multi-word: the
-/// webview sends `voyageId` and it arrives here as `voyage_id` (the `file_ops.rs` convention).
-#[tauri::command(rename_all = "camelCase")]
-pub async fn voyage_waypoints_replace(
-    db: State<'_, Arc<Db>>,
-    voyage_id: i64,
-    waypoints: Vec<VoyageWaypointInput>,
-) -> Result<Vec<VoyageWaypoint>, String> {
+/// Accepts the route's current fingerprint for an open voyage (the notice's "Accept changes").
+#[tauri::command]
+pub async fn voyage_acknowledge_route(db: State<'_, Arc<Db>>, id: i64) -> Result<Voyage, String> {
     let db = Arc::clone(&db);
-    let stored = replace_voyage_waypoints(&db, voyage_id, waypoints)?;
+    let stored = acknowledge_route_change(&db, id)?;
     log::info!(
-        "voyage: replaced waypoints for id {voyage_id} ({} waypoints)",
-        stored.len()
+        "voyage: acknowledged route change for id {id} (fingerprint {})",
+        stored.route_fingerprint
     );
     Ok(stored)
 }
 
+/// Closes a voyage: bakes its audit PDF into the data root and archives the row.
+#[tauri::command]
+pub async fn close_voyage(db: State<'_, Arc<Db>>, id: i64) -> Result<Voyage, String> {
+    let db = Arc::clone(&db);
+    close_voyage_record(&db, id)
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use crate::route::{replace_route_waypoints, RouteDraft, RouteWaypointInput};
     use std::path::PathBuf;
     use std::time::SystemTime;
 
-    /// A configured, migrated in-memory database — the same pragmas and the same V001–V011 files
-    /// the application applies, so a test cannot pass against a schema the shipped build lacks.
     fn test_connection() -> Connection {
         let mut conn = Connection::open_in_memory().expect("in-memory database");
         crate::db::configure(&conn).expect("configuration");
@@ -827,42 +783,6 @@ mod tests {
         conn
     }
 
-    fn draft(name: &str) -> VoyageDraft {
-        VoyageDraft {
-            name: name.to_string(),
-            vessel_id: None,
-            departure_port: "Valletta".to_string(),
-            destination_port: "Marsaxlokk".to_string(),
-            planned_etd_epoch_secs: 1_800_000_000,
-            planned_speed_kn: Some(12.5),
-            status: "draft".to_string(),
-            notes: "Weather window: Thursday.".to_string(),
-            default_calc_method: "great_circle".to_string(),
-            default_wp_symbol: "wp_circle".to_string(),
-            departure_tz: "Europe/Malta".to_string(),
-            arrival_tz: "Europe/Rome".to_string(),
-            fore_draft_m: Some(5.2),
-            aft_draft_m: Some(5.6),
-            mean_draft_m: Some(5.4),
-            lightest_draft_m: Some(5.1),
-        }
-    }
-
-    fn waypoint(name: &str, lat: f64, lon: f64) -> VoyageWaypointInput {
-        VoyageWaypointInput {
-            name: name.to_string(),
-            lat,
-            lon,
-            leg_speed_kn: None,
-            turn_radius_nm: None,
-            xtd_port_nm: None,
-            xtd_stbd_nm: None,
-            chart_ref: String::new(),
-            notes: String::new(),
-        }
-    }
-
-    /// A unique scratch directory for one end-to-end test, removed when the test ends.
     struct Scratch(PathBuf);
 
     impl Scratch {
@@ -883,664 +803,186 @@ mod tests {
 
     impl Drop for Scratch {
         fn drop(&mut self) {
-            // Benign by construction: a temporary directory the OS would reclaim anyway, and a
-            // failure to remove it cannot affect any assertion.
             let _ = fs::remove_dir_all(&self.0);
         }
     }
 
-    #[test]
-    fn a_voyage_round_trips_through_the_table() {
-        let conn = test_connection();
-        let stored_draft = draft("MV Example passage").normalized().expect("normalized");
-        let id = insert_voyage(&conn, &stored_draft, 1_800_000_100).expect("insert");
-
-        let read_back = read_voyage(&conn, id).expect("read").expect("a row");
-        assert_eq!(read_back.id, id);
-        assert_eq!(read_back.name, "MV Example passage");
-        assert_eq!(read_back.departure_port, "Valletta");
-        assert_eq!(read_back.planned_etd_epoch_secs, 1_800_000_000);
-        assert_eq!(read_back.planned_speed_kn, Some(12.5));
-        assert_eq!(read_back.status, "draft");
-        assert_eq!(read_back.created_epoch_secs, 1_800_000_100);
-        assert_eq!(read_back.updated_epoch_secs, 1_800_000_100);
-    }
-
-    #[test]
-    fn an_unstated_measurement_stays_null_never_zero() {
-        let conn = test_connection();
-        let sparse = VoyageDraft {
-            name: "Unplanned".to_string(),
-            planned_speed_kn: None,
-            vessel_id: None,
-            planned_etd_epoch_secs: 0,
-            status: "draft".to_string(),
-            ..VoyageDraft::default()
+    fn route_draft(name: &str) -> RouteDraft {
+        RouteDraft {
+            name: name.to_string(),
+            default_calc_method: "great_circle".to_string(),
+            default_wp_symbol: "wp_circle".to_string(),
+            planned_speed_kn: Some(12.5),
+            departure_tz: "Europe/Malta".to_string(),
+            is_template: false,
+            notes: String::new(),
         }
-        .normalized()
-        .expect("normalized");
-        let id = insert_voyage(&conn, &sparse, 1_700_000_000).expect("insert");
-        let read_back = read_voyage(&conn, id).expect("read").expect("a row");
+    }
 
-        // "Not stated" and "zero" are different facts (Rule 11) — a NULL stays NULL, a zero ETD
-        // stays the documented "ETD not planned" sentinel.
-        assert_eq!(read_back.planned_speed_kn, None);
-        assert_eq!(read_back.vessel_id, None);
-        assert_eq!(read_back.planned_etd_epoch_secs, 0);
+    fn waypoint(name: &str, lat: f64, lon: f64) -> RouteWaypointInput {
+        RouteWaypointInput {
+            name: name.to_string(),
+            lat,
+            lon,
+            leg_speed_kn: None,
+            turn_radius_nm: None,
+            xtd_port_nm: None,
+            xtd_stbd_nm: None,
+            chart_ref: String::new(),
+            notes: String::new(),
+            radius_circle: false,
+        }
+    }
+
+    fn voyage_draft(route_id: i64, name: &str) -> VoyageDraft {
+        VoyageDraft {
+            route_id,
+            name: name.to_string(),
+            departure_port: "Valletta".to_string(),
+            destination_port: "Marsaxlokk".to_string(),
+            planned_etd_epoch_secs: 1_800_000_000,
+            planned_eta_epoch_secs: 1_800_003_600,
+            departure_tz: "Europe/Malta".to_string(),
+            arrival_tz: "Europe/Malta".to_string(),
+            fore_draft_m: Some(5.2),
+            aft_draft_m: Some(5.6),
+            mean_draft_m: Some(5.4),
+            lightest_draft_m: Some(5.1),
+            notes: "Weather window: Thursday.".to_string(),
+        }
     }
 
     #[test]
-    fn update_preserves_created_and_moves_updated() {
-        let conn = test_connection();
-        let id = insert_voyage(&conn, &draft("First name"), 1_800_000_000).expect("insert");
-
-        let changed = draft("Second name").normalized().expect("normalized");
-        assert!(update_voyage(&conn, id, &changed, 1_800_000_500).expect("update"));
-
-        let read_back = read_voyage(&conn, id).expect("read").expect("a row");
-        assert_eq!(read_back.name, "Second name");
-        assert_eq!(read_back.created_epoch_secs, 1_800_000_000);
-        assert_eq!(read_back.updated_epoch_secs, 1_800_000_500);
-
-        // An id that does not exist changes nothing and says so.
-        assert!(!update_voyage(&conn, 999, &changed, 1_800_000_600).expect("update"));
+    fn format_utc_renders_a_known_instant_and_the_zero_sentinel() {
+        assert_eq!(format_utc(1_800_000_000), "2027-01-15 08:00 UTC");
+        assert_eq!(format_utc(0), "not recorded");
     }
 
     #[test]
-    fn list_reports_the_newest_updated_first_with_measured_counts() {
-        let mut conn = test_connection();
-        let older = insert_voyage(&conn, &draft("Older"), 1_800_000_000).expect("insert");
-        let newer = insert_voyage(&conn, &draft("Newer"), 1_800_000_100).expect("insert");
-        write_waypoints_tx(
-            &mut conn,
-            newer,
-            &[waypoint("WP1", 35.9, 14.5), waypoint("WP2", 36.0, 14.6)],
+    fn a_voyage_tracks_the_route_fingerprint_and_acknowledges_a_change() {
+        let scratch = Scratch::new("fp");
+        let db = Db::open(scratch.path()).expect("open");
+        let route_row = route::create_route(&db, &route_draft("Passage").normalized().expect("normalized"))
+            .expect("route");
+        replace_route_waypoints(
+            &db,
+            route_row.id,
+            vec![waypoint("Start", 35.9, 14.5), waypoint("End", 36.1, 14.7)],
         )
         .expect("waypoints");
-        // The replace moved `newer.updated_epoch_secs` to "now"; pin an explicit order so the
-        // assertion is about the query, not the clock.
-        conn.execute(
-            "UPDATE voyages SET updated_epoch_secs = 1_800_000_200 WHERE id = ?1",
-            params![newer],
-        )
-        .expect("stamp");
 
-        let listed = list_voyages_in(&conn).expect("list");
-        assert_eq!(listed.len(), 2);
-        assert_eq!(listed[0].id, newer, "the newest-touched voyage is first");
-        assert_eq!(listed[0].waypoint_count, 2, "the count is measured");
-        assert_eq!(listed[1].id, older);
-        assert_eq!(listed[1].waypoint_count, 0);
+        let voyage = create_voyage(&db, &voyage_draft(route_row.id, "Voyage one"))
+            .expect("create voyage");
+        let detail = load_voyage_detail(&db, voyage.id).expect("detail").expect("a voyage");
+        assert_eq!(
+            detail.voyage.route_fingerprint, detail.route_fingerprint,
+            "a fresh voyage matches its route's current fingerprint"
+        );
+        assert_eq!(detail.route_name, "Passage");
+
+        // Editing the route moves the fingerprint: the notice condition becomes true.
+        replace_route_waypoints(
+            &db,
+            route_row.id,
+            vec![waypoint("Start", 35.9, 14.5), waypoint("End", 36.2, 14.8)],
+        )
+        .expect("moved waypoint");
+        let changed = load_voyage_detail(&db, voyage.id).expect("detail").expect("a voyage");
+        assert_ne!(
+            changed.voyage.route_fingerprint, changed.route_fingerprint,
+            "a route edit must diverge from the voyage's stored fingerprint"
+        );
+
+        // Acknowledge re-baselines.
+        let acknowledged = acknowledge_route_change(&db, voyage.id).expect("acknowledge");
+        let after = load_voyage_detail(&db, voyage.id).expect("detail").expect("a voyage");
+        assert_eq!(acknowledged.route_fingerprint, after.route_fingerprint);
+        assert_eq!(after.voyage.route_fingerprint, after.route_fingerprint);
     }
 
     #[test]
-    fn waypoint_replace_assigns_seq_order_from_array_position() {
-        let mut conn = test_connection();
-        let id = insert_voyage(&conn, &draft("Passage"), 1_800_000_000).expect("insert");
+    fn closing_bakes_the_audit_pdf_and_freezes_the_voyage() {
+        let scratch = Scratch::new("close");
+        let db = Db::open(scratch.path()).expect("open");
+        let route_row = route::create_route(&db, &route_draft("Passage").normalized().expect("normalized"))
+            .expect("route");
+        replace_route_waypoints(
+            &db,
+            route_row.id,
+            vec![waypoint("Start", 35.9, 14.5), waypoint("End", 36.1, 14.7)],
+        )
+        .expect("waypoints");
+        let voyage = create_voyage(&db, &voyage_draft(route_row.id, "Voyage one"))
+            .expect("create voyage");
 
-        let inputs = vec![
-            waypoint("Start", 35.9, 14.5),
-            waypoint("Mid", 36.0, 14.6),
-            waypoint("End", 36.1, 14.7),
-        ];
-        let stored = write_waypoints_tx(&mut conn, id, &inputs).expect("replace");
-
-        assert_eq!(stored.len(), 3);
-        for (index, row) in stored.iter().enumerate() {
-            assert_eq!(row.seq_order, index as i64, "seq_order is the array position");
-            assert_eq!(row.voyage_id, id);
-        }
-        assert_eq!(
-            stored.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
-            vec!["Start", "Mid", "End"]
-        );
-
-        let read_back = read_waypoints(&conn, id).expect("read");
-        assert_eq!(read_back, stored, "the answer is the stored row set");
-
-        // The replace moved the voyage's stamp off the inserted fixture value (its content changed).
-        let voyage = read_voyage(&conn, id).expect("read").expect("a row");
+        let closed = close_voyage_record(&db, voyage.id).expect("close");
+        assert_eq!(closed.status, "archived");
+        assert!(closed.closed_epoch_secs > 1_600_000_000);
         assert!(
-            voyage.updated_epoch_secs > 1_600_000_000 && voyage.updated_epoch_secs != 1_800_000_000,
-            "the replace must stamp the voyage from the real clock, got {}",
-            voyage.updated_epoch_secs
+            closed.audit_pdf_relative_path.starts_with("voyages/"),
+            "the audit path is relative to the data root: {}",
+            closed.audit_pdf_relative_path
         );
-    }
-
-    #[test]
-    fn a_reorder_rewrites_the_list_atomically() {
-        let mut conn = test_connection();
-        let id = insert_voyage(&conn, &draft("Passage"), 1_800_000_000).expect("insert");
-        write_waypoints_tx(
-            &mut conn,
-            id,
-            &[
-                waypoint("A", 35.9, 14.5),
-                waypoint("B", 36.0, 14.6),
-                waypoint("C", 36.1, 14.7),
-            ],
-        )
-        .expect("first replace");
-
-        let reordered = write_waypoints_tx(
-            &mut conn,
-            id,
-            &[
-                waypoint("C", 36.1, 14.7),
-                waypoint("B", 36.0, 14.6),
-                waypoint("A", 35.9, 14.5),
-            ],
-        )
-        .expect("reorder");
-
+        assert!(closed.audit_pdf_relative_path.ends_with(".pdf"));
+        assert!(closed.audit_pdf_bytes > 0);
+        assert_eq!(closed.audit_pdf_sha256.len(), 64);
+        let on_disk = scratch.path().join(&closed.audit_pdf_relative_path);
+        assert!(on_disk.exists(), "the audit PDF must exist on disk");
         assert_eq!(
-            reordered.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
-            vec!["C", "B", "A"],
-            "the second replace is the new order, with no duplicates left behind"
+            fs::metadata(&on_disk).expect("metadata").len(),
+            closed.audit_pdf_bytes as u64
         );
-        assert_eq!(
-            reordered.iter().map(|row| row.seq_order).collect::<Vec<_>>(),
-            vec![0, 1, 2]
-        );
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM voyage_waypoints", [], |row| row.get(0))
-            .expect("count");
-        assert_eq!(count, 3, "a reorder must not accumulate rows");
+        // The PDF magic bytes prove a real document was written.
+        let bytes = fs::read(&on_disk).expect("read pdf");
+        assert!(bytes.starts_with(b"%PDF-"));
+
+        // The archived voyage is frozen: updates, acknowledges and a second close are refused.
+        let refused = update_voyage_record(&db, voyage.id, &voyage_draft(route_row.id, "Renamed"))
+            .expect_err("an archived voyage must refuse an update");
+        assert!(refused.contains("archived"), "{refused}");
+        assert!(acknowledge_route_change(&db, voyage.id).is_err());
+        let again = close_voyage_record(&db, voyage.id).expect_err("a second close must be refused");
+        assert!(again.contains("already archived"), "{again}");
     }
 
     #[test]
-    fn an_empty_list_clears_the_waypoints() {
-        let mut conn = test_connection();
-        let id = insert_voyage(&conn, &draft("Passage"), 1_800_000_000).expect("insert");
-        write_waypoints_tx(&mut conn, id, &[waypoint("A", 35.9, 14.5)]).expect("replace");
-        let cleared = write_waypoints_tx(&mut conn, id, &[]).expect("clear");
-        assert!(cleared.is_empty());
-        assert!(read_waypoints(&conn, id).expect("read").is_empty());
-    }
+    fn a_voyage_needs_an_existing_route_and_a_name() {
+        let scratch = Scratch::new("need");
+        let db = Db::open(scratch.path()).expect("open");
+        let missing = create_voyage(&db, &voyage_draft(999, "Voyage one"))
+            .expect_err("a missing route must be refused");
+        assert!(missing.contains("route 999 does not exist"), "{missing}");
 
-    #[test]
-    fn a_failing_insert_rolls_the_whole_replace_back() {
-        let mut conn = test_connection();
-        let id = insert_voyage(&conn, &draft("Passage"), 1_800_000_000).expect("insert");
-        write_waypoints_tx(&mut conn, id, &[waypoint("A", 35.9, 14.5), waypoint("B", 36.0, 14.6)])
-            .expect("seed");
-
-        // Bypass `normalized()` deliberately: this is what a caller that forgot validation would
-        // send.  The schema's `CHECK (lat >= -90 …)` refuses the second row AFTER the DELETE has
-        // already run, and the transaction must put the previous list back intact.
-        let broken = vec![waypoint("C", 36.1, 14.7), waypoint("Off sphere", 91.0, 14.5)];
-        let err = write_waypoints_tx(&mut conn, id, &broken)
-            .expect_err("a latitude of 91 must be refused by the schema");
-        assert!(err.contains("waypoint 2"), "unexpected message: {err}");
-
-        let survivors = read_waypoints(&conn, id).expect("read");
-        assert_eq!(
-            survivors.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
-            vec!["A", "B"],
-            "a failed replace must leave the previous waypoint list intact"
-        );
-    }
-
-    #[test]
-    fn an_unknown_voyage_cannot_take_waypoints() {
-        let mut conn = test_connection();
-        let err = write_waypoints_tx(&mut conn, 999, &[waypoint("A", 35.9, 14.5)])
-            .expect_err("a missing voyage must be refused");
-        assert!(err.contains("voyage 999 does not exist"), "unexpected message: {err}");
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM voyage_waypoints", [], |row| row.get(0))
-            .expect("count");
-        assert_eq!(count, 0, "a refused replace writes nothing");
-    }
-
-    #[test]
-    fn no_derived_columns_are_stored() {
-        // Rule 11: the database keeps the INPUTS only.  Course, distance, cumulative totals,
-        // elapsed time and ETA are computed on the fly by `src/voyage.ts`; a stored derivation
-        // would drift the moment a waypoint moved.
-        let conn = test_connection();
-        for (table, forbidden) in [
-            (
-                "voyages",
-                ["distance", "cumulative", "elapsed", "course", "eta", "total"],
-            ),
-            (
-                "voyage_waypoints",
-                ["distance", "cumulative", "elapsed", "course", "eta", "total"],
-            ),
-        ] {
-            let mut statement = conn
-                .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
-                .expect("pragma");
-            let columns: Vec<String> = statement
-                .query_map([], |row| row.get(0))
-                .expect("columns")
-                .collect::<rusqlite::Result<Vec<String>>>()
-                .expect("names");
-            for column in &columns {
-                for word in forbidden {
-                    assert!(
-                        !column.to_ascii_lowercase().contains(word),
-                        "{table}.{column} looks like a stored derived value ({word})"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_schema_refuses_bad_rows_behind_normalized() {
-        let conn = test_connection();
-        let id = insert_voyage(&conn, &draft("Passage"), 1_800_000_000).expect("insert");
-
-        // A blank name (the second guard behind `VoyageDraft::normalized`).
-        assert!(conn
-            .execute(
-                "INSERT INTO voyages (name) VALUES ('   ')",
-                [],
-            )
-            .is_err());
-
-        // A status outside the vocabulary.
-        assert!(conn
-            .execute(
-                "UPDATE voyages SET status = 'planned' WHERE id = ?1",
-                params![id],
-            )
-            .is_err());
-
-        // A speed outside (0, 60] kn.
-        assert!(conn
-            .execute(
-                "UPDATE voyages SET planned_speed_kn = 0 WHERE id = ?1",
-                params![id],
-            )
-            .is_err());
-        assert!(conn
-            .execute(
-                "UPDATE voyages SET planned_speed_kn = 61 WHERE id = ?1",
-                params![id],
-            )
-            .is_err());
-
-        // A waypoint off the sphere, and a duplicate (voyage_id, seq_order).
-        assert!(conn
-            .execute(
-                "INSERT INTO voyage_waypoints (voyage_id, seq_order, lat, lon) VALUES (?1, 0, 91, 14)",
-                params![id],
-            )
-            .is_err());
-        assert!(conn
-            .execute(
-                "INSERT INTO voyage_waypoints (voyage_id, seq_order, lat, lon) VALUES (?1, 0, 35.9, 14.5)",
-                params![id],
-            )
-            .is_ok());
-        assert!(conn
-            .execute(
-                "INSERT INTO voyage_waypoints (voyage_id, seq_order, lat, lon) VALUES (?1, 0, 36.0, 14.6)",
-                params![id],
-            )
-            .is_err());
-    }
-
-    #[test]
-    fn delete_cascades_to_the_waypoints() {
-        let mut conn = test_connection();
-        let id = insert_voyage(&conn, &draft("Passage"), 1_800_000_000).expect("insert");
-        write_waypoints_tx(&mut conn, id, &[waypoint("A", 35.9, 14.5), waypoint("B", 36.0, 14.6)])
-            .expect("seed");
-
-        // `configure()` enabled `foreign_keys` — the cascade is real, not decorative.
-        assert!(delete_voyage_in(&conn, id).expect("delete"));
-        let orphans: i64 = conn
-            .query_row("SELECT COUNT(*) FROM voyage_waypoints", [], |row| row.get(0))
-            .expect("count");
-        assert_eq!(orphans, 0, "deleting a voyage must remove its waypoints");
-        assert!(read_voyage(&conn, id).expect("read").is_none());
-        assert!(
-            !delete_voyage_in(&conn, id).expect("second delete"),
-            "deleting a missing voyage answers false, not an error"
-        );
-    }
-
-    #[test]
-    fn a_blank_name_is_refused_and_names_the_field() {
-        let err = VoyageDraft {
-            name: "   ".to_string(),
-            status: "draft".to_string(),
-            ..VoyageDraft::default()
+        let blank = VoyageDraft {
+            name: "  ".to_string(),
+            ..voyage_draft(1, "x")
         }
         .normalized()
         .expect_err("a nameless voyage must be refused");
-        assert!(err.contains("name is required"), "unexpected message: {err}");
+        assert!(blank.contains("voyage name is required"), "{blank}");
 
-        let long_port = VoyageDraft {
-            name: "MV Example".to_string(),
-            departure_port: "X".repeat(MAX_FIELD_CHARS + 1),
-            status: "draft".to_string(),
-            ..VoyageDraft::default()
+        let no_route = VoyageDraft {
+            route_id: 0,
+            ..voyage_draft(1, "x")
         }
         .normalized()
-        .expect_err("an over-long port must be refused");
-        assert!(
-            long_port.contains("departure port"),
-            "the refusal must name the field: {long_port}"
-        );
-    }
+        .expect_err("a voyage without a route must be refused");
+        assert!(no_route.contains("needs a route"), "{no_route}");
 
-    #[test]
-    fn impossible_values_are_refused_and_name_the_field() {
-        let refused_status = VoyageDraft {
-            name: "MV Example".to_string(),
-            status: "planned".to_string(),
-            ..VoyageDraft::default()
-        }
-        .normalized()
-        .expect_err("a status outside the vocabulary must be refused");
-        assert!(refused_status.contains("status"), "unexpected: {refused_status}");
-
-        let zero_speed = VoyageDraft {
-            name: "MV Example".to_string(),
-            status: "draft".to_string(),
-            planned_speed_kn: Some(0.0),
-            ..VoyageDraft::default()
-        }
-        .normalized()
-        .expect_err("a zero speed has no arrival time");
-        assert!(
-            zero_speed.contains("planned speed"),
-            "unexpected message: {zero_speed}"
-        );
-
-        let too_fast = VoyageDraft {
-            name: "MV Example".to_string(),
-            status: "draft".to_string(),
-            planned_speed_kn: Some(MAX_SPEED_KN + 1.0),
-            ..VoyageDraft::default()
-        }
-        .normalized()
-        .expect_err("a 61 kn passage is a typo");
-        assert!(too_fast.contains("planned speed"), "unexpected: {too_fast}");
-
-        let nan_speed = VoyageDraft {
-            name: "MV Example".to_string(),
-            status: "draft".to_string(),
-            planned_speed_kn: Some(f64::NAN),
-            ..VoyageDraft::default()
-        }
-        .normalized()
-        .expect_err("NaN is not a speed");
-        assert!(nan_speed.contains("planned speed"), "unexpected: {nan_speed}");
-
-        // A 13-digit millisecond epoch must not silently land in the year 58000.
         let millis = VoyageDraft {
-            name: "MV Example".to_string(),
-            status: "draft".to_string(),
             planned_etd_epoch_secs: 1_800_000_000_000,
-            ..VoyageDraft::default()
+            ..voyage_draft(1, "x")
         }
         .normalized()
         .expect_err("a millisecond epoch must be refused");
-        assert!(millis.contains("milliseconds"), "unexpected: {millis}");
+        assert!(millis.contains("milliseconds"), "{millis}");
 
-        let negative_etd = VoyageDraft {
-            name: "MV Example".to_string(),
-            status: "draft".to_string(),
-            planned_etd_epoch_secs: -5,
-            ..VoyageDraft::default()
-        }
-        .normalized()
-        .expect_err("a negative ETD must be refused");
-        assert!(negative_etd.contains("ETD"), "unexpected: {negative_etd}");
-
-        // Waypoint values: the sphere, the speed band and the clearance floor.
-        let off_sphere = VoyageWaypointInput {
-            lat: 91.0,
-            ..waypoint("W", 0.0, 0.0)
-        }
-        .normalized()
-        .expect_err("a latitude of 91 is off the sphere");
-        assert!(off_sphere.contains("latitude"), "unexpected: {off_sphere}");
-
-        let off_globe = VoyageWaypointInput {
-            lon: 181.0,
-            ..waypoint("W", 0.0, 0.0)
-        }
-        .normalized()
-        .expect_err("a longitude of 181 is off the sphere");
-        assert!(off_globe.contains("longitude"), "unexpected: {off_globe}");
-
-        let negative_xtd = VoyageWaypointInput {
-            xtd_port_nm: Some(-0.5),
-            ..waypoint("W", 35.9, 14.5)
-        }
-        .normalized()
-        .expect_err("a negative XTD is not a clearance");
-        assert!(negative_xtd.contains("port XTD"), "unexpected: {negative_xtd}");
-
-        let leg_speed = VoyageWaypointInput {
-            leg_speed_kn: Some(f64::INFINITY),
-            ..waypoint("W", 35.9, 14.5)
-        }
-        .normalized()
-        .expect_err("an infinite leg speed is not a speed");
-        assert!(leg_speed.contains("leg speed"), "unexpected: {leg_speed}");
-    }
-
-    #[test]
-    fn valid_values_are_trimmed() {
-        let normalized = VoyageDraft {
-            name: "  MV Example  ".to_string(),
-            departure_port: " Valletta ".to_string(),
-            status: " draft ".to_string(),
-            notes: "  note  ".to_string(),
-            ..draft("x")
-        }
-        .normalized()
-        .expect("normalized");
-        assert_eq!(normalized.name, "MV Example");
-        assert_eq!(normalized.departure_port, "Valletta");
-        assert_eq!(normalized.status, "draft");
-        assert_eq!(normalized.notes, "note");
-
-        let fix = VoyageWaypointInput {
-            name: "  WP1  ".to_string(),
-            chart_ref: " 1234 ".to_string(),
-            ..waypoint("x", 35.9, 14.5)
-        }
-        .normalized()
-        .expect("normalized");
-        assert_eq!(fix.name, "WP1");
-        assert_eq!(fix.chart_ref, "1234");
-    }
-
-    #[test]
-    fn the_whole_crud_path_works_through_the_database_handle() {
-        let scratch = Scratch::new("crud");
-        let db = Db::open(scratch.path()).expect("open");
-
-        let created = create_voyage(&db, &draft("Passage one").normalized().expect("normalized"))
-            .expect("create");
-        assert!(created.id > 0);
-        assert!(created.created_epoch_secs > 1_600_000_000);
-
-        let listed = list_voyages(&db).expect("list");
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].waypoint_count, 0);
-
-        let stored = replace_voyage_waypoints(
-            &db,
-            created.id,
-            vec![waypoint("Start", 35.9, 14.5), waypoint("End", 36.1, 14.7)],
-        )
-        .expect("replace");
-        assert_eq!(stored.len(), 2);
-
-        let detail = load_voyage_detail(&db, created.id)
-            .expect("detail")
-            .expect("a voyage");
-        assert_eq!(detail.voyage.name, "Passage one");
-        assert_eq!(detail.waypoints.len(), 2);
-        assert_eq!(detail.waypoints[1].name, "End");
-
-        let updated = update_voyage_record(
-            &db,
-            created.id,
-            &VoyageDraft {
-                name: "Passage renamed".to_string(),
-                status: "active".to_string(),
-                ..draft("x").normalized().expect("normalized")
-            },
-        )
-        .expect("update");
-        assert_eq!(updated.name, "Passage renamed");
-        assert_eq!(updated.status, "active");
-        assert_eq!(updated.created_epoch_secs, created.created_epoch_secs);
-
-        assert!(load_voyage_detail(&db, 999).expect("detail").is_none());
-        assert!(delete_voyage(&db, created.id).expect("delete"));
-        assert!(!delete_voyage(&db, created.id).expect("second delete"));
-        assert!(list_voyages(&db).expect("list").is_empty());
-        assert!(
-            load_voyage_detail(&db, created.id).expect("detail").is_none(),
-            "the cascade removed the waypoints with the voyage"
-        );
-    }
-
-    #[test]
-    fn v012_defaults_and_expected_drafts_round_trip() {
         let conn = test_connection();
-        let stored_draft = draft("V012 passage").normalized().expect("normalized");
-        let id = insert_voyage(&conn, &stored_draft, 1_800_000_000).expect("insert");
-        let read_back = read_voyage(&conn, id).expect("read").expect("a row");
-
-        assert_eq!(read_back.default_calc_method, "great_circle");
-        assert_eq!(read_back.default_wp_symbol, "wp_circle");
-        assert_eq!(read_back.departure_tz, "Europe/Malta");
-        assert_eq!(read_back.arrival_tz, "Europe/Rome");
-        assert_eq!(read_back.fore_draft_m, Some(5.2));
-        assert_eq!(read_back.aft_draft_m, Some(5.6));
-        assert_eq!(read_back.mean_draft_m, Some(5.4));
-        assert_eq!(read_back.lightest_draft_m, Some(5.1));
-    }
-
-    #[test]
-    fn v012_defaults_refuse_bad_values_and_name_the_field() {
-        // An absent method takes the schema default (mercator).
-        let absent = VoyageDraft {
-            name: "MV Example".to_string(),
-            status: "draft".to_string(),
-            ..VoyageDraft::default()
-        }
-        .normalized()
-        .expect("an absent method defaults to mercator");
-        assert_eq!(absent.default_calc_method, "mercator");
-
-        let bad_method = VoyageDraft {
-            default_calc_method: "rhumb".to_string(),
-            ..draft("x")
-        }
-        .normalized()
-        .expect_err("a method outside the vocabulary must be refused");
-        assert!(
-            bad_method.contains("calculation method"),
-            "unexpected message: {bad_method}"
-        );
-
-        let bad_tz = VoyageDraft {
-            arrival_tz: "Europe Malta".to_string(),
-            ..draft("x")
-        }
-        .normalized()
-        .expect_err("a time zone with a space is not an IANA identifier");
-        assert!(
-            bad_tz.contains("arrival time zone"),
-            "unexpected message: {bad_tz}"
-        );
-
-        let long_tz = VoyageDraft {
-            departure_tz: "A".repeat(MAX_TZ_CHARS + 1),
-            ..draft("x")
-        }
-        .normalized()
-        .expect_err("an over-long time zone must be refused");
-        assert!(
-            long_tz.contains("departure time zone"),
-            "unexpected message: {long_tz}"
-        );
-
-        let long_symbol = VoyageDraft {
-            default_wp_symbol: "W".repeat(MAX_SYMBOL_CHARS + 1),
-            ..draft("x")
-        }
-        .normalized()
-        .expect_err("an over-long waypoint symbol must be refused");
-        assert!(
-            long_symbol.contains("waypoint symbol"),
-            "unexpected message: {long_symbol}"
-        );
-
-        let negative_draft = VoyageDraft {
-            fore_draft_m: Some(-1.0),
-            ..draft("x")
-        }
-        .normalized()
-        .expect_err("a negative draft is not a draft");
-        assert!(
-            negative_draft.contains("fore draft"),
-            "unexpected message: {negative_draft}"
-        );
-
-        let deep_draft = VoyageDraft {
-            lightest_draft_m: Some(MAX_DRAFT_M + 1.0),
-            ..draft("x")
-        }
-        .normalized()
-        .expect_err("a 101 m draft is a typo");
-        assert!(
-            deep_draft.contains("lightest draft"),
-            "unexpected message: {deep_draft}"
-        );
-
-        let nan_draft = VoyageDraft {
-            mean_draft_m: Some(f64::NAN),
-            ..draft("x")
-        }
-        .normalized()
-        .expect_err("NaN is not a draft");
-        assert!(
-            nan_draft.contains("mean draft"),
-            "unexpected message: {nan_draft}"
-        );
-    }
-
-    #[test]
-    fn the_schema_refuses_an_unknown_calc_method_and_a_negative_draft() {
-        let conn = test_connection();
-        let id = insert_voyage(&conn, &draft("Passage"), 1_800_000_000).expect("insert");
         assert!(conn
-            .execute(
-                "UPDATE voyages SET default_calc_method = 'rhumb' WHERE id = ?1",
-                params![id],
-            )
-            .is_err());
-        assert!(conn
-            .execute(
-                "UPDATE voyages SET fore_draft_m = -1 WHERE id = ?1",
-                params![id],
-            )
-            .is_err());
-        assert!(conn
-            .execute(
-                "UPDATE voyages SET fore_draft_m = 101 WHERE id = ?1",
-                params![id],
-            )
+            .execute("INSERT INTO voyages (route_id, name) VALUES (999, 'orphan')", [])
             .is_err());
     }
 }
-
-
 
 
 

@@ -129,6 +129,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "V012__voyage_plan_defaults.sql",
         sql: include_str!("../migrations/V012__voyage_plan_defaults.sql"),
     },
+    Migration {
+        version: 13,
+        name: "V013__routes_and_voyages.sql",
+        sql: include_str!("../migrations/V013__routes_and_voyages.sql"),
+    },
 ];
 
 /// The shared database handle, managed by Tauri as `Arc<Db>`.
@@ -553,11 +558,15 @@ mod tests {
         );
         assert!(
             table_exists(&conn, "voyages"),
-            "the V011 voyages table is missing"
+            "the voyages dossier table is missing"
         );
         assert!(
-            table_exists(&conn, "voyage_waypoints"),
-            "the V011 voyage waypoints table is missing"
+            table_exists(&conn, "routes"),
+            "the V013 routes table is missing"
+        );
+        assert!(
+            table_exists(&conn, "route_waypoints"),
+            "the V013 route waypoints table is missing"
         );
 
         let ledger: i64 = conn
@@ -671,7 +680,7 @@ mod tests {
 
     #[test]
     fn v012_migrates_a_v011_voyage_forward() {
-        let mut conn = test_connection();
+        let conn = test_connection();
         for migration in &MIGRATIONS[..11] {
             conn.execute_batch(migration.sql).expect("v011 step");
         }
@@ -680,7 +689,9 @@ mod tests {
         conn.execute_batch("INSERT INTO voyages (name) VALUES ('Legacy passage');")
             .expect("seed v011 voyage row");
 
-        apply_migrations(&mut conn).expect("v012 applies");
+        // Apply ONLY the V012 addendum: V013 later re-homes this table into `routes`, so the
+        // runner-wide path would no longer leave a `voyages` row with drafts to inspect here.
+        conn.execute_batch(MIGRATIONS[11].sql).expect("v012 applies");
 
         // Existing rows take the defaults: 'mercator', empty zones/symbol, NULL drafts — never a
         // fabricated zero (Rule 11).
@@ -721,6 +732,70 @@ mod tests {
         assert_eq!(aft, None);
         assert_eq!(mean, None);
         assert_eq!(lightest, None);
+    }
+
+    #[test]
+    fn v013_turns_a_v012_voyage_into_a_route_and_an_empty_dossier_table() {
+        let mut conn = test_connection();
+        for migration in &MIGRATIONS[..12] {
+            conn.execute_batch(migration.sql).expect("v012 step");
+        }
+        conn.pragma_update(None, "user_version", 12_i64)
+            .expect("version");
+        conn.execute_batch(
+            "INSERT INTO voyages (id, name, default_calc_method, default_wp_symbol,
+                                  planned_speed_kn, departure_tz, notes)
+             VALUES (7, 'Legacy passage', 'great_circle', 'wp_circle', 12.5, 'Europe/Malta', 'n');
+             INSERT INTO voyage_waypoints (id, voyage_id, seq_order, name, lat, lon, leg_speed_kn)
+             VALUES (3, 7, 0, 'Start', 35.9, 14.5, 8);
+             INSERT INTO voyage_waypoints (id, voyage_id, seq_order, name, lat, lon)
+             VALUES (4, 7, 1, 'End', 36.1, 14.7);",
+        )
+        .expect("seed v012 rows");
+
+        apply_migrations(&mut conn).expect("v013 applies");
+
+        // The old voyage row became a route — id, defaults and notes preserved, not a template.
+        let (name, method, symbol, speed, tz, template): (String, String, String, Option<f64>, String, i64) = conn
+            .query_row(
+                "SELECT name, default_calc_method, default_wp_symbol, planned_speed_kn, departure_tz, is_template
+                   FROM routes WHERE id = 7",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            )
+            .expect("the route was migrated");
+        assert_eq!(name, "Legacy passage");
+        assert_eq!(method, "great_circle");
+        assert_eq!(symbol, "wp_circle");
+        assert_eq!(speed, Some(12.5));
+        assert_eq!(tz, "Europe/Malta");
+        assert_eq!(template, 0);
+
+        // Waypoints moved with their ids and order; the radius circle starts off.
+        let waypoints: Vec<(i64, i64, i64, String, i64)> = conn
+            .prepare("SELECT id, route_id, seq_order, name, radius_circle FROM route_waypoints ORDER BY seq_order")
+            .expect("prepare")
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))
+            .expect("query")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("rows");
+        assert_eq!(
+            waypoints,
+            vec![
+                (3, 7, 0, "Start".to_string(), 0),
+                (4, 7, 1, "End".to_string(), 0),
+            ]
+        );
+
+        // The old waypoint table is gone, and the new voyage dossier table is empty.
+        assert!(
+            !table_exists(&conn, "voyage_waypoints"),
+            "the V011 waypoint table must be dropped by V013"
+        );
+        let voyages: i64 = conn
+            .query_row("SELECT COUNT(*) FROM voyages", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(voyages, 0, "no voyage rows are invented from routes");
     }
 
     #[test]

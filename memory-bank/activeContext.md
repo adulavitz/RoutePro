@@ -1,5 +1,25 @@
 # Active Context
 
+## Latest — Routes & Voyages split, Commit 1 (V013, 2026-12-27)
+- `V013__routes_and_voyages.sql` turns the V011/V012 rows into `routes` + `route_waypoints`
+  (per-waypoint `radius_circle`) and re-homes `voyages` as the dossier (`route_id` FK RESTRICT,
+  `route_fingerprint`, ETD/ETA + TZ + drafts, `audit_pdf_relative_path` / `_bytes` / `_sha256`,
+  `closed_epoch_secs`); forward-migration Rust test in `db.rs`.
+- New `src-tauri/src/route.rs`: shared validators/bounds (imported by `voyage.rs`), route CRUD +
+  `route_duplicate` + atomic `route_waypoints_replace`, `route_fingerprint` (FNV-1a over the
+  canonical text; golden `b6ae79dd` asserted here and in `check:voyage`).  `voyage.rs` reworked:
+  dossier CRUD, `voyage_acknowledge_route`, `close_voyage` (audit PDF via `report.rs` →
+  `<data_root>/voyages/<route_id>/…`, SHA-256, archive, compensating file removal).
+- Pure `src/route.ts` (`routeSetupIssues` / `routeReadiness` / `routeVoyageGate` /
+  `routeFingerprint` / `WAYPOINT_SYMBOLS` / leg maths); `src/voyage.ts` = dossier validation +
+  re-exports; `routeApi.ts` + `routeProvider.tsx` added; `voyageProvider.tsx` = dossiers;
+  `SetupVoyageSection` re-pointed at routes; `ChartView` reads the draft via `useRoute()`.
+- Gates: `cargo test --lib` 285 / 0 failed / 2 ignored · `cargo check --all-targets` 0 · `tsc` 0 ·
+  `check:voyage` 365 · all other `check:*` OK · `npm run build` 0.  Owed: live `tauri:dev` +
+  `tauri build`.  Next: Commit 2 — 4-tab drawer under `Routes & Voyages`, `WaypointPropertiesModal`,
+  `check:menu` / `check:telemetry` pins.
+
+
 ## Current Focus
 - **HEAD — Voyage Plan M2: Route Editor, `routepro-voyage` overlay, calc method + override reset
   (2026-12-27).** `src/voyage.ts`: `resolveCalcMethod` / `rhumbLineLeg` + `voyageLegs(calcMethod?)`
