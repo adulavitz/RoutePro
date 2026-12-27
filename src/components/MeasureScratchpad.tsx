@@ -48,6 +48,7 @@ export interface MeasureScratchpadProps {
   /** The chart frame the modal clamps to (ChartView's map-frame ref). */
   readonly frameRef: RefObject<HTMLDivElement | null>;
   readonly onFinish: () => void;
+  /** Closes the scratchpad and removes its associated polyline (ChartView's closeScratchpad). */
   readonly onClose: () => void;
   /** Honest acknowledgement when a clipboard write is refused (a status message). */
   readonly onNotify: (reason: string) => void;
@@ -205,8 +206,8 @@ export function MeasureScratchpad({
           <Button
             variant="icon"
             size="sm"
-            aria-label="Close polyline scratchpad"
-            title="Close polyline scratchpad"
+            aria-label="Close polyline scratchpad and remove polyline"
+            title="Close and remove polyline"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={onClose}
           >

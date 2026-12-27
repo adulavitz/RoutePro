@@ -2554,6 +2554,34 @@ for (const needle of [
   ) {
     fail("remove must keep the active draft and exit with the named row gone");
   }
+  // The scratchpad's `×` uses the same remove action with `null` to drop the active draft.
+  const draftRemoved = reduceMeasureState(p3, { type: "remove", id: null });
+  if (
+    draftRemoved.phase !== "armed" ||
+    draftRemoved.vertices.length !== 0 ||
+    draftRemoved.preview !== null ||
+    draftRemoved.tool !== "polyline"
+  ) {
+    fail("remove(null) must clear the active draft and stay armed");
+  }
+  const draftRemovedKeepsCompleted = reduceMeasureState(
+    { ...p3, completed: polyDone.completed },
+    { type: "remove", id: null },
+  );
+  if (
+    draftRemovedKeepsCompleted.vertices.length !== 0 ||
+    draftRemovedKeepsCompleted.completed.length !== 1
+  ) {
+    fail("remove(null) must clear the draft while keeping completed measurements");
+  }
+  if (reduceMeasureState(armedPoly, { type: "remove", id: null }) !== armedPoly) {
+    fail("remove(null) without an active draft must be a no-op");
+  }
+  if (
+    reduceMeasureState(EMPTY_MEASURE_STATE, { type: "remove", id: null }) !== EMPTY_MEASURE_STATE
+  ) {
+    fail("remove(null) while idle must be a no-op");
+  }
 
   const rbDraftReadout = draftReadout(rbPreview, "nm");
   if (!rbDraftReadout.visible || !rbDraftReadout.rangeText.endsWith(" nm")) {
@@ -2675,6 +2703,8 @@ for (const needle of [
     ".setData(",
     "completePolyline",
     'reduceMeasureState(state, { type: "remove", id })',
+    "remove(id: string | null): void",
+    "[measure] removed active draft",
     "event.key !== \"Enter\"",
     "./domTargets",
   ]) {
@@ -2747,6 +2777,8 @@ for (const needle of [
   for (const needle of [
     'role="dialog"',
     'aria-label="Polyline scratchpad"',
+    'aria-label="Close polyline scratchpad and remove polyline"',
+    'title="Close and remove polyline"',
     "polylineScratchpadRows(",
     "polylineScratchpadTsv(",
     "navigator.clipboard.writeText(tsv)",
@@ -2800,6 +2832,11 @@ for (const needle of [
     "<MeasureScratchpad",
     "chart-measure__close",
     "measureOverlayRef.current?.remove(measurement.id)",
+    "measureOverlayRef.current?.remove(null)",
+    "measureOverlayRef.current?.remove(scratchpadPolylineId)",
+    "onClose={closeScratchpad}",
+    "closeScratchpad",
+    "setScratchpadPolylineId(null)",
     "setScratchpadOpen(tool === \"polyline\")",
     "closeVrmEbl: (id) =>",
   ]) {

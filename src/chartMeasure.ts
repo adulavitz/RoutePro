@@ -95,7 +95,11 @@ export type MeasureAction =
   | { readonly type: "pointer"; readonly point: LngLat | null }
   | { readonly type: "click"; readonly point: LngLat }
   | { readonly type: "finish" }
-  | { readonly type: "remove"; readonly id: string }
+  | {
+      readonly type: "remove";
+      /** `null` removes the active draft; a string removes that completed measurement. */
+      readonly id: string | null;
+    }
   | { readonly type: "cancel" }
   | { readonly type: "clear" };
 
@@ -340,6 +344,10 @@ export function reduceMeasureState(state: MeasureState, action: MeasureAction): 
     case "finish":
       return state.tool === "polyline" ? finishDraft(state) : state;
     case "remove": {
+      if (action.id === null) {
+        if (state.phase !== "previewing") return state;
+        return { ...state, phase: "armed", vertices: [], preview: null };
+      }
       const completed = state.completed.filter((measurement) => measurement.id !== action.id);
       return completed.length === state.completed.length ? state : { ...state, completed };
     }

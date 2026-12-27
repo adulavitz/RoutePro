@@ -104,8 +104,11 @@ export interface MeasureOverlay {
   cancel(): void;
   /** Finishes an active polyline draft (no-op unless previewing with at least one leg). */
   finish(): void;
-  /** Removes one completed measurement (its tag's `×`), leaving the draft and survivors intact. */
-  remove(id: string): void;
+  /**
+   * The shared removal path: a completed measurement's id (the tag's `×`) or `null` for the active
+   * draft (the scratchpad's `×`), leaving the other measurements and the tool state intact.
+   */
+  remove(id: string | null): void;
   /** Drops any draft and exits to idle (completed measurements stay) — the mutual-exclusion exit. */
   disarm(): void;
   /** Re-reads the unit and re-renders the tags (called after a React summary/unit change). */
@@ -507,11 +510,14 @@ export function createMeasureOverlay(options: MeasureOverlayOptions): MeasureOve
     finish(): void {
       completePolyline();
     },
-    remove(id: string): void {
+    remove(id: string | null): void {
       const next = reduceMeasureState(state, { type: "remove", id });
       if (next === state) return;
       state = next;
-      logDebug(`[measure] removed measurement ${id}`);
+      leftDown = null;
+      logDebug(
+        id === null ? "[measure] removed active draft" : `[measure] removed measurement ${id}`,
+      );
       publish();
       scheduleRender();
     },

@@ -1,6 +1,28 @@
 # Active Context
 
 ## Current Focus
+- **Working tree (uncommitted) — Scratchpad `×` closes and removes its polyline (2026-12-27,
+  follow-up).** `MeasureScratchpad`'s `×` now clears the chart entry as well as closing the modal.
+  `ChartView.closeScratchpad` routes through the same overlay `remove(...)` path the completed tag's
+  `×` uses: `remove(null)` clears the active polyline draft (previewing → armed, keeping completed
+  measurements and the tool), otherwise `remove(scratchpadPolylineId)` removes the scratchpad's
+  last-completed polyline; then it clears `scratchpadPolylineId` and sets `scratchpadOpen(false)`.
+  `reduceMeasureState`'s `remove` action now accepts `string | null` (`null` clears the draft) and
+  the overlay `remove(id: string | null)` resets `leftDown` and logs `removed active draft` /
+  `removed measurement <id>`. The scratchpad's completed polyline is now an explicit
+  `scratchpadPolylineId` state (set by a layout effect when a polyline finishes while the scratchpad
+  is open; cleared when that measurement leaves the summary, on `startMeasure`, `clearMeasurements`,
+  `armVrmEbl` and close) rather than a derived fallback, so an older polyline cannot linger after
+  dismissal; `Copy for Excel` (TSV) and `Finish` are unchanged. The close button labels read
+  `Close polyline scratchpad and remove polyline` / `Close and remove polyline`. Gates:
+  `check:telemetry` adds `remove(null)` reducer tests plus overlay / ChartView / scratchpad wiring
+  needles (and `check:menu` pins the close path); `npx tsc --noEmit` 0; `check:tokens` 210/4;
+  `check:settings` 7; `check:telemetry` OK; `check:menu` 690; `check:view` 436; `check:display` 394;
+  `check:palette` / `check:catalog` / `check:symbols` OK; `npm run build` exit 0 (CSS 130,449 B, JS
+  1,694,828 B); `git diff --check` clean. No Rust change; `src-tauri/Cargo.toml` untouched and
+  excluded from the commit. Owed: live `npm run tauri:dev` pass (scratchpad `×` during a draft clears
+  the draft and closes; after finish removes the completed polyline while other measurements stay;
+  reopening does not resurrect it; Copy/Finish unchanged) and `npm run tauri build`.
 - **Working tree (uncommitted) — Measurement & VRM/EBL UX tweaks (2026-12-27).** Four targeted
   fixes before Voyage Plan Milestone 1. **VRM/EBL close:** the panel `×` Button stops
   `pointerdown`/`click` propagation and `vrmEblOverlay.beginPanelDrag` refuses an activatable

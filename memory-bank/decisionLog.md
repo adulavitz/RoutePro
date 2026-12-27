@@ -4980,3 +4980,30 @@
 - **Not re-run:** live `npm run tauri:dev` visual pass (VRM/EBL close + per-instance close, tag
   `×`, Enter / Finish, scratchpad drag/clamp/TSV copy, Day/Dusk/Night) and `npm run tauri build` —
   both remain owed.
+
+## [2026-12-27] Polyline Scratchpad `×` Closes and Removes the Associated Polyline
+
+- **Decision (close semantics):** the scratchpad `×` now removes the polyline it is associated with
+  and closes the modal, matching the measurement tag `×` and VRM/EBL `×`. `ChartView.closeScratchpad`
+  calls the same overlay `remove(...)` path: `remove(null)` clears the active draft (previewing →
+  armed, completing no measurement and keeping the tool), otherwise `remove(scratchpadPolylineId)`
+  removes the last-completed polyline; then it clears the reference and sets `scratchpadOpen(false)`.
+- **Decision (shared removal action):** `MeasureAction`'s `remove` id widened to `string | null`;
+  the reducer clears the active draft for `null` (no-op when not previewing) and filters completed
+  rows for a string. `MeasureOverlay.remove(id: string | null)` resets `leftDown` and logs the
+  matching reason (`removed active draft` / `removed measurement <id>`).
+- **Decision (explicit scratchpad reference):** `ChartView` tracks `scratchpadPolylineId` as state
+  rather than deriving the last completed polyline. A layout effect associates a newly finished
+  polyline while the scratchpad is open (same paint, no flicker); the reference is cleared when the
+  measurement leaves the summary and on `startMeasure` / `clearMeasurements` / `armVrmEbl` / close,
+  so an older completed polyline can never linger after dismissal. `Copy for Excel` and `Finish`
+  are unchanged.
+- **Verification:** `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 7;
+  `check:telemetry` OK (new `remove(null)` reducer tests + overlay / ChartView / scratchpad wiring
+  needles); `check:menu` 690; `check:view` 436; `check:display` 394; `check:palette` /
+  `check:catalog` / `check:symbols` OK; `npm run build` exit 0 (CSS 130,449 B, JS 1,694,828 B);
+  `git diff --check` clean. No Rust change; `src-tauri/Cargo.toml` untouched and excluded from the
+  commit.
+- **Not re-run:** live `npm run tauri:dev` pass (scratchpad `×` during a draft clears the draft and
+  closes; after finish removes the completed polyline while other measurements stay; reopening does
+  not resurrect it; Copy/Finish unchanged) and `npm run tauri build` — both remain owed.

@@ -443,6 +443,14 @@ export function ChartView({
   const [measureSummary, setMeasureSummary] = useState<MeasureSummary>(EMPTY_MEASURE_SUMMARY);
   /** The polyline scratchpad modal: opened by Polyline Measure, closed by its `×` or idle exit. */
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
+  /**
+   * The completed polyline the scratchpad is showing.  Set only when a polyline finishes while the
+   * scratchpad is open; cleared when the scratchpad closes or its polyline leaves the summary, so
+   * an older completed polyline cannot linger after dismissal.
+   */
+  const [scratchpadPolylineId, setScratchpadPolylineId] = useState<string | null>(null);
+  /** Completed-polyline ids the scratchpad association effect has already seen. */
+  const seenPolylinesRef = useRef<ReadonlyArray<string>>([]);
   useLayoutEffect(() => {
     contextMenuRef.current = contextMenu;
     vrmEblGetStateRef.current = vrmEbl.getState;
@@ -465,6 +473,7 @@ export function ChartView({
         setInspect(null);
         vrmEblActionsRef.current.disarm();
         setScratchpadOpen(tool === "polyline");
+        setScratchpadPolylineId(null);
         measureOverlayRef.current?.start(tool);
       },
       finishMeasure: () => {
@@ -472,11 +481,13 @@ export function ChartView({
       },
       clearMeasurements: () => {
         setScratchpadOpen(false);
+        setScratchpadPolylineId(null);
         measureOverlayRef.current?.clear();
       },
       armVrmEbl: () => {
         setInspect(null);
         setScratchpadOpen(false);
+        setScratchpadPolylineId(null);
         measureOverlayRef.current?.disarm();
         vrmEblActionsRef.current.arm();
       },
@@ -1492,25 +1503,66 @@ export function ChartView({
   );
 
   // The polyline scratchpad logs the live draft while previewing; once a polyline finishes (the
-  // tool stays armed with an empty draft) it shows the most recent completed polyline so `Copy for
-  // Excel` still works on what was just measured.
-  const lastPolyline = useMemo(() => {
-    for (let index = measureSummary.completed.length - 1; index >= 0; index -= 1) {
-      const measurement = measureSummary.completed[index];
-      if (measurement.tool === "polyline") return measurement;
-    }
-    return null;
-  }, [measureSummary.completed]);
+  // tool stays armed with an empty draft) it shows that completed polyline so `Copy for Excel`
+  // still works on what was just measured.  The association is explicit (`scratchpadPolylineId`)
+  // so closing the scratchpad removes that polyline and clears the reference; it never falls back
+  // to an older completed polyline after dismissal.
   const scratchpadDraft =
     measureSummary.draft !== null && measureSummary.draft.tool === "polyline"
       ? measureSummary.draft
       : null;
-  const scratchpadLegs = scratchpadDraft ? scratchpadDraft.legs : lastPolyline?.legs ?? [];
+  const scratchpadPolyline = useMemo(() => {
+    if (scratchpadPolylineId === null) return null;
+    return (
+      measureSummary.completed.find(
+        (measurement) =>
+          measurement.id === scratchpadPolylineId && measurement.tool === "polyline",
+      ) ?? null
+    );
+  }, [measureSummary.completed, scratchpadPolylineId]);
+  const scratchpadLegs = scratchpadDraft
+    ? scratchpadDraft.legs
+    : scratchpadPolyline?.legs ?? [];
   const scratchpadTotal = scratchpadDraft
     ? scratchpadDraft.totalMetres
-    : lastPolyline?.totalMetres ?? 0;
+    : scratchpadPolyline?.totalMetres ?? 0;
   const scratchpadVisible =
     scratchpadOpen && measureSummary.active && measureSummary.tool === "polyline";
+
+  // Associate a newly finished polyline with the open scratchpad; drop the reference if that
+  // measurement leaves the summary (e.g. its tag's `×`) so it cannot linger.  A layout effect keeps
+  // the association in the same paint as the finish (no empty-frame flicker).
+  useLayoutEffect(() => {
+    const polylines = measureSummary.completed.filter(
+      (measurement) => measurement.tool === "polyline",
+    );
+    const ids = polylines.map((measurement) => measurement.id);
+    if (scratchpadOpen) {
+      const added = polylines.find(
+        (measurement) => !seenPolylinesRef.current.includes(measurement.id),
+      );
+      setScratchpadPolylineId((current) => {
+        if (added) return added.id;
+        return current !== null && !ids.includes(current) ? null : current;
+      });
+    }
+    seenPolylinesRef.current = ids;
+  }, [measureSummary.completed, scratchpadOpen]);
+
+  /**
+   * The scratchpad `×`: remove its associated polyline through the same overlay removal path the
+   * completed tag's `×` uses (`remove(id)`, or `remove(null)` for the active draft), then clear the
+   * scratchpad's completed reference and close the modal so nothing associated with it lingers.
+   */
+  function closeScratchpad(): void {
+    if (scratchpadDraft !== null) {
+      measureOverlayRef.current?.remove(null);
+    } else if (scratchpadPolylineId !== null) {
+      measureOverlayRef.current?.remove(scratchpadPolylineId);
+    }
+    setScratchpadPolylineId(null);
+    setScratchpadOpen(false);
+  }
 
   return (
     <div className="chart-view">
@@ -1608,7 +1660,7 @@ export function ChartView({
             unit={units.distance}
             canFinish={measureSummary.canFinish}
             onFinish={() => measureOverlayRef.current?.finish()}
-            onClose={() => setScratchpadOpen(false)}
+            onClose={closeScratchpad}
             onNotify={(reason) => postMessage(statusMessage("warning", reason))}
           />
         )}
