@@ -66,6 +66,19 @@ const MAX_WAYPOINTS: usize = 1_000;
 /// mistake surfaces instead of silently landing in the year 58000.
 const MAX_PLANNED_EPOCH_SECS: i64 = 4_102_444_800;
 
+/// The leg-calculation vocabulary (V012) — mirrored by the schema CHECK and `VoyageCalcMethod` in
+/// `src/types.ts`.
+const CALC_METHODS: [&str; 3] = ["mercator", "great_circle", "composite_gc"];
+
+/// Longest an IANA time-zone identifier may be (`America/Argentina/Buenos_Aires` is 32).
+const MAX_TZ_CHARS: usize = 64;
+
+/// Longest a waypoint-symbol id may be.
+const MAX_SYMBOL_CHARS: usize = 64;
+
+/// The deepest a draft may be, in metres (twice the deepest ship ever afloat).
+const MAX_DRAFT_M: f64 = 100.0;
+
 /// One voyage record — the mirror in `src/types.ts` is field-for-field (Rule 11).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Voyage {
@@ -86,6 +99,19 @@ pub struct Voyage {
     pub created_epoch_secs: i64,
     /// Epoch seconds of the last save (Rule 3).  Stamped in Rust.
     pub updated_epoch_secs: i64,
+    /// V012 — the voyage's default leg-calculation method (`mercator` | `great_circle` |
+    /// `composite_gc`).
+    pub default_calc_method: String,
+    /// V012 — the waypoint symbol default; `''` = not stated (the renderer's standard symbol).
+    pub default_wp_symbol: String,
+    /// V012 — IANA time-zone identifiers as recorded; `''` = not stated.
+    pub departure_tz: String,
+    pub arrival_tz: String,
+    /// V012 — expected drafts of the passage, in metres; `None` = "not recorded" (NULL).
+    pub fore_draft_m: Option<f64>,
+    pub aft_draft_m: Option<f64>,
+    pub mean_draft_m: Option<f64>,
+    pub lightest_draft_m: Option<f64>,
 }
 
 /// The editable half of a voyage — the input for `voyage_create` and `voyage_update`.
@@ -102,6 +128,15 @@ pub struct VoyageDraft {
     pub planned_speed_kn: Option<f64>,
     pub status: String,
     pub notes: String,
+    /// V012 — defaults and expected drafts; see `Voyage` for the bounds.
+    pub default_calc_method: String,
+    pub default_wp_symbol: String,
+    pub departure_tz: String,
+    pub arrival_tz: String,
+    pub fore_draft_m: Option<f64>,
+    pub aft_draft_m: Option<f64>,
+    pub mean_draft_m: Option<f64>,
+    pub lightest_draft_m: Option<f64>,
 }
 
 /// One row of `voyage_list`: the header plus the measured waypoint count.
@@ -212,13 +247,43 @@ fn bounded_text(label: &str, value: &str, limit: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether an IANA time-zone identifier has a plausible shape — empty ("not stated") or up to 64
+/// characters of `A–Z a–z 0–9 _ + - /` (e.g. `Europe/Malta`, `Etc/GMT+3`).  There is no time-zone
+/// database in this crate, so the identifier is shape-checked and stored verbatim.
+fn valid_tz(value: &str) -> bool {
+    value.is_empty()
+        || (value.chars().count() <= MAX_TZ_CHARS
+            && value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-' | '/')))
+}
+
+/// Refuses a draft that is not a finite number in `[0, 100]` metres; `None` is "not recorded".
+fn bounded_draft(label: &str, value: Option<f64>) -> Result<Option<f64>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if !value.is_finite() {
+        return Err(format!("the {label} must be a number"));
+    }
+    if value < 0.0 {
+        return Err(format!("the {label} cannot be negative (read {value})"));
+    }
+    if value > MAX_DRAFT_M {
+        return Err(format!(
+            "the {label} is {value} m; the limit is {MAX_DRAFT_M}"
+        ));
+    }
+    Ok(Some(value))
+}
+
 impl VoyageDraft {
     /// Trims every field and refuses what cannot describe a voyage — the trust boundary.
     ///
     /// Every refusal names the field so the operator can act on it instead of guessing which
     /// entry was refused.
     fn normalized(self) -> Result<Self, String> {
-        let trimmed = Self {
+        let mut trimmed = Self {
             name: self.name.trim().to_string(),
             vessel_id: self.vessel_id,
             departure_port: self.departure_port.trim().to_string(),
@@ -227,6 +292,14 @@ impl VoyageDraft {
             planned_speed_kn: self.planned_speed_kn,
             status: self.status.trim().to_string(),
             notes: self.notes.trim().to_string(),
+            default_calc_method: self.default_calc_method.trim().to_string(),
+            default_wp_symbol: self.default_wp_symbol.trim().to_string(),
+            departure_tz: self.departure_tz.trim().to_string(),
+            arrival_tz: self.arrival_tz.trim().to_string(),
+            fore_draft_m: self.fore_draft_m,
+            aft_draft_m: self.aft_draft_m,
+            mean_draft_m: self.mean_draft_m,
+            lightest_draft_m: self.lightest_draft_m,
         };
 
         if trimmed.name.is_empty() {
@@ -257,6 +330,34 @@ impl VoyageDraft {
         }
 
         bounded_speed("planned speed", trimmed.planned_speed_kn)?;
+
+        // V012 — the voyage-level defaults.  An absent method means the schema default (`mercator`)
+        // so a draft built from `VoyageDraft::default()` is valid; anything else must be one of the
+        // three vocabulary values.
+        if trimmed.default_calc_method.is_empty() {
+            trimmed.default_calc_method = CALC_METHODS[0].to_string();
+        }
+        if !CALC_METHODS.contains(&trimmed.default_calc_method.as_str()) {
+            return Err(format!(
+                "the calculation method must be one of mercator, great_circle or composite_gc (read \"{}\")",
+                trimmed.default_calc_method
+            ));
+        }
+        bounded_text("waypoint symbol", &trimmed.default_wp_symbol, MAX_SYMBOL_CHARS)?;
+        for (label, value) in [
+            ("departure time zone", &trimmed.departure_tz),
+            ("arrival time zone", &trimmed.arrival_tz),
+        ] {
+            if !valid_tz(value) {
+                return Err(format!(
+                    "the {label} must be an IANA identifier of at most {MAX_TZ_CHARS} characters (letters, digits, _ + - /) — read \"{value}\""
+                ));
+            }
+        }
+        bounded_draft("fore draft", trimmed.fore_draft_m)?;
+        bounded_draft("aft draft", trimmed.aft_draft_m)?;
+        bounded_draft("mean draft", trimmed.mean_draft_m)?;
+        bounded_draft("lightest draft", trimmed.lightest_draft_m)?;
 
         Ok(trimmed)
     }
@@ -304,7 +405,9 @@ impl VoyageWaypointInput {
 }
 
 const VOYAGE_COLUMNS: &str = "id, name, vessel_id, departure_port, destination_port, \
-    planned_etd_epoch_secs, planned_speed_kn, status, notes, created_epoch_secs, updated_epoch_secs";
+    planned_etd_epoch_secs, planned_speed_kn, status, notes, created_epoch_secs, updated_epoch_secs, \
+    default_calc_method, default_wp_symbol, departure_tz, arrival_tz, \
+    fore_draft_m, aft_draft_m, mean_draft_m, lightest_draft_m";
 
 const WAYPOINT_COLUMNS: &str = "id, voyage_id, seq_order, name, lat, lon, leg_speed_kn, \
     turn_radius_nm, xtd_port_nm, xtd_stbd_nm, chart_ref, notes";
@@ -322,6 +425,14 @@ fn voyage_from_row(row: &Row<'_>) -> rusqlite::Result<Voyage> {
         notes: row.get(8)?,
         created_epoch_secs: row.get(9)?,
         updated_epoch_secs: row.get(10)?,
+        default_calc_method: row.get(11)?,
+        default_wp_symbol: row.get(12)?,
+        departure_tz: row.get(13)?,
+        arrival_tz: row.get(14)?,
+        fore_draft_m: row.get(15)?,
+        aft_draft_m: row.get(16)?,
+        mean_draft_m: row.get(17)?,
+        lightest_draft_m: row.get(18)?,
     })
 }
 
@@ -393,8 +504,10 @@ fn insert_voyage(conn: &Connection, draft: &VoyageDraft, now: i64) -> rusqlite::
     conn.execute(
         "INSERT INTO voyages (name, vessel_id, departure_port, destination_port, \
                               planned_etd_epoch_secs, planned_speed_kn, status, notes, \
+                              default_calc_method, default_wp_symbol, departure_tz, arrival_tz, \
+                              fore_draft_m, aft_draft_m, mean_draft_m, lightest_draft_m, \
                               created_epoch_secs, updated_epoch_secs) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)",
         params![
             draft.name,
             draft.vessel_id,
@@ -404,6 +517,14 @@ fn insert_voyage(conn: &Connection, draft: &VoyageDraft, now: i64) -> rusqlite::
             draft.planned_speed_kn,
             draft.status,
             draft.notes,
+            draft.default_calc_method,
+            draft.default_wp_symbol,
+            draft.departure_tz,
+            draft.arrival_tz,
+            draft.fore_draft_m,
+            draft.aft_draft_m,
+            draft.mean_draft_m,
+            draft.lightest_draft_m,
             now,
         ],
     )?;
@@ -422,8 +543,10 @@ fn update_voyage(
         "UPDATE voyages \
             SET name = ?1, vessel_id = ?2, departure_port = ?3, destination_port = ?4, \
                 planned_etd_epoch_secs = ?5, planned_speed_kn = ?6, status = ?7, notes = ?8, \
-                updated_epoch_secs = ?9 \
-          WHERE id = ?10",
+                default_calc_method = ?9, default_wp_symbol = ?10, departure_tz = ?11, \
+                arrival_tz = ?12, fore_draft_m = ?13, aft_draft_m = ?14, mean_draft_m = ?15, \
+                lightest_draft_m = ?16, updated_epoch_secs = ?17 \
+          WHERE id = ?18",
         params![
             draft.name,
             draft.vessel_id,
@@ -433,6 +556,14 @@ fn update_voyage(
             draft.planned_speed_kn,
             draft.status,
             draft.notes,
+            draft.default_calc_method,
+            draft.default_wp_symbol,
+            draft.departure_tz,
+            draft.arrival_tz,
+            draft.fore_draft_m,
+            draft.aft_draft_m,
+            draft.mean_draft_m,
+            draft.lightest_draft_m,
             now,
             id,
         ],
@@ -706,6 +837,14 @@ mod tests {
             planned_speed_kn: Some(12.5),
             status: "draft".to_string(),
             notes: "Weather window: Thursday.".to_string(),
+            default_calc_method: "great_circle".to_string(),
+            default_wp_symbol: "wp_circle".to_string(),
+            departure_tz: "Europe/Malta".to_string(),
+            arrival_tz: "Europe/Rome".to_string(),
+            fore_draft_m: Some(5.2),
+            aft_draft_m: Some(5.6),
+            mean_draft_m: Some(5.4),
+            lightest_draft_m: Some(5.1),
         }
     }
 
@@ -1267,6 +1406,137 @@ mod tests {
             load_voyage_detail(&db, created.id).expect("detail").is_none(),
             "the cascade removed the waypoints with the voyage"
         );
+    }
+
+    #[test]
+    fn v012_defaults_and_expected_drafts_round_trip() {
+        let conn = test_connection();
+        let stored_draft = draft("V012 passage").normalized().expect("normalized");
+        let id = insert_voyage(&conn, &stored_draft, 1_800_000_000).expect("insert");
+        let read_back = read_voyage(&conn, id).expect("read").expect("a row");
+
+        assert_eq!(read_back.default_calc_method, "great_circle");
+        assert_eq!(read_back.default_wp_symbol, "wp_circle");
+        assert_eq!(read_back.departure_tz, "Europe/Malta");
+        assert_eq!(read_back.arrival_tz, "Europe/Rome");
+        assert_eq!(read_back.fore_draft_m, Some(5.2));
+        assert_eq!(read_back.aft_draft_m, Some(5.6));
+        assert_eq!(read_back.mean_draft_m, Some(5.4));
+        assert_eq!(read_back.lightest_draft_m, Some(5.1));
+    }
+
+    #[test]
+    fn v012_defaults_refuse_bad_values_and_name_the_field() {
+        // An absent method takes the schema default (mercator).
+        let absent = VoyageDraft {
+            name: "MV Example".to_string(),
+            status: "draft".to_string(),
+            ..VoyageDraft::default()
+        }
+        .normalized()
+        .expect("an absent method defaults to mercator");
+        assert_eq!(absent.default_calc_method, "mercator");
+
+        let bad_method = VoyageDraft {
+            default_calc_method: "rhumb".to_string(),
+            ..draft("x")
+        }
+        .normalized()
+        .expect_err("a method outside the vocabulary must be refused");
+        assert!(
+            bad_method.contains("calculation method"),
+            "unexpected message: {bad_method}"
+        );
+
+        let bad_tz = VoyageDraft {
+            arrival_tz: "Europe Malta".to_string(),
+            ..draft("x")
+        }
+        .normalized()
+        .expect_err("a time zone with a space is not an IANA identifier");
+        assert!(
+            bad_tz.contains("arrival time zone"),
+            "unexpected message: {bad_tz}"
+        );
+
+        let long_tz = VoyageDraft {
+            departure_tz: "A".repeat(MAX_TZ_CHARS + 1),
+            ..draft("x")
+        }
+        .normalized()
+        .expect_err("an over-long time zone must be refused");
+        assert!(
+            long_tz.contains("departure time zone"),
+            "unexpected message: {long_tz}"
+        );
+
+        let long_symbol = VoyageDraft {
+            default_wp_symbol: "W".repeat(MAX_SYMBOL_CHARS + 1),
+            ..draft("x")
+        }
+        .normalized()
+        .expect_err("an over-long waypoint symbol must be refused");
+        assert!(
+            long_symbol.contains("waypoint symbol"),
+            "unexpected message: {long_symbol}"
+        );
+
+        let negative_draft = VoyageDraft {
+            fore_draft_m: Some(-1.0),
+            ..draft("x")
+        }
+        .normalized()
+        .expect_err("a negative draft is not a draft");
+        assert!(
+            negative_draft.contains("fore draft"),
+            "unexpected message: {negative_draft}"
+        );
+
+        let deep_draft = VoyageDraft {
+            lightest_draft_m: Some(MAX_DRAFT_M + 1.0),
+            ..draft("x")
+        }
+        .normalized()
+        .expect_err("a 101 m draft is a typo");
+        assert!(
+            deep_draft.contains("lightest draft"),
+            "unexpected message: {deep_draft}"
+        );
+
+        let nan_draft = VoyageDraft {
+            mean_draft_m: Some(f64::NAN),
+            ..draft("x")
+        }
+        .normalized()
+        .expect_err("NaN is not a draft");
+        assert!(
+            nan_draft.contains("mean draft"),
+            "unexpected message: {nan_draft}"
+        );
+    }
+
+    #[test]
+    fn the_schema_refuses_an_unknown_calc_method_and_a_negative_draft() {
+        let conn = test_connection();
+        let id = insert_voyage(&conn, &draft("Passage"), 1_800_000_000).expect("insert");
+        assert!(conn
+            .execute(
+                "UPDATE voyages SET default_calc_method = 'rhumb' WHERE id = ?1",
+                params![id],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "UPDATE voyages SET fore_draft_m = -1 WHERE id = ?1",
+                params![id],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "UPDATE voyages SET fore_draft_m = 101 WHERE id = ?1",
+                params![id],
+            )
+            .is_err());
     }
 }
 

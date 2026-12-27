@@ -476,6 +476,9 @@ export type VesselMeasurementField = (typeof VESSEL_MEASUREMENT_FIELDS)[number];
 /** Voyage status vocabulary — mirrors `VOYAGE_STATUSES` in `src-tauri/src/voyage.rs`. */
 export type VoyageStatus = "draft" | "active" | "archived";
 
+/** Leg-calculation method vocabulary (V012) — mirrors `CALC_METHODS` in `src-tauri/src/voyage.rs`. */
+export type VoyageCalcMethod = "mercator" | "great_circle" | "composite_gc";
+
 /** One voyage record — the mirror of `Voyage` in `src-tauri/src/voyage.rs`. */
 export interface Voyage {
   id: number;
@@ -492,6 +495,18 @@ export interface Voyage {
   notes: string;
   created_epoch_secs: number;
   updated_epoch_secs: number;
+  /** V012 — the voyage's default leg-calculation method. */
+  default_calc_method: VoyageCalcMethod;
+  /** V012 — waypoint symbol default; `""` = not stated. */
+  default_wp_symbol: string;
+  /** V012 — IANA time-zone identifiers as recorded; `""` = not stated. */
+  departure_tz: string;
+  arrival_tz: string;
+  /** V012 — expected drafts of the passage, metres; `null` = "not recorded" (never a zero). */
+  fore_draft_m: number | null;
+  aft_draft_m: number | null;
+  mean_draft_m: number | null;
+  lightest_draft_m: number | null;
 }
 
 /** The editable half of a voyage — the mirror of `VoyageDraft` (`voyage_create` / `voyage_update`). */
@@ -504,6 +519,15 @@ export interface VoyageDraft {
   planned_speed_kn: number | null;
   status: VoyageStatus;
   notes: string;
+  /** V012 — defaults and expected drafts; see `Voyage` for the bounds. */
+  default_calc_method: VoyageCalcMethod;
+  default_wp_symbol: string;
+  departure_tz: string;
+  arrival_tz: string;
+  fore_draft_m: number | null;
+  aft_draft_m: number | null;
+  mean_draft_m: number | null;
+  lightest_draft_m: number | null;
 }
 
 /** One row of `voyage_list` — the mirror of `VoyageSummary`. */

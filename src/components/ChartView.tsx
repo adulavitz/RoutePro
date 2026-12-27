@@ -992,8 +992,13 @@ export function ChartView({
   //     matches, so `diffDisplayPlan` asks for no rebuild (there is nothing to repaint yet).
   //   • MapLibre warns (`Unable to perform style diff: Style is not done loading.. Rebuilding the
   //     style from scratch.`) when `setStyle` is called mid-load, so a real rebuild waits for
-  //     `style.load` when the current style is still loading; the cleanup removes the listener if
-  //     the effect re-runs first (a newer status/scheme wins).
+  //     `style.load` when the current style has not landed yet; the cleanup removes the listener if
+  //     the effect re-runs first (a newer status/scheme wins).  The probe is `map.getStyle()`, NOT
+  //     `map.isStyleLoaded()`: MapLibre reports the latter false while any source or tile is still
+  //     loading — including AFTER `style.load` already fired once per style — so a rebuild deferred
+  //     on it could wait for a `style.load` that never comes (the vrmEblOverlay lesson).  Once the
+  //     style is serialisable a rebuild runs at once; MapLibre's own `_updateStyle` defers a
+  //     `setStyle` safely if the previous style is still mid-load.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -1036,7 +1041,7 @@ export function ChartView({
       // later activation.
       if (result.archiveChanged) autoSwitchKeepViewRef.current = null;
     };
-    if (map.isStyleLoaded()) apply();
+    if (map.getStyle()) apply();
     else map.once("style.load", apply);
     return () => {
       cancelled = true;
@@ -1094,7 +1099,9 @@ export function ChartView({
       paintFrameRef.current = 0;
       const map = mapRef.current;
       if (!map) return;
-      if (map.isStyleLoaded()) {
+      // `map.getStyle()` — not `isStyleLoaded()`: the latter is false while any tile loads, and a
+      // paint deferred past a style whose `style.load` already fired would never be retried.
+      if (map.getStyle()) {
         paintRef.current();
         return;
       }

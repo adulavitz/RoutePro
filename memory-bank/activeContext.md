@@ -1,6 +1,20 @@
 # Active Context
 
 ## Current Focus
+- **HEAD — Startup chart render fix (`getStyle()` probe) + V012 voyage defaults (2026-12-27).**
+  ChartView's style effect, its paint effect and `chartSymbols.waitForStyle()` stopped consulting
+  `map.isStyleLoaded()` (false while any tile loads, including after `style.load` — the dead-end
+  that left the chart blank until a colour-scheme change); they probe `map.getStyle()` and
+  `check:telemetry` pins it.  `V012__voyage_plan_defaults.sql` adds `default_calc_method`
+  (`mercator|great_circle|composite_gc`), `default_wp_symbol`, `departure_tz`, `arrival_tz`
+  and nullable `fore/aft/mean/lightest_draft_m`; `db.rs` (v12), `voyage.rs`, `types.ts`,
+  `voyage.ts` and `check:voyage` (187 checks) updated.  Gates: `cargo test --lib` 293 passed /
+  0 failed / 2 ignored; `cargo check --all-targets` exit 0; `tsc` 0; `check:telemetry` OK;
+  `check:voyage` 187; `check:tokens` 210/4; `check:settings` 7; `check:display` 394; `check:view`
+  436; `check:menu` 692; `check:palette` / `check:catalog` / `check:symbols` OK; `npm run build`
+  exit 0; `git diff --check` clean.  `src-tauri/Cargo.toml` untouched and excluded.  Owed: live
+  `npm run tauri:dev` pass + `npm run tauri build`.
+
 - **HEAD — Voyage Plan Milestone 1: V011 schema + voyage contract + pure leg module (2026-12-27).**
   New `src-tauri/migrations/V011__voyage_plan.sql` (`voyages` + `voyage_waypoints`, CHECKs, unique
   `(voyage_id, seq_order)` index, `ON DELETE CASCADE`, no derived columns) registered in

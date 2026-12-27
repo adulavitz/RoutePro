@@ -143,9 +143,16 @@ async function atlasFor(palette: ChartPalette): Promise<SymbolAtlas> {
   return atlas;
 }
 
-/** Resolves once the map's current style has loaded; `false` when the map is removed first. */
+/**
+ * Resolves once the map's current style has loaded; `false` when the map is removed first.
+ *
+ * The probe is `map.getStyle()`, NOT `map.isStyleLoaded()`: MapLibre reports the latter false
+ * while any source or tile is still loading — including after `style.load` has already fired for
+ * that style — so a registration deferred on it could wait for a `style.load` that never comes.
+ * `serialize()` answers undefined only between `setStyle` and that style's `style.load`.
+ */
 function waitForStyle(map: MapLibreMap): Promise<boolean> {
-  if (map.isStyleLoaded() === true) return Promise.resolve(true);
+  if (map.getStyle()) return Promise.resolve(true);
   return new Promise((resolve) => {
     const onLoad = () => finish(true);
     const onRemove = () => finish(false);

@@ -124,6 +124,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "V011__voyage_plan.sql",
         sql: include_str!("../migrations/V011__voyage_plan.sql"),
     },
+    Migration {
+        version: 12,
+        name: "V012__voyage_plan_defaults.sql",
+        sql: include_str!("../migrations/V012__voyage_plan_defaults.sql"),
+    },
 ];
 
 /// The shared database handle, managed by Tauri as `Arc<Db>`.
@@ -662,6 +667,60 @@ mod tests {
         assert_eq!(engine, "");
         assert_eq!(length_overall, None);
         assert_eq!(block_coefficient, None);
+    }
+
+    #[test]
+    fn v012_migrates_a_v011_voyage_forward() {
+        let mut conn = test_connection();
+        for migration in &MIGRATIONS[..11] {
+            conn.execute_batch(migration.sql).expect("v011 step");
+        }
+        conn.pragma_update(None, "user_version", 11_i64)
+            .expect("version");
+        conn.execute_batch("INSERT INTO voyages (name) VALUES ('Legacy passage');")
+            .expect("seed v011 voyage row");
+
+        apply_migrations(&mut conn).expect("v012 applies");
+
+        // Existing rows take the defaults: 'mercator', empty zones/symbol, NULL drafts — never a
+        // fabricated zero (Rule 11).
+        let (method, symbol, dep_tz, arr_tz, fore, aft, mean, lightest): (
+            String,
+            String,
+            String,
+            String,
+            Option<f64>,
+            Option<f64>,
+            Option<f64>,
+            Option<f64>,
+        ) = conn
+            .query_row(
+                "SELECT default_calc_method, default_wp_symbol, departure_tz, arrival_tz,
+                        fore_draft_m, aft_draft_m, mean_draft_m, lightest_draft_m
+                   FROM voyages WHERE name = 'Legacy passage'",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                    ))
+                },
+            )
+            .expect("the voyage row survived the migration");
+        assert_eq!(method, "mercator");
+        assert_eq!(symbol, "");
+        assert_eq!(dep_tz, "");
+        assert_eq!(arr_tz, "");
+        assert_eq!(fore, None);
+        assert_eq!(aft, None);
+        assert_eq!(mean, None);
+        assert_eq!(lightest, None);
     }
 
     #[test]

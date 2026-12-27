@@ -35,7 +35,11 @@ import {
   initialTrueBearingDeg,
 } from "../src/chartMeasure.ts";
 import {
+  VOYAGE_CALC_METHODS,
+  VOYAGE_MAX_DRAFT_M,
   VOYAGE_MAX_FIELD_CHARS,
+  VOYAGE_MAX_SYMBOL_CHARS,
+  VOYAGE_MAX_TZ_CHARS,
   VOYAGE_MAX_WAYPOINTS,
   VOYAGE_SOURCE_ID,
   VOYAGE_STATUSES,
@@ -250,6 +254,14 @@ const validDraft = {
   planned_speed_kn: 12,
   status: "draft",
   notes: "",
+  default_calc_method: "great_circle",
+  default_wp_symbol: "wp_circle",
+  departure_tz: "Europe/Malta",
+  arrival_tz: "Europe/Rome",
+  fore_draft_m: 5.2,
+  aft_draft_m: 5.6,
+  mean_draft_m: 5.4,
+  lightest_draft_m: 5.1,
 };
 const validWaypoint = {
   name: "WP1",
@@ -289,6 +301,56 @@ check(draftErrors({ planned_speed_kn: 61 }).some((m) => m.includes("planned spee
 check(
   draftErrors({ planned_speed_kn: Number.NaN }).some((m) => m.includes("planned speed")),
   "a NaN speed is refused",
+);
+
+// V012 — the voyage-level defaults and expected drafts.
+check(
+  VOYAGE_CALC_METHODS.join(",") === "mercator,great_circle,composite_gc",
+  "the calc-method vocabulary stays mercator / great_circle / composite_gc",
+);
+check(
+  validateVoyageDraft({ ...validDraft, default_calc_method: "" }).length === 0,
+  "an absent calc method takes the schema default (mercator)",
+);
+check(
+  draftErrors({ default_calc_method: "rhumb" }).some((m) => m.includes("calculation method")),
+  "a calc method outside the vocabulary is refused",
+);
+check(
+  validateVoyageDraft({ ...validDraft, default_wp_symbol: "W".repeat(VOYAGE_MAX_SYMBOL_CHARS) })
+    .length === 0,
+  "a waypoint symbol at the field limit is accepted",
+);
+check(
+  draftErrors({ default_wp_symbol: "W".repeat(VOYAGE_MAX_SYMBOL_CHARS + 1) }).some((m) =>
+    m.includes("waypoint symbol"),
+  ),
+  "an over-long waypoint symbol is refused",
+);
+check(
+  draftErrors({ departure_tz: "Europe Malta" }).some((m) => m.includes("departure time zone")),
+  "a time zone with a space is refused",
+);
+check(
+  draftErrors({ arrival_tz: "A".repeat(VOYAGE_MAX_TZ_CHARS + 1) }).some((m) =>
+    m.includes("arrival time zone"),
+  ),
+  "an over-long time zone is refused",
+);
+check(draftErrors({ fore_draft_m: -1 }).some((m) => m.includes("fore draft")), "a negative draft is refused");
+check(
+  draftErrors({ lightest_draft_m: VOYAGE_MAX_DRAFT_M + 1 }).some((m) =>
+    m.includes("lightest draft"),
+  ),
+  "an over-limit draft is refused",
+);
+check(
+  draftErrors({ mean_draft_m: Number.NaN }).some((m) => m.includes("mean draft")),
+  "a NaN draft is refused",
+);
+check(
+  validateVoyageDraft({ ...validDraft, fore_draft_m: null, lightest_draft_m: null }).length === 0,
+  "an unrecorded draft stays null and valid (never a fabricated zero)",
 );
 
 const waypointErrors = (patch) => validateVoyageWaypoints([{ ...validWaypoint, ...patch }]);
@@ -383,6 +445,32 @@ for (const derived of ["course", "distance", "elapsed", "cumulative", "eta_epoch
 const dbRs = read("src-tauri/src/db.rs");
 check(dbRs.includes('name: "V011__voyage_plan.sql"') && dbRs.includes("version: 11"), "db.rs must register V011");
 
+// V012 — the voyage-level defaults and expected drafts.
+const schemaV012 = read("src-tauri/migrations/V012__voyage_plan_defaults.sql");
+for (const needle of [
+  "ALTER TABLE voyages ADD COLUMN default_calc_method",
+  "CHECK (default_calc_method IN ('mercator', 'great_circle', 'composite_gc'))",
+  "ALTER TABLE voyages ADD COLUMN default_wp_symbol",
+  "ALTER TABLE voyages ADD COLUMN departure_tz",
+  "ALTER TABLE voyages ADD COLUMN arrival_tz",
+  "ALTER TABLE voyages ADD COLUMN fore_draft_m REAL",
+  "ALTER TABLE voyages ADD COLUMN aft_draft_m REAL",
+  "ALTER TABLE voyages ADD COLUMN mean_draft_m REAL",
+  "ALTER TABLE voyages ADD COLUMN lightest_draft_m REAL",
+]) {
+  check(schemaV012.includes(needle), `V012 must carry: ${needle}`);
+}
+for (const draftColumn of ["fore_draft_m", "aft_draft_m", "mean_draft_m", "lightest_draft_m"]) {
+  check(
+    schemaV012.includes(`${draftColumn} IS NULL OR (${draftColumn} >= 0 AND ${draftColumn} <= 100)`),
+    `V012 must keep ${draftColumn} nullable with a 0–100 m CHECK (never a fabricated zero)`,
+  );
+}
+check(
+  dbRs.includes('name: "V012__voyage_plan_defaults.sql"') && dbRs.includes("version: 12"),
+  "db.rs must register V012",
+);
+
 const libRs = read("src-tauri/src/lib.rs");
 check(libRs.includes("mod voyage;"), "lib.rs must declare `mod voyage;`");
 for (const command of [
@@ -427,6 +515,14 @@ for (const field of [
   "xtd_stbd_nm",
   "chart_ref",
   "waypoint_count",
+  "default_calc_method",
+  "default_wp_symbol",
+  "departure_tz",
+  "arrival_tz",
+  "fore_draft_m",
+  "aft_draft_m",
+  "mean_draft_m",
+  "lightest_draft_m",
 ]) {
   check(voyageRs.includes(`pub ${field}:`), `voyage.rs must declare the field ${field}`);
   check(typesTs.includes(field), `src/types.ts must mirror the field ${field}`);

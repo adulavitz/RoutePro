@@ -3234,6 +3234,43 @@ for (const needle of [
       "vrmEblOverlay.ts must not gate layer installs on map.isStyleLoaded() — MapLibre reports it false while tiles load, which skipped style.load re-install",
     );
   }
+  // The same lesson for the chart's own style/paint deferrals: `map.isStyleLoaded()` is false
+  // while any source or tile loads — INCLUDING after `style.load` already fired for that style —
+  // so a rebuild or paint deferred on it can register a `style.load` listener that never fires
+  // (the startup blank-chart bug).  The style effect, the paint effect and `chartSymbols.waitForStyle`
+  // probe `map.getStyle()` (serialisable == the style has landed), and the identifier
+  // `isStyleLoaded` must not come back into either file.  `stripComments` is CSS-only, so the
+  // `//` line comments are removed here too and CRLF is normalised to LF for the multi-line needle.
+  const withoutLineComments = (text) =>
+    text
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\/\/.*$/, ""))
+      .join("\n");
+  const chartStyleDeferral = withoutLineComments(stripComments(read(CHART_VIEW)));
+  if (chartStyleDeferral.includes("isStyleLoaded")) {
+    fail(
+      "ChartView.tsx must not defer style/paint work on map.isStyleLoaded() — probe map.getStyle() instead (isStyleLoaded is false while tiles load, even after style.load)",
+    );
+  }
+  if (!chartStyleDeferral.includes("if (map.getStyle()) apply();")) {
+    fail(
+      'ChartView.tsx style effect must gate its rebuild with `if (map.getStyle()) apply(); else map.once("style.load", apply);`',
+    );
+  }
+  if (!chartStyleDeferral.includes("if (map.getStyle()) {\n        paintRef.current();")) {
+    fail("ChartView.tsx paint effect must probe map.getStyle() instead of isStyleLoaded()");
+  }
+  const symbolDeferral = withoutLineComments(
+    stripComments(read(path.join(REPO_ROOT, "src", "chartSymbols.ts"))),
+  );
+  if (symbolDeferral.includes("isStyleLoaded")) {
+    fail(
+      "chartSymbols.ts waitForStyle must not probe map.isStyleLoaded() — it is false while tiles load (after style.load), so the sprite pack could wait forever",
+    );
+  }
+  if (!symbolDeferral.includes("if (map.getStyle()) return Promise.resolve(true);")) {
+    fail("chartSymbols.ts waitForStyle must probe map.getStyle() before waiting for style.load");
+  }
   if (vrmOverlaySource.includes("queryRenderedFeatures")) {
     fail("vrmEblOverlay.ts must not query features — ChartView keeps the single query");
   }

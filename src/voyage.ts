@@ -30,6 +30,7 @@ import {
 } from "./chartMeasure.ts";
 import type {
   Voyage,
+  VoyageCalcMethod,
   VoyageDraft,
   VoyageStatus,
   VoyageWaypoint,
@@ -38,6 +39,7 @@ import type {
 
 export type {
   Voyage,
+  VoyageCalcMethod,
   VoyageDetail,
   VoyageDraft,
   VoyageStatus,
@@ -59,6 +61,18 @@ export const VOYAGE_MAX_PLANNED_EPOCH_SECS = 4102444800;
 
 /** The status vocabulary — mirrors `VOYAGE_STATUSES` in `src-tauri/src/voyage.rs`. */
 export const VOYAGE_STATUSES: readonly VoyageStatus[] = ["draft", "active", "archived"];
+
+/** Leg-calculation vocabulary (V012) — mirrors `CALC_METHODS` in `src-tauri/src/voyage.rs`. */
+export const VOYAGE_CALC_METHODS: readonly VoyageCalcMethod[] = [
+  "mercator",
+  "great_circle",
+  "composite_gc",
+];
+
+/** V012 bounds — the IANA time-zone identifier, the waypoint symbol and the expected drafts. */
+export const VOYAGE_MAX_TZ_CHARS = 64;
+export const VOYAGE_MAX_SYMBOL_CHARS = 64;
+export const VOYAGE_MAX_DRAFT_M = 100;
 
 /**
  * One leg: the passage from `waypoints[index]` to `waypoints[index + 1]` in `seq_order`.
@@ -268,6 +282,29 @@ function pushClearanceProblem(errors: string[], label: string, value: number | n
   }
 }
 
+/** The IANA identifier shape — empty ("not stated") or letters/digits/`_ + - /` up to 64 chars. */
+const TIME_ZONE_CHARACTERS = /^[A-Za-z0-9_+\-/]*$/;
+
+function validTimeZone(value: string): boolean {
+  return value.length <= VOYAGE_MAX_TZ_CHARS && TIME_ZONE_CHARACTERS.test(value);
+}
+
+/** Pushes an expected-draft refusal for one optional field (null is "not recorded"). */
+function pushDraftProblem(errors: string[], label: string, value: number | null): void {
+  if (value === null) return;
+  if (!Number.isFinite(value)) {
+    errors.push(`the ${label} must be a number`);
+    return;
+  }
+  if (value < 0) {
+    errors.push(`the ${label} cannot be negative (read ${value})`);
+    return;
+  }
+  if (value > VOYAGE_MAX_DRAFT_M) {
+    errors.push(`the ${label} is ${value} m; the limit is ${VOYAGE_MAX_DRAFT_M}`);
+  }
+}
+
 /**
  * Field-named refusals for a voyage draft — the form-side mirror of `VoyageDraft::normalized()`
  * in `src-tauri/src/voyage.rs`.  An empty array means the draft may be sent; Rust stays
@@ -304,6 +341,30 @@ export function validateVoyageDraft(draft: VoyageDraft): string[] {
   }
 
   pushSpeedProblem(errors, "planned speed", draft.planned_speed_kn);
+
+  // V012 — the voyage-level defaults.  An absent method means the schema default (`mercator`).
+  const method = draft.default_calc_method.trim();
+  if (method !== "" && !VOYAGE_CALC_METHODS.includes(method as VoyageCalcMethod)) {
+    errors.push(
+      `the calculation method must be one of mercator, great_circle or composite_gc (read "${draft.default_calc_method}")`,
+    );
+  }
+  pushTextProblem(errors, "waypoint symbol", draft.default_wp_symbol, VOYAGE_MAX_SYMBOL_CHARS);
+  const zones: ReadonlyArray<readonly [string, string]> = [
+    ["departure time zone", draft.departure_tz],
+    ["arrival time zone", draft.arrival_tz],
+  ];
+  for (const [label, value] of zones) {
+    if (!validTimeZone(value.trim())) {
+      errors.push(
+        `the ${label} must be an IANA identifier of at most ${VOYAGE_MAX_TZ_CHARS} characters (letters, digits, _ + - /) — read "${value}"`,
+      );
+    }
+  }
+  pushDraftProblem(errors, "fore draft", draft.fore_draft_m);
+  pushDraftProblem(errors, "aft draft", draft.aft_draft_m);
+  pushDraftProblem(errors, "mean draft", draft.mean_draft_m);
+  pushDraftProblem(errors, "lightest draft", draft.lightest_draft_m);
 
   return errors;
 }

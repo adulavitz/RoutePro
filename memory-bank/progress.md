@@ -3745,3 +3745,29 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   394; `check:view` → 436; `check:menu` → 692; `check:palette` / `check:catalog` /
   `check:symbols` OK.
 - `src-tauri/Cargo.toml` untouched and excluded from the commit.
+
+## What Works — Startup Chart Render Fix + V012 Voyage Defaults (2026-12-27)
+
+- [x] **Startup render fix:** `ChartView.tsx` style effect + paint effect and
+      `chartSymbols.waitForStyle()` probe `map.getStyle()` instead of `map.isStyleLoaded()`
+      (`isStyleLoaded()` is false while any tile loads — even after `style.load` — so a deferred
+      rebuild/paint/registration could wait for a `style.load` that never comes; the startup blank
+      chart until a scheme change).  `check:telemetry` guards the regression (no `isStyleLoaded` in
+      either file; the `getStyle()` gates present).
+- [x] **V012 schema:** `V012__voyage_plan_defaults.sql` — `default_calc_method`
+      (`mercator|great_circle|composite_gc`, CHECK), `default_wp_symbol`, `departure_tz`,
+      `arrival_tz`, nullable `fore/aft/mean/lightest_draft_m` (0–100 m CHECK, NULL = not recorded).
+      Registered in `db.rs` (v12) + forward-migration test; `voyage.rs` structs/validation/SQL;
+      `types.ts` (`VoyageCalcMethod`, 8 fields on `Voyage`/`VoyageDraft`); `voyage.ts` constants +
+      `validateVoyageDraft`; `check:voyage` 187 checks.
+- [ ] **Owed:** live `npm run tauri:dev` pass (chart renders at startup with no scheme change;
+  `schema version 12` logged once) and `npm run tauri build`.
+
+### Verified Gates (2026-12-27, commit 1)
+- `cargo test --lib` → **293 passed / 0 failed / 2 ignored** (was 289); `cargo check --all-targets`
+  exit 0.
+- `npx tsc --noEmit` 0; `npm run build` exit 0; `git diff --check` clean.
+- `check:voyage` 187; `check:telemetry` OK; `check:tokens` 210/4; `check:settings` 7;
+  `check:display` 394; `check:view` 436; `check:menu` 692; `check:palette` / `check:catalog` /
+  `check:symbols` OK.
+- `src-tauri/Cargo.toml` untouched and excluded from the commit.

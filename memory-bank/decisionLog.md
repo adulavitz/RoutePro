@@ -5057,3 +5057,38 @@
 - **Not run (owed):** live `npm run tauri:dev` pass (first launch logs
   `db: applied V011__voyage_plan.sql (schema version 11)`, second launch applies nothing) and
   `npm run tauri build`.
+
+## [2026-12-27] Startup Chart Render Fix (getStyle Probe) + V012 Voyage Defaults
+
+- **Root cause (startup blank chart):** the ChartView style effect deferred a rebuild with
+  `if (map.isStyleLoaded()) apply(); else map.once("style.load", apply);`.  Measured in the
+  installed maplibre-gl 6.22 bundle: `isStyleLoaded()` is `Style.loaded()` — `_loaded` AND no
+  pending `_updatedSources` AND every tile manager loaded AND the image manager loaded — so it
+  stays false while any source/tile loads, INCLUDING after `style.load` has already fired (once
+  per style).  A rebuild that landed in that window registered a `style.load` listener no future
+  event would call; the chart style never landed until a dep change (a colour-scheme switch) re-ran
+  the effect when the map was idle.  This is the same lesson the VRM/EBL overlay recorded
+  (2026-12-26) — the chart's own deferrals were still on the old predicate.
+- **Decision (fix):** the ChartView style effect now gates on `map.getStyle()` (`serialize()`
+  answers undefined only between `setStyle` and that style's `style.load`; MapLibre's own
+  `_updateStyle` still defers a mid-load `setStyle` safely), the paint effect's rAF gate probes
+  `map.getStyle()` too, and `chartSymbols.waitForStyle()` probes `map.getStyle()` instead of
+  `isStyleLoaded() === true`.  `check:telemetry` gains a regression guard: `isStyleLoaded` must not
+  appear (comments stripped) in `ChartView.tsx` / `chartSymbols.ts`, the `if (map.getStyle())
+  apply();` gate and the paint gate must be present.
+- **Decision (V012):** `V012__voyage_plan_defaults.sql` adds the voyage-level defaults deferred
+  from V011 — `default_calc_method` (`mercator | great_circle | composite_gc`, CHECK, default
+  `mercator`), `default_wp_symbol`, `departure_tz`, `arrival_tz` (IANA shape, `''` = not stated)
+  and four nullable expected drafts (`fore/aft/mean/lightest_draft_m`, 0–100 m CHECK, NULL = "not
+  recorded", never a fabricated zero).  Rust `Voyage`/`VoyageDraft`, `normalized()` (an empty
+  method normalises to `mercator`), SQL columns/insert/update and the TS mirrors
+  (`types.ts`, `validateVoyageDraft`) updated; `check:voyage` pins the V012 SQL, the parity of the
+  8 new fields and the validation refusals.  The calc method is consumed by the leg maths in M2.
+- **Verification:** `cargo test --lib` 293 passed / 0 failed / 2 ignored (was 289 — V012 round-trip,
+  refusals, schema guard and the v011→v012 forward migration); `cargo check --all-targets` exit 0,
+  0 warnings; `npx tsc --noEmit` 0; `check:voyage` 187 checks; `check:telemetry` OK;
+  `check:tokens` 210/4; `check:settings` 7; `check:display` 394; `check:view` 436; `check:menu`
+  692; `check:palette` / `check:catalog` / `check:symbols` OK; `npm run build` exit 0;
+  `git diff --check` clean.  `src-tauri/Cargo.toml` untouched and excluded from the commit.
+- **Not run (owed):** live `npm run tauri:dev` pass confirming the chart renders at startup without
+  a scheme change and that V012 applies once (`schema version 12`), plus `npm run tauri build`.
