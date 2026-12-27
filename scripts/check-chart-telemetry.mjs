@@ -60,6 +60,8 @@ import {
   EMPTY_MEASURE_STATE,
   EMPTY_MEASURE_SUMMARY,
   MEASUREMENT_SOURCE_ID,
+  MEASURE_CLICK_DUPLICATE_TOLERANCE_PX,
+  MEASURE_FINISH_CLICK_GUARD_MS,
   MIN_MEASURE_LEG_METRES,
   buildMeasurement,
   draftReadout,
@@ -75,10 +77,45 @@ import {
   measureLeg,
   measureSummary,
   measurementTagText,
+  midpointLngLat,
   reduceMeasureState,
   totalMetres,
   wrapBearingDeg,
 } from "../src/chartMeasure.ts";
+import {
+  DEFAULT_VRM_EBL_BEARING_DEG,
+  DEFAULT_VRM_EBL_RANGE_M,
+  MAX_VRM_EBL_RANGE_M,
+  MIN_VRM_EBL_RANGE_M,
+  VRM_EBL_LAYER_IDS,
+  VRM_EBL_MAX_COUNT_DEFAULT,
+  VRM_EBL_MAX_COUNT_MAX,
+  VRM_EBL_MAX_COUNT_MIN,
+  VRM_EBL_RING_SEGMENTS,
+  VRM_EBL_SOURCE_ID,
+  armVrmEblPlacement,
+  bearingEndpoint,
+  clampRangeMetres,
+  clampVrmEblMaxCount,
+  clearVrmEblInstances,
+  closeVrmEblInstance,
+  createVrmEblInstance,
+  createVrmEblState,
+  destinationPoint,
+  disarmVrmEblPlacement,
+  enforceVrmEblMaxCount,
+  handlePoint,
+  isToolOverlaySourceId,
+  rangeHandlePoint,
+  ringVertices,
+  setActiveVrmEbl,
+  updateVrmEblInstance,
+  vrmEblFeatureCollection,
+  vrmEblLabel,
+  vrmEblMenuState,
+  vrmEblReadout,
+  withVrmEblPatch,
+} from "../src/vrmEbl.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APP_CSS = path.join(REPO_ROOT, "src", "App.css");
@@ -2541,9 +2578,11 @@ for (const needle of [
     'map.on("style.load"',
     'map.on("click"',
     'map.on("dblclick"',
-    "map.doubleClickZoom.disable()",
-    "map.doubleClickZoom.enable()",
-    "maplibregl-crosshair",
+    "event.originalEvent.detail > 1",
+    "MEASURE_CLICK_DUPLICATE_TOLERANCE_PX",
+    ".chart-inspect",
+    "acquireMapChrome",
+    "releaseMapChrome",
     "ESCAPE_CLAIMING_SELECTOR",
     "MEASURE_FINISH_CLICK_GUARD_MS",
     ".setData(",
@@ -2557,9 +2596,9 @@ for (const needle of [
     fail("chartMeasureOverlay.ts must not rebuild or repaint the chart style (chrome overlay only)");
   }
   const applySource = read(path.join(REPO_ROOT, "src", "chartDisplayApply.ts"));
-  for (const needle of ["MEASUREMENT_SOURCE_ID", ".filter((id) => id !== MEASUREMENT_SOURCE_ID)"]) {
+  for (const needle of ["isToolOverlaySourceId", ".filter((id) => !isToolOverlaySourceId(id))"]) {
     if (!applySource.includes(needle)) {
-      fail(`chartDisplayApply.ts must ignore the measurement source when measuring the style (${needle})`);
+      fail(`chartDisplayApply.ts must ignore tool-overlay sources when measuring the style (${needle})`);
     }
   }
   if (MEASUREMENT_SOURCE_ID !== "routepro-measure") {
@@ -2607,6 +2646,7 @@ for (const needle of [
     "measure: measureOverlayRef.current?.getSummary() ?? EMPTY_MEASURE_SUMMARY",
     "measureOverlayRef.current?.refresh();",
     "data-context-menu-owner",
+    "(feature) => feature.source !== MEASUREMENT_SOURCE_ID",
   ]) {
     if (!chartViewSource.includes(needle)) {
       fail(`ChartView.tsx must wire the measurement tools (${needle})`);
@@ -2614,6 +2654,426 @@ for (const needle of [
   }
   if (chartViewSource.split("queryRenderedFeatures").length - 1 !== 1) {
     fail("ChartView.tsx must keep exactly one queryRenderedFeatures call after the measurement wiring");
+  }
+  // Slice 1 review fixes (cd308e6): antimeridian-safe label anchor + copy return, a guard covering
+  // the platform double-click window, the inspector in the Escape stop-list and the inspect filter.
+  const antimeridianLabel = labelAnchor(
+    buildMeasurement("m-x", "range_bearing", [
+      { longitude: 179.9, latitude: 10 },
+      { longitude: -179.9, latitude: 10 },
+    ]),
+  );
+  if (Math.abs(Math.abs(antimeridianLabel.longitude) - 180) > 1e-9) {
+    fail(
+      `labelAnchor across the antimeridian → ${antimeridianLabel.longitude} must sit on ±180`,
+    );
+  }
+  if (midpointLngLat({ longitude: 170, latitude: 0 }, { longitude: -170, latitude: 0 }).longitude !== 180) {
+    fail("midpointLngLat must take the shortest arc across the antimeridian");
+  }
+  const vertexCopy = { longitude: 12.5, latitude: 45.5 };
+  const noLegAnchor = labelAnchor({
+    id: "m-copy",
+    tool: "polyline",
+    vertices: [vertexCopy],
+    legs: [],
+    totalMetres: 0,
+  });
+  if (noLegAnchor === vertexCopy) {
+    fail("labelAnchor must return a fresh coordinate, never a state vertex reference");
+  }
+  if (MEASURE_FINISH_CLICK_GUARD_MS < 500) {
+    fail("MEASURE_FINISH_CLICK_GUARD_MS must cover the platform double-click window (≥ 500 ms)");
+  }
+  if (MEASURE_CLICK_DUPLICATE_TOLERANCE_PX <= 0 || MIN_MEASURE_LEG_METRES > 0.1) {
+    fail("duplicate-click handling must be pointer-scale (small pure epsilon + pixel tolerance)");
+  }
+  if (!overlaySource.includes(".chart-inspect") || !overlaySource.includes("event.originalEvent.detail > 1")) {
+    fail("the measurement overlay must include the inspector in Escape precedence and ignore detail>1");
+  }
+  if (!overlaySource.includes("disarm(): void")) {
+    fail("chartMeasureOverlay must expose disarm() for placement-mode mutual exclusion");
+  }
+  const antimeridianDistance = haversineMetres(
+    { longitude: 179.9, latitude: 0 },
+    { longitude: -179.9, latitude: 0 },
+  );
+  if (!(antimeridianDistance < 30000)) {
+    fail(`haversineMetres across the antimeridian → ${antimeridianDistance} m must take the short arc`);
+  }
+  const antimeridianBearing = initialTrueBearingDeg(
+    { longitude: 179.9, latitude: 0 },
+    { longitude: -179.9, latitude: 0 },
+  );
+  if (!(antimeridianBearing > 80 && antimeridianBearing < 100)) {
+    fail(`initialTrueBearingDeg eastbound across the antimeridian → ${antimeridianBearing} must be ≈ 90°T`);
+  }
+}
+
+/* Combined VRM/EBL (Slice 2): pure geometry/state/readouts + CSS + wiring ------------------------ */
+
+{
+  const anchor = { longitude: -118.27, latitude: 33.72 };
+  const end = destinationPoint(anchor, 45, 1852);
+  const roundTripDistance = haversineMetres(anchor, end);
+  const roundTripBearing = initialTrueBearingDeg(anchor, end);
+  if (!(Math.abs(roundTripDistance - 1852) < 1)) {
+    fail(`destinationPoint round-trip distance → ${roundTripDistance} m must be ≈ 1852 m`);
+  }
+  if (!(Math.abs(roundTripBearing - 45) < 0.05)) {
+    fail(`destinationPoint round-trip bearing → ${roundTripBearing}° must be ≈ 45°T`);
+  }
+  if (!Number.isNaN(destinationPoint(anchor, Number.NaN, 100).longitude)) {
+    fail("destinationPoint must answer NaN coordinates for an invalid bearing");
+  }
+  if (clampRangeMetres(-5) !== MIN_VRM_EBL_RANGE_M) fail("clampRangeMetres must apply the floor");
+  if (clampRangeMetres(Number.POSITIVE_INFINITY) !== MIN_VRM_EBL_RANGE_M) {
+    fail("clampRangeMetres must default a non-finite range to the floor");
+  }
+  if (clampRangeMetres(1e12) !== MAX_VRM_EBL_RANGE_M) fail("clampRangeMetres must apply the ceiling");
+  if (clampVrmEblMaxCount(0) !== VRM_EBL_MAX_COUNT_MIN) fail("clampVrmEblMaxCount floor");
+  if (clampVrmEblMaxCount(99) !== VRM_EBL_MAX_COUNT_MAX) fail("clampVrmEblMaxCount ceiling");
+  if (clampVrmEblMaxCount(Number.NaN) !== VRM_EBL_MAX_COUNT_DEFAULT) {
+    fail("clampVrmEblMaxCount non-finite default");
+  }
+
+  const ring = ringVertices(anchor, 1852);
+  if (ring.length !== VRM_EBL_RING_SEGMENTS + 1) {
+    fail(`ringVertices must emit ${VRM_EBL_RING_SEGMENTS} segments plus the closing point`);
+  }
+  if (!(haversineMetres(ring[0], ring[ring.length - 1]) < 1e-6)) {
+    fail("ringVertices must close back onto the first point");
+  }
+  if (!(Math.abs(haversineMetres(anchor, ring[0]) - 1852) < 1)) {
+    fail("every ring vertex must sit at the requested range from the anchor");
+  }
+
+  const ringTestInstance = { id: "v-t", ordinal: 1, anchor, rangeMetres: 1852, bearingDeg: 120 };
+  const rangeHandle = rangeHandlePoint(ringTestInstance);
+  if (!(Math.abs(haversineMetres(anchor, rangeHandle) - 1852) < 1)) {
+    fail("rangeHandlePoint must sit on the ring at the instance range");
+  }
+  if (!(Math.abs(initialTrueBearingDeg(anchor, rangeHandle) - 210) < 0.05)) {
+    fail("rangeHandlePoint must sit at bearing + 90°");
+  }
+  const bearingTip = bearingEndpoint(ringTestInstance);
+  if (!(Math.abs(initialTrueBearingDeg(anchor, bearingTip) - 120) < 0.05)) {
+    fail("bearingEndpoint must sit on the instance bearing line");
+  }
+  if (handlePoint(ringTestInstance, "anchor") !== ringTestInstance.anchor) {
+    fail("the anchor handle is the instance anchor");
+  }
+
+  const empty = createVrmEblState(2);
+  if (empty.instances.length !== 0 || empty.activeId !== null || empty.maxCount !== 2) {
+    fail("createVrmEblState must start empty with the clamped cap");
+  }
+  const armed = armVrmEblPlacement(empty);
+  if (!armed.placementArmed) fail("armVrmEblPlacement must arm placement");
+  if (!vrmEblMenuState(armed).armed) fail("vrmEblMenuState must report armed");
+  const mutableAnchor = { longitude: anchor.longitude, latitude: anchor.latitude };
+  const withOne = createVrmEblInstance(armed, mutableAnchor);
+  if (withOne.instances.length !== 1 || withOne.placementArmed) {
+    fail("createVrmEblInstance must add one instance and disarm placement");
+  }
+  const first = withOne.instances[0];
+  if (
+    first.id !== "v1" ||
+    first.ordinal !== 1 ||
+    first.rangeMetres !== DEFAULT_VRM_EBL_RANGE_M ||
+    first.bearingDeg !== DEFAULT_VRM_EBL_BEARING_DEG
+  ) {
+    fail("a new VRM/EBL instance defaults to 1.000 nm / 000.0°T with ordinal 1");
+  }
+  if (vrmEblLabel(first) !== "VRM/EBL 1") fail("vrmEblLabel must be VRM/EBL <ordinal>");
+  mutableAnchor.longitude = 0;
+  if (first.anchor.longitude === 0) {
+    fail("createVrmEblInstance must copy the anchor, not alias the caller's object");
+  }
+  if (withOne.activeId !== "v1") fail("a new instance becomes the active one");
+  const withTwo = createVrmEblInstance(
+    disarmVrmEblPlacement({ ...withOne, placementArmed: true }),
+    anchor,
+  );
+  if (withTwo.instances.length !== 2 || withTwo.instances[1].ordinal !== 2) {
+    fail("instances accumulate with stable ordinals");
+  }
+  if (vrmEblMenuState(withTwo).atCap !== true) fail("two of two instances must report atCap");
+  if (armVrmEblPlacement(withTwo) !== withTwo) fail("arm at the cap must be refused");
+  if (createVrmEblInstance(withTwo, anchor) !== withTwo) {
+    fail("create at the cap must be refused");
+  }
+  if (disarmVrmEblPlacement({ ...withOne, placementArmed: true }).placementArmed) {
+    fail("disarmVrmEblPlacement must clear the armed flag");
+  }
+
+  const focused = setActiveVrmEbl(withTwo, "v1");
+  if (focused.activeId !== "v1") fail("setActiveVrmEbl must focus an existing instance");
+  if (setActiveVrmEbl(focused, "nope") !== focused) {
+    fail("setActiveVrmEbl must ignore an unknown id");
+  }
+  const closedActive = closeVrmEblInstance(withTwo, "v2");
+  if (closedActive.instances.length !== 1 || closedActive.activeId !== "v1") {
+    fail("closing the active instance must promote the most recent survivor");
+  }
+  if (closeVrmEblInstance(withTwo, "missing") !== withTwo) {
+    fail("closing an unknown instance must be a no-op");
+  }
+  const cleared = clearVrmEblInstances({ ...withTwo, placementArmed: true });
+  if (cleared.instances.length !== 0 || cleared.activeId !== null || cleared.placementArmed) {
+    fail("clear must empty instances, focus and placement");
+  }
+  const afterClear = createVrmEblInstance(armVrmEblPlacement(cleared), anchor);
+  if (afterClear.instances[0].ordinal !== 3 || afterClear.instances[0].id !== "v3") {
+    fail("ordinals and ids are stable and non-reused after clear");
+  }
+
+  const patched = updateVrmEblInstance(focused, "v1", {
+    rangeMetres: 3704,
+    bearingDeg: 450,
+    anchor: { longitude: 10, latitude: 20 },
+  });
+  const patchedFirst = patched.instances.find((instance) => instance.id === "v1");
+  if (
+    patchedFirst.rangeMetres !== 3704 ||
+    patchedFirst.bearingDeg !== 90 ||
+    patchedFirst.anchor.longitude !== 10
+  ) {
+    fail("updateVrmEblInstance must clamp/wrap and copy the patched fields");
+  }
+  if (updateVrmEblInstance(focused, "missing", { rangeMetres: 1 }) !== focused) {
+    fail("updating an unknown instance must be a no-op");
+  }
+  const live = withVrmEblPatch(focused, "v1", { bearingDeg: 270 });
+  if (live.instances.find((instance) => instance.id === "v1").bearingDeg !== 270) {
+    fail("withVrmEblPatch must apply a live override without mutating the state");
+  }
+  if (focused.instances.find((instance) => instance.id === "v1").bearingDeg !== 0) {
+    fail("withVrmEblPatch must not mutate its input");
+  }
+  const readout = vrmEblReadout(first, "nm");
+  if (readout.rangeText !== "1.000 nm" || readout.bearingText !== "000.0°T") {
+    fail(`vrmEblReadout defaults → ${readout.rangeText} / ${readout.bearingText}`);
+  }
+  if (vrmEblReadout(first, "km").rangeText !== "1.852 km") {
+    fail("vrmEblReadout must follow units_distance (km)");
+  }
+
+  // Newest-first eviction when the cap is lowered.
+  const three = createVrmEblInstance(
+    createVrmEblInstance(
+      createVrmEblInstance(createVrmEblState(8), anchor),
+      anchor,
+    ),
+    anchor,
+  );
+  if (three.instances.length !== 3 || three.activeId !== "v3") {
+    fail("three instances created under cap 8, newest active");
+  }
+  const evicted = enforceVrmEblMaxCount(three, 1);
+  if (
+    evicted.instances.length !== 1 ||
+    evicted.instances[0].id !== "v1" ||
+    evicted.maxCount !== 1 ||
+    evicted.activeId !== "v1"
+  ) {
+    fail("lowering the cap must evict newest-first and refocus the survivor");
+  }
+  if (enforceVrmEblMaxCount(evicted, 1) !== evicted) {
+    fail("enforceVrmEblMaxCount must return the same state when nothing changes");
+  }
+  const clampCap = enforceVrmEblMaxCount(three, 99);
+  if (clampCap.maxCount !== VRM_EBL_MAX_COUNT_MAX || clampCap.instances.length !== 3) {
+    fail("a cap above the ceiling clamps to 8 and evicts nothing");
+  }
+
+  const collection = vrmEblFeatureCollection(focused);
+  if (collection.features.length !== 6) {
+    fail("two instances must emit ring + bearing + anchor features each");
+  }
+  const ringFeature = collection.features.find(
+    (feature) => feature.properties.kind === "ring" && feature.properties.instanceId === "v1",
+  );
+  if (!ringFeature || ringFeature.geometry.coordinates.length !== VRM_EBL_RING_SEGMENTS + 1) {
+    fail("each instance's ring feature must carry the closed 72-segment ring");
+  }
+  if (ringFeature.properties.active !== true) {
+    fail("the focused instance's features carry active: true");
+  }
+  const inactiveFeature = collection.features.find(
+    (feature) => feature.properties.instanceId === "v2",
+  );
+  if (inactiveFeature.properties.active !== false) {
+    fail("an unfocused instance's features carry active: false");
+  }
+  if (vrmEblFeatureCollection(empty).features.length !== 0) {
+    fail("an empty VRM/EBL state builds no features");
+  }
+  if (VRM_EBL_LAYER_IDS.join(",") !== "vrm-ebl-line-casing,vrm-ebl-ring,vrm-ebl-bearing,vrm-ebl-anchor") {
+    fail("VRM_EBL_LAYER_IDS must pin the four layer ids in paint order");
+  }
+  if (VRM_EBL_SOURCE_ID !== "routepro-vrm-ebl") fail("VRM_EBL_SOURCE_ID must stay routepro-vrm-ebl");
+  if (!isToolOverlaySourceId("routepro-measure") || !isToolOverlaySourceId(VRM_EBL_SOURCE_ID)) {
+    fail("isToolOverlaySourceId must cover both task-chrome sources");
+  }
+  if (isToolOverlaySourceId("chart") || isToolOverlaySourceId("chart-coverage")) {
+    fail("isToolOverlaySourceId must leave chart sources alone");
+  }
+}
+
+{
+  const vrmEblSource = stripComments(read(path.join(REPO_ROOT, "src", "vrmEbl.ts")));
+  for (const forbidden of [
+    /from "maplibre-gl"/,
+    /\bdocument\./,
+    /\bwindow\./,
+    /Date\.now/,
+    /Math\.random/,
+    /localeCompare/,
+    /\bconsole\./,
+    /setTimeout/,
+    /setInterval/,
+    /requestAnimationFrame/,
+    /from "\.\/logging"/,
+  ]) {
+    if (forbidden.test(vrmEblSource)) fail(`src/vrmEbl.ts must stay pure — matched ${forbidden}`);
+  }
+  const vrmOverlaySource = stripComments(
+    read(path.join(REPO_ROOT, "src", "vrmEblOverlay.ts")),
+  );
+  for (const needle of [
+    "vrm-ebl-line-casing",
+    "vrm-ebl-ring",
+    "vrm-ebl-bearing",
+    "vrm-ebl-anchor",
+    "haloFor(palette)",
+    "palette.text",
+    "palette.hudSurface",
+    "VRM_EBL_SOURCE_ID",
+    'map.on("style.load"',
+    'map.on("click"',
+    "VRM_EBL_LAYER_IDS",
+    "acquireMapChrome",
+    "releaseMapChrome",
+    "OTHER_OVERLAY_ESCAPE_SELECTOR",
+    ".vrm-ebl__panel",
+    "setPointerCapture",
+    "map.unproject(",
+    "beginHandleDrag",
+    "beginPanelDrag",
+    "withVrmEblPatch",
+    ".setData(",
+  ]) {
+    if (!vrmOverlaySource.includes(needle)) {
+      fail(`vrmEblOverlay.ts must provide ${needle}`);
+    }
+  }
+  if (vrmOverlaySource.includes("queryRenderedFeatures")) {
+    fail("vrmEblOverlay.ts must not query features — ChartView keeps the single query");
+  }
+  if (vrmOverlaySource.includes("map.setStyle(") || vrmOverlaySource.includes("setPaintProperty(")) {
+    fail("vrmEblOverlay.ts must not rebuild or repaint the chart style");
+  }
+  const chromeSource = read(path.join(REPO_ROOT, "src", "chartPointerChrome.ts"));
+  for (const needle of [
+    "owners",
+    "maplibregl-crosshair",
+    "map.doubleClickZoom.isEnabled()",
+    "map.doubleClickZoom.disable()",
+    "map.doubleClickZoom.enable()",
+    "acquireMapChrome",
+    "releaseMapChrome",
+  ]) {
+    if (!chromeSource.includes(needle)) {
+      fail(`chartPointerChrome.ts must own the shared pointer chrome (${needle})`);
+    }
+  }
+  const providerSource = read(path.join(REPO_ROOT, "src", "vrmEblProvider.tsx"));
+  for (const needle of ["enforceVrmEblMaxCount", "vrmEblLabel", "newest first", "VrmEblProvider", "useVrmEbl"]) {
+    if (!providerSource.includes(needle)) fail(`vrmEblProvider.tsx must provide ${needle}`);
+  }
+  const appSource = read(APP_TSX);
+  for (const needle of ["<VrmEblProvider", "vrm_ebl_max_count"]) {
+    if (!appSource.includes(needle)) fail(`App.tsx must mount the VRM/EBL provider (${needle})`);
+  }
+  const statusBarSource = read(STATUS_BAR);
+  for (const needle of ["<VrmEblPills", "VrmEblPills"]) {
+    if (!statusBarSource.includes(needle)) fail(`AppStatusBar.tsx must render the tool pills (${needle})`);
+  }
+  const layerSource = read(path.join(REPO_ROOT, "src", "components", "VrmEblLayer.tsx"));
+  for (const needle of [
+    "data-vrm-panel",
+    "data-vrm-handle",
+    "data-vrm-readout",
+    "onHandlePointerDown",
+    "onPanelPointerDown",
+    "Card",
+    "Button",
+    "role=\"dialog\"",
+  ]) {
+    if (!layerSource.includes(needle)) fail(`VrmEblLayer.tsx must provide ${needle}`);
+  }
+  if (/style=\{\{/.test(layerSource)) fail("VrmEblLayer.tsx must not use inline style props");
+  const pillsSource = read(path.join(REPO_ROOT, "src", "components", "VrmEblPills.tsx"));
+  for (const needle of ["app__statusbar__tool-pill", "app__statusbar__tool-led", "aria-pressed", "actions.focus"]) {
+    if (!pillsSource.includes(needle)) fail(`VrmEblPills.tsx must provide ${needle}`);
+  }
+  const toolsPaneSource = read(path.join(REPO_ROOT, "src", "components", "settings", "ToolsPane.tsx"));
+  for (const needle of ["Combobox", "vrm_ebl_max_count", "Simultaneous VRM/EBL overlays"]) {
+    if (!toolsPaneSource.includes(needle)) fail(`ToolsPane.tsx must provide ${needle}`);
+  }
+  const tabsSource = read(path.join(REPO_ROOT, "src", "components", "settings", "tabs.ts"));
+  if (!tabsSource.includes('"tools"')) fail("settings tabs.ts must register the Tools section");
+  const chartViewWithVrm = read(CHART_VIEW);
+  for (const needle of [
+    "createVrmEblOverlay(",
+    "<VrmEblLayer",
+    "vrmEblOverlayRef.current?.refresh();",
+    "vrmEblMenuState(vrmEblStateRef.current)",
+    "vrmEblOverlayRef.current?.isConsumingClicks()",
+    "vrmEblOverlayRef.current?.dispose();",
+  ]) {
+    if (!chartViewWithVrm.includes(needle)) {
+      fail(`ChartView.tsx must wire the VRM/EBL overlay (${needle})`);
+    }
+  }
+
+  expectDecl(".vrm-ebl__panel", "position: absolute;");
+  expectDecl(".vrm-ebl__panel", "pointer-events: auto;");
+  expectDecl(".vrm-ebl__panel-head", "cursor: grab;");
+  expectDecl(".vrm-ebl__panel-head", "touch-action: none;");
+  expectDecl(".vrm-ebl__led", "font-variant-numeric: tabular-nums;");
+  expectDecl(".vrm-ebl__led--range", "inline-size: 12ch;");
+  expectDecl(".vrm-ebl__led--bearing", "inline-size: 7ch;");
+  expectDecl('.vrm-ebl__panel[data-active="true"] .vrm-ebl__led', "color: var(--success);");
+  expectDecl('.vrm-ebl__panel[data-active="false"] .vrm-ebl__led', "color: var(--text-faint);");
+  expectDecl(".vrm-ebl__handle.ui-btn--secondary", "position: absolute;");
+  expectDecl(".vrm-ebl__handle.ui-btn--secondary", "pointer-events: auto;");
+  expectDecl(".vrm-ebl__handle.ui-btn--secondary", "touch-action: none;");
+  expectDecl(
+    ".app__statusbar__left .app__statusbar__tool-pill--active .app__statusbar__tool-led",
+    "background: var(--success);",
+  );
+  expectDecl(".app__statusbar__tool-led", "background: var(--text-faint);");
+  for (const selector of [
+    ".vrm-ebl__panel",
+    ".vrm-ebl__panel .vrm-ebl__panel-card",
+    ".vrm-ebl__panel-head",
+    ".vrm-ebl__panel-title",
+    ".vrm-ebl__readouts",
+    ".vrm-ebl__field",
+    ".vrm-ebl__field-label",
+    ".vrm-ebl__led",
+    ".vrm-ebl__led--range",
+    ".vrm-ebl__led--bearing",
+    ".vrm-ebl__handle.ui-btn--secondary",
+    ".app__statusbar__left .app__statusbar__tool-pill",
+    ".app__statusbar__tool-led",
+  ]) {
+    const body = ruleBody(selector);
+    if (body !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(body)) {
+      fail(`${selector} must read design tokens only — no raw colour literal (Rule 7)`);
+    }
   }
 }
 

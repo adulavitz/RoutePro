@@ -35,6 +35,8 @@ import {
   zoomBandFor,
 } from "../src/chartDisplayPlan.ts";
 import { pickChartForView, zoomFitsArchive } from "../src/chartViewSwitch.ts";
+import { VRM_EBL_SOURCE_ID, isToolOverlaySourceId } from "../src/vrmEbl.ts";
+import { MEASUREMENT_SOURCE_ID } from "../src/chartMeasure.ts";
 import {
   CHART_OVERLAY_ADAPTERS,
   DEFAULT_OVERLAY_VISIBILITY,
@@ -1893,7 +1895,7 @@ expect(
 
 /* 6 — Static purity and wiring ------------------------------------------------ */
 
-const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts", "src/chartMltBackdrop.ts", "src/chartComposite.ts", "src/chartPreset.ts", "src/chartMeasure.ts"];
+const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts", "src/chartMltBackdrop.ts", "src/chartComposite.ts", "src/chartPreset.ts", "src/chartMeasure.ts", "src/vrmEbl.ts"];
 const forbiddenPure = [
   /from "maplibre-gl"/,
   /\bdocument\./,
@@ -1995,9 +1997,21 @@ for (const needle of [
   "overlayVisibilityFromMap(map, sources)",
   "overlayVisibility: overlayVisibilityKey(plan.overlays),",
   "tracked.overlayVisibility === overlayVisibility",
-  "MEASUREMENT_SOURCE_ID",
+  "isToolOverlaySourceId",
+  ".filter((id) => !isToolOverlaySourceId(id))",
 ]) {
   if (!applyTs.includes(needle)) fail(`chartDisplayApply.ts must own the map mutation (${needle})`);
+}
+// Tool-overlay source exclusion is behaviour-tested: both task-chrome sources are ignored, while
+// the chart, backdrop, coverage and specialty overlay sources stay in the measured list.
+expect(
+  MEASUREMENT_SOURCE_ID === "routepro-measure" && VRM_EBL_SOURCE_ID === "routepro-vrm-ebl",
+  "the tool-overlay source ids are routepro-measure and routepro-vrm-ebl",
+);
+expect(isToolOverlaySourceId("routepro-measure"), "the measurement source is tool chrome");
+expect(isToolOverlaySourceId("routepro-vrm-ebl"), "the VRM/EBL source is tool chrome");
+for (const keep of ["chart", "backdrop", "mlt-backdrop", "chart-coverage", "overlay-boem_blocks", "overlay-usace_survey"]) {
+  expect(!isToolOverlaySourceId(keep), `${keep} stays in the measured display sources`);
 }
 for (const needle of [
   "export function overlayVisibilityKey(",

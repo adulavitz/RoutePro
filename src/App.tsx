@@ -17,6 +17,7 @@ import { isTauriRuntime, safeInvoke, safeListen } from "./ipc";
 import { stylePresetFromSettings, stylePresetSettingsPatch, type ChartPreset } from "./chartPreset";
 import { StatusProvider, statusMessage, useStatusActions } from "./status";
 import { applyTheme, loadTheme } from "./theme";
+import { VrmEblProvider } from "./vrmEblProvider";
 import { DEFAULT_SETTINGS, type AppSettings, type DepthUnit, type DistanceUnit, type SpeedUnit, type Theme, type UnitPlaceholderSettings } from "./types";
 
 /** Event Rust broadcasts after a successful save (see src-tauri/src/lib.rs). */
@@ -467,12 +468,13 @@ function Dashboard() {
 
   return (
     <ErrorBoundary label="Dashboard">
-      <AppContextMenu
-        onEditFailed={(reason) =>
-          push({ variant: "warning", title: "Edit refused", message: reason, durationMs: 0 })
-        }
-      >
-        <div className="app">
+      <VrmEblProvider maxCount={settings.vrm_ebl_max_count}>
+        <AppContextMenu
+          onEditFailed={(reason) =>
+            push({ variant: "warning", title: "Edit refused", message: reason, durationMs: 0 })
+          }
+        >
+          <div className="app">
         <main className="workspace">
           {/* The Tile Manager sandbox surface: the offline chart over the active PMTiles archive.
               The display state is persisted from here, so the chart palette, the UI theme and the
@@ -527,7 +529,8 @@ function Dashboard() {
         {/* Transient acknowledgements only — persistent notices are the bar's own flags/message. */}
         <ToastRegion toasts={toasts} onDismiss={dismiss} />
         </div>
-      </AppContextMenu>
+        </AppContextMenu>
+      </VrmEblProvider>
     </ErrorBoundary>
   );
 }

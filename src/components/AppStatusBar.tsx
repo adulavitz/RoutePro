@@ -2,6 +2,7 @@ import { Fragment } from "react";
 
 import { useStatusState } from "../status";
 import { Badge, cx } from "./ui";
+import { VrmEblPills } from "./VrmEblPills";
 
 /**
  * The persistent, low-profile application status bar — the chart's telemetry strip.
@@ -43,6 +44,8 @@ export function AppStatusBar() {
   return (
     <footer className="app__statusbar" aria-label="Application status">
       <div className="app__statusbar__left">
+        {/* Live VRM/EBL tool pills lead the left slot; warning/fault Badges follow. */}
+        <VrmEblPills />
         {[...left, ...chart.flags].map((flag) => (
           <Badge key={flag.id} variant={flag.variant}>
             {flag.label}

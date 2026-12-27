@@ -91,6 +91,8 @@ export interface AppSettings {
   chart_conversion_auto: boolean;
   /** Show the bottom-right `+` / `−` zoom buttons on the chart surface (default: visible). */
   chart_zoom_controls: boolean;
+  /** Maximum simultaneous Combined VRM/EBL overlays (1..=8, default 2; lowering evicts newest first). */
+  vrm_ebl_max_count: number;
   /** Distance display unit (`nm` | `km`) — persisted now, read by the distance readouts. */
   units_distance: DistanceUnit;
   /** Depth / sounding display unit (`m` | `ft`) — the sounding readouts convert from metres. */
@@ -203,6 +205,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   chart_stale_after_days: 180,
   chart_conversion_auto: false,
   chart_zoom_controls: true,
+  vrm_ebl_max_count: 2,
   units_distance: "nm",
   units_depth: "m",
   units_speed: "kt",

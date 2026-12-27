@@ -8,6 +8,7 @@ import {
   TAB_GROUPS,
   TAB_LABELS,
   TABS,
+  ToolsPane,
   TrayPane,
   VesselPane,
   type SettingsTab,
@@ -152,6 +153,10 @@ export default function SettingsWindow() {
           <VesselProvider>
             <VesselPane />
           </VesselProvider>
+        );
+      case "tools":
+        return (
+          <ToolsPane settings={settings} onChange={(p) => void applySettings(p)} saving={saving} />
         );
       case "tray":
         return (

@@ -4810,3 +4810,50 @@
 - **Not re-run:** the live `npm run tauri:dev` visual pass (Day / Dusk / Night measurement palette,
   crosshair, double-click zoom suppression, Escape precedence over drawer / modal / menu, pan and
   right-drag) and `npm run tauri build` — both remain owed.
+
+## [2026-12-26] Combined VRM/EBL (Slice 2) + Slice 1 Review Fixes
+
+- **Decision (reuse the tool-overlay seam):** `src/vrmEbl.ts` is pure (spherical `destinationPoint`,
+  72-point ring, handle points, state/reducer helpers, newest-first cap eviction, readouts,
+  GeoJSON, `isToolOverlaySourceId`). `src/vrmEblProvider.tsx` owns session state (single active
+  instance, stable non-reused ordinals, mutually exclusive placement modes, synchronous `stateRef`
+  commits) and is mounted in `App.tsx` with `settings.vrm_ebl_max_count`. `src/vrmEblOverlay.ts`
+  is the MapLibre adapter: `routepro-vrm-ebl` source + four layers painted from `--chart-text` /
+  `haloFor(palette)` / `--chart-hud-surface`, active emphasis via a feature property paint
+  expression, `style.load` reinstall with fresh palette + data, `readAppliedDisplay` exclusion via
+  `isToolOverlaySourceId`. DOM handles and draggable panels use pointer capture + `map.unproject`
+  so `ChartView.tsx` keeps exactly one `queryRenderedFeatures` call; drag frames render through one
+  rAF and commit to the provider once on pointer-up.
+- **Decision (caps, ordinals and lifecycle):** `AppSettings.vrm_ebl_max_count` (default 2, clamped
+  1..=8, JSON only, no SQLite migration) lives in a new 7th `Tools` Settings pane (`Combobox` 1–8);
+  lowering the cap evicts newest-first and logs the closed labels once. Creating at the cap is
+  refused by disabling `Tools → Combined VRM/EBL` with `VRM/EBL limit reached (N) — raise it in
+  Settings.`; `Clear VRM/EBL` empties every instance, panel, handle and pill. A new instance uses
+  `1.000 nm` / `000.0°T`; panels default to the upper-right, stack without overlapping, are
+  draggable/clamped and are session-only (positions never persisted). Pills `VRM/EBL <n>` live in
+  the status bar's left slot before warning Badges: `--success` LED when active/focused,
+  `--text-faint` when inactive, `aria-pressed` and click-to-focus; closing a panel removes its
+  pill and overlay in the same transaction.
+- **Decision (Escape and pointer chrome):** Escape precedence is drag cancel → placement disarm →
+  focused panel returns focus to the map canvas → existing measurement ladder; a shared
+  `src/chartPointerChrome.ts` owns the crosshair class and `isEnabled()`-guarded doubleClickZoom
+  per map via an owner set so switching between measurement and VRM/EBL placement cannot drop the
+  crosshair or re-enable a zoom handler the other tool still needs. Placement modes are mutually
+  exclusive; finished measurements and VRM/EBL instances coexist.
+- **Review fixes folded in:** R&B `detail > 1` clicks ignored + guard raised to 500 ms (covers the
+  platform double-click window), pointer-scale duplicate-click tolerance (pure epsilon lowered to
+  0.01 m), antimeridian-safe `midpointLngLat`/`labelAnchor` with copy return + unit tests,
+  `.chart-inspect` added to the Escape stop-list, measurement-source hits filtered before
+  `inspectAt`, `isToolOverlaySourceId` behaviour test in `check:display`. The pre-commit Open Code
+  review of this working tree additionally found and fixed: cross-adapter pointer-chrome ownership
+  (shared module), range slots widened to 12ch for maximum ranges, and panel pointer-down focus +
+  canvas tabindex fallback so Escape really returns focus to the map.
+- **Verification:** `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 7 sections;
+  `check:telemetry` OK; `check:menu` 666; `check:view` 436; `check:display` 394; `check:palette` /
+  `check:catalog` / `check:symbols` OK; `cargo test --lib` **273 passed / 0 failed / 2 ignored**;
+  `cargo check --all-targets` exit 0, 0 warnings; `npm run build` exit 0 (197 modules, CSS 127.23 kB,
+  JS 1,686.37 kB); `git diff --check` clean. `src-tauri/Cargo.toml` untouched and excluded from the
+  commit.
+- **Not re-run:** live `npm run tauri:dev` visual pass (VRM/EBL handles, panel drag/clamp, pill
+  focus/close, cap eviction, Day/Dusk/Night, Escape ladder, Slice 1 review fixes) and
+  `npm run tauri build` — both remain owed.

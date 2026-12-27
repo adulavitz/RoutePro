@@ -3533,3 +3533,45 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run (owed):** live `npm run tauri:dev` visual pass (Day / Dusk / Night measurement palette,
   crosshair, double-click zoom suppression, Escape precedence over drawer / modal / menu, pan and
   right-drag) and `npm run tauri build`.
+
+## What Works — Combined VRM/EBL (Slice 2) + Slice 1 Review Fixes (2026-12-26)
+
+- [x] **Pure VRM/EBL module** (`src/vrmEbl.ts`): `destinationPoint` (spherical, mean radius),
+      `ringVertices` (72 segments closed), range/bearing/anchor handle points, `VrmEblState` +
+      deterministic ids/ordinals, arm/disarm/create/update/focus/close/clear, newest-first
+      `enforceVrmEblMaxCount`, readouts through `formatMeasureDistance` / `formatBearingTrue`,
+      GeoJSON FeatureCollection, `isToolOverlaySourceId` (`routepro-measure` + `routepro-vrm-ebl`).
+- [x] **Session provider** (`src/vrmEblProvider.tsx`) mounted in `App.tsx` with
+      `settings.vrm_ebl_max_count`; synchronous `stateRef` commits, cap eviction logged once
+      (newest first), no persistence.
+- [x] **MapLibre overlay** (`src/vrmEblOverlay.ts`): `routepro-vrm-ebl` source + four token-only
+      layers (casing/ring dashed/bearing solid/anchor), active-instance paint expression,
+      `style.load` reinstall + data re-push, `readAppliedDisplay` exclusion via
+      `isToolOverlaySourceId`, pointer-capture drags via DOM handles/panel headers + `map.unproject`
+      (single `queryRenderedFeatures` preserved), rAF live drag render, 500 ms placement guard,
+      Escape ladder (drag → placement → focused panel → map focus).
+- [x] **Shared pointer chrome** (`src/chartPointerChrome.ts`): owner-set per map for
+      `.maplibregl-crosshair` and `isEnabled()`-guarded `doubleClickZoom` restore, used by the
+      measurement and VRM/EBL overlays (fixes cross-tool hand-over).
+- [x] **Panels, handles, pills** (`VrmEblLayer.tsx`, `VrmEblPills.tsx`, `App.css`): upper-right
+      stacked/draggable/clamped LED panels, active-instance handles, `--success` / `--text-faint`
+      LED states; left status-bar pills `VRM/EBL <n>` with `aria-pressed` click-to-focus; closing
+      a panel removes overlay + panel + pill in one provider transaction.
+- [x] **Settings** (`AppSettings.vrm_ebl_max_count`, `ToolsPane.tsx`, 7th `Tools` section in TS +
+      Rust `TABS`): Combobox 1–8, clamp 1..=8, default 2, legacy-JSON + clamp Rust tests; no SQLite
+      migration.
+- [x] **Slice 1 review fixes**: `detail > 1` + 500 ms guard, pointer-scale duplicate tolerance,
+      antimeridian-safe `labelAnchor` copy, `.chart-inspect` Escape precedence, shared/guarded
+      double-click zoom, measurement hits filtered before `inspectAt`, `isToolOverlaySourceId`
+      behaviour test in `check:display`.
+- [x] **Pre-commit Open Code review fixes**: shared pointer-chrome ownership, 12ch range/LED slots
+      for max ranges, panel focus on pointer-down + canvas tabindex fallback for Escape focus.
+- **Verified gates (2026-12-26):** `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 7
+  sections; `check:telemetry` OK; `check:menu` 666; `check:view` 436; `check:display` 394;
+  `check:palette` / `check:catalog` / `check:symbols` OK; `cargo test --lib` 273 passed / 0 failed /
+  2 ignored; `cargo check --all-targets` exit 0, 0 warnings; `npm run build` exit 0 (197 modules,
+  CSS 127.23 kB, JS 1,686.37 kB); `git diff --check` clean. `src-tauri/Cargo.toml` untouched and
+  excluded from the commit.
+- **Not run (owed):** live `npm run tauri:dev` visual pass (VRM/EBL handles, panel drag/clamp, pill
+  focus/close, cap eviction, Day/Dusk/Night, Escape ladder, Slice 1 review fixes) and
+  `npm run tauri build`.

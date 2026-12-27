@@ -20,8 +20,21 @@ export const EARTH_MEAN_RADIUS_M = 6371008.8;
 /** One kilometre in metres (the `units_distance = "km"` readout factor). */
 export const METRES_PER_KILOMETRE = 1000;
 
-/** A leg shorter than this is a duplicate click (e.g. the second click of a double-click). */
-export const MIN_MEASURE_LEG_METRES = 0.5;
+/**
+ * A leg shorter than this is a near-identical coordinate (the adapter does the pointer-scale
+ * duplicate-click guard).  Kept tiny so high-zoom deliberate clicks are never eaten by the pure
+ * reducer; discrete identical clicks (the double-click's second click) still collapse here.
+ */
+export const MIN_MEASURE_LEG_METRES = 0.01;
+
+/** Consecutive clicks within this screen distance are the same vertex (pointer-scale dedupe). */
+export const MEASURE_CLICK_DUPLICATE_TOLERANCE_PX = 3;
+
+/**
+ * After a finish, clicks are ignored this long — at least the platform double-click window — so a
+ * slow double-click's trailing click can never start a new measurement.
+ */
+export const MEASURE_FINISH_CLICK_GUARD_MS = 500;
 
 /** Fixed decimal places for a distance readout (zero-reflow slots: `1.234 nm`, `2.286 km`). */
 export const MEASURE_DISTANCE_DECIMALS = 3;
@@ -424,20 +437,36 @@ export function measurementTagText(measurement: Measurement, unit: DistanceUnit)
   return `Total ${formatMeasureDistance(measurement.totalMetres, unit)} · ${legsLabel}`;
 }
 
+/** Normalises a longitude into `[-180, 180]`, keeping `+180` rather than folding it to `-180`. */
+function normaliseLongitude(longitude: number): number {
+  let wrapped = ((longitude + 540) % 360) - 180;
+  if (wrapped === -180) wrapped = 180;
+  return wrapped;
+}
+
+/** Shortest-arc midpoint of two coordinates (correct across the antimeridian). */
+export function midpointLngLat(a: LngLat, b: LngLat): LngLat {
+  if (!validPoint(a) || !validPoint(b)) {
+    return { longitude: Number.NaN, latitude: Number.NaN };
+  }
+  const delta = normaliseLongitude(b.longitude - a.longitude);
+  return {
+    longitude: normaliseLongitude(a.longitude + delta / 2),
+    latitude: (a.latitude + b.latitude) / 2,
+  };
+}
+
 /**
- * Where a completed measurement's tag sits: the midpoint of its final leg.  Kept as one small
- * helper so a future anchor policy (path midpoint, handle offset) swaps here without touching the
- * overlay adapter.
+ * Where a completed measurement's tag sits: the midpoint of its final leg (shortest arc across the
+ * antimeridian).  One small helper so a future anchor policy swaps here without touching the
+ * overlay adapter; every return is a fresh object (never a state vertex reference).
  */
 export function labelAnchor(measurement: Measurement): LngLat {
   const lastVertex = measurement.vertices[measurement.vertices.length - 1];
   if (lastVertex === undefined) return { longitude: Number.NaN, latitude: Number.NaN };
   const lastLeg = measurement.legs[measurement.legs.length - 1];
-  if (lastLeg === undefined) return lastVertex;
-  return {
-    longitude: (lastLeg.from.longitude + lastLeg.to.longitude) / 2,
-    latitude: (lastLeg.from.latitude + lastLeg.to.latitude) / 2,
-  };
+  if (lastLeg === undefined) return { ...lastVertex };
+  return midpointLngLat(lastLeg.from, lastLeg.to);
 }
 
 function lineFeature(

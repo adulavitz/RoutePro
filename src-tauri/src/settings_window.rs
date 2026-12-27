@@ -46,7 +46,15 @@ const DEFAULT_TAB: &str = "appearance";
 /// The `help` section is now `support` (the pane is the operator-facing logging surface).  A
 /// stale `help` deep-link is not an error: `normalized_tab` falls back to the default section,
 /// which is exactly the honest behaviour for a target this build no longer has.
-const TABS: [&str; 6] = ["appearance", "alerts", "vessel", "tray", "support", "about"];
+const TABS: [&str; 7] = [
+    "appearance",
+    "alerts",
+    "vessel",
+    "tools",
+    "tray",
+    "support",
+    "about",
+];
 
 /// Section requested by the most recent `open_settings_window` call.
 ///

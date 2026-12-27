@@ -26,6 +26,11 @@ pub const BRIGHTNESS_MAX: f64 = 1.0;
 pub const STALE_DAYS_MIN: i64 = 0;
 pub const STALE_DAYS_MAX: i64 = 3650;
 pub const STALE_DAYS_DEFAULT: i64 = 180;
+/// Combined VRM/EBL cap — mirrors `VRM_EBL_MAX_COUNT_*` in `src/vrmEbl.ts`.  Lowering it evicts the
+/// newest overlays first; the value is JSON settings only (no SQLite migration).
+pub const VRM_EBL_MAX_COUNT_MIN: i64 = 1;
+pub const VRM_EBL_MAX_COUNT_MAX: i64 = 8;
+pub const VRM_EBL_MAX_COUNT_DEFAULT: i64 = 2;
 /// Display-unit vocabularies — each mirrors a union type in `src/types.ts` (`DistanceUnit`,
 /// `DepthUnit`, `SpeedUnit`), so an unknown identifier on disk falls back to the first entry.
 pub const DISTANCE_UNITS: [&str; 2] = ["nm", "km"];
@@ -181,6 +186,9 @@ pub struct AppSettings {
     /// Show the bottom-right `+` / `−` zoom buttons on the chart surface.  Defaults to `true`
     /// (visible) — the map-chrome visibility switch the future menu reads as well.
     pub chart_zoom_controls: bool,
+    /// Maximum simultaneous Combined VRM/EBL overlays (1..=8, default 2).  Lowering the cap
+    /// evicts the newest overlays first; session overlays only (no SQLite migration).
+    pub vrm_ebl_max_count: i64,
     /// Distance display unit: "nm" | "km".
     pub units_distance: String,
     /// Depth / sounding display unit: "m" | "ft".  S-57 depths are metres; the readout converts.
@@ -315,6 +323,7 @@ impl Default for AppSettings {
             chart_stale_after_days: STALE_DAYS_DEFAULT,
             chart_conversion_auto: false,
             chart_zoom_controls: true,
+            vrm_ebl_max_count: VRM_EBL_MAX_COUNT_DEFAULT,
             units_distance: DISTANCE_UNITS[0].to_string(),
             units_depth: DEPTH_UNITS[0].to_string(),
             units_speed: SPEED_UNITS[0].to_string(),
@@ -430,6 +439,9 @@ impl AppSettings {
         self.chart_stale_after_days = self
             .chart_stale_after_days
             .clamp(STALE_DAYS_MIN, STALE_DAYS_MAX);
+        self.vrm_ebl_max_count = self
+            .vrm_ebl_max_count
+            .clamp(VRM_EBL_MAX_COUNT_MIN, VRM_EBL_MAX_COUNT_MAX);
         // An unknown unit identifier falls back to the first entry (the chart's own convention:
         // nm / m / kt).  The reserved placeholders follow the same rule, so a future reader can
         // trust every identifier it finds; `meteorology_units` is the legacy free-text slot and is
@@ -613,6 +625,35 @@ mod tests {
         }
         .normalized();
         assert!(!hidden.chart_zoom_controls, "an explicit off stays off");
+    }
+
+    #[test]
+    fn legacy_settings_get_the_default_vrm_ebl_cap() {
+        let parsed: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).expect("legacy JSON");
+        assert_eq!(parsed.vrm_ebl_max_count, VRM_EBL_MAX_COUNT_DEFAULT);
+        assert_eq!(AppSettings::default().vrm_ebl_max_count, 2);
+    }
+
+    #[test]
+    fn vrm_ebl_max_count_clamps_into_the_accepted_range() {
+        let low = AppSettings {
+            vrm_ebl_max_count: -3,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(low.vrm_ebl_max_count, VRM_EBL_MAX_COUNT_MIN);
+        let high = AppSettings {
+            vrm_ebl_max_count: 99,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(high.vrm_ebl_max_count, VRM_EBL_MAX_COUNT_MAX);
+        let kept = AppSettings {
+            vrm_ebl_max_count: 5,
+            ..AppSettings::default()
+        }
+        .normalized();
+        assert_eq!(kept.vrm_ebl_max_count, 5);
     }
 
     #[test]

@@ -5,6 +5,7 @@
  */
 import type { ChartInspectResult, ChartInspectRow } from "./chartInspect.ts";
 import type { MeasureSummary, MeasureTool } from "./chartMeasure.ts";
+import type { VrmEblMenuState } from "./vrmEbl.ts";
 import { formatLatitude, formatLongitude } from "./chartTelemetry.ts";
 
 /** What a chart menu command needs from the view (closures owned by `ChartView`). */
@@ -19,6 +20,10 @@ export interface ChartMenuActions {
   startMeasure(tool: MeasureTool): void;
   /** Empties the draft and every completed measurement and exits to idle. */
   clearMeasurements(): void;
+  /** Arms Combined VRM/EBL placement (one click drops the anchor; refuses at the cap). */
+  armVrmEbl(): void;
+  /** Closes every VRM/EBL instance (overlays, panels and pills) and disarms placement. */
+  clearVrmEbl(): void;
   /** Honest acknowledgement when a clipboard write is refused (a status message). */
   notify(reason: string): void;
 }
@@ -39,6 +44,8 @@ export interface ChartMenuData {
   readonly hasActiveChart: boolean;
   /** The measurement tool state — drives the Tools submenu's Clear enablement. */
   readonly measure: MeasureSummary;
+  /** The VRM/EBL tool state — drives Combined VRM/EBL and its Clear enablement. */
+  readonly vrmEbl: VrmEblMenuState;
   readonly actions: ChartMenuActions;
 }
 
@@ -61,6 +68,7 @@ export function chartMenuDataFromHit(input: {
   readonly dropped: number;
   readonly hasActiveChart: boolean;
   readonly measure: MeasureSummary;
+  readonly vrmEbl: VrmEblMenuState;
   readonly actions: ChartMenuActions;
 }): ChartMenuData {
   return { ...input, kind: "chart" };

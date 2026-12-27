@@ -158,6 +158,35 @@ const CHART_TOOL_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = [
         disabledReason: () => "No measurement to clear.",
         execute: (ctx) => chartDataOf(ctx)?.actions.clearMeasurements(),
       },
+      {
+        id: "tools.vrm-ebl",
+        group: "tools",
+        priority: 40,
+        label: "Combined VRM/EBL",
+        disabled: (ctx) => {
+          const vrmEbl = chartDataOf(ctx)?.vrmEbl;
+          return !vrmEbl || vrmEbl.atCap;
+        },
+        disabledReason: (ctx) => {
+          const vrmEbl = chartDataOf(ctx)?.vrmEbl;
+          return vrmEbl
+            ? `VRM/EBL limit reached (${vrmEbl.maxCount}) — raise it in Settings.`
+            : "No VRM/EBL state.";
+        },
+        execute: (ctx) => chartDataOf(ctx)?.actions.armVrmEbl(),
+      },
+      {
+        id: "tools.vrm-ebl.clear",
+        group: "tools",
+        priority: 50,
+        label: "Clear VRM/EBL",
+        disabled: (ctx) => {
+          const vrmEbl = chartDataOf(ctx)?.vrmEbl;
+          return !vrmEbl || !vrmEbl.hasInstances;
+        },
+        disabledReason: () => "No VRM/EBL overlay to clear.",
+        execute: (ctx) => chartDataOf(ctx)?.actions.clearVrmEbl(),
+      },
     ],
   },
 ];

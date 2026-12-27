@@ -111,10 +111,14 @@ import { describeCompositedCells, selectCompositedCells } from "../chartComposit
 import { chartMenuDataFromHit, type ChartMenuActions, type RouteProMenuData } from "../chartContextMenu";
 import {
   EMPTY_MEASURE_SUMMARY,
+  MEASUREMENT_SOURCE_ID,
   measurementTagText,
   type MeasureSummary,
 } from "../chartMeasure";
 import { createMeasureOverlay, type MeasureOverlay } from "../chartMeasureOverlay";
+import { vrmEblMenuState } from "../vrmEbl";
+import { createVrmEblOverlay, type VrmEblOverlay } from "../vrmEblOverlay";
+import { useVrmEbl } from "../vrmEblProvider";
 import type { ChartPreset } from "../chartPreset";
 import { pickFile } from "../fileOps";
 import { logDebug, logError, logInfo, logWarn } from "../logging";
@@ -130,6 +134,7 @@ import { Button, Toast, useContextMenu } from "./ui";
 import { ChartCatalogModal } from "./ChartCatalogModal";
 import { ChartFeatureInspector } from "./ChartFeatureInspector";
 import { SetupDrawer } from "./SetupDrawer";
+import { VrmEblLayer, pointerStart } from "./VrmEblLayer";
 import type { SetupTidesCurrents } from "./SetupTidesCurrentsSection";
 import type { SetupUnits } from "./SetupUnitsSection";
 
@@ -419,8 +424,14 @@ export function ChartView({
   const contextMenu = useContextMenu<RouteProMenuData>();
   const contextMenuRef = useRef(contextMenu);
   const chartMenuActionsRef = useRef<ChartMenuActions | null>(null);
+  /** The Combined VRM/EBL session state (provider mounted once in App) + stable action bag. */
+  const vrmEbl = useVrmEbl();
+  const vrmEblStateRef = useRef(vrmEbl.state);
+  const vrmEblActionsRef = useRef(vrmEbl.actions);
   /** The Range & Bearing / Polyline tool controller (created beside the map, disposed with it). */
   const measureOverlayRef = useRef<MeasureOverlay | null>(null);
+  /** The Combined VRM/EBL overlay controller (created beside the map, disposed with it). */
+  const vrmEblOverlayRef = useRef<VrmEblOverlay | null>(null);
   /** The live draft readout tag (always mounted; the controller toggles `data-visible`). */
   const draftTagRef = useRef<HTMLDivElement | null>(null);
   const draftRangeRef = useRef<HTMLSpanElement | null>(null);
@@ -431,6 +442,8 @@ export function ChartView({
   const [measureSummary, setMeasureSummary] = useState<MeasureSummary>(EMPTY_MEASURE_SUMMARY);
   useLayoutEffect(() => {
     contextMenuRef.current = contextMenu;
+    vrmEblStateRef.current = vrmEbl.state;
+    vrmEblActionsRef.current = vrmEbl.actions;
     chartMenuActionsRef.current = {
       zoomBy: (steps) => zoomBy(steps),
       resetView: () => mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: 250 }),
@@ -447,10 +460,19 @@ export function ChartView({
       },
       startMeasure: (tool) => {
         setInspect(null);
+        vrmEblActionsRef.current.disarm();
         measureOverlayRef.current?.start(tool);
       },
       clearMeasurements: () => {
         measureOverlayRef.current?.clear();
+      },
+      armVrmEbl: () => {
+        setInspect(null);
+        measureOverlayRef.current?.disarm();
+        vrmEblActionsRef.current.arm();
+      },
+      clearVrmEbl: () => {
+        vrmEblActionsRef.current.clear();
       },
       notify: (reason) => postMessage(statusMessage("warning", reason)),
     };
@@ -735,7 +757,12 @@ export function ChartView({
     // ONE hit-test call for both gestures: the click-to-inspect panel and the right-click menu
     // describe the same hit (the gates require a single query in this view).
     const readInspectResult = (event: MapMouseEvent): ChartInspectResult => {
-      const features = map.queryRenderedFeatures(event.point);
+      // Measurement chrome is not chart content: drop its hits before inspectAt so they never
+      // inflate `dropped` or mask Properties.  Still one rendered-feature query in this view.
+      const matches = map.queryRenderedFeatures(event.point);
+      const features = matches.filter(
+        (feature) => feature.source !== MEASUREMENT_SOURCE_ID,
+      );
       const result = inspectAt(
         features as unknown as ReadonlyArray<InspectFeatureLike>,
         { longitude: event.lngLat.lng, latitude: event.lngLat.lat },
@@ -759,6 +786,8 @@ export function ChartView({
       // While a measurement tool is active the left click belongs to the tool — the inspector
       // pauses and resumes on idle (the overlay keeps its own `map.on("click")` placement).
       if (measureOverlayRef.current?.isConsumingClicks()) return;
+      // The Combined VRM/EBL placement click is likewise consumed by its overlay.
+      if (vrmEblOverlayRef.current?.isConsumingClicks()) return;
       setInspect(readInspectResult(event));
     };
     map.on("click", onClick);
@@ -825,6 +854,7 @@ export function ChartView({
           dropped: result.dropped,
           hasActiveChart: statusRef.current.active !== null,
           measure: measureOverlayRef.current?.getSummary() ?? EMPTY_MEASURE_SUMMARY,
+          vrmEbl: vrmEblMenuState(vrmEblStateRef.current),
           actions,
         }),
       });
@@ -863,6 +893,21 @@ export function ChartView({
       onSummary: (summary) => setMeasureSummary(summary),
     });
 
+    // The Combined VRM/EBL overlay: a second chrome source outside the display plan, driven by the
+    // VrmEblProvider state through refs (session-only), with DOM handle/panel drags handled by the
+    // controller so click-to-inspect keeps its single query.
+    vrmEblOverlayRef.current = createVrmEblOverlay({
+      map,
+      getPalette: () => readChartPalette(),
+      getFrame: () => frameRef.current,
+      getState: () => vrmEblStateRef.current,
+      getUnit: () => unitsRef.current.distance,
+      onCreate: (anchor) => vrmEblActionsRef.current.create(anchor),
+      onUpdate: (id, patch) => vrmEblActionsRef.current.update(id, patch),
+      onFocus: (id) => vrmEblActionsRef.current.focus(id),
+      onDisarm: () => vrmEblActionsRef.current.disarm(),
+    });
+
     logInfo("[chart] MapLibre map created");
     return () => {
       cancelAnimationFrame(hudFrame);
@@ -883,6 +928,8 @@ export function ChartView({
       clearMoveClose();
       measureOverlayRef.current?.dispose();
       measureOverlayRef.current = null;
+      vrmEblOverlayRef.current?.dispose();
+      vrmEblOverlayRef.current = null;
       map.remove();
       mapRef.current = null;
     };
@@ -894,6 +941,13 @@ export function ChartView({
   useEffect(() => {
     measureOverlayRef.current?.refresh();
   }, [measureSummary, units.distance]);
+
+  // The VRM/EBL overlay re-renders on every discrete provider change (create / update commit /
+  // focus / close / eviction) and on a unit change — live drag frames are handled inside the
+  // controller without a React render.
+  useEffect(() => {
+    vrmEblOverlayRef.current?.refresh();
+  }, [vrmEbl.state, units.distance]);
 
   const active: ChartArchiveInfo | null = status.active;
 
@@ -1499,6 +1553,23 @@ export function ChartView({
             </div>
           ))}
         </div>
+        {/* The Combined VRM/EBL floating LED readout panels (upper-right default, draggable) and the
+            active instance's anchor / range / bearing handles.  The overlay controller writes their
+            `--vrm-ebl-x`/`-y` coordinates and live LED digits through refs; pointer capture starts
+            via the callbacks below. */}
+        <VrmEblLayer
+          instances={vrmEbl.state.instances}
+          activeId={vrmEbl.state.activeId}
+          unit={units.distance}
+          onFocus={vrmEbl.actions.focus}
+          onClose={vrmEbl.actions.close}
+          onHandlePointerDown={(id, kind, event) =>
+            vrmEblOverlayRef.current?.beginHandleDrag(id, kind, pointerStart(event))
+          }
+          onPanelPointerDown={(id, event) =>
+            vrmEblOverlayRef.current?.beginPanelDrag(id, pointerStart(event))
+          }
+        />
         {/* The cursor capsule overlays the map without touching it: it is a sibling of the
             MapLibre container (React never reconciles against MapLibre's own DOM), centered
             along the bottom edge, `pointer-events: none` so pan/zoom pass straight through,

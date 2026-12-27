@@ -1,7 +1,47 @@
 # Active Context
 
 ## Current Focus
-- **HEAD — Measurement tools (Slice 1): Tools submenu, Range & Bearing Line and Polyline (2026-12-26).**
+- **HEAD — Combined VRM/EBL tool (Slice 2) + seven Slice 1 review fixes (2026-12-26).**
+  New pure `src/vrmEbl.ts` (spherical `destinationPoint`, 72-segment closed ring, handle points,
+  `VrmEblInstance`/state helpers with stable non-reused ordinals, newest-first
+  `enforceVrmEblMaxCount`, readouts via `units_distance`, GeoJSON FeatureCollection,
+  `isToolOverlaySourceId` covering `routepro-measure` + `routepro-vrm-ebl`) and the session provider
+  `src/vrmEblProvider.tsx` (synchronous `stateRef` + React state, actions arm/disarm/create/update/
+  focus/close/clear, cap eviction logged once; mounted in `App.tsx` with
+  `settings.vrm_ebl_max_count`). New MapLibre adapter `src/vrmEblOverlay.ts`: `routepro-vrm-ebl`
+  source + four token-only layers (`vrm-ebl-line-casing` / `-ring` dashed / `-bearing` solid /
+  `-anchor`), active-instance emphasis via a feature property + paint `case`, `style.load`
+  re-install with fresh palette + data re-push, `readAppliedDisplay` exclusion via
+  `isToolOverlaySourceId`, DOM pointer-capture drags (`beginHandleDrag` / `beginPanelDrag`) with
+  `map.unproject` (no feature query), live drag patch rendered through rAF, 500 ms placement guard,
+  `Escape` precedence (drag → placement → focused panel returns focus to map; never steals from
+  modal/menu/popover/drawer/inspector). New shared `src/chartPointerChrome.ts` (owner-set per map
+  for `.maplibregl-crosshair` and `isEnabled()`-guarded `doubleClickZoom` restore) used by both
+  overlays. New components `VrmEblLayer.tsx` (floating LED panels upper-right/non-overlapping,
+  draggable header, clamped; active instance's anchor/range/bearing handles; `Card`/`Button` only),
+  `VrmEblPills.tsx` (left status-bar pills `VRM/EBL <n>`, `--success` LED active/focused vs
+  `--text-faint` inactive, `aria-pressed`, click-to-focus; rendered before warning Badges) and
+  `settings/ToolsPane.tsx` (Combobox 1–8 for the cap; new 7th `Tools` Settings section in TS + Rust
+  `TABS`, parity 7). Context menu: Tools submenu adds `Combined VRM/EBL` (disabled with reason at
+  cap) and `Clear VRM/EBL`; placement modes mutually exclusive. Rust: `vrm_ebl_max_count` (i64,
+  default 2, clamped 1..=8, legacy-JSON default + clamp tests; JSON settings only — no SQLite
+  migration). Slice 1 review fixes folded in: R&B `detail > 1` + 500 ms finish guard, pointer-scale
+  duplicate-click tolerance (pure epsilon 0.01 m), antimeridian-safe `midpointLngLat`/`labelAnchor`
+  with copy return + tests, `.chart-inspect` in the Escape stop-list, `isEnabled()`-guarded
+  double-click zoom ownership (now shared), measurement-source hits filtered before `inspectAt`,
+  and `isToolOverlaySourceId` behaviour-tested in `check:display`. Pre-commit Open Code review of
+  the working tree also fixed cross-adapter pointer-chrome ownership, widened range/LED slots to
+  12ch for max ranges and ensured panel Escape really moves focus to the map canvas. Gates:
+  `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` **7** sections; `check:telemetry` OK
+  (VRM/EBL pure math/state/eviction/GeoJSON, purity, CSS token-only, wiring, shared chrome);
+  `check:menu` **666**; `check:view` 436; `check:display` **394**; `check:palette` / `check:catalog`
+  / `check:symbols` OK; `cargo test --lib` **273 passed / 0 failed / 2 ignored**; `cargo check
+  --all-targets` exit 0, 0 warnings; `npm run build` exit 0 (197 modules, CSS 127.23 kB, JS
+  1,686.37 kB); `git diff --check` clean. `src-tauri/Cargo.toml` untouched and excluded from the
+  commit. Owed: live `npm run tauri:dev` visual pass (VRM/EBL handles, panel drag/clamp, pill
+  focus/close, cap-lowering eviction, Day/Dusk/Night, Escape ladder, measurement review fixes) and
+  `npm run tauri build`.
+- **HEAD `cd308e6` — Measurement tools (Slice 1): Tools submenu, Range & Bearing Line and Polyline (2026-12-26).**
   New pure `src/chartMeasure.ts` (spherical haversine on mean radius 6 371 008.8 m, initial TRUE
   bearing wrapped `000.0–359.9°T`, leg/cumulative totals, `units_distance` nm/km readouts at fixed
   3 decimals, deterministic `m-N` ids, the idle → armed → previewing state machine with R&B

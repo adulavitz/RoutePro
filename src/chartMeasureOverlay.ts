@@ -31,9 +31,12 @@ import type {
 } from "maplibre-gl";
 
 import { haloFor, type ChartPalette } from "./chartPalette";
+import { acquireMapChrome, releaseMapChrome } from "./chartPointerChrome";
 import {
   EMPTY_MEASURE_STATE,
   MEASUREMENT_SOURCE_ID,
+  MEASURE_CLICK_DUPLICATE_TOLERANCE_PX,
+  MEASURE_FINISH_CLICK_GUARD_MS,
   draftReadout,
   isMeasureActive,
   labelAnchor,
@@ -60,9 +63,6 @@ export const MEASURE_LAYER_IDS = [
 /** A pan drag longer than this suppresses the trailing click (same 4 px convention as the menu). */
 export const MEASURE_CLICK_DRAG_TOLERANCE_PX = 4;
 
-/** After a finish, clicks are ignored this long so a double-click's trailing click starts nothing. */
-export const MEASURE_FINISH_CLICK_GUARD_MS = 300;
-
 /** A floating tag sits this far down-right of its projected anchor before viewport clamping. */
 export const MEASURE_TAG_OFFSET_PX = 12;
 
@@ -70,8 +70,11 @@ export const MEASURE_TAG_OFFSET_PX = 12;
 export const MEASURE_TAG_MARGIN_PX = 8;
 
 /** Overlays that own Escape while they are open — measurement never steals the key from them. */
-export const ESCAPE_CLAIMING_SELECTOR =
-  ".ui-modal-backdrop, .ui-context-menu, .ui-popover, .context-drawer--open";
+export const OTHER_OVERLAY_ESCAPE_SELECTOR =
+  ".ui-modal-backdrop, .ui-context-menu, .ui-popover, .context-drawer--open, .chart-inspect";
+
+/** What the measurement ladder claims Escape against (a VRM/EBL panel owns its own focus Escape). */
+export const ESCAPE_CLAIMING_SELECTOR = `${OTHER_OVERLAY_ESCAPE_SELECTOR}, .vrm-ebl__panel`;
 
 /** The draft tag's writable elements (the view owns the DOM, the controller writes through refs). */
 export interface MeasureTagElements {
@@ -98,6 +101,8 @@ export interface MeasureOverlay {
   clear(): void;
   /** One Escape step: previewing → armed → idle. */
   cancel(): void;
+  /** Drops any draft and exits to idle (completed measurements stay) — the mutual-exclusion exit. */
+  disarm(): void;
   /** Re-reads the unit and re-renders the tags (called after a React summary/unit change). */
   refresh(): void;
   /** Removes listeners, restores the cursor / double-click zoom, leaves the map usable. */
@@ -209,14 +214,12 @@ function isActivatableTarget(target: EventTarget | null): boolean {
 /** The measurement overlay controller: one instance per live map (created beside the map). */
 export function createMeasureOverlay(options: MeasureOverlayOptions): MeasureOverlay {
   const { map, getUnit, getPalette, getFrame, getDraftTag, getCompletedTag, onSummary } = options;
-  const container = map.getContainer();
   let state: MeasureState = EMPTY_MEASURE_STATE;
   let publishedKey = "";
   let renderFrame = 0;
   let tagFrame = 0;
   let leftDown: { readonly x: number; readonly y: number; dragged: boolean } | null = null;
   let suppressClickUntil = 0;
-  let doubleClickZoomDisabled = false;
 
   function publish(): void {
     const summary = measureSummary(state);
@@ -230,18 +233,10 @@ export function createMeasureOverlay(options: MeasureOverlayOptions): MeasureOve
 
   function syncInteractionState(): void {
     if (isMeasureActive(state)) {
-      container.classList.add("maplibregl-crosshair");
-      if (!doubleClickZoomDisabled) {
-        map.doubleClickZoom.disable();
-        doubleClickZoomDisabled = true;
-      }
+      acquireMapChrome(map, "measure");
       return;
     }
-    container.classList.remove("maplibregl-crosshair");
-    if (doubleClickZoomDisabled) {
-      map.doubleClickZoom.enable();
-      doubleClickZoomDisabled = false;
-    }
+    releaseMapChrome(map, "measure");
   }
 
   function installLayers(): boolean {
@@ -383,7 +378,21 @@ export function createMeasureOverlay(options: MeasureOverlayOptions): MeasureOve
     const down = leftDown;
     leftDown = null;
     if (down?.dragged) return;
+    // The second/third click of a double-click never places a vertex or starts an anchor.
+    if (event.originalEvent.detail > 1) return;
     if (performance.now() < suppressClickUntil) return;
+    // Pointer-scale duplicate guard: a click within a few screen pixels of the last vertex is the
+    // same click, whatever the zoom's metres-per-pixel is.
+    if (state.phase === "previewing" && state.vertices.length > 0) {
+      const lastVertex = state.vertices[state.vertices.length - 1];
+      const lastPixel = map.project([lastVertex.longitude, lastVertex.latitude]);
+      if (
+        Math.hypot(lastPixel.x - event.point.x, lastPixel.y - event.point.y) <
+        MEASURE_CLICK_DUPLICATE_TOLERANCE_PX
+      ) {
+        return;
+      }
+    }
     const point: LngLat = { longitude: event.lngLat.lng, latitude: event.lngLat.lat };
     const before = state;
     const next = reduceMeasureState(state, { type: "click", point });
@@ -487,6 +496,17 @@ export function createMeasureOverlay(options: MeasureOverlayOptions): MeasureOve
       setState(reduceMeasureState(state, { type: "cancel" }));
       syncInteractionState();
     },
+    disarm(): void {
+      let next = reduceMeasureState(state, { type: "cancel" });
+      if (next.phase !== "idle") next = reduceMeasureState(next, { type: "cancel" });
+      leftDown = null;
+      if (next !== state) {
+        state = next;
+        syncInteractionState();
+        publish();
+      }
+      scheduleRender();
+    },
     refresh(): void {
       publish();
       scheduleRender();
@@ -506,7 +526,7 @@ export function createMeasureOverlay(options: MeasureOverlayOptions): MeasureOve
       map.off("resize", onMove);
       window.removeEventListener("keydown", onKeyDown);
       state = EMPTY_MEASURE_STATE;
-      syncInteractionState();
+      releaseMapChrome(map, "measure");
       const draft = getDraftTag();
       if (draft) {
         draft.root.dataset.visible = "false";

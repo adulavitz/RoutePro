@@ -645,6 +645,13 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     'startMeasure("range_bearing")',
     'startMeasure("polyline")',
     "clearMeasurements()",
+    'id: "tools.vrm-ebl"',
+    'label: "Combined VRM/EBL"',
+    'label: "Clear VRM/EBL"',
+    "armVrmEbl()",
+    "clearVrmEbl()",
+    "VRM/EBL limit reached",
+    '"No VRM/EBL overlay to clear."',
   ]) {
     expect(table.includes(needle), `src/contextMenu/chartMenu.ts must provide ${needle}`);
   }
@@ -694,6 +701,14 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     "isConsumingClicks()",
     "measurementTagText(",
     "measure: measureOverlayRef.current?.getSummary() ?? EMPTY_MEASURE_SUMMARY",
+    "createVrmEblOverlay(",
+    "vrm-ebl",
+    "armVrmEbl: () =>",
+    "clearVrmEbl: () =>",
+    "vrmEblMenuState(",
+    "beginHandleDrag(",
+    "beginPanelDrag(",
+    "VrmEblLayer",
   ]) {
     expect(chartView.includes(needle), `ChartView.tsx must wire the context menu (${needle})`);
   }
