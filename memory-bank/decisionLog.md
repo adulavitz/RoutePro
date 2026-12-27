@@ -5007,3 +5007,53 @@
 - **Not re-run:** live `npm run tauri:dev` pass (scratchpad `×` during a draft clears the draft and
   closes; after finish removes the completed polyline while other measurements stay; reopening does
   not resurrect it; Copy/Finish unchanged) and `npm run tauri build` — both remain owed.
+
+## [2026-12-27] Voyage Plan Milestone 1: V011 Schema, Voyage Contract and the Pure Leg Module
+
+- **Decision (schema):** `V011__voyage_plan.sql` adds `voyages` (name, nullable reserved
+  `vessel_id` with no FK, ports, `planned_etd_epoch_secs` where 0 = ETD not planned,
+  `planned_speed_kn`, `status` in `draft|active|archived`, notes, `created_epoch_secs` /
+  `updated_epoch_secs`) and `voyage_waypoints` (`voyage_id REFERENCES voyages(id) ON DELETE
+  CASCADE`, `seq_order`, lat/lon, optional `leg_speed_kn` / `turn_radius_nm` / `xtd_port_nm` /
+  `xtd_stbd_nm`, `chart_ref`, notes) with `UNIQUE (voyage_id, seq_order)` as a unique index. The
+  CHECKs repeat the Rust rules (blank name, status vocabulary, lat/lon range, speed band
+  `(0, 60]` kn, non-negative clearance). **No derived columns exist** — true course, leg distance,
+  cumulative distance, elapsed time and ETA are computed on the fly and never stored.
+- **Decision (Rust contract):** new `src-tauri/src/voyage.rs` — `Voyage`, `VoyageDraft`,
+  `VoyageSummary`, `VoyageWaypoint`, `VoyageWaypointInput`, `VoyageDetail` (snake_case JSON keys,
+  `Option` -> `null`) behind six commands registered in `lib.rs`: `voyage_list`, `voyage_get`
+  (null = no such voyage), `voyage_create`, `voyage_update` (stamps `updated`, keeps `created`;
+  unknown id named in the refusal), `voyage_delete` (false = id already gone) and
+  `voyage_waypoints_replace(voyageId, waypoints)` (`rename_all = "camelCase"`). The replace runs
+  in one `BEGIN IMMEDIATE` transaction: confirm the voyage, DELETE its rows, INSERT the new list
+  with `seq_order` assigned from array position (the client never sends an order), bump the
+  voyage's `updated_epoch_secs`, read back — a failure halfway restores the previous list. Every
+  write answers with the rows read back; `normalized()` is the trust boundary (bounded text,
+  status vocabulary, ETD <= 4_102_444_800 so a millisecond epoch is refused, speed in `(0, 60]`).
+- **Decision (TS boundary):** pure `src/voyage.ts` (`VOYAGE_SOURCE_ID = "routepro-voyage"`):
+  `voyageLegs` reuses `chartMeasure.ts`'s `haversineMetres` / `initialTrueBearingDeg` (one
+  distance, one course), assigns nm, cumulative sums and ETA = ETD + cumulative hours, and guards
+  the NaN sources — a coincident pair yields `courseDeg: null` (never the bearing helper's NaN),
+  an off-sphere fix makes the leg uncomputable (`null` distance, no partial totals), an unknown
+  speed or an unplanned ETD answers `null` (no partial sums). `formatVoyageCourse` /
+  `formatVoyageDistance` / `formatVoyageElapsed` turn every null into the shared placeholder;
+  `validateVoyageDraft` / `validateVoyageWaypoints` mirror the Rust bounds; `voyageFeatureCollection`
+  builds the `routepro-voyage` LineString + waypoint Points (off-sphere fixes omitted).
+  Record mirrors live in `src/types.ts` (Rule 11); `isToolOverlaySourceId` gains the third
+  tool-overlay source.
+- **Deferred to the next schema slice (or a V011 addendum) before Route Setup / Editor UI:**
+  voyage-level calc-method/symbol defaults, IANA time zones, and per-leg override reset are
+  deliberately NOT in V011 — they have to land (as a new migration or a V011 addendum) before the
+  Route Setup / Editor UI is built on top of this contract.
+- **Verification:** `cargo test --lib` 289 passed / 0 failed / 2 ignored (was 273 — 16 voyage
+  tests: round-trip, null preservation, update stamps, list order + measured counts, seq_order
+  from array position, atomic reorder, rollback on a failing insert, cascade delete, schema CHECK
+  guards, no-derived-columns pragma sweep, validation refusals, Db-level CRUD path);
+  `cargo check --all-targets` exit 0, 0 warnings; `npx tsc --noEmit` 0; `npm run check:voyage`
+  Voyage gate OK — 146 checks; `check:tokens` 210/4; `check:settings` 7; `check:telemetry` OK;
+  `check:display` 394; `check:view` 436; `check:menu` 692; `check:palette` / `check:catalog` /
+  `check:symbols` OK; `npm run build` exit 0; `git diff --check` clean.
+  `src-tauri/Cargo.toml` untouched and excluded from the commit.
+- **Not run (owed):** live `npm run tauri:dev` pass (first launch logs
+  `db: applied V011__voyage_plan.sql (schema version 11)`, second launch applies nothing) and
+  `npm run tauri build`.

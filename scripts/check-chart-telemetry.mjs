@@ -119,6 +119,7 @@ import {
   vrmEblReadout,
   withVrmEblPatch,
 } from "../src/vrmEbl.ts";
+import { VOYAGE_SOURCE_ID } from "../src/voyage.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APP_CSS = path.join(REPO_ROOT, "src", "App.css");
@@ -3116,6 +3117,10 @@ for (const needle of [
   if (!isToolOverlaySourceId("routepro-measure") || !isToolOverlaySourceId(VRM_EBL_SOURCE_ID)) {
     fail("isToolOverlaySourceId must cover both task-chrome sources");
   }
+  if (!isToolOverlaySourceId(VOYAGE_SOURCE_ID)) {
+    fail("isToolOverlaySourceId must cover the voyage overlay source (routepro-voyage)");
+  }
+  if (VOYAGE_SOURCE_ID !== "routepro-voyage") fail("VOYAGE_SOURCE_ID must stay routepro-voyage");
   if (isToolOverlaySourceId("chart") || isToolOverlaySourceId("chart-coverage")) {
     fail("isToolOverlaySourceId must leave chart sources alone");
   }

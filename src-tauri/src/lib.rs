@@ -36,6 +36,7 @@ mod settings_window;
 mod units;
 mod units_api;
 mod vessel;
+mod voyage;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -351,6 +352,16 @@ pub fn run() {
             // every save, broadcast as `vessel:changed` so no window keeps a stale copy.
             vessel::get_vessel_info,
             vessel::save_vessel_info,
+            // Voyage plans (src/voyage.rs, V011): the voyage record, its ordered waypoint list and
+            // the atomic whole-list replace that keeps `(voyage_id, seq_order)` deterministic.
+            // Derived values (course, distance, elapsed, ETA) are computed on the fly in
+            // `src/voyage.ts` and are never stored.
+            voyage::voyage_list,
+            voyage::voyage_get,
+            voyage::voyage_create,
+            voyage::voyage_update,
+            voyage::voyage_delete,
+            voyage::voyage_waypoints_replace,
             // Report generation (src/report_api.rs): a portrait or landscape layout from
             // `src-tauri/src/report.rs`, written by Rust into `<local data dir>/reports/`, with the
             // vessel's own fields in the header when one is recorded.

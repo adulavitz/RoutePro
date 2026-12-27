@@ -467,6 +467,96 @@ export const VESSEL_MEASUREMENT_FIELDS = [
 
 export type VesselMeasurementField = (typeof VESSEL_MEASUREMENT_FIELDS)[number];
 
+/* ---------------------------------------------------------------- voyages -- */
+/* Mirrors of `src-tauri/src/voyage.rs`, snake_case field for field (Rule 11).  A voyage is a
+   named passage plus its ordered waypoint list; the rows live in SQLite behind the `voyage_*`
+   commands, and every DERIVED value (course, distance, elapsed, ETA) is computed on the fly by
+   `src/voyage.ts` and never stored. */
+
+/** Voyage status vocabulary — mirrors `VOYAGE_STATUSES` in `src-tauri/src/voyage.rs`. */
+export type VoyageStatus = "draft" | "active" | "archived";
+
+/** One voyage record — the mirror of `Voyage` in `src-tauri/src/voyage.rs`. */
+export interface Voyage {
+  id: number;
+  name: string;
+  /** Reserved for a future vessels table; `null` when the voyage names no vessel. */
+  vessel_id: number | null;
+  departure_port: string;
+  destination_port: string;
+  /** i64 epoch seconds; `0` = an ETD that has not been planned. */
+  planned_etd_epoch_secs: number;
+  /** Default speed for legs without an override; `null` = not stated. */
+  planned_speed_kn: number | null;
+  status: VoyageStatus;
+  notes: string;
+  created_epoch_secs: number;
+  updated_epoch_secs: number;
+}
+
+/** The editable half of a voyage — the mirror of `VoyageDraft` (`voyage_create` / `voyage_update`). */
+export interface VoyageDraft {
+  name: string;
+  vessel_id: number | null;
+  departure_port: string;
+  destination_port: string;
+  planned_etd_epoch_secs: number;
+  planned_speed_kn: number | null;
+  status: VoyageStatus;
+  notes: string;
+}
+
+/** One row of `voyage_list` — the mirror of `VoyageSummary`. */
+export interface VoyageSummary {
+  id: number;
+  name: string;
+  status: VoyageStatus;
+  departure_port: string;
+  destination_port: string;
+  planned_etd_epoch_secs: number;
+  planned_speed_kn: number | null;
+  /** Measured `COUNT(*)` of the voyage's waypoints. */
+  waypoint_count: number;
+  updated_epoch_secs: number;
+}
+
+/** One ordered waypoint — the mirror of `VoyageWaypoint`. */
+export interface VoyageWaypoint {
+  id: number;
+  voyage_id: number;
+  /** 0-based position, contiguous from 0 (assigned by Rust from array position). */
+  seq_order: number;
+  name: string;
+  lat: number;
+  lon: number;
+  /** Speed override for the leg ending at this waypoint; `null` = use the voyage default. */
+  leg_speed_kn: number | null;
+  turn_radius_nm: number | null;
+  xtd_port_nm: number | null;
+  xtd_stbd_nm: number | null;
+  chart_ref: string;
+  notes: string;
+}
+
+/** A waypoint as `voyage_waypoints_replace` accepts it — the mirror of `VoyageWaypointInput`. */
+export interface VoyageWaypointInput {
+  name: string;
+  lat: number;
+  lon: number;
+  leg_speed_kn: number | null;
+  turn_radius_nm: number | null;
+  xtd_port_nm: number | null;
+  xtd_stbd_nm: number | null;
+  chart_ref: string;
+  notes: string;
+}
+
+/** The voyage plus its ordered waypoints — the mirror of `VoyageDetail` (`voyage_get`). */
+export interface VoyageDetail {
+  voyage: Voyage;
+  waypoints: VoyageWaypoint[];
+}
+
 /* ---------------------------------------------------------------- reports -- */
 
 /**

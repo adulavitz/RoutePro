@@ -3706,3 +3706,42 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run (owed):** live `npm run tauri:dev` pass (scratchpad `×` during a draft clears the draft
   and closes; after finish removes the completed polyline while other measurements stay; reopening
   does not resurrect it; Copy/Finish unchanged) and `npm run tauri build`.
+
+## What Works — Voyage Plan Milestone 1: V011 schema + voyage contract + pure leg module (2026-12-27)
+
+- [x] **Schema `V011__voyage_plan.sql`** (`voyages` + `voyage_waypoints`): `CHECK`s repeat the Rust
+      rules (blank name, status `draft|active|archived`, lat/lon range, speed `(0, 60]` kn,
+      non-negative clearance), `UNIQUE (voyage_id, seq_order)` index, `ON DELETE CASCADE` on
+      `voyage_id`, i64 epoch timestamps (0 = ETD unplanned); `vessel_id` reserved nullable with no
+      FK; **no derived columns** (course / distance / cumulative / elapsed / ETA are computed on
+      the fly and never stored).
+- [x] **`src-tauri/src/voyage.rs`** (registered in `db.rs` V011 + `lib.rs` `mod voyage;` and six
+      handlers): typed structs and six commands — `voyage_list`, `voyage_get` (null = absent),
+      `voyage_create`, `voyage_update`, `voyage_delete` (false = already gone),
+      `voyage_waypoints_replace` (`voyageId` camelCase arg; one BEGIN IMMEDIATE transaction;
+      `seq_order` assigned from array position; previous list restored on any failure) — each
+      answering with the rows read back; `normalized()` trust boundary; 16 unit tests.
+- [x] **`src/voyage.ts`** (pure, listed in `check:display`'s `pureFiles`): `voyageLegs` reusing
+      `chartMeasure.ts`'s haversine/bearing (nm, cumulative, speed override precedence, ETA),
+      `formatVoyageCourse` / `formatVoyageDistance` / `formatVoyageElapsed` (null -> placeholder),
+      `validateVoyageDraft` / `validateVoyageWaypoints` (Rust-parity bounds), and
+      `voyageFeatureCollection` for the `routepro-voyage` source. Coincident waypoints guard:
+      `courseDeg: null` (never NaN); off-sphere / unknown speed / unplanned ETD -> nulls, no
+      partial totals. Record mirrors in `src/types.ts`; `isToolOverlaySourceId` now covers the
+      third tool-overlay source (`routepro-voyage`).
+- [ ] **Deferred (next schema slice or V011 addendum, before Route Setup/Editor UI):** voyage-level
+      calc-method/symbol defaults, IANA time zones, per-leg override reset.
+- [ ] **Owed:** live `npm run tauri:dev` pass (V011 migration line once, then no-op) and
+      `npm run tauri build`.
+
+### Verified Gates (2026-12-27, Voyage Plan Milestone 1)
+- `cargo test --lib` → **289 passed / 0 failed / 2 ignored** (was 273 — 16 new voyage tests).
+- `cargo check --all-targets` → exit 0, 0 warnings.
+- `npx tsc --noEmit` → exit 0; `npm run build` → exit 0; `git diff --check` → clean.
+- `npm run check:voyage` → Voyage gate OK — **146 checks** (leg maths agreement with
+  `chartMeasure`, NaN guard, validation parity, V011 + command registration needles, field-name
+  mirror parity, `routepro-voyage` overlay boundary).
+- `npm run check:tokens` → 210/4; `check:settings` → 7; `check:telemetry` OK; `check:display` →
+  394; `check:view` → 436; `check:menu` → 692; `check:palette` / `check:catalog` /
+  `check:symbols` OK.
+- `src-tauri/Cargo.toml` untouched and excluded from the commit.

@@ -22,6 +22,7 @@ import {
   wrapBearingDeg,
   type LngLat,
 } from "./chartMeasure.ts";
+import { VOYAGE_SOURCE_ID } from "./voyage.ts";
 import type { DistanceUnit } from "./types";
 
 /** The GeoJSON source id of the VRM/EBL overlay — chrome, excluded from the display plan. */
@@ -468,7 +469,7 @@ export function vrmEblFeatureCollection(state: VrmEblState): VrmEblFeatureCollec
 
 /** True for any tool-overlay source the display plan must ignore when measuring the live style. */
 export function isToolOverlaySourceId(id: string): boolean {
-  return id === MEASUREMENT_SOURCE_ID || id === VRM_EBL_SOURCE_ID;
+  return id === MEASUREMENT_SOURCE_ID || id === VRM_EBL_SOURCE_ID || id === VOYAGE_SOURCE_ID;
 }
 
 /** Re-exported so a gate can assert destinationPoint ↔ haversine/bearing round-trips. */

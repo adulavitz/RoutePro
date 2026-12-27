@@ -1895,7 +1895,7 @@ expect(
 
 /* 6 — Static purity and wiring ------------------------------------------------ */
 
-const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts", "src/chartMltBackdrop.ts", "src/chartComposite.ts", "src/chartPreset.ts", "src/chartMeasure.ts", "src/vrmEbl.ts"];
+const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts", "src/chartMltBackdrop.ts", "src/chartComposite.ts", "src/chartPreset.ts", "src/chartMeasure.ts", "src/vrmEbl.ts", "src/voyage.ts"];
 const forbiddenPure = [
   /from "maplibre-gl"/,
   /\bdocument\./,

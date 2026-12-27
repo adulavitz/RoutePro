@@ -19,6 +19,7 @@
     "check:view": "node scripts/check-chart-view.mjs",
     "check:display": "node scripts/check-chart-display.mjs",
     "check:menu": "node scripts/check-context-menu.mjs",
+    "check:voyage": "node scripts/check-voyage.mjs",
     "tauri:dev": "node scripts/tauri-dev.mjs",
     "tauri": "tauri"
   },

@@ -119,6 +119,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "V010__vessel_technical_fields.sql",
         sql: include_str!("../migrations/V010__vessel_technical_fields.sql"),
     },
+    Migration {
+        version: 11,
+        name: "V011__voyage_plan.sql",
+        sql: include_str!("../migrations/V011__voyage_plan.sql"),
+    },
 ];
 
 /// The shared database handle, managed by Tauri as `Arc<Db>`.
@@ -540,6 +545,14 @@ mod tests {
         assert!(
             table_exists(&conn, "chart_bundles"),
             "the V006 source-bundle table is missing"
+        );
+        assert!(
+            table_exists(&conn, "voyages"),
+            "the V011 voyages table is missing"
+        );
+        assert!(
+            table_exists(&conn, "voyage_waypoints"),
+            "the V011 voyage waypoints table is missing"
         );
 
         let ledger: i64 = conn

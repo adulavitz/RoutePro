@@ -1,6 +1,30 @@
 # Active Context
 
 ## Current Focus
+- **HEAD — Voyage Plan Milestone 1: V011 schema + voyage contract + pure leg module (2026-12-27).**
+  New `src-tauri/migrations/V011__voyage_plan.sql` (`voyages` + `voyage_waypoints`, CHECKs, unique
+  `(voyage_id, seq_order)` index, `ON DELETE CASCADE`, no derived columns) registered in
+  `db.rs` (`MIGRATIONS` version 11, schema test asserts both tables). New
+  `src-tauri/src/voyage.rs` — structs `Voyage`/`VoyageDraft`/`VoyageSummary`/`VoyageWaypoint`/
+  `VoyageWaypointInput`/`VoyageDetail`, validation `normalized()`, six commands in `lib.rs`
+  (`voyage_list`, `voyage_get`, `voyage_create`, `voyage_update`, `voyage_delete`,
+  `voyage_waypoints_replace` — camelCase `voyageId`, one BEGIN IMMEDIATE transaction, `seq_order`
+  from array position, rollback-safe), 16 unit tests. New pure `src/voyage.ts` (`VOYAGE_SOURCE_ID
+  = "routepro-voyage"`, `voyageLegs` over `chartMeasure.ts` geodesics, coincident-waypoint guard
+  `courseDeg: null` so no NaN crosses into formatting/UI, nulls for off-sphere/unknown speed/
+  unplanned ETD, `formatVoyage*` helpers, validation mirrors, `voyageFeatureCollection`); voyage
+  mirrors added to `src/types.ts`; `isToolOverlaySourceId` in `src/vrmEbl.ts` now covers the third
+  tool-overlay source. New gate `scripts/check-voyage.mjs` (`npm run check:voyage`, 146 checks) +
+  `check:display` pureFiles entry + `check:telemetry` three-source assertion. Deferred to the next
+  schema slice (or V011 addendum) before Route Setup/Editor UI: voyage-level calc-method/symbol
+  defaults, IANA time zones, per-leg override reset. Gates: `cargo test --lib` **289 passed / 0
+  failed / 2 ignored** (was 273); `cargo check --all-targets` exit 0, 0 warnings; `tsc` 0;
+  `check:voyage` 146; `check:tokens` 210/4; `check:settings` 7; `check:telemetry` OK;
+  `check:display` 394; `check:view` 436; `check:menu` 692; `check:palette` / `check:catalog` /
+  `check:symbols` OK; `npm run build` exit 0; `git diff --check` clean.
+  `src-tauri/Cargo.toml` untouched and excluded from the commit. Owed: live `npm run tauri:dev`
+  pass (V011 migration line once, then no-op) and `npm run tauri build`.
+
 - **Working tree (uncommitted) — Scratchpad `×` closes and removes its polyline (2026-12-27,
   follow-up).** `MeasureScratchpad`'s `×` now clears the chart entry as well as closing the modal.
   `ChartView.closeScratchpad` routes through the same overlay `remove(...)` path the completed tag's
