@@ -1,12 +1,11 @@
-import {
-  useEffect,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 
 import { formatFullEpochSecs, relativeTime } from "../format";
-import { EMPTY_VESSEL_INFO, type VesselInfo } from "../types";
+import {
+  VESSEL_MEASUREMENT_FIELDS,
+  type VesselInfo,
+  type VesselMeasurementField,
+} from "../types";
 import { useVessel } from "../vessel";
 import { SetupInfoPopover } from "./SetupInfoPopover";
 import { nextTabIndex } from "./tabKeys";
@@ -16,11 +15,14 @@ import { Button, Input, Textarea, Toast } from "./ui";
  * SetupVesselSection.tsx — the **Vessel** view of the `Vessel & Resources` module, and the one
  * place the vessel record (SQLite V003 + V010) is edited.
  *
- * **Three sub-pages, one record.**  The top of the view is a row of navigation buttons in the same
- * pattern as the Charts drawer tabs (`role="tablist"`, roving tabindex through the shared
- * `nextTabIndex`, the curated `Button` wearing `.setup-drawer__tab`, the selected tile in the teal
- * `--tab-active-bg` fill with `--tab-active-fg` copy driven by `aria-selected` — Day / Dusk / Night
- * through the theme remap, never a raw hex).  The pages are:
+ * **Three sub-pages, one record — and a child level, visibly.**  The top of the view is a row of
+ * navigation buttons in the Charts tabs' pattern (`role="tablist"`, roving tabindex through the
+ * shared `nextTabIndex`, the curated `Button`), **set apart from the module's own `Vessel` | `Units`
+ * strip** by a hairline and light padding (`.setup-drawer__subtabs`, `--border-subtle`) because it
+ * is the second level of one hierarchy.  The selected sub-page is therefore **not** the parent's
+ * solid teal tile: it wears `.setup-drawer__subtab`, a recessed `--surface-sunken` tile in the tab
+ * rim with `--accent-bright` semibold copy and a 2 px bottom accent — Day / Dusk / Night through the
+ * theme remap, never a raw hex.  The pages are:
  *
  *   • **Identity & Compliance** — the identity a report header prints (name, IMO number, call sign,
  *     flag, port of registry, owner / operator, vessel type), the compliance numbers added in V010
@@ -40,16 +42,22 @@ import { Button, Input, Textarea, Toast } from "./ui";
  * (`SetupInfoPopover`, anchored at the row's trailing edge so its 280 px panel stays inside the
  * 320 px drawer).
  *
- * **The record does not fight the form.**  Stored values are adopted only while the operator has
- * not started editing, so a `vessel:changed` reload landing mid-typing cannot erase a keystroke; a
- * refusal keeps the form and prints Rust's sentence.  Measurements are drafts (text) until the
- * save: a blank box is "not recorded" (`null` → SQL NULL, never a zero), anything else must be a
- * finite, non-negative number — the rule `VesselInfo::normalized()` applies in Rust, checked here
- * first so an impossible value is refused in place.
+ * **The draft outlives the view.**  The record being edited is the **provider's draft** (`draft` /
+ * `updateDraft` from `useVessel()`), not local state: the `Vessel & Resources` module swaps `Vessel`
+ * for `Units` inside the provider, which unmounts this section, so a local draft would be discarded
+ * (and take the "Unsaved changes." hint with it) by a glance at the units.  A clean draft follows
+ * the stored record — the first read and a `vessel:changed` reload re-seed it — while a dirty one
+ * is left alone, so a reload cannot erase a keystroke; a refusal keeps the draft and prints Rust's
+ * sentence.  Measurements are drafts (text) until the save: a blank box is "not recorded" (`null` →
+ * SQL NULL, never a zero), anything else must be a finite, non-negative number — the rule
+ * `VesselInfo::normalized()` applies in Rust, checked here first so an impossible value is refused
+ * in place.  Because the draft outlives the view, there is a way to abandon it: **Discard** drops
+ * it back to the stored record without saving anything.
  *
- * **Data access.**  The record and the save arrive through `useVessel()`; `SetupDrawer` mounts the
- * `VesselProvider` around this module (the same way `SettingsWindow` wraps its vessel route), so
- * this section issues no IPC itself and performs no file or database access (Rules 1/2/11).
+ * **Data access.**  The record, the draft and the save arrive through `useVessel()`; `SetupDrawer`
+ * mounts the `VesselProvider` around this module (the same way `SettingsWindow` wraps its vessel
+ * route), so this section issues no IPC itself and performs no file or database access
+ * (Rules 1/2/11).  Leaving the whole `Vessel & Resources` module still unmounts the provider.
  */
 
 /** The pages of the Vessel view, in tab order. */
@@ -73,24 +81,6 @@ export function vesselPageButtonId(id: VesselPageId): string {
 
 const VESSEL_PANEL_ID = "setup-vessel-panel";
 
-/** Every measurement field of the record — the drafts the form parses before a save. */
-const NUMERIC_FIELDS = [
-  "gross_tonnage",
-  "net_tonnage",
-  "gross_registered_tonnage",
-  "deadweight_tonnage",
-  "length_overall_m",
-  "length_between_perpendiculars_m",
-  "breadth_m",
-  "deep_draft_m",
-  "height_m",
-  "daily_generator_consumption_l",
-  "block_coefficient",
-  "block_coefficient_reference_draft_m",
-] as const;
-
-type NumericField = (typeof NUMERIC_FIELDS)[number];
-
 /** Every free-text field the record carries (notes are a `Textarea` of their own). */
 type TextFieldKey =
   | "name"
@@ -109,7 +99,7 @@ type TextFieldKey =
 /** One field row: a text field or a measurement, in the order its page renders it. */
 type VesselRow =
   | { kind: "text"; key: TextFieldKey; label: string; detail: string; mono?: boolean }
-  | { kind: "measure"; key: NumericField; label: string; detail: string };
+  | { kind: "measure"; key: VesselMeasurementField; label: string; detail: string };
 
 const PAGE_ROWS: Record<VesselPageId, ReadonlyArray<VesselRow>> = {
   identity: [
@@ -275,48 +265,20 @@ const PAGE_ROWS: Record<VesselPageId, ReadonlyArray<VesselRow>> = {
   ],
 };
 
-
 /** The page a field lives on — so an invalid draft jumps the operator to the field it is on. */
-function pageOfField(key: NumericField): VesselPageId {
+function pageOfField(key: VesselMeasurementField): VesselPageId {
   const found = VESSEL_PAGES.find((page) => PAGE_ROWS[page.id].some((row) => row.key === key));
   return found?.id ?? "identity";
 }
 
 /** The printed label of a measurement field, for the in-place refusal sentence. */
-function labelOfField(key: NumericField): string {
+function labelOfField(key: VesselMeasurementField): string {
   for (const page of VESSEL_PAGES) {
     for (const row of PAGE_ROWS[page.id]) {
       if (row.key === key) return row.label;
     }
   }
   return key;
-}
-
-/* ------------------------------------------------------------ draft helpers -- */
-
-/** The text a measurement box shows: the number, or a blank box for "not recorded". */
-function measurementText(value: number | null): string {
-  return value === null ? "" : String(value);
-}
-
-/** The twelve measurement drafts for one record — written out so a missing field is a type error. */
-function draftFrom(record: VesselInfo): Record<NumericField, string> {
-  return {
-    gross_tonnage: measurementText(record.gross_tonnage),
-    net_tonnage: measurementText(record.net_tonnage),
-    gross_registered_tonnage: measurementText(record.gross_registered_tonnage),
-    deadweight_tonnage: measurementText(record.deadweight_tonnage),
-    length_overall_m: measurementText(record.length_overall_m),
-    length_between_perpendiculars_m: measurementText(record.length_between_perpendiculars_m),
-    breadth_m: measurementText(record.breadth_m),
-    deep_draft_m: measurementText(record.deep_draft_m),
-    height_m: measurementText(record.height_m),
-    daily_generator_consumption_l: measurementText(record.daily_generator_consumption_l),
-    block_coefficient: measurementText(record.block_coefficient),
-    block_coefficient_reference_draft_m: measurementText(
-      record.block_coefficient_reference_draft_m,
-    ),
-  };
 }
 
 /**
@@ -368,36 +330,26 @@ interface VesselNotice {
 
 
 export function SetupVesselSection() {
-  const { vessel, loading, error, save, dismissError } = useVessel();
-  const [form, setForm] = useState<VesselInfo>(vessel ?? EMPTY_VESSEL_INFO);
-  const [texts, setTexts] = useState<Record<NumericField, string>>(() =>
-    draftFrom(vessel ?? EMPTY_VESSEL_INFO),
-  );
-  // True once the operator has typed: from then on the shared record may not overwrite the form.
-  const [edited, setEdited] = useState(false);
+  const { vessel, loading, error, save, dismissError, draft, updateDraft, resetDraft } =
+    useVessel();
   const [page, setPage] = useState<VesselPageId>("identity");
   const [saving, setSaving] = useState(false);
-  const [invalidField, setInvalidField] = useState<NumericField | null>(null);
+  const [invalidField, setInvalidField] = useState<VesselMeasurementField | null>(null);
   const [notice, setNotice] = useState<VesselNotice | null>(null);
 
-  useEffect(() => {
-    if (edited) return;
-    const next = vessel ?? EMPTY_VESSEL_INFO;
-    setForm(next);
-    setTexts(draftFrom(next));
-  }, [vessel, edited]);
-
+  // The draft lives in the provider: switching to `Units` and back keeps every keystroke.
+  const form = draft.form;
+  const texts = draft.texts;
+  const edited = draft.dirty;
   const rows = PAGE_ROWS[page];
   const nameMissing = form.name.trim().length === 0;
 
   function update<K extends keyof VesselInfo>(key: K, value: VesselInfo[K]): void {
-    setEdited(true);
-    setForm((current) => ({ ...current, [key]: value }));
+    updateDraft({ form: { ...form, [key]: value } });
   }
 
-  function updateMeasurement(key: NumericField, text: string): void {
-    setEdited(true);
-    setTexts((current) => ({ ...current, [key]: text }));
+  function updateMeasurement(key: VesselMeasurementField, text: string): void {
+    updateDraft({ texts: { ...texts, [key]: text } });
     if (invalidField === key) setInvalidField(null);
   }
 
@@ -419,7 +371,7 @@ export function SetupVesselSection() {
     // Parse every measurement on the record, not only the visible page's: an impossible value on
     // another page must not be able to ride a save.  The first one refused jumps to its page.
     const next: VesselInfo = { ...form };
-    for (const key of NUMERIC_FIELDS) {
+    for (const key of VESSEL_MEASUREMENT_FIELDS) {
       const parsed = parseMeasurement(texts[key]);
       if (!parsed.ok) {
         setInvalidField(key);
@@ -438,7 +390,7 @@ export function SetupVesselSection() {
     try {
       const outcome = await save(next);
       if (outcome.value) {
-        setEdited(false);
+        // `save` re-seeds the provider's draft from the row Rust stored, so the form is clean again.
         setNotice({
           variant: "success",
           title: "Vessel saved",
@@ -469,9 +421,12 @@ export function SetupVesselSection() {
 
   return (
     <div className="ui-stack">
-      {/* The sub-page row — the same tab pattern as the Charts drawer tabs (Rule 7 §8). */}
+      {/* The sub-page row — the same tab pattern as the Charts drawer tabs (Rule 7 §8), at the
+          child level: a hairline and light padding separate it from the module's `Vessel` | `Units`
+          strip above, and the selected sub-page is the recessed `setup-drawer__subtab` tile rather
+          than the parent's solid teal fill. */}
       <div
-        className="setup-drawer__tabs"
+        className="setup-drawer__subtabs"
         role="tablist"
         aria-label="Vessel sections"
         onKeyDown={handlePageKeys}
@@ -489,7 +444,7 @@ export function SetupVesselSection() {
               aria-selected={selected}
               aria-controls={VESSEL_PANEL_ID}
               tabIndex={selected ? 0 : -1}
-              className="setup-drawer__tab"
+              className="setup-drawer__tab setup-drawer__subtab"
               data-vessel-page={entry.id}
               onClick={() => setPage(entry.id)}
             >
@@ -576,6 +531,17 @@ export function SetupVesselSection() {
           {saving ? "Saving…" : "Save vessel"}
         </Button>
         {edited ? <span className="ui-hint">Unsaved changes.</span> : null}
+        {edited ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={saving}
+            onClick={resetDraft}
+            title="Discard the unsaved edits and show the stored record again"
+          >
+            Discard
+          </Button>
+        ) : null}
       </div>
       <p className="ui-hint">{recordLine}</p>
 

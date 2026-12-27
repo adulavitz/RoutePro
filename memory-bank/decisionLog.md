@@ -4713,3 +4713,53 @@
 - **Not re-run:** the live `npm run tauri:dev` visual pass (the three sub-pages, the teal selected
   tile, the 1/3–2/3 rows, the `ⓘ` panel inside the 320 px drawer) and `npm run tauri build` — both
   remain owed.
+## [2026-12-26] Vessel & Resources Drawer Polish (Child Tabs, Docked Handle, Provider Draft)
+
+- **Decision (visual hierarchy):** the Vessel view's three sub-pages sit at a **child level** of the
+  drawer's tab hierarchy.  The strip is `.setup-drawer__subtabs` — its own two-column grid with
+  `margin-block-start` / `padding-block-start: var(--space-2)` and `border-top: 1px solid
+  var(--border-subtle)` — set apart from the module's own `Vessel` | `Units` strip, and the selected
+  child wears `.setup-drawer__subtab`: a **recessed** `--surface-sunken` tile in the same
+  `--tab-border` rim, `--accent-bright` semibold copy and `inset 0 -2px 0 0 var(--accent-bright)`
+  bottom accent — deliberately **not** the parent's filled teal `--tab-active-bg` tile.  No new
+  token and no hex literal: `--accent-bright` on `--surface-sunken` measures 8.66:1 (dark) / 5.28:1
+  (light), and the rim keeps its measured 3.13:1 / 3.44:1 edge on the card.
+- **Decision (handle overlap):** while the drawer is **open** the `⋮` handle docks to the panel's
+  outer edge — `.setup-drawer__handle--w-rail` / `-rail-expanded` / `-section` set `left: 56px /
+  224px / 320px`, mirroring `.context-drawer--open.context-drawer--w-*`, with `left` sharing the
+  panel's `--transition-base`.  `SetupDrawer` computes the width once (`const drawerWidth =
+  drawerWidthFor(state.level, state.railMode)`) and hands it to both the panel and the handle's
+  modifier.  The tab is the same control in both states — a click toggles, a left drag closes — and
+  closed it still sits on the map's left edge, so drag/dock behaviour is unchanged.
+- **Decision (draft persistence):** the unsaved draft moved from `SetupVesselSection`'s local state
+  into `VesselProvider`: `VesselDraft` = `{ form: VesselInfo; texts: Record<VesselMeasurementField,
+  string>; dirty: boolean }` with `updateDraft(patch)` and `resetDraft()`.  The record's measurement
+  field list moved to `src/types.ts` (`VESSEL_MEASUREMENT_FIELDS` / `VesselMeasurementField`) so the
+  provider (which seeds the text boxes) and the editor (which parses them) share one list.  A clean
+  draft follows the stored record (first read + `vessel:changed`), a dirty one is left alone, a
+  successful `save` re-seeds the draft from the row Rust stored, and a **Discard** action in the save
+  cluster resets it — the draft now outlives a `Vessel` ↔ `Units` switch, so there must be a visible
+  way to abandon it.  The "Unsaved changes." hint reads `draft.dirty`.
+- **Rationale:** the two strips were visually indistinguishable, so the module tabs and the
+  sub-pages read as one flat row of six tiles; the level-specific fill plus the hairline restores
+  the hierarchy without inventing a third tab colour.  The handle is vertically centred and 12 px
+  wide at `left: 0` — inside the drawer body's 12 px padding lane, flush against the label column —
+  so it crossed the Vessel rows' `CB` / `CB REF. DRAFT (M)` labels and the Units heading; docking it
+  to the panel's outer edge fixes that in every drawer state (rail icons, rail expanded, module)
+  without removing a control the operator uses to close the drawer.  Lifting the draft into the
+  provider is the only fix that keeps a half-typed measurement: the module swaps `Vessel` for
+  `Units` *inside* the provider, which unmounts the section, so section-local state died with it.
+- **Verification:** `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 6 sections;
+  `check:telemetry` OK (new assertions: the subtab strip's hairline/spacing/grid, the selected
+  child's four declarations + token-only + no `[data-theme]` branch, `--accent-bright` on
+  `--surface-sunken` ≥ 4.5:1 in both theme blocks, the three handle offsets + the hoisted
+  `drawerWidth`, the provider's draft API, and negatives that the section holds no draft state —
+  tamper-tested both ways); `check:menu` 608; `check:view` 436; `check:display` 385;
+  `check:palette` / `check:catalog` / `check:symbols` OK; `npm run build` exit 0 (CSS 122,982 B,
+  JS 1,652,102 B); `git diff --check` clean.  Rules moved with it: `ui-standards` §4d + §8 (a new
+  **Child-Level Sub-Page Standard**), `MASTER_GUARDRAILS` Rule 7, `tauri-standards` Rule 7.  No Rust
+  change (`cargo test --lib` stays 271 passed / 0 failed / 2 ignored from `64a9d63`);
+  `src-tauri/Cargo.toml` untouched and excluded from the commit.
+- **Not re-run:** the live `npm run tauri:dev` visual pass (the hairline and recessed selected child,
+  the docked handle in rail / expanded / module states, a Vessel → Units → Vessel draft round-trip
+  and a Discard) and `npm run tauri build` — both remain owed.

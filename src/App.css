@@ -729,10 +729,32 @@
 }
 
 /* The setup drawer's handle is also a pointer-drag target: `touch-action: none` keeps a drag
-   from turning into a scroll, and the label stays unselectable while the pointer is captured. */
-.setup-drawer__handle {
+   from turning into a scroll, and the label stays unselectable while the pointer is captured.
+   While the drawer is OPEN the handle docks to the panel's outer edge — the three `--w-*` offsets
+   mirror the open widths above (`.context-drawer--open.context-drawer--w-*`), and `left` shares
+   the panel's width transition — so the 72 px tab never sits over the body's label column, where
+   it was crossing the Vessel rows' `CB` / `CB REF. DRAFT (M)` labels and the Units heading.  It
+   stays the same control in both states: a click toggles the drawer, a left drag closes it. */
+.ui-btn.setup-drawer__handle {
   touch-action: none;
   user-select: none;
+  transition:
+    left var(--transition-base),
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.ui-btn.setup-drawer__handle--w-rail {
+  left: 56px;
+}
+
+.ui-btn.setup-drawer__handle--w-rail-expanded {
+  left: 224px;
+}
+
+.ui-btn.setup-drawer__handle--w-section {
+  left: 320px;
 }
 
 /* --- setup drawer content (SetupDrawer.tsx) --- */
@@ -770,9 +792,9 @@
 }
 
 /* The drawer's simulated tab strips (SetupDrawer.tsx — the four Charts tabs and the two
-   Vessel & Resources views — and SetupVesselSection.tsx's three Vessel sub-pages).  Long labels at
-   the 320 px reading width do not fit one row, so they form a two-column tile grid and wrap inside
-   the tile instead of clipping; a top-level strip is capped at 4–5 tabs by design. */
+   Vessel & Resources views).  Long labels at the 320 px reading width do not fit one row, so they
+   form a two-column tile grid and wrap inside the tile instead of clipping; a top-level strip is
+   capped at 4–5 tabs by design. */
 .setup-drawer__tabs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -810,6 +832,32 @@
   border-color: var(--tab-active-bg);
   color: var(--tab-active-fg);
   font-weight: var(--weight-semibold);
+}
+
+/* The CHILD level of a drawer hierarchy (SetupVesselSection.tsx's three sub-pages under the
+   module's `Vessel` | `Units` strip): a hairline and light padding separate the two levels, so a
+   child tab can never read as a sibling of the module tabs above it. */
+.setup-drawer__subtabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* The selected CHILD tab is deliberately not the parent's solid teal tile: a recessed
+   `--surface-sunken` tile in the same `--tab-border` rim, `--accent-bright` semibold copy (the role
+   the Units rows already print their value in effect in) and a 2 px bottom accent, so "where I am"
+   reads at a glance while the parent strip keeps the filled tile.  Tokens only — the light theme
+   remaps all four values; measured `--accent-bright` on `--surface-sunken` 8.66:1 (dark) / 5.28:1
+   (light) and the `--tab-border` rim keeps its 3.13:1 / 3.44:1 edge on the card. */
+.ui-btn.setup-drawer__subtab[aria-selected="true"] {
+  background: var(--surface-sunken);
+  border-color: var(--tab-border);
+  color: var(--accent-bright);
+  font-weight: var(--weight-semibold);
+  box-shadow: inset 0 -2px 0 0 var(--accent-bright);
 }
 
 /* --- theme selector preview buttons (Rule 7 §8) ----------------------------------------------

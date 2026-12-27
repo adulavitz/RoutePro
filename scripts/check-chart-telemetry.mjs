@@ -537,6 +537,32 @@ if (gripBody !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(gripBody)) {
 if (/\[data-theme[^\]]*\]\s*\.ui-btn\.context-grip/.test(css)) {
   fail("the edge grip must not branch on [data-theme] — the light theme remaps the same tokens");
 }
+/* The setup drawer's own handle docks to the panel's OUTER edge while the drawer is open (the three
+   `--w-*` offsets mirror the drawer's open widths), so the 72 px tab never sits over the body's
+   label column; it stays the same toggle / drag control in both states. */
+expectDecl(".ui-btn.setup-drawer__handle", "touch-action: none;");
+expectDecl(".ui-btn.setup-drawer__handle", "left var(--transition-base),");
+expectDecl(".ui-btn.setup-drawer__handle--w-rail", "left: 56px;");
+expectDecl(".ui-btn.setup-drawer__handle--w-rail-expanded", "left: 224px;");
+expectDecl(".ui-btn.setup-drawer__handle--w-section", "left: 320px;");
+for (const selector of [
+  ".ui-btn.setup-drawer__handle--w-rail",
+  ".ui-btn.setup-drawer__handle--w-rail-expanded",
+  ".ui-btn.setup-drawer__handle--w-section",
+]) {
+  const handleBody = ruleBody(selector);
+  if (handleBody !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(handleBody)) {
+    fail(`${selector} must read tokens only — no raw colour literal`);
+  }
+}
+if (!read(SETUP_DRAWER).includes("setup-drawer__handle--w-${drawerWidth}")) {
+  fail(
+    "SetupDrawer.tsx must add the `.setup-drawer__handle--w-<width>` modifier while the drawer is open, so the handle docks clear of the drawer body",
+  );
+}
+if (!read(SETUP_DRAWER).includes("const drawerWidth = drawerWidthFor(state.level, state.railMode);")) {
+  fail("SetupDrawer.tsx must compute the drawer width once and hand it to both the panel and the handle");
+}
 
 /* Submenu / segmented tab standard (Rule 7 navigation): the selected tab is a TEAL tile with white
    copy driven by semantic tokens — `--tab-active-bg`, `--tab-active-fg`, `--tab-border` — declared
@@ -611,6 +637,42 @@ for (const selector of [".ui-btn.setup-drawer__tab", SETUP_TAB_HOVER, SETUP_TAB_
 }
 if (/\[data-theme[^\]]*\]\s*\.ui-btn\.setup-drawer__tab/.test(css)) {
   fail("the submenu tab must not branch on [data-theme] — the light theme remaps the same tokens");
+}
+
+/* Child level of a drawer hierarchy (Rule 7 §8): the Vessel view's three sub-pages sit BELOW the
+   module's own `Vessel` | `Units` strip behind a `--border-subtle` hairline and light spacing, and
+   the selected child is a recessed `--surface-sunken` tile with `--accent-bright` copy and a 2 px
+   bottom accent — never the parent's filled teal tile, and never a raw colour. */
+expectDecl(".setup-drawer__subtabs", "border-top: 1px solid var(--border-subtle);");
+expectDecl(".setup-drawer__subtabs", "margin-block-start: var(--space-2);");
+expectDecl(".setup-drawer__subtabs", "padding-block-start: var(--space-2);");
+expectDecl(".setup-drawer__subtabs", "grid-template-columns: repeat(2, minmax(0, 1fr));");
+const SETUP_SUBTAB_SELECTED = '.ui-btn.setup-drawer__subtab[aria-selected="true"]';
+expectDecl(SETUP_SUBTAB_SELECTED, "background: var(--surface-sunken);");
+expectDecl(SETUP_SUBTAB_SELECTED, "border-color: var(--tab-border);");
+expectDecl(SETUP_SUBTAB_SELECTED, "color: var(--accent-bright);");
+expectDecl(SETUP_SUBTAB_SELECTED, "box-shadow: inset 0 -2px 0 0 var(--accent-bright);");
+for (const selector of [".setup-drawer__subtabs", SETUP_SUBTAB_SELECTED]) {
+  const subTabBody = ruleBody(selector);
+  if (subTabBody !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(subTabBody)) {
+    fail(`${selector} must read tokens only — no raw colour literal (Rule 7)`);
+  }
+}
+if (/\[data-theme[^\]]*\]\s*\.ui-btn\.setup-drawer__subtab/.test(css)) {
+  fail("the child sub-page tab must not branch on [data-theme] — the light theme remaps the same tokens");
+}
+for (const selector of [":root", "[data-theme=light]"]) {
+  const themeBlock = themeBlocks.get(selector);
+  if (!themeBlock) continue;
+  const subInk = themeBlock.get("--accent-bright");
+  const subFill = themeBlock.get("--surface-sunken");
+  if (!subInk || !subFill) {
+    fail(`theme.css ${selector} must declare --accent-bright and --surface-sunken for the child sub-page tab`);
+  } else if (contrastRatio(subInk, subFill) < 4.5) {
+    fail(
+      `${selector}: --accent-bright on --surface-sunken is ${contrastRatio(subInk, subFill).toFixed(2)}:1 — the selected child sub-page label must clear 4.5:1`,
+    );
+  }
 }
 
 /* Segmented multi-choice buttons (Rule 7 §8): the selected segment is a high-contrast ORANGE tile
@@ -1961,9 +2023,9 @@ for (const needle of [
   'id: "identity", label: "Identity & Compliance"',
   'id: "dimensions", label: "Dimensions & Clearance"',
   'id: "propulsion", label: "Propulsion & Hydrostatics"',
-  'className="setup-drawer__tabs"',
+  'className="setup-drawer__subtabs"',
   'aria-label="Vessel sections"',
-  'className="setup-drawer__tab"',
+  'className="setup-drawer__tab setup-drawer__subtab"',
   "aria-selected={selected}",
   "data-vessel-page={entry.id}",
   'role="tabpanel"',
@@ -1972,7 +2034,12 @@ for (const needle of [
   "setup-drawer__field",
   "SetupInfoPopover",
   "useVessel()",
-  "EMPTY_VESSEL_INFO",
+  // The draft is the provider's, so a Vessel ↔ Units switch keeps it (no local useState draft here).
+  "updateDraft({ form:",
+  "updateDraft({ texts:",
+  "draft.dirty",
+  "onClick={resetDraft}",
+  "VESSEL_MEASUREMENT_FIELDS",
   "parseMeasurement",
   "Save vessel",
   "label: \"Vessel name\"",
@@ -2009,6 +2076,32 @@ if (vesselSection.includes("active={selected}")) {
 if (vesselSection.includes("RadioGroup")) {
   fail(
     "SetupVesselSection.tsx must not carry a RadioGroup — the sub-page strip is the tab pattern and the fields are Inputs",
+  );
+}
+// The draft lives in `VesselProvider`, not in the section: the module unmounts the editor when it
+// swaps `Vessel` for `Units`, so a section-held draft (and its "Unsaved changes." hint) died with
+// it.  The provider seeds a clean draft from the record, marks an edit dirty, and re-seeds the
+// draft from the row Rust stored after a save.
+const vesselModule = read(path.join(REPO_ROOT, "src", "vessel.tsx"));
+for (const needle of [
+  "EMPTY_VESSEL_INFO",
+  "interface VesselDraft",
+  "draft: VesselDraft;",
+  "updateDraft: (patch: VesselDraftPatch) => void;",
+  "resetDraft: () => void;",
+  "function seededDraft(",
+  "form: patch.form ?? current.form,",
+  "texts: patch.texts ?? current.texts,",
+  "current.dirty ? current : seededDraft(vessel)",
+  "setDraft(seededDraft(outcome.value));",
+]) {
+  if (!vesselModule.includes(needle)) {
+    fail(`src/vessel.tsx must keep the vessel draft in the provider (${needle})`);
+  }
+}
+if (vesselSection.includes("useState<VesselInfo>") || vesselSection.includes("useState<Record<")) {
+  fail(
+    "SetupVesselSection.tsx must not hold the draft itself — `draft` / `updateDraft` from useVessel() is what survives a Vessel ↔ Units switch",
   );
 }
 // The two-column field grid (1/3 label, 2/3 control) is layout only and token-driven.
@@ -2196,7 +2289,7 @@ console.log(
     "theme selector preview buttons below the four-tab strip (hairline + light padding; Day quiet light face #dbe4ee / --tab-border rim / bold green ink, Dusk dark slate / blue rim / bold white ink, Night dark charcoal / charcoal rim ≥3:1 edge / bold white ink; rest = crisp 1px rim, hover = halo ring + glow (--scheme-<tone>-halo/glow, ≥3:1 on the card and on the dark faces), selected = active fill + ink frame (border + inset ring), never a rim-colour ring; special case: Dusk / Night flip the app theme, so their settled frame only shows inside their own theme, and Day mode rests the unselected Dusk / Night tiles on --surface-card in --text-dim ink with only their dark-blue / charcoal rim and a matching halo); " +
     "Features & Symbols wired (fairway highlight, boundaries, restricted areas, notes, cables, pipelines, Base utilities, text groups, boundary / point-symbol toggles); " +
     "Tides & Currents stub wired under Hydro & Met (no data source configured); " +
-    "Vessel & Resources = 2 views (Vessel | Units): Vessel = the V003+V010 record on 3 sub-pages (Identity & Compliance, Dimensions & Clearance, Propulsion & Hydrostatics) behind the setup-drawer__tab pattern with 1/3–2/3 field rows and the teal --tab-active-bg/--tab-active-fg selected tile, edited through VesselProvider (Settings → Vessel is a pointer pane); " +
+    "Vessel & Resources = 2 views (Vessel | Units): Vessel = the V003+V010 record on 3 sub-pages (Identity & Compliance, Dimensions & Clearance, Propulsion & Hydrostatics) at the child tab level (setup-drawer__subtabs hairline + recessed --surface-sunken / --accent-bright selected tile, 1/3–2/3 field rows), draft kept in VesselProvider across a Vessel ↔ Units switch, edited through VesselProvider (Settings → Vessel is a pointer pane); the setup-drawer handle docks to the panel edge while the drawer is open; " +
     "Units wired as the single Units surface under Vessel & Resources (active units + the eleven saved-for-future-readouts controls: 9 Toggle rows, 2 Combobox selects); " +
     "actions-first Catalog & Overlays with chart properties behind the info disclosure; " +
     "compact toggle rows (info popovers, no inline descriptions); " +

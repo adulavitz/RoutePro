@@ -3457,3 +3457,36 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run (owed):** the live `npm run tauri:dev` visual pass — the Vessel & Resources strip, the
   three sub-pages, the teal selected tile, the 1/3–2/3 rows and the `ⓘ` panel inside the 320 px
   drawer, plus a save round-trip against a real database — and `npm run tauri build`.
+## What Works — Vessel & Resources Drawer Polish (2026-12-26, on `64a9d63`)
+
+- [x] **Child-level sub-page tabs** (`SetupVesselSection.tsx` + `App.css`): the child strip is
+      `.setup-drawer__subtabs` (own grid, `margin/padding-block-start: var(--space-2)`,
+      `border-top: 1px solid var(--border-subtle)`), its buttons wear
+      `.setup-drawer__tab setup-drawer__subtab`, and the **selected child** is the recessed
+      `--surface-sunken` tile with `--tab-border` rim, `--accent-bright` semibold copy and
+      `inset 0 -2px 0 0 var(--accent-bright)` — visibly different from the parent's filled teal tile,
+      tokens only, no `[data-theme]` branch.
+- [x] **Docked handle** (`SetupDrawer.tsx` + `App.css`): the `⋮` handle gains
+      `.setup-drawer__handle--w-rail` / `-rail-expanded` / `-section` (`left: 56 / 224 / 320px`,
+      mirroring the open widths) while the drawer is open, with `left` in its transition list;
+      `drawerWidth` is computed once and shared by the panel and the handle.  Click / drag behaviour
+      is unchanged and the closed handle still sits on the map's left edge.
+- [x] **Draft in the provider** (`src/vessel.tsx`, `src/types.ts`, `SetupVesselSection.tsx`):
+      `VesselDraft` (`form` + `texts` + `dirty`) with `updateDraft` / `resetDraft`;
+      `VESSEL_MEASUREMENT_FIELDS` / `VesselMeasurementField` live in `types.ts`; a clean draft
+      follows the stored record, a dirty one is untouched by a reload, a successful save re-seeds it
+      from the stored row, and a **Discard** button resets it.  The section holds no draft state, so
+      a `Vessel` ↔ `Units` switch keeps every keystroke and the "Unsaved changes." hint.
+- [x] **Gate** (`check:telemetry`): subtab strip + selected-child declarations, token-only and
+      no-theme-branch checks, `--accent-bright` on `--surface-sunken` ≥ 4.5:1 in both theme blocks,
+      the three handle offsets + the hoisted `drawerWidth`, the provider draft API and a negative
+      that the section declares no `useState<VesselInfo>` / `useState<Record<…>>`.  Tamper-tested
+      (a changed hairline and a raw hex both fail; restored passes).
+- **Verified gates (2026-12-26):** `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 6
+  sections; `check:telemetry` OK; `check:menu` 608; `check:view` 436; `check:display` 385;
+  `check:palette` / `check:catalog` / `check:symbols` OK; `npm run build` exit 0 (CSS 122,982 B,
+  JS 1,652,102 B); `git diff --check` clean.  No Rust change — `cargo test --lib` stands at
+  271 passed / 0 failed / 2 ignored from `64a9d63`.
+- **Not run (owed):** the live `npm run tauri:dev` visual pass (hairline + recessed selected child,
+  the docked handle in rail / expanded / module states, a Vessel → Units → Vessel draft round-trip,
+  Discard) and `npm run tauri build`.

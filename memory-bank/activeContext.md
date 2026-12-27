@@ -1,6 +1,22 @@
 # Active Context
 
 ## Current Focus
+- **HEAD — Vessel & Resources drawer polish (child tabs, docked handle, provider draft) (2026-12-26).**
+  The Vessel sub-pages moved to a **child tab level**: `.setup-drawer__subtabs` (hairline
+  `--border-subtle`, `margin/padding-block-start: var(--space-2)`) and `.ui-btn.setup-drawer__subtab`
+  selected state = recessed `--surface-sunken` tile, `--tab-border` rim, `--accent-bright` semibold
+  copy + 2 px bottom accent (8.66:1 dark / 5.28:1 light; no new token).  The `⋮` handle now docks to
+  the panel's outer edge while the drawer is open (`--w-rail/-expanded/-section` → `left: 56/224/320px`,
+  `drawerWidth` computed once) so it never crosses the label column; click/drag unchanged.  The
+  unsaved draft moved into `VesselProvider` (`VesselDraft` = `form` + `texts` + `dirty`,
+  `updateDraft` / `resetDraft`, `VESSEL_MEASUREMENT_FIELDS` in `types.ts`), surviving a `Vessel` ↔
+  `Units` switch, with a **Discard** action and the "Unsaved changes." hint reading `draft.dirty`.
+  Gates: `tsc` 0, `check:tokens` 210/4, `check:settings` 6, `check:telemetry` OK (new tamper-tested
+  block), `check:menu` 608, `check:view` 436, `check:display` 385, `check:palette` / `check:catalog`
+  / `check:symbols` OK, `npm run build` exit 0 (CSS 122,982 B, JS 1,652,102 B), `git diff --check`
+  clean; no Rust change (271 passed / 0 failed / 2 ignored from `64a9d63`).  `src-tauri/Cargo.toml`
+  untouched, excluded from the commit.  Owed: live `npm run tauri:dev` visual pass + `npm run tauri
+  build`.
 - **HEAD — Vessel record moved into the drawer's Vessel & Resources module (V010) (2026-12-26).**
   `Vessel & Resources` is now a two-view strip (`Vessel` | `Units`, the Charts tabs' teal
   `.setup-drawer__tab` pattern) and **Vessel** (`SetupVesselSection.tsx`, new) edits the record on

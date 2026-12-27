@@ -33,7 +33,11 @@ import {
 
 import { safeInvokeDetailed, safeListen, type DetailedInvoke } from "./ipc";
 import { logError, logWarn } from "./logging";
-import type { VesselInfo } from "./types";
+import {
+  EMPTY_VESSEL_INFO,
+  type VesselInfo,
+  type VesselMeasurementField,
+} from "./types";
 
 /**
  * Broadcast by Rust after a successful save (`save_vessel_info`) — the contract `settings:changed`
@@ -80,6 +84,68 @@ export interface VesselContextValue {
   save: (next: VesselInfo) => Promise<DetailedInvoke<VesselInfo | null>>;
   /** Dismisses a read error once the operator has seen it. */
   dismissError: () => void;
+  /** The unsaved draft the editor is showing — it outlives the editor, so a view switch keeps it. */
+  draft: VesselDraft;
+  /** Applies an edited record and/or measurement text to the draft and marks it dirty. */
+  updateDraft: (patch: VesselDraftPatch) => void;
+  /** Drops the draft back to the stored record (clean) without saving anything. */
+  resetDraft: () => void;
+}
+
+/** One draft edit: a whole record (the editor spreads the field it changed) or the text boxes. */
+export interface VesselDraftPatch {
+  form?: VesselInfo;
+  texts?: Record<VesselMeasurementField, string>;
+}
+
+/**
+ * The unsaved draft of the record: what the editor is showing right now.
+ *
+ * It lives in the provider — not in `SetupVesselSection` — because the `Vessel & Resources` module
+ * swaps its two views (`Vessel` | `Units`) inside the provider, which unmounts the editor: a draft
+ * held by the section died with it, so a glance at the units and back silently discarded the
+ * keystrokes (and took the "Unsaved changes." hint with them).  `texts` holds the measurement
+ * boxes' own text, because a half-typed number (`1.5.`) is not yet a value the record could store
+ * and losing that keystroke on a view switch is the same defect one field smaller.
+ */
+export interface VesselDraft {
+  /** The record as edited; a measurement holds the last value that parsed (or `null`). */
+  form: VesselInfo;
+  /** The measurement boxes' text, keyed by measurement field. */
+  texts: Record<VesselMeasurementField, string>;
+  /** True once the operator has changed the draft since it last matched the stored record. */
+  dirty: boolean;
+}
+
+/** The text a measurement box shows: the number, or a blank box for "not recorded". */
+function measurementText(value: number | null): string {
+  return value === null ? "" : String(value);
+}
+
+/** The measurement boxes' text for one record — written out so a missing field is a type error. */
+function draftTexts(record: VesselInfo): Record<VesselMeasurementField, string> {
+  return {
+    gross_tonnage: measurementText(record.gross_tonnage),
+    net_tonnage: measurementText(record.net_tonnage),
+    gross_registered_tonnage: measurementText(record.gross_registered_tonnage),
+    deadweight_tonnage: measurementText(record.deadweight_tonnage),
+    length_overall_m: measurementText(record.length_overall_m),
+    length_between_perpendiculars_m: measurementText(record.length_between_perpendiculars_m),
+    breadth_m: measurementText(record.breadth_m),
+    deep_draft_m: measurementText(record.deep_draft_m),
+    height_m: measurementText(record.height_m),
+    daily_generator_consumption_l: measurementText(record.daily_generator_consumption_l),
+    block_coefficient: measurementText(record.block_coefficient),
+    block_coefficient_reference_draft_m: measurementText(
+      record.block_coefficient_reference_draft_m,
+    ),
+  };
+}
+
+/** A clean draft seeded from the stored record (or the blank shape when none is recorded). */
+function seededDraft(record: VesselInfo | null): VesselDraft {
+  const form = record ?? EMPTY_VESSEL_INFO;
+  return { form, texts: draftTexts(form), dirty: false };
 }
 
 const VesselContext = createContext<VesselContextValue | null>(null);
@@ -89,6 +155,7 @@ export function VesselProvider({ children }: { children: ReactNode }) {
   const [vessel, setVessel] = useState<VesselInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<VesselDraft>(() => seededDraft(null));
 
   useEffect(() => {
     let disposed = false;
@@ -133,16 +200,35 @@ export function VesselProvider({ children }: { children: ReactNode }) {
     const outcome = await saveVesselInfo(next);
     if (outcome.value) {
       setVessel(outcome.value);
+      // The save answered with the row Rust stored, so the draft is clean again — and it now shows
+      // what is actually in the database, not what the form hoped it wrote.
+      setDraft(seededDraft(outcome.value));
       setError(null);
     }
     return outcome;
   }, []);
 
+  // A clean draft follows the record: the first read and a `vessel:changed` from another window
+  // both re-seed it.  A dirty draft is left alone, so a reload cannot erase a keystroke.
+  useEffect(() => {
+    setDraft((current) => (current.dirty ? current : seededDraft(vessel)));
+  }, [vessel]);
+
+  const updateDraft = useCallback((patch: VesselDraftPatch) => {
+    setDraft((current) => ({
+      form: patch.form ?? current.form,
+      texts: patch.texts ?? current.texts,
+      dirty: true,
+    }));
+  }, []);
+
+  const resetDraft = useCallback(() => setDraft(seededDraft(vessel)), [vessel]);
+
   const dismissError = useCallback(() => setError(null), []);
 
   const value = useMemo<VesselContextValue>(
-    () => ({ vessel, loading, error, save, dismissError }),
-    [vessel, loading, error, save, dismissError],
+    () => ({ vessel, loading, error, save, dismissError, draft, updateDraft, resetDraft }),
+    [vessel, loading, error, save, dismissError, draft, updateDraft, resetDraft],
   );
 
   return <VesselContext.Provider value={value}>{children}</VesselContext.Provider>;

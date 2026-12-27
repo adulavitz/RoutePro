@@ -178,7 +178,7 @@
   cable / pipeline / Base-utility / sector-line switches, one hairline divider between the two
   halves; `Catalog & Overlays`: the archive actions first, then the active chart's record behind
   its `ⓘ` disclosure, the scale lock, the catalog staleness threshold and the automatic ENC
-  conversion switch, then the overlay rows), `Vessel & Resources` carries two views — `Vessel` (the vessel record: Identity & Compliance, Dimensions & Clearance, Propulsion & Hydrostatics, on a top navigation row in the tabs' pattern) and `Units`, the **Units** surface
+  conversion switch, then the overlay rows), `Vessel & Resources` carries two views — `Vessel` (the vessel record: Identity & Compliance, Dimensions & Clearance, Propulsion & Hydrostatics, on a top navigation row at the **child** level — a `--border-subtle` hairline, the recessed `--surface-sunken` / `--accent-bright` selected tile, and the unsaved draft kept in `VesselProvider` across a `Vessel` ↔ `Units` switch) and `Units`, the **Units** surface
   (the active chart units as compact `Toggle` rows — a three-or-more-option vocabulary is a
   `Combobox` select — and the eleven "Saved for future readouts" preferences as interactive
   controls — `units_height`, `units_temperature`, `units_pressure`, `units_fuel`, `date_format`,

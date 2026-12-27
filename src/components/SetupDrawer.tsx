@@ -484,6 +484,12 @@ export function SetupDrawer({
   }
 
   const handleLabel = open ? "Close chart setup" : "Open chart setup";
+  const drawerWidth = drawerWidthFor(state.level, state.railMode);
+  // Open, the handle docks to the panel's outer edge (`.setup-drawer__handle--w-*`), so the 72 px
+  // tab never lands over the body's label column; closed, it sits on the map's left edge.
+  const handleClass = `context-grip context-grip--left setup-drawer__handle${
+    open ? ` setup-drawer__handle--w-${drawerWidth}` : ""
+  }`;
 
   let chartsTabBody: ReactNode;
   if (state.tab === "depths") {
@@ -704,7 +710,7 @@ export function SetupDrawer({
       <Button
         id={HANDLE_ID}
         variant="ghost"
-        className="context-grip context-grip--left setup-drawer__handle"
+        className={handleClass}
         aria-label={handleLabel}
         aria-expanded={open}
         aria-controls={PANEL_ID}
@@ -725,7 +731,7 @@ export function SetupDrawer({
         showGrip={false}
         open={open}
         onOpenChange={(next) => dispatch({ type: next ? "OPEN_RAIL" : "CLOSE" })}
-        width={drawerWidthFor(state.level, state.railMode)}
+        width={drawerWidth}
         title={activeModule ? activeModule.label : "Chart setup"}
         kicker={drawerKicker(activeModule, activeTab, activeResourceTab)}
         header={state.level === "module" ? undefined : railHeader}

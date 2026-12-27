@@ -438,6 +438,32 @@ export const EMPTY_VESSEL_INFO: VesselInfo = {
   updated_epoch_secs: 0,
 };
 
+/**
+ * The vessel record's measurement fields — every field whose absence is "not recorded".
+ *
+ * One list for the two consumers that must agree about it: the draft kept in `src/vessel.tsx`
+ * (one text box per field, so a half-typed number survives a view switch) and the editor
+ * (`SetupVesselSection.tsx`, which parses every box before a save).  A measurement added to
+ * `VesselInfo` without joining this list is a compile error at both sites, because the draft's
+ * text map is a `Record<VesselMeasurementField, string>`.
+ */
+export const VESSEL_MEASUREMENT_FIELDS = [
+  "gross_tonnage",
+  "net_tonnage",
+  "gross_registered_tonnage",
+  "deadweight_tonnage",
+  "length_overall_m",
+  "length_between_perpendiculars_m",
+  "breadth_m",
+  "deep_draft_m",
+  "height_m",
+  "daily_generator_consumption_l",
+  "block_coefficient",
+  "block_coefficient_reference_draft_m",
+] as const;
+
+export type VesselMeasurementField = (typeof VESSEL_MEASUREMENT_FIELDS)[number];
+
 /* ---------------------------------------------------------------- reports -- */
 
 /**
