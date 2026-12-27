@@ -3490,3 +3490,46 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
 - **Not run (owed):** the live `npm run tauri:dev` visual pass (hairline + recessed selected child,
   the docked handle in rail / expanded / module states, a Vessel → Units → Vessel draft round-trip,
   Discard) and `npm run tauri build`.
+
+## What Works — Measurement Tools Slice 1 (2026-12-26)
+
+- [x] **Pure measurement module** (`src/chartMeasure.ts`): spherical haversine
+      (`EARTH_MEAN_RADIUS_M = 6371008.8`), initial TRUE bearing (`wrapBearingDeg`,
+      `formatBearingTrue` rounding-before-wrap → `000.0°T`), `units_distance` formatting
+      (`formatMeasureDistance`, fixed 3 decimals nm/km reusing `METRES_PER_NAUTICAL_MILE`), leg and
+      cumulative totals, deterministic `buildMeasurement`, the pure reducer (`start` / `pointer` /
+      `click` / `finish` / `cancel` / `clear`; idle → armed → previewing; R&B auto-finish;
+      polyline append + finish; 0.5 m duplicate-click guard; cancel ladder; clear exits to idle),
+      `draftReadout` / `measurementTagText` / `labelAnchor` (last-leg midpoint), the GeoJSON
+      FeatureCollection builder and `MEASUREMENT_SOURCE_ID = "routepro-measure"`.
+- [x] **MapLibre overlay adapter** (`src/chartMeasureOverlay.ts`): one source + five layers painted
+      from existing tokens (`--chart-text`, `haloFor` casing, `--chart-hud-surface`; zero new
+      tokens), idempotent install, `style.load` re-install with fresh palette + data re-push,
+      rAF-coalesced preview/tag updates, tag projection + frame clamping via CSS custom properties,
+      `maplibregl-crosshair`, `doubleClickZoom` disabled while a tool is active, 300 ms finish
+      guard, left-drag pan suppression, `Escape` ladder with `.ui-modal-backdrop` /
+      `.ui-context-menu` / `.ui-popover` / `.context-drawer--open` precedence and `defaultPrevented`
+      respect, `Enter` finishes a polyline.
+- [x] **Tools submenu** (`src/contextMenu/chartMenu.ts`, `src/chartContextMenu.ts`): `tools` group
+      (350) with the one-level `Measurement` submenu — `Range & Bearing Line`, `Polyline Measure`,
+      `Clear measurement` (disabled with `No measurement to clear.` until a draft or completed row
+      exists); `ChartMenuData.measure` + `ChartMenuActions.startMeasure` / `clearMeasurements`.
+- [x] **ChartView + CSS** (`src/components/ChartView.tsx`, `src/App.css`): overlay controller
+      created beside the map (disposed before `map.remove`), `onClick` skips inspection via
+      `isConsumingClicks()`, `chart-measure` tag layer (live draft tag + completed tags),
+      `.chart-measure*` rules reuse the HUD token trio, `pointer-events: none`, tabular-nums, fixed
+      `ch` slots, hidden until positioned.
+- [x] **Display-plan isolation** (`src/chartDisplayApply.ts`): `readAppliedDisplay` filters
+      `MEASUREMENT_SOURCE_ID` out of the measured `sourceIds`; the plan and its source list are
+      untouched.
+- [x] **Gates**: `check:telemetry` (math / reducer / GeoJSON / purity / CSS / wiring),
+      `check:menu` (group parser + submenu needles + ChartView wiring, 635 checks),
+      `check:display` (`chartMeasure.ts` purity + `MEASUREMENT_SOURCE_ID`).
+- **Verified gates (2026-12-26):** `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 6
+  sections; `check:telemetry` OK; `check:menu` 635; `check:view` 436; `check:display` 385;
+  `check:palette` / `check:catalog` / `check:symbols` OK; `npm run build` exit 0 (190 modules,
+  CSS 124.26 kB, JS 1,666.16 kB); `git diff --check` clean.  No Rust change — `cargo test --lib`
+  stands at 271 passed / 0 failed / 2 ignored.
+- **Not run (owed):** live `npm run tauri:dev` visual pass (Day / Dusk / Night measurement palette,
+  crosshair, double-click zoom suppression, Escape precedence over drawer / modal / menu, pan and
+  right-drag) and `npm run tauri build`.

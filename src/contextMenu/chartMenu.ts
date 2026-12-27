@@ -6,7 +6,8 @@
  * app-specific conditional lives in the renderer.
  *
  * Groups: `edit` (the provider's baseline Edit table) → `chart.view` (200) → `chart.clipboard`
- * (300) → `inspect` (900, reserved — the `Properties` command).
+ * (300) → `tools` (350 — the one-level Measurement submenu, the first real submenu consumer) →
+ * `inspect` (900, reserved — the `Properties` command).
  */
 import {
   propertiesItem,
@@ -123,6 +124,44 @@ const CHART_CLIPBOARD_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = 
   },
 ];
 
+const CHART_TOOL_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = [
+  {
+    // The one-level `Measurement` submenu: the first real consumer of the core's submenu support.
+    id: "tools.measure",
+    group: "tools",
+    priority: 10,
+    label: "Measurement",
+    submenu: [
+      {
+        id: "tools.measure.range-bearing",
+        group: "tools",
+        priority: 10,
+        label: "Range & Bearing Line",
+        execute: (ctx) => chartDataOf(ctx)?.actions.startMeasure("range_bearing"),
+      },
+      {
+        id: "tools.measure.polyline",
+        group: "tools",
+        priority: 20,
+        label: "Polyline Measure",
+        execute: (ctx) => chartDataOf(ctx)?.actions.startMeasure("polyline"),
+      },
+      {
+        id: "tools.measure.clear",
+        group: "tools",
+        priority: 30,
+        label: "Clear measurement",
+        disabled: (ctx) => {
+          const measure = chartDataOf(ctx)?.measure;
+          return !measure || (!measure.hasDraft && measure.completed.length === 0);
+        },
+        disabledReason: () => "No measurement to clear.",
+        execute: (ctx) => chartDataOf(ctx)?.actions.clearMeasurements(),
+      },
+    ],
+  },
+];
+
 /**
  * The reserved `Properties` command: visible (disabled with a reason) on the chart with nothing
  * eligible under the pointer, enabled when the hit returned rows — it opens the existing
@@ -152,6 +191,7 @@ export const ROUTE_PRO_CONTEXT_MENU_TABLE: ContextMenuTable<RouteProMenuData> = 
   groups: [
     { id: "chart.view", priority: 200, when: isChart },
     { id: "chart.clipboard", priority: 300, when: isChart },
+    { id: "tools", priority: 350, when: isChart },
   ],
-  items: [...CHART_VIEW_ITEMS, ...CHART_CLIPBOARD_ITEMS, CHART_PROPERTIES],
+  items: [...CHART_VIEW_ITEMS, ...CHART_CLIPBOARD_ITEMS, ...CHART_TOOL_ITEMS, CHART_PROPERTIES],
 };

@@ -1893,7 +1893,7 @@ expect(
 
 /* 6 — Static purity and wiring ------------------------------------------------ */
 
-const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts", "src/chartMltBackdrop.ts", "src/chartComposite.ts", "src/chartPreset.ts"];
+const pureFiles = ["src/chartViewState.ts", "src/chartDisplayPlan.ts", "src/chartMltBackdrop.ts", "src/chartComposite.ts", "src/chartPreset.ts", "src/chartMeasure.ts"];
 const forbiddenPure = [
   /from "maplibre-gl"/,
   /\bdocument\./,
@@ -1995,6 +1995,7 @@ for (const needle of [
   "overlayVisibilityFromMap(map, sources)",
   "overlayVisibility: overlayVisibilityKey(plan.overlays),",
   "tracked.overlayVisibility === overlayVisibility",
+  "MEASUREMENT_SOURCE_ID",
 ]) {
   if (!applyTs.includes(needle)) fail(`chartDisplayApply.ts must own the map mutation (${needle})`);
 }

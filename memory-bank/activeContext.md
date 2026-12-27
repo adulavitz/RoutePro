@@ -1,6 +1,43 @@
 # Active Context
 
 ## Current Focus
+- **HEAD — Measurement tools (Slice 1): Tools submenu, Range & Bearing Line and Polyline (2026-12-26).**
+  New pure `src/chartMeasure.ts` (spherical haversine on mean radius 6 371 008.8 m, initial TRUE
+  bearing wrapped `000.0–359.9°T`, leg/cumulative totals, `units_distance` nm/km readouts at fixed
+  3 decimals, deterministic `m-N` ids, the idle → armed → previewing state machine with R&B
+  auto-finish and polyline append/finish/cancel/clear, GeoJSON FeatureCollection builder, last-leg
+  midpoint `labelAnchor`, readout strings) and the MapLibre adapter/controller
+  `src/chartMeasureOverlay.ts` (source `routepro-measure` + five layers `measure-line-casing` /
+  `measure-line` / `measure-line-preview` / `measure-vertex` / `measure-cursor` painted from the
+  scheme's `--chart-text` + `haloFor(palette)` casing + `--chart-hud-surface` discs, zero new
+  tokens). The overlay is chrome outside `DisplayPlan`; `readAppliedDisplay` filters
+  `MEASUREMENT_SOURCE_ID` out of the measured source list (no false reconcile), `style.load`
+  re-installs layers with the fresh palette and re-pushes the GeoJSON, brightness never dims it.
+  Interaction: crosshair via MapLibre's `maplibregl-crosshair` class, `doubleClickZoom` disabled
+  while a tool is active, 300 ms trailing-click guard after a finish, pan-drag click suppression,
+  `Escape` ladder previewing → armed → idle with modal/menu/popover/drawer precedence, `Enter`
+  finishes a polyline, right-click menu stays available and right-drag rotation untouched,
+  click-to-inspect pauses while measuring and resumes on idle. First real consumer of the context
+  menu's one-level submenu: `src/contextMenu/chartMenu.ts` gains the `tools` group (350) and the
+  `Measurement` row with `Range & Bearing Line`, `Polyline Measure` and `Clear measurement`
+  (disabled with reason until a draft/completed row exists); `ChartMenuData` carries the
+  `MeasureSummary`. `ChartView.tsx` mounts the overlay beside the map, skips `readInspectResult`
+  through `isConsumingClicks()`, and renders the `chart-measure` tag layer (live draft tag written
+  imperatively through refs; completed tags from the discrete summary state); `App.css` adds the
+  token-only `.chart-measure*` rules (HUD token trio, `pointer-events: none`, tabular-nums, fixed
+  `ch` slots, hidden until positioned). Gates: `check:telemetry` adds the pure-math / reducer /
+  GeoJSON / CSS / wiring checks and the `chartMeasure.ts` purity scan; `check:menu` parses the
+  `tools` group and pins the submenu/wiring (**635** checks, single `queryRenderedFeatures` kept);
+  `check:display` adds `src/chartMeasure.ts` to `pureFiles` and pins `MEASUREMENT_SOURCE_ID`.
+  Verification: `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 6 sections;
+  `check:telemetry` OK; `check:menu` 635; `check:view` 436; `check:display` 385; `check:palette` /
+  `check:catalog` / `check:symbols` OK; `npm run build` exit 0 (190 modules, CSS 124.26 kB, JS
+  1,666.16 kB); `git diff --check` clean. No Rust change (`cargo test --lib` stays 271 passed /
+  0 failed / 2 ignored); `src-tauri/Cargo.toml` untouched and excluded from the commit. Owed: live
+  `npm run tauri:dev` visual pass (Day / Dusk / Night, cursor, double-click suppression, Escape
+  precedence, pan / right-drag) + `npm run tauri build`. Slice 2/3 lookahead noted: `--success` /
+  dimmed LED status pills, `vrm_ebl_max_count` in the Settings window defaulting to 2, newest-first
+  eviction on cap lowering, floating draggable readout modals.
 - **HEAD — Vessel & Resources drawer polish (child tabs, docked handle, provider draft) (2026-12-26).**
   The Vessel sub-pages moved to a **child tab level**: `.setup-drawer__subtabs` (hairline
   `--border-subtle`, `margin/padding-block-start: var(--space-2)`) and `.ui-btn.setup-drawer__subtab`

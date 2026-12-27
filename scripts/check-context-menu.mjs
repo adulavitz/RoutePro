@@ -634,10 +634,24 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     'disabledReason: "No feature under the pointer"',
     'id: "chart.view"',
     'id: "chart.clipboard"',
+    'id: "tools"',
+    'id: "tools.measure"',
+    'label: "Measurement"',
+    "submenu:",
+    '"Range & Bearing Line"',
+    '"Polyline Measure"',
+    '"Clear measurement"',
+    'disabledReason: () => "No measurement to clear."',
+    'startMeasure("range_bearing")',
+    'startMeasure("polyline")',
+    "clearMeasurements()",
   ]) {
     expect(table.includes(needle), `src/contextMenu/chartMenu.ts must provide ${needle}`);
   }
-  const declaredGroups = new Set([...table.matchAll(/id: "(chart\.[a-z]+)"/g)].map((m) => m[1]));
+  const declaredGroups = new Set([
+    ...[...table.matchAll(/id: "(chart\.[a-z]+)"/g)].map((m) => m[1]),
+    ...[...table.matchAll(/\{\s*id: "([a-z][a-z.]*)",\s*priority:/g)].map((m) => m[1]),
+  ]);
   const itemGroups = [...table.matchAll(/group: "([a-z.]+)"/g)].map((m) => m[1]);
   for (const group of itemGroups) {
     expect(
@@ -672,6 +686,14 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     "archiveId: statusRef.current.active",
     "useContextMenu<RouteProMenuData>",
     "chartMenuDataFromHit(",
+    "createMeasureOverlay(",
+    "measureOverlayRef",
+    "chart-measure",
+    "startMeasure: (tool)",
+    "clearMeasurements",
+    "isConsumingClicks()",
+    "measurementTagText(",
+    "measure: measureOverlayRef.current?.getSummary() ?? EMPTY_MEASURE_SUMMARY",
   ]) {
     expect(chartView.includes(needle), `ChartView.tsx must wire the context menu (${needle})`);
   }

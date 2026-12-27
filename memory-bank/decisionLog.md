@@ -4763,3 +4763,50 @@
 - **Not re-run:** the live `npm run tauri:dev` visual pass (the hairline and recessed selected child,
   the docked handle in rail / expanded / module states, a Vessel → Units → Vessel draft round-trip
   and a Discard) and `npm run tauri build` — both remain owed.
+
+## [2026-12-26] Measurement Tools (Slice 1) — Tools Submenu, Range & Bearing Line and Polyline
+
+- **Decision (pure vs adapter split):** `src/chartMeasure.ts` holds every number and the state
+  machine (spherical haversine on the mean Earth radius 6 371 008.8 m, initial TRUE bearing wrapped
+  and formatted `000.0°T` with rounding before the wrap, `units_distance` nm/km readouts at fixed
+  3 decimals, deterministic `m-N` ids, the idle → armed → previewing reducer with R&B auto-finish,
+  polyline append/finish, 0.5 m duplicate-click guard, cancel ladder and clear, the readout strings,
+  `labelAnchor` = last-leg midpoint, and the GeoJSON FeatureCollection).  `src/chartMeasureOverlay.ts`
+  is the only measurement file that imports MapLibre: it installs the `routepro-measure` source and
+  five layers imperatively, paints them from existing tokens, and owns all pointer/keyboard
+  listeners.  Four new tokens were avoided on purpose: `--chart-text` ink, `haloFor(palette)` as the
+  wide casing (white in Day, dark in Dusk/Night) and `--chart-hud-surface` for the vertex discs —
+  the same measured trio the HUD capsule already ships.
+- **Decision (overlay outside the display plan):** a measurement is chart-surface chrome, not S-52
+  content.  Keeping it out of `buildChartStyle`/`DisplayPlan` means no style rebuild per click, the
+  brightness dimmer never touches the measurement layers, and `readAppliedDisplay` filters
+  `MEASUREMENT_SOURCE_ID` out of its measured source list — otherwise every read would look like
+  permanent drift and trigger a false `reconcile` rebuild.  `style.load` re-installs the layers with
+  the fresh scheme palette and re-pushes the current GeoJSON, because `setStyle` wipes every
+  imperatively added source and layer; the layer specs are only rebuilt when a layer is missing, so
+  a pointer frame does not re-read 22 CSS tokens.
+- **Decision (interaction):** one-level `Measurement` submenu under the new `tools` group (350) —
+  the first real consumer of the core's submenu machinery, with zero core changes.  A finished tool
+  stays armed for repeat measurements with a 300 ms trailing-click guard; `Escape` steps previewing
+  → armed → idle and is claimed only when no modal, menu, popover or open setup drawer owns it;
+  `Enter` finishes a polyline; `doubleClickZoom` is disabled while any tool is active; the crosshair
+  is MapLibre's own `maplibregl-crosshair` class; left drag pans without dropping a vertex; right
+  drag still rotates and the right-click menu stays available; click-to-inspect pauses while a tool
+  consumes clicks and resumes on idle; `Clear measurement` empties the draft and every completed
+  measurement and exits to idle.  Completed measurements are session-only (no persistence).
+- **Rationale:** the Range & Bearing and Polyline tools need per-click geometry updates at pointer
+  rate; routing them through the display plan would rebuild the style and drop the tile cache on
+  every vertex.  An imperative GeoJSON overlay with a one-line exclusion in `readAppliedDisplay`
+  gives the same click-to-measure feel as the HUD while keeping the plan's invariants and the single
+  `queryRenderedFeatures` call in `ChartView.tsx` intact.
+- **Verification:** `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 6 sections;
+  `check:telemetry` OK (geodesic, bearing wrap, formatting, reducer matrix, GeoJSON, purity, CSS
+  token-only/slots/visibility, overlay and ChartView wiring); `check:menu` 635 (tools group + submenu
+  needles, single query preserved); `check:view` 436; `check:display` 385 (`chartMeasure.ts` added
+  to the pure set, `MEASUREMENT_SOURCE_ID` exclusion pinned); `check:palette` / `check:catalog` /
+  `check:symbols` OK; `npm run build` exit 0 (190 modules, CSS 124.26 kB, JS 1,666.16 kB);
+  `git diff --check` clean.  No Rust change (`cargo test --lib` stays 271 passed / 0 failed /
+  2 ignored); `src-tauri/Cargo.toml` untouched and excluded from the commit.
+- **Not re-run:** the live `npm run tauri:dev` visual pass (Day / Dusk / Night measurement palette,
+  crosshair, double-click zoom suppression, Escape precedence over drawer / modal / menu, pan and
+  right-drag) and `npm run tauri build` — both remain owed.

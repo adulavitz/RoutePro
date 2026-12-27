@@ -109,6 +109,12 @@ import { decideMltBackdrop, describeMltBackdrop } from "../chartMltBackdrop";
 import { attachChartFlashTrace } from "../chartFlashTrace";
 import { describeCompositedCells, selectCompositedCells } from "../chartComposite";
 import { chartMenuDataFromHit, type ChartMenuActions, type RouteProMenuData } from "../chartContextMenu";
+import {
+  EMPTY_MEASURE_SUMMARY,
+  measurementTagText,
+  type MeasureSummary,
+} from "../chartMeasure";
+import { createMeasureOverlay, type MeasureOverlay } from "../chartMeasureOverlay";
 import type { ChartPreset } from "../chartPreset";
 import { pickFile } from "../fileOps";
 import { logDebug, logError, logInfo, logWarn } from "../logging";
@@ -375,12 +381,15 @@ export function ChartView({
    * default) has to be read through a ref or it could never be turned on.
    */
   const overlayControlsRef = useRef(overlays);
+  /** The persisted distance unit, read by the once-created overlay controller through a ref. */
+  const unitsRef = useRef(units);
   useLayoutEffect(() => {
     displayRef.current = display;
     onDisplayChangeRef.current = onDisplayChange;
     statusRef.current = status;
     overlayControlsRef.current = overlays;
-  }, [display, onDisplayChange, status, overlays]);
+    unitsRef.current = units;
+  }, [display, onDisplayChange, status, overlays, units]);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [protocolReady, setProtocolReady] = useState(true);
@@ -410,6 +419,16 @@ export function ChartView({
   const contextMenu = useContextMenu<RouteProMenuData>();
   const contextMenuRef = useRef(contextMenu);
   const chartMenuActionsRef = useRef<ChartMenuActions | null>(null);
+  /** The Range & Bearing / Polyline tool controller (created beside the map, disposed with it). */
+  const measureOverlayRef = useRef<MeasureOverlay | null>(null);
+  /** The live draft readout tag (always mounted; the controller toggles `data-visible`). */
+  const draftTagRef = useRef<HTMLDivElement | null>(null);
+  const draftRangeRef = useRef<HTMLSpanElement | null>(null);
+  const draftBearingRef = useRef<HTMLSpanElement | null>(null);
+  const draftTotalRef = useRef<HTMLSpanElement | null>(null);
+  /** Completed readout tags by measurement id — the controller writes their coordinates. */
+  const completedTagRefs = useRef(new Map<string, HTMLDivElement>());
+  const [measureSummary, setMeasureSummary] = useState<MeasureSummary>(EMPTY_MEASURE_SUMMARY);
   useLayoutEffect(() => {
     contextMenuRef.current = contextMenu;
     chartMenuActionsRef.current = {
@@ -425,6 +444,13 @@ export function ChartView({
         // them rather than repopulating the inspector with stale features.
         if ((statusRef.current.active?.archive_id ?? null) !== archiveId) return;
         setInspect(result);
+      },
+      startMeasure: (tool) => {
+        setInspect(null);
+        measureOverlayRef.current?.start(tool);
+      },
+      clearMeasurements: () => {
+        measureOverlayRef.current?.clear();
       },
       notify: (reason) => postMessage(statusMessage("warning", reason)),
     };
@@ -730,6 +756,9 @@ export function ChartView({
       return result;
     };
     const onClick = (event: MapMouseEvent) => {
+      // While a measurement tool is active the left click belongs to the tool — the inspector
+      // pauses and resumes on idle (the overlay keeps its own `map.on("click")` placement).
+      if (measureOverlayRef.current?.isConsumingClicks()) return;
       setInspect(readInspectResult(event));
     };
     map.on("click", onClick);
@@ -795,6 +824,7 @@ export function ChartView({
           rows: result.rows,
           dropped: result.dropped,
           hasActiveChart: statusRef.current.active !== null,
+          measure: measureOverlayRef.current?.getSummary() ?? EMPTY_MEASURE_SUMMARY,
           actions,
         }),
       });
@@ -811,6 +841,27 @@ export function ChartView({
     map.on("mousedown", onMapMouseDown);
     map.on("mousemove", onMapMouseMove);
     map.on("contextmenu", onContextMenu);
+
+    // The measurement overlay (Range & Bearing / Polyline): an imperative MapLibre source + five
+    // layers outside the display plan, created after every chart listener so the existing
+    // click-to-inspect handler runs first and skips while a tool consumes clicks.  It reads the
+    // distance unit through a ref and the scheme palette through `readChartPalette()` so a
+    // `style.load` re-install always paints the scheme that is actually on screen.
+    measureOverlayRef.current = createMeasureOverlay({
+      map,
+      getUnit: () => unitsRef.current.distance,
+      getPalette: () => readChartPalette(),
+      getFrame: () => frameRef.current,
+      getDraftTag: () => {
+        const root = draftTagRef.current;
+        const range = draftRangeRef.current;
+        const bearing = draftBearingRef.current;
+        const total = draftTotalRef.current;
+        return root && range && bearing && total ? { root, range, bearing, total } : null;
+      },
+      getCompletedTag: (id) => completedTagRefs.current.get(id) ?? null,
+      onSummary: (summary) => setMeasureSummary(summary),
+    });
 
     logInfo("[chart] MapLibre map created");
     return () => {
@@ -830,10 +881,19 @@ export function ChartView({
       map.off("mousemove", onMapMouseMove);
       map.off("contextmenu", onContextMenu);
       clearMoveClose();
+      measureOverlayRef.current?.dispose();
+      measureOverlayRef.current = null;
       map.remove();
       mapRef.current = null;
     };
   }, []);
+
+  // A summary change (completed measurement added/removed) or a distance-unit change re-renders
+  // the tags: the overlay reads the unit through `unitsRef`, and this effect runs after React has
+  // committed the completed-tag elements so the controller can position them.
+  useEffect(() => {
+    measureOverlayRef.current?.refresh();
+  }, [measureSummary, units.distance]);
 
   const active: ChartArchiveInfo | null = status.active;
 
@@ -1395,6 +1455,49 @@ export function ChartView({
             <span className="chart-scale__seg" />
             <span className="chart-scale__seg" />
           </span>
+        </div>
+        {/* The measurement readout tags: a sibling of the MapLibre container, `pointer-events: none`,
+            `aria-hidden` telemetry like the HUD.  The live draft tag is always mounted and written
+            imperatively (text + `--chart-measure-x`/`-y`); completed tags are rendered from the
+            discrete summary state and positioned by the overlay controller on every camera move. */}
+        <div className="chart-measure" aria-hidden="true">
+          <div className="chart-measure__tag" ref={draftTagRef} data-visible="false">
+            <span className="chart-measure__field">
+              <span className="chart-measure__label">R</span>
+              <span
+                className="chart-measure__value chart-measure__value--range"
+                ref={draftRangeRef}
+              >
+                {TELEMETRY_PLACEHOLDER}
+              </span>
+            </span>
+            <span className="chart-measure__divider" aria-hidden="true" />
+            <span className="chart-measure__field">
+              <span className="chart-measure__label">B</span>
+              <span
+                className="chart-measure__value chart-measure__value--bearing"
+                ref={draftBearingRef}
+              >
+                {TELEMETRY_PLACEHOLDER}
+              </span>
+            </span>
+            <span className="chart-measure__value chart-measure__value--total" ref={draftTotalRef} />
+          </div>
+          {measureSummary.completed.map((measurement) => (
+            <div
+              key={measurement.id}
+              className="chart-measure__tag"
+              data-visible="true"
+              ref={(element) => {
+                if (element) completedTagRefs.current.set(measurement.id, element);
+                else completedTagRefs.current.delete(measurement.id);
+              }}
+            >
+              <span className="chart-measure__value">
+                {measurementTagText(measurement, units.distance)}
+              </span>
+            </div>
+          ))}
         </div>
         {/* The cursor capsule overlays the map without touching it: it is a sibling of the
             MapLibre container (React never reconciles against MapLibre's own DOM), centered

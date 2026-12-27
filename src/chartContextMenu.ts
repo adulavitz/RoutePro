@@ -4,6 +4,7 @@
  * builders are unit-tested through `npm run check:menu`.
  */
 import type { ChartInspectResult, ChartInspectRow } from "./chartInspect.ts";
+import type { MeasureSummary, MeasureTool } from "./chartMeasure.ts";
 import { formatLatitude, formatLongitude } from "./chartTelemetry.ts";
 
 /** What a chart menu command needs from the view (closures owned by `ChartView`). */
@@ -14,6 +15,10 @@ export interface ChartMenuActions {
   returnToChart(): void;
   openCatalog(): void;
   showProperties(result: ChartInspectResult, archiveId: string | null): void;
+  /** Arms a measurement tool (closes the inspector; click-to-inspect pauses until idle). */
+  startMeasure(tool: MeasureTool): void;
+  /** Empties the draft and every completed measurement and exits to idle. */
+  clearMeasurements(): void;
   /** Honest acknowledgement when a clipboard write is refused (a status message). */
   notify(reason: string): void;
 }
@@ -32,6 +37,8 @@ export interface ChartMenuData {
   readonly rows: ReadonlyArray<ChartInspectRow>;
   readonly dropped: number;
   readonly hasActiveChart: boolean;
+  /** The measurement tool state — drives the Tools submenu's Clear enablement. */
+  readonly measure: MeasureSummary;
   readonly actions: ChartMenuActions;
 }
 
@@ -53,6 +60,7 @@ export function chartMenuDataFromHit(input: {
   readonly rows: ReadonlyArray<ChartInspectRow>;
   readonly dropped: number;
   readonly hasActiveChart: boolean;
+  readonly measure: MeasureSummary;
   readonly actions: ChartMenuActions;
 }): ChartMenuData {
   return { ...input, kind: "chart" };

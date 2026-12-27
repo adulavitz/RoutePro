@@ -1177,6 +1177,86 @@
   inline-size: 13ch;
 }
 
+/* The measurement readout tags (`ChartView.tsx` — Range & Bearing / Polyline): siblings of the
+   MapLibre container, `pointer-events: none` and aria-hidden like the HUD.  The plate, ink, rim
+   and divider read the same scheme-switched `--chart-*` chrome tokens as the HUD capsule, so Day,
+   Dusk and Night keep their contrast floors; positions are written imperatively as two CSS custom
+   properties (no inline style prop in JSX) and the values live in fixed `ch` slots with tabular
+   digits.  Hidden until the controller has placed the tag and while there is no readout. */
+.chart-measure {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.chart-measure__tag {
+  position: absolute;
+  left: var(--chart-measure-x, 0px);
+  top: var(--chart-measure-y, 0px);
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--chart-rim);
+  border-radius: var(--radius-md);
+  background: var(--chart-hud-surface);
+  color: var(--chart-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: var(--shadow-raised);
+  pointer-events: none;
+  user-select: none;
+}
+
+.chart-measure__tag:not([data-positioned="true"]),
+.chart-measure__tag[data-visible="false"] {
+  visibility: hidden;
+}
+
+.chart-measure__field {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.chart-measure__label {
+  font-family: var(--font-sans);
+}
+
+.chart-measure__divider {
+  flex: 0 0 auto;
+  inline-size: 1px;
+  block-size: var(--text-xs);
+  background: var(--chart-rim);
+}
+
+.chart-measure__value {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.chart-measure__value--range {
+  inline-size: 10ch;
+}
+
+.chart-measure__value--bearing {
+  inline-size: 7ch;
+}
+
+.chart-measure__value--total {
+  inline-size: auto;
+}
+
+.chart-measure__value:empty {
+  display: none;
+}
+
 /* The click-to-inspect panel (`ChartFeatureInspector.tsx`): a sibling of the MapLibre container,
    anchored bottom-right — clear of the HUD (bottom-centre), the frameless ruler (bottom-left,
    whose span is measured against the capsule) and the notices (top-right).  It is a `region`,

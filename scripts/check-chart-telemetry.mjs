@@ -55,6 +55,30 @@ import {
   nauticalScaleBar,
   scaleDenominator,
 } from "../src/chartTelemetry.ts";
+import {
+  EARTH_MEAN_RADIUS_M,
+  EMPTY_MEASURE_STATE,
+  EMPTY_MEASURE_SUMMARY,
+  MEASUREMENT_SOURCE_ID,
+  MIN_MEASURE_LEG_METRES,
+  buildMeasurement,
+  draftReadout,
+  formatBearingTrue,
+  formatMeasureDistance,
+  formatRangeBearing,
+  haversineMetres,
+  initialTrueBearingDeg,
+  isMeasureActive,
+  labelAnchor,
+  legsFor,
+  measureFeatureCollection,
+  measureLeg,
+  measureSummary,
+  measurementTagText,
+  reduceMeasureState,
+  totalMetres,
+  wrapBearingDeg,
+} from "../src/chartMeasure.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APP_CSS = path.join(REPO_ROOT, "src", "App.css");
@@ -2263,6 +2287,333 @@ for (const needle of [
 ]) {
   if (!chartView.includes(needle)) {
     fail(`ChartView.tsx must read the overlay inspection opt-in and pass its switch down (${needle})`);
+  }
+}
+
+/* Measurement tools (Slice 1): pure geodesic maths, state machine, GeoJSON, CSS and wiring ------ */
+
+{
+  const MEASURE_PLACEHOLDER = "—";
+  const origin = { longitude: 0, latitude: 0 };
+  const oneDegreeNorth = { longitude: 0, latitude: 1 };
+  const oneDegreeEast = { longitude: 1, latitude: 0 };
+
+  const degreeMetres = haversineMetres(origin, oneDegreeNorth);
+  if (!(Math.abs(degreeMetres - 111195) < 60)) {
+    fail(`haversineMetres(0°, 1° latitude) → ${degreeMetres} must be ≈ 111.19 km`);
+  }
+  const equatorDegree = haversineMetres(origin, oneDegreeEast);
+  if (!(Math.abs(equatorDegree - degreeMetres) < 1)) {
+    fail("haversineMetres must be symmetric for 1° latitude and 1° longitude at the equator");
+  }
+  if (haversineMetres(origin, origin) !== 0) fail("haversineMetres must be 0 for identical points");
+  if (!Number.isNaN(haversineMetres(origin, { longitude: Number.NaN, latitude: 0 }))) {
+    fail("haversineMetres must answer NaN for an invalid coordinate");
+  }
+  if (!(Math.abs(EARTH_MEAN_RADIUS_M - 6371008.8) < 0.001)) {
+    fail("EARTH_MEAN_RADIUS_M must be the mean radius 6371008.8 m");
+  }
+
+  const bearingNorth = initialTrueBearingDeg(origin, oneDegreeNorth);
+  const bearingEast = initialTrueBearingDeg(origin, oneDegreeEast);
+  const bearingSouth = initialTrueBearingDeg(origin, { longitude: 0, latitude: -1 });
+  const bearingWest = initialTrueBearingDeg(origin, { longitude: -1, latitude: 0 });
+  if (!(Math.abs(bearingNorth) < 1e-6)) fail(`bearing north → ${bearingNorth} must be 0°`);
+  if (!(Math.abs(bearingEast - 90) < 1e-6)) fail(`bearing east → ${bearingEast} must be 90°`);
+  if (!(Math.abs(bearingSouth - 180) < 1e-6)) fail(`bearing south → ${bearingSouth} must be 180°`);
+  if (!(Math.abs(bearingWest - 270) < 1e-6)) fail(`bearing west → ${bearingWest} must be 270°`);
+  if (!Number.isNaN(initialTrueBearingDeg(origin, origin))) {
+    fail("initialTrueBearingDeg must answer NaN for coincident points");
+  }
+  if (wrapBearingDeg(-90) !== 270 || wrapBearingDeg(360) !== 0 || wrapBearingDeg(450) !== 90) {
+    fail("wrapBearingDeg must wrap into [0, 360)");
+  }
+  const bearingSamples = [
+    [0, "000.0°T"],
+    [45, "045.0°T"],
+    [90.25, "090.3°T"],
+    [180, "180.0°T"],
+    [270, "270.0°T"],
+    [-0.04, "000.0°T"],
+    [359.96, "000.0°T"],
+    [360, "000.0°T"],
+  ];
+  for (const [degrees, expected] of bearingSamples) {
+    const text = formatBearingTrue(degrees);
+    if (text !== expected) fail(`formatBearingTrue(${degrees}) → ${text}, expected ${expected}`);
+    if (text.length !== 7) fail(`formatBearingTrue(${degrees}) → ${text} must be 7 chars`);
+  }
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    if (formatBearingTrue(bad) !== MEASURE_PLACEHOLDER) {
+      fail(`formatBearingTrue(${bad}) must answer the placeholder`);
+    }
+  }
+
+  if (formatMeasureDistance(1852, "nm") !== "1.000 nm") {
+    fail(`formatMeasureDistance(1852, nm) → ${formatMeasureDistance(1852, "nm")}`);
+  }
+  if (formatMeasureDistance(1000, "km") !== "1.000 km") {
+    fail(`formatMeasureDistance(1000, km) → ${formatMeasureDistance(1000, "km")}`);
+  }
+  if (formatMeasureDistance(-1, "nm") !== MEASURE_PLACEHOLDER) {
+    fail("formatMeasureDistance must answer the placeholder for a negative distance");
+  }
+  if (formatMeasureDistance(Number.NaN, "km") !== MEASURE_PLACEHOLDER) {
+    fail("formatMeasureDistance must answer the placeholder for a non-finite distance");
+  }
+
+  const a = { longitude: -118.27, latitude: 33.72 };
+  const b = { longitude: -118.26, latitude: 33.72 };
+  const c = { longitude: -118.26, latitude: 33.73 };
+  const legs = legsFor([a, b, c]);
+  if (legs.length !== 2) fail("legsFor must build one leg per consecutive vertex pair");
+  const total = totalMetres(legs);
+  if (!(Math.abs(total - (legs[0].distanceMetres + legs[1].distanceMetres)) < 1e-6)) {
+    fail("totalMetres must sum the leg distances");
+  }
+  if (totalMetres([measureLeg(a, a)]) !== 0) fail("a zero-length leg contributes 0 m");
+  if (legs[0].bearingDeg < 80 || legs[0].bearingDeg > 100) {
+    fail(`eastbound bearing → ${legs[0].bearingDeg} must sit near 90°T`);
+  }
+  const built = buildMeasurement("m-1", "polyline", [a, b, c]);
+  if (built.legs.length !== 2 || built.totalMetres !== total) {
+    fail("buildMeasurement must derive legs and the total from its vertices");
+  }
+
+  const armedRb = reduceMeasureState(EMPTY_MEASURE_STATE, { type: "start", tool: "range_bearing" });
+  if (armedRb.phase !== "armed" || !isMeasureActive(armedRb)) {
+    fail("start must arm the tool");
+  }
+  const rbPreview = reduceMeasureState(armedRb, { type: "click", point: a });
+  if (rbPreview.phase !== "previewing" || rbPreview.vertices.length !== 1) {
+    fail("the first click must place the anchor and enter previewing");
+  }
+  const sameClick = reduceMeasureState(rbPreview, { type: "click", point: a });
+  if (sameClick !== rbPreview) fail("a coincident click must be ignored (min leg guard)");
+  if (MIN_MEASURE_LEG_METRES <= 0) fail("MIN_MEASURE_LEG_METRES must be positive");
+  const rbDone = reduceMeasureState(rbPreview, { type: "click", point: b });
+  if (rbDone.phase !== "armed" || rbDone.completed.length !== 1) {
+    fail("the second R&B click must auto-finish and re-arm the tool");
+  }
+  if (rbDone.completed[0].tool !== "range_bearing" || rbDone.completed[0].id !== "m-1") {
+    fail("R&B completion must carry the tool and the deterministic id");
+  }
+  const secondRb = reduceMeasureState(rbDone, { type: "click", point: c });
+  const secondRbDone = reduceMeasureState(secondRb, { type: "click", point: b });
+  if (secondRbDone.completed.length !== 2 || secondRbDone.completed[1].id !== "m-2") {
+    fail("completed measurements must accumulate with monotonic ids");
+  }
+
+  const armedPoly = reduceMeasureState(EMPTY_MEASURE_STATE, { type: "start", tool: "polyline" });
+  if (armedPoly.completed.length !== 0) fail("starting a polyline must start with no completed rows");
+  const p1 = reduceMeasureState(armedPoly, { type: "click", point: a });
+  const p2 = reduceMeasureState(p1, { type: "click", point: b });
+  if (p2.vertices.length !== 2 || p2.phase !== "previewing") {
+    fail("polyline clicks must append vertices and stay previewing");
+  }
+  const p2Dup = reduceMeasureState(p2, { type: "click", point: b });
+  if (p2Dup !== p2) fail("a polyline duplicate click must add no leg");
+  const p3 = reduceMeasureState(p2, { type: "click", point: c });
+  const polyDone = reduceMeasureState(p3, { type: "finish" });
+  if (polyDone.phase !== "armed" || polyDone.completed.length !== 1) {
+    fail("finish must commit a polyline measurement and re-arm");
+  }
+  if (polyDone.completed[0].legs.length !== 2) {
+    fail("the completed polyline must keep every leg");
+  }
+  if (reduceMeasureState(p1, { type: "finish" }) !== p1) {
+    fail("finish with fewer than two vertices must be a no-op");
+  }
+  if (reduceMeasureState(polyDone, { type: "finish" }) !== polyDone) {
+    fail("finish while armed must be a no-op");
+  }
+  if (reduceMeasureState(rbPreview, { type: "finish" }) !== rbPreview) {
+    fail("finish is a polyline action — an R&B draft stays a draft");
+  }
+
+  const cancelledDraft = reduceMeasureState(p3, { type: "cancel" });
+  if (cancelledDraft.phase !== "armed" || cancelledDraft.vertices.length !== 0) {
+    fail("Escape must discard the draft first and stay armed");
+  }
+  const cancelArmed = reduceMeasureState(cancelledDraft, { type: "cancel" });
+  if (cancelArmed.phase !== "idle" || cancelArmed.tool !== null) {
+    fail("a second Escape must exit to idle");
+  }
+  const keptCompleted = reduceMeasureState(
+    { ...armedPoly, completed: polyDone.completed },
+    { type: "cancel" },
+  );
+  if (keptCompleted.completed.length !== 1) fail("cancel must keep completed measurements");
+  const cleared = reduceMeasureState({ ...p3, completed: polyDone.completed }, { type: "clear" });
+  if (cleared.phase !== "idle" || cleared.completed.length !== 0 || cleared.vertices.length !== 0) {
+    fail("clear must empty the draft and every completed measurement and exit to idle");
+  }
+
+  const pointerMoved = reduceMeasureState(p2, {
+    type: "pointer",
+    point: { longitude: -118.25, latitude: 33.725 },
+  });
+  if (pointerMoved.preview === null) fail("a pointer action must store the cursor position");
+  if (reduceMeasureState(p2, { type: "pointer", point: p2.preview }) !== p2) {
+    fail("an unchanged pointer position must not create a new state");
+  }
+  if (reduceMeasureState(EMPTY_MEASURE_STATE, { type: "pointer", point: a }) !== EMPTY_MEASURE_STATE) {
+    fail("a pointer action while idle must be ignored");
+  }
+  if (EMPTY_MEASURE_SUMMARY.active || EMPTY_MEASURE_SUMMARY.hasDraft) {
+    fail("EMPTY_MEASURE_SUMMARY must be idle with no draft");
+  }
+  const summary = measureSummary(p3);
+  if (!summary.active || !summary.hasDraft || summary.tool !== "polyline") {
+    fail("measureSummary must reflect the active tool and draft");
+  }
+
+  const rbDraftReadout = draftReadout(rbPreview, "nm");
+  if (!rbDraftReadout.visible || !rbDraftReadout.rangeText.endsWith(" nm")) {
+    fail("an R&B draft must show a visible range readout in the chosen unit");
+  }
+  if (draftReadout(armedRb, "nm").visible) fail("an armed tool with no anchor must show no readout");
+  const polyReadout = draftReadout(p2, "nm");
+  if (!polyReadout.totalText.startsWith("Total ") || !polyReadout.combined.includes("Total")) {
+    fail("a polyline draft with ≥ 2 vertices must show the running total");
+  }
+  if (draftReadout(p1, "nm").totalText !== "") {
+    fail("a polyline draft with one vertex must not print a total");
+  }
+  const rbText = measurementTagText(rbDone.completed[0], "nm");
+  if (!rbText.startsWith("R ") || !rbText.includes(" · B ")) {
+    fail(`an R&B completed tag must read R … · B … (got ${rbText})`);
+  }
+  const polyText = measurementTagText(polyDone.completed[0], "km");
+  if (!polyText.startsWith("Total ") || !polyText.includes("2 legs")) {
+    fail(`a polyline completed tag must print the total and leg count (got ${polyText})`);
+  }
+  if (formatRangeBearing(measureLeg(a, b), "nm") !== rbText) {
+    fail("formatRangeBearing must match the R&B completed tag text");
+  }
+  const anchor = labelAnchor(polyDone.completed[0]);
+  if (!(Math.abs(anchor.longitude - (b.longitude + c.longitude) / 2) < 1e-12)) {
+    fail("labelAnchor must sit on the midpoint of the last leg");
+  }
+
+  const emptyCollection = measureFeatureCollection(EMPTY_MEASURE_STATE);
+  if (emptyCollection.features.length !== 0) fail("the idle state must build an empty FeatureCollection");
+  const draftCollection = measureFeatureCollection(p2);
+  const draftKinds = draftCollection.features.map((feature) => feature.properties.kind);
+  if (!draftKinds.includes("draft") || !draftKinds.includes("preview") || !draftKinds.includes("vertex")) {
+    fail("a polyline draft must build draft, preview and vertex features");
+  }
+  if (draftKinds.filter((kind) => kind === "vertex").length !== 2) {
+    fail("a two-vertex draft must carry two vertex features");
+  }
+  const completedCollection = measureFeatureCollection(polyDone);
+  const completedKinds = completedCollection.features.map((feature) => feature.properties.kind);
+  if (!completedKinds.includes("completed") || completedKinds.includes("preview")) {
+    fail("a completed measurement must build completed lines/vertices and no preview");
+  }
+
+  const measureSource = stripComments(read(path.join(REPO_ROOT, "src", "chartMeasure.ts")));
+  for (const forbidden of [
+    /from "maplibre-gl"/,
+    /\bdocument\./,
+    /\bwindow\./,
+    /Date\.now/,
+    /Math\.random/,
+    /localeCompare/,
+    /\bconsole\./,
+    /setTimeout/,
+    /setInterval/,
+    /requestAnimationFrame/,
+    /from "\.\/logging"/,
+  ]) {
+    if (forbidden.test(measureSource)) fail(`src/chartMeasure.ts must stay pure — matched ${forbidden}`);
+  }
+  const overlaySource = stripComments(read(path.join(REPO_ROOT, "src", "chartMeasureOverlay.ts")));
+  for (const needle of [
+    "measure-line-casing",
+    "measure-line-preview",
+    "measure-vertex",
+    "measure-cursor",
+    "haloFor(palette)",
+    "palette.text",
+    "palette.hudSurface",
+    "MEASUREMENT_SOURCE_ID",
+    'map.on("style.load"',
+    'map.on("click"',
+    'map.on("dblclick"',
+    "map.doubleClickZoom.disable()",
+    "map.doubleClickZoom.enable()",
+    "maplibregl-crosshair",
+    "ESCAPE_CLAIMING_SELECTOR",
+    "MEASURE_FINISH_CLICK_GUARD_MS",
+    ".setData(",
+  ]) {
+    if (!overlaySource.includes(needle)) fail(`chartMeasureOverlay.ts must provide ${needle}`);
+  }
+  if (overlaySource.includes("queryRenderedFeatures")) {
+    fail("chartMeasureOverlay.ts must not query features — ChartView keeps the single query");
+  }
+  if (overlaySource.includes("map.setStyle(") || overlaySource.includes("setPaintProperty(")) {
+    fail("chartMeasureOverlay.ts must not rebuild or repaint the chart style (chrome overlay only)");
+  }
+  const applySource = read(path.join(REPO_ROOT, "src", "chartDisplayApply.ts"));
+  for (const needle of ["MEASUREMENT_SOURCE_ID", ".filter((id) => id !== MEASUREMENT_SOURCE_ID)"]) {
+    if (!applySource.includes(needle)) {
+      fail(`chartDisplayApply.ts must ignore the measurement source when measuring the style (${needle})`);
+    }
+  }
+  if (MEASUREMENT_SOURCE_ID !== "routepro-measure") {
+    fail("MEASUREMENT_SOURCE_ID must stay routepro-measure (the gate and readAppliedDisplay agree)");
+  }
+
+  expectDecl(".chart-measure", "pointer-events: none;");
+  expectDecl(".chart-measure", "position: absolute;");
+  expectDecl(".chart-measure__tag", "background: var(--chart-hud-surface);");
+  expectDecl(".chart-measure__tag", "color: var(--chart-text);");
+  expectDecl(".chart-measure__tag", "border: 1px solid var(--chart-rim);");
+  expectDecl(".chart-measure__tag", "font-variant-numeric: tabular-nums;");
+  expectDecl(".chart-measure__tag", "pointer-events: none;");
+  expectDecl(".chart-measure__value", "font-variant-numeric: tabular-nums;");
+  for (const slot of ["range", "bearing"]) {
+    const body = expectRule(`.chart-measure__value--${slot}`);
+    if (body !== null && !/inline-size:\s*\d+ch;/.test(body)) {
+      fail(`.chart-measure__value--${slot} must reserve a fixed ch slot`);
+    }
+  }
+  const measureHiddenRule = ruleBodyContaining('.chart-measure__tag[data-visible="false"]');
+  if (measureHiddenRule === null || !measureHiddenRule.includes("visibility: hidden;")) {
+    fail('.chart-measure__tag[data-visible="false"] must hide the tag');
+  }
+  for (const selector of [
+    ".chart-measure",
+    ".chart-measure__tag",
+    ".chart-measure__field",
+    ".chart-measure__divider",
+    ".chart-measure__value",
+  ]) {
+    const body = ruleBody(selector);
+    if (body !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(body)) {
+      fail(`${selector} must read --chart-* tokens only — no raw colour literal (Rule 7)`);
+    }
+  }
+  const chartViewSource = read(CHART_VIEW);
+  for (const needle of [
+    "createMeasureOverlay(",
+    "chart-measure",
+    "startMeasure: (tool)",
+    "clearMeasurements: () =>",
+    "isConsumingClicks()",
+    "measurementTagText(",
+    "measure: measureOverlayRef.current?.getSummary() ?? EMPTY_MEASURE_SUMMARY",
+    "measureOverlayRef.current?.refresh();",
+    "data-context-menu-owner",
+  ]) {
+    if (!chartViewSource.includes(needle)) {
+      fail(`ChartView.tsx must wire the measurement tools (${needle})`);
+    }
+  }
+  if (chartViewSource.split("queryRenderedFeatures").length - 1 !== 1) {
+    fail("ChartView.tsx must keep exactly one queryRenderedFeatures call after the measurement wiring");
   }
 }
 

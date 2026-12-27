@@ -38,6 +38,7 @@ import {
   planLayerInsertions,
 } from "./chartMltStyle";
 import { CHART_OVERLAY_ADAPTERS, type ChartOverlayLayer } from "./chartOverlays";
+import { MEASUREMENT_SOURCE_ID } from "./chartMeasure";
 import { senseView, type ViewSnapshot } from "./chartViewState";
 import { overlayVisibilityKey, type AppliedDisplay, type DisplayDiff, type DisplayPlan } from "./chartDisplayPlan";
 import type { ChartPalette } from "./chartPalette";
@@ -207,7 +208,12 @@ export function readAppliedDisplay(
       return tracked ?? UNTRACKED;
     }
     const sources = (style.sources ?? {}) as Record<string, unknown>;
-    sourceIds = Object.keys(sources).sort();
+    // The measurement overlay is task chrome, not part of the display plan: leaving its source in
+    // the measured list would look like permanent drift against the plan's `sources` and trigger a
+    // false `reconcile` rebuild on every read.
+    sourceIds = Object.keys(sources)
+      .filter((id) => id !== MEASUREMENT_SOURCE_ID)
+      .sort();
     archiveId = archiveIdFromTiles((sources.chart as { tiles?: unknown } | undefined)?.tiles);
     mltBackdropArchiveId = archiveIdFromTiles(
       (sources["mlt-backdrop"] as { tiles?: unknown } | undefined)?.tiles,
