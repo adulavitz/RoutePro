@@ -1,6 +1,28 @@
 # Active Context
 
 ## Current Focus
+- **Working tree (uncommitted) — Tooltip & disabled-reason readability promoted to a global Rule 7
+  rule (2026-12-26).** Audit: no bespoke tooltip component exists — tooltips are native `title`
+  attributes plus the hover `Popover` (`SetupInfoPopover`), no `role="tooltip"`/`.ui-tooltip`, no
+  `filter:` in `src/`. Leak fixed: `.ui-toggle-row:has(.ui-switch__input:disabled) { opacity: 0.55 }`
+  dimmed the whole row, and `SetupChartsSection`'s disabled `— not installed` overlay row hosts its
+  `ⓘ` `SetupInfoPopover` in the sibling `ui-toggle__info` slot, so the popover plate/ink were
+  multiplied by 0.55 — the dim is now scoped to `.ui-toggle-row:has(.ui-switch__input:disabled)
+  .ui-toggle`. `.ui-popover` declares token plate + ink and pins `opacity: 1` / `filter: none`;
+  disabled reasons keep the tooltip-safe `aria-disabled` + `title` shape (context-menu rows dim ink
+  with `color` only; `Button` gains `.ui-btn[aria-disabled="true"]` with the same `opacity: 0.55`,
+  every `Button` `:hover` guard — `.ui-btn*`, `.chart-zoom__btn`, `.app__statusbar__tool-pill` —
+  excludes it, and `NavRail` disables entries with `aria-disabled` so
+  its `title` label tooltip still surfaces). Guards: `check:telemetry` walks every rule of `ui.css` /
+  `App.css` (dimmed tooltip carrier, disabled dim on a tooltip host, label-scoped toggle dim,
+  `.ui-popover` declarations, `Toggle` `info` outside `<label>`, `NavRail` shape, `:hover` guards);
+  `check:menu` pins the disabled-reason `title` wiring + colour-only row; all tamper-tested. Docs:
+  `ui-standards` §6 + checklist, `MASTER_GUARDRAILS` Rule 7, `tauri-standards` Rule 7; decision log
+  `[2026-12-26] Tooltip & Disabled-Reason Readability (Rule 7 Global Rule)`. Gates: `tsc` 0,
+  `check:tokens` 210/4, `check:menu` 674, `check:telemetry` OK, `check:view` 436, `check:display` 394,
+  `check:palette` / `check:catalog` / `check:symbols` OK, `npm run build` exit 0,
+  `git diff --check` clean. `src-tauri/Cargo.toml` untouched and unstaged. Owed: live
+  `npm run tauri:dev` visual pass + `npm run tauri build`.
 - **HEAD — VRM/EBL focus-loss fix: layer reinstall no longer gated on `map.isStyleLoaded()` (2026-12-26).**
   Root cause: `vrmEblOverlay.installLayers()` returned early when `map.isStyleLoaded()` was false.
   MapLibre reports that false while any source/tile is loading — including inside `style.load` —

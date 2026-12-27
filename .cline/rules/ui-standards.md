@@ -287,6 +287,39 @@ drawer's reading width stays internal, released the moment the panel closes.
 - Focus is visible through the single global `:focus-visible` outline (plus a token halo on
   inputs and switches). No component declares its own `outline`.
 
+### Tooltip & disabled-reason readability (global)
+A tooltip or a disabled reason is a **support channel**, so it is never dimmed. `opacity` / `filter`
+on an ancestor multiplies into every descendant and cannot be undone from the child, so the rule is
+about *where the dim sits* as much as what the tooltip says:
+
+- **Disabled dimming is scoped to the control's own label.** `.ui-toggle-row:has(.ui-switch__input:disabled)`
+  dims `.ui-toggle` only — never the row wrapper — because the compact row's `ⓘ` tooltip
+  (`SetupInfoPopover`) lives in the sibling `ui-toggle__info` slot, which `Toggle` renders outside
+  the `<label>`. A disabled row must still show a readable reason (`SetupChartsSection`'s
+  `— not installed` overlay rows are the load-bearing case; its `Scale lock` row keeps its reason
+  in the label's description).
+- **Tooltip surfaces declare their own plate and ink and pin themselves opaque.** `.ui-popover`
+  sets `color: var(--text)`, `background: var(--surface-card)`, `opacity: 1` and `filter: none`;
+  `.ui-popover__title` sets `color: var(--text)`. No rule in `ui.css` / `App.css` whose selector
+  touches a tooltip carrier (`.ui-popover*`, `.ui-context-menu*`, `.ui-toggle__info`) may carry an
+  `opacity` other than `1` or a `filter` other than `none`. Zero new tokens, no raw colour literal.
+- **A disabled control that owes a reason keeps `aria-disabled="true"` + `title`** — hoverable and
+  focusable — never the native `disabled` attribute, which swallows the platform tooltip. The
+  context menu's disabled rows (`Tools → Clear measurement`, `Combined VRM/EBL`, `Clear VRM/EBL`,
+  `Properties`) carry the reason in `title` (top-level and submenu rows), dim ink through
+  `color: var(--text-faint)` only — never `opacity`/`filter`/`pointer-events`/`visibility` — and stay
+  hoverable; `NavRail` disables entries the same way, `Button` styles `.ui-btn[aria-disabled="true"]`
+  as disabled (same `opacity: 0.55`), and every `Button` `:hover` guard (`.ui-btn*`,
+  `.chart-zoom__btn`, `.app__statusbar__tool-pill`) excludes it.
+- **A dimmed disabled rule targets a leaf control only** (`.ui-btn`, `.ui-input`, `.ui-switch`,
+  `.ui-radio`, `.ui-radio--segment`, `.ui-slider__input`, `.ui-checkbox`) or the disabled toggle row's
+  own `.ui-toggle` label — never a row/slot/field wrapper that can host a tooltip.
+- `npm run check:telemetry` pins all of the above (it walks every top-level rule of `ui.css` and
+  `App.css`: dimmed tooltip carrier, disabled dim on a tooltip-host wrapper, label-scoped toggle dim,
+  `.ui-popover` plate/ink/opacity/filter, the `Toggle` `info`-outside-`<label>` shape, `NavRail`'s
+  `aria-disabled` + `title`, the `:hover` guards); `npm run check:menu` pins the disabled-reason
+  `title` wiring and the colour-only disabled row.
+
 ## 7. Instrument-panel & telemetry conventions
 
 The chart surface (`chart-view__*`, `chart-hud*`, `chart-scale*`, `chart-zoom*` in `App.css`), the status bar
@@ -589,6 +622,12 @@ tokens and their measured contrast, and the actions-before-state / explanation-i
       application theme, so their settled frame is only seen inside its own theme — the unselected
       dark tiles in Day mode telegraph their target theme, and no separate selected-in-Day state
       exists.
+- [ ] Tooltip readability (§6): a disabled row's dim is scoped to its own label (never an ancestor
+      of a `.ui-popover` / `.ui-toggle__info` tooltip), tooltip surfaces declare token plate + ink
+      and pin `opacity: 1` / `filter: none`, a disabled dim rule targets a leaf control only, and a
+      disabled control that owes a reason carries `aria-disabled` + `title` (never native
+      `disabled`, and every `Button` `:hover` guard excludes `[aria-disabled="true"]`);
+      `npm run check:telemetry` passes.
 - [ ] Right-click context menu (§8): the generic `src/components/ui/contextMenu/` host is mounted
       once per window (`ContextMenuProvider`), the adapter only supplies `contextFor(event)` and
       tables (no conditionals in the renderer), the baseline Edit group is registered by the

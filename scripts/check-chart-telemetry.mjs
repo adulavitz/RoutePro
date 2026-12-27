@@ -32,7 +32,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseBlocks, stripComments } from "./css-blocks.mjs";
+import { matchingBrace, parseBlocks, stripComments } from "./css-blocks.mjs";
 import { contrastRatio } from "../src/chartPalette.ts";
 import {
   CHART_SCALE_MAX_SPAN_RATIO,
@@ -681,7 +681,8 @@ for (const selector of [":root", "[data-theme=light]"]) {
     );
   }
 }
-const SETUP_TAB_HOVER = '.ui-btn.setup-drawer__tab:hover:not(:disabled):not([aria-selected="true"])';
+const SETUP_TAB_HOVER =
+  '.ui-btn.setup-drawer__tab:hover:not(:disabled):not([aria-disabled="true"]):not([aria-selected="true"])';
 const SETUP_TAB_SELECTED = '.ui-btn.setup-drawer__tab[aria-selected="true"]';
 expectDecl(".ui-btn.setup-drawer__tab", "border-color: var(--tab-border);");
 expectDecl(".ui-btn.setup-drawer__tab", "color: var(--text-dim);");
@@ -1010,7 +1011,7 @@ expectDecl(".setup-drawer__scheme-bar", "padding-block-start: var(--space-2);");
 expectDecl(".setup-drawer__scheme", "grid-auto-columns: minmax(0, 1fr);");
 const SCHEME_BUTTON = ".ui-btn.setup-drawer__scheme-button";
 const SCHEME_BUTTON_HOVER =
-  '.ui-btn.setup-drawer__scheme-button:hover:not(:disabled):not([aria-checked="true"])';
+  '.ui-btn.setup-drawer__scheme-button:hover:not(:disabled):not([aria-disabled="true"]):not([aria-checked="true"])';
 const SCHEME_BUTTON_SELECTED = '.ui-btn.setup-drawer__scheme-button[aria-checked="true"]';
 expectDecl(SCHEME_BUTTON, "background: var(--scheme-surface);");
 expectDecl(SCHEME_BUTTON, "border-color: var(--scheme-rim);");
@@ -3144,6 +3145,212 @@ for (const needle of [
   }
 }
 
+/* 4 — global tooltip readability & disabled dimming (Rule 7) ------------------ */
+/* A tooltip or disabled-reason surface stays readable at full token strength.  `opacity` / `filter`
+   on an ancestor multiplies into every descendant and cannot be undone from the child, so the safe
+   shape is: disabled dimming is scoped to the control's own label, the tooltip surface declares its
+   plate and ink from tokens and pins itself opaque/unfiltered, and a disabled control that owes the
+   operator a reason keeps `aria-disabled` + `title` (hoverable, focusable) instead of the native
+   `disabled` attribute, which swallows the platform tooltip.  The gate walks every top-level rule
+   of `ui.css` and `App.css` and pins:
+     1. a rule touching a tooltip carrier (`.ui-popover*`, `.ui-context-menu*`, `.ui-toggle__info`)
+        may only carry `opacity: 1` / `filter: none` — never a dimming value;
+     2. a disabled-state rule that declares `opacity` / `filter` targets a leaf control (or the
+        disabled toggle row's own `.ui-toggle` label) — never a row/slot/field wrapper that can host
+        a tooltip;
+     3. `.ui-toggle-row:has(.ui-switch__input:disabled)` carries no `opacity` itself, while the
+        `.ui-toggle` label rule carries `opacity: 0.55` + `cursor: default`;
+     4. the load-bearing case exists (`SetupChartsSection` renders a disabled `Toggle` with its `ⓘ`
+        `SetupInfoPopover` in the sibling `info` slot, which `Toggle` renders outside `<label>`);
+     5. `NavRail` disables entries with `aria-disabled` + `title`, and every `.ui-btn` hover guard
+        also excludes `[aria-disabled="true"]` so a tooltip-safe disabled button never lights up. */
+/** Every top-level `selector { … }` block of a sheet, comments stripped. */
+function sheetRules(text) {
+  const rules = [];
+  const sheet = stripComments(text);
+  let cursor = 0;
+  while (cursor < sheet.length) {
+    const open = sheet.indexOf("{", cursor);
+    if (open === -1) break;
+    const close = matchingBrace(sheet, open);
+    if (close === -1) break;
+    rules.push({ selector: sheet.slice(cursor, open).trim(), body: sheet.slice(open + 1, close) });
+    cursor = close + 1;
+  }
+  return rules;
+}
+/** The value of one property in a rule body (first declaration), whitespace-normalised. */
+function declaredValue(body, property) {
+  const match = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, "i").exec(body);
+  return match ? match[1].trim().replace(/\s+/g, " ") : null;
+}
+const TOOLTIP_SHEETS = [
+  ["ui.css", sheetRules(read(UI_CSS))],
+  ["App.css", sheetRules(read(APP_CSS))],
+];
+const TOOLTIP_CARRIERS = ["ui-popover", "ui-context-menu", "ui-toggle__info"];
+for (const [label, rules] of TOOLTIP_SHEETS) {
+  for (const rule of rules) {
+    if (!TOOLTIP_CARRIERS.some((carrier) => rule.selector.includes(carrier))) continue;
+    const opacity = declaredValue(rule.body, "opacity");
+    if (opacity !== null && opacity !== "1") {
+      fail(
+        `${label}: "${rule.selector}" dims a tooltip surface/reason (opacity: ${opacity}) — the plate and ink stay at full strength (Rule 7 global tooltip rule)`,
+      );
+    }
+    const filter = declaredValue(rule.body, "filter");
+    if (filter !== null && filter !== "none") {
+      fail(
+        `${label}: "${rule.selector}" filters a tooltip surface/reason (filter: ${filter}) — a tooltip is never dimmed (Rule 7 global tooltip rule)`,
+      );
+    }
+  }
+}
+
+const DIM_LEAF_TARGETS = [
+  ".ui-btn",
+  ".ui-input",
+  ".ui-switch",
+  ".ui-radio",
+  ".ui-radio--segment",
+  ".ui-slider__input",
+  ".ui-checkbox",
+];
+const TOOLTIP_HOSTS = [
+  "ui-toggle-row",
+  "ui-toggle__info",
+  "ui-popover",
+  "ui-context-menu",
+  "ui-field",
+  "ui-toggle-list",
+  "ui-radio-group",
+];
+for (const [label, rules] of TOOLTIP_SHEETS) {
+  for (const rule of rules) {
+    const dimmed =
+      declaredValue(rule.body, "opacity") !== null || declaredValue(rule.body, "filter") !== null;
+    if (!dimmed) continue;
+    if (!/:disabled|\[aria-disabled="true"\]/.test(rule.selector)) continue;
+    for (const target of rule.selector.split(",").map((part) => part.trim())) {
+      const last = target.split(/\s+/).filter(Boolean).pop() ?? target;
+      const cleaned = last
+        .replace(/:hover/g, "")
+        .replace(/:focus-visible/g, "")
+        .replace(/:has\([^)]*\)/g, "")
+        .replace(/:disabled/g, "")
+        .replace(/\[aria-disabled="true"\]/g, "")
+        .trim();
+      if (TOOLTIP_HOSTS.some((name) => target.includes(name)) && cleaned !== ".ui-toggle") {
+        fail(
+          `${label}: "${target}" applies disabled opacity/filter to a wrapper that can host a tooltip — scope the dim to the control's own label (Rule 7 global tooltip rule)`,
+        );
+        continue;
+      }
+      if (cleaned !== ".ui-toggle" && !DIM_LEAF_TARGETS.includes(cleaned)) {
+        fail(
+          `${label}: "${target}" dims a non-leaf element (${cleaned}) — disabled dimming belongs on the leaf control or the toggle row's own label`,
+        );
+      }
+    }
+  }
+}
+const disabledRowBody = uiRuleBody(".ui-toggle-row:has(.ui-switch__input:disabled)");
+if (disabledRowBody === null) {
+  fail("ui.css must declare .ui-toggle-row:has(.ui-switch__input:disabled) (cursor + hover suppression)");
+} else if (declaredValue(disabledRowBody, "opacity") !== null) {
+  fail(
+    ".ui-toggle-row:has(.ui-switch__input:disabled) must not carry opacity — the dim is scoped to the row's own .ui-toggle label so its ⓘ tooltip stays readable",
+  );
+}
+const disabledLabelBody = uiRuleBody(".ui-toggle-row:has(.ui-switch__input:disabled) .ui-toggle");
+if (disabledLabelBody === null) {
+  fail(
+    "ui.css must scope the disabled toggle-row dim to .ui-toggle-row:has(.ui-switch__input:disabled) .ui-toggle",
+  );
+} else {
+  if (declaredValue(disabledLabelBody, "opacity") !== "0.55") {
+    fail(".ui-toggle-row:has(.ui-switch__input:disabled) .ui-toggle must declare opacity: 0.55");
+  }
+  if (declaredValue(disabledLabelBody, "cursor") !== "default") {
+    fail(".ui-toggle-row:has(.ui-switch__input:disabled) .ui-toggle must declare cursor: default");
+  }
+}
+const popoverBody = uiRuleBody(".ui-popover");
+if (popoverBody === null) {
+  fail("ui.css is missing the .ui-popover tooltip surface rule");
+} else {
+  for (const declaration of [
+    "color: var(--text);",
+    "background: var(--surface-card);",
+    "opacity: 1;",
+    "filter: none;",
+  ]) {
+    if (!popoverBody.includes(declaration)) {
+      fail(
+        `.ui-popover must declare ${declaration} (token-backed plate/ink, never dimmed or filtered)`,
+      );
+    }
+  }
+  if (/(#[0-9a-f]{3,8}\b|rgba?\()/i.test(popoverBody)) {
+    fail(".ui-popover must read design tokens only — no raw colour literal (Rule 7)");
+  }
+}
+const popoverTitleBody = uiRuleBody(".ui-popover__title");
+if (popoverTitleBody === null || !popoverTitleBody.includes("color: var(--text);")) {
+  fail(".ui-popover__title must declare color: var(--text);");
+}
+
+// The load-bearing case: a disabled row that still owes the operator its reason, and a `Toggle`
+// whose `info` slot renders OUTSIDE the label (so a label-scoped dim can never reach the tooltip).
+const toggleSource = read(path.join(REPO_ROOT, "src", "components", "ui", "Toggle.tsx"));
+const toggleLabelClose = toggleSource.indexOf("</label>");
+const toggleInfoSlot = toggleSource.indexOf('className="ui-toggle__info"');
+if (toggleLabelClose === -1 || toggleInfoSlot === -1 || toggleInfoSlot < toggleLabelClose) {
+  fail(
+    "Toggle.tsx must render the info slot OUTSIDE the row's <label> — a label-scoped disabled dim must never reach the tooltip anchor",
+  );
+}
+const chartsSectionSource = read(CHARTS_SECTION);
+const overlayStart = chartsSectionSource.indexOf("function overlayRows(");
+const overlayEnd = chartsSectionSource.indexOf("function scaleLockDescription(");
+const overlaySource =
+  overlayStart === -1 || overlayEnd === -1
+    ? ""
+    : chartsSectionSource.slice(overlayStart, overlayEnd);
+if (!overlaySource.includes("disabled") || !overlaySource.includes("SetupInfoPopover")) {
+  fail(
+    "SetupChartsSection.tsx overlayRows must keep its disabled row with the SetupInfoPopover info slot — that row is why the tooltip rule exists",
+  );
+}
+
+// The button sheet's two disabled shapes: `aria-disabled` is the tooltip-safe one, and the
+// never-light-up guard also excludes it from every `:hover` rule.
+const navRailSource = read(path.join(REPO_ROOT, "src", "components", "NavRail.tsx"));
+if (
+  !navRailSource.includes("aria-disabled={entry.disabled || undefined}") ||
+  !navRailSource.includes("title={entry.label}")
+) {
+  fail(
+    "NavRail.tsx must disable entries with aria-disabled (not the native disabled attribute) and keep title={entry.label} so the collapsed-state tooltip still surfaces",
+  );
+}
+if (/\bdisabled=\{entry\.disabled\}/.test(navRailSource)) {
+  fail("NavRail.tsx must not use the native disabled attribute on an entry whose title is its tooltip");
+}
+// Every class that renders a `Button` is covered — including the two whose hover rules live in
+// `App.css` without naming `.ui-btn` (`chart-zoom__btn`, `app__statusbar__tool-pill`).
+const buttonHoverGuardPattern =
+  /(?:\.ui-btn|\.chart-zoom__btn|\.app__statusbar__tool-pill)[^,{]*:hover:not\(:disabled\)(?!:not\(\[aria-disabled="true"\]\))/;
+for (const [label, rules] of TOOLTIP_SHEETS) {
+  for (const rule of rules) {
+    if (buttonHoverGuardPattern.test(rule.selector)) {
+      fail(
+        `${label}: "${rule.selector}" must also exclude [aria-disabled="true"] — a tooltip-safe disabled button never lights up on hover`,
+      );
+    }
+  }
+}
+
 if (problems.length > 0) {
   console.error("Chart telemetry FAILED:");
   for (const problem of problems) console.error(`  • ${problem}`);
@@ -3171,6 +3378,7 @@ console.log(
     "Units wired as the single Units surface under Vessel & Resources (active units + the eleven saved-for-future-readouts controls: 9 Toggle rows, 2 Combobox selects); " +
     "actions-first Catalog & Overlays with chart properties behind the info disclosure; " +
     "compact toggle rows (info popovers, no inline descriptions); " +
+    "global tooltip rule (tooltip surfaces never dimmed — token plate/ink, opacity: 1, filter: none; disabled dimming scoped to the control label; disabled reasons keep aria-disabled + title); " +
     '"Ready." / mode / Theme readouts retired.',
 );
 

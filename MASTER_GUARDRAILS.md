@@ -252,6 +252,25 @@
   (`.ui-btn.context-grip`) is strengthened from tokens alone (`--surface-card`, `--border-strong`,
   `--shadow-raised`) with no `[data-theme]` branch; `chart-catalog__*` joined the layout-only class
   list in `ui-standards.md` §1.
+- **Tooltip & disabled-reason readability (global, `ui-standards.md` §6).** A tooltip or a disabled
+  reason is a support channel and is never dimmed. `opacity`/`filter` on an ancestor multiplies into
+  every descendant and cannot be undone from the child, so (a) disabled dimming is scoped to the
+  control's own label — `.ui-toggle-row:has(.ui-switch__input:disabled)` dims `.ui-toggle` only,
+  never the row wrapper, because the compact row's `ⓘ` `Popover` lives in the sibling
+  `ui-toggle__info` slot; (b) the tooltip surface declares its own token plate and ink and pins
+  itself opaque (`.ui-popover`: `color: var(--text)`, `background: var(--surface-card)`,
+  `opacity: 1`, `filter: none`; `.ui-popover__title`: `color: var(--text)`) and no rule touching a
+  tooltip carrier (`.ui-popover*`, `.ui-context-menu*`, `.ui-toggle__info`) may carry `opacity`
+  other than `1` or a non-`none` `filter`; (c) a disabled control that owes a reason keeps
+  `aria-disabled="true"` + `title` (hoverable, focusable) — never the native `disabled` attribute,
+  which swallows the platform tooltip — so the context menu's disabled rows (`Tools → Clear
+  measurement`, `Combined VRM/EBL`, `Clear VRM/EBL`, `Properties`) dim ink with
+  `color: var(--text-faint)` only and `NavRail` disables entries the same way, with every `Button`
+  `:hover` guard (`.ui-btn*`, `.chart-zoom__btn`, `.app__statusbar__tool-pill`) excluding
+  `[aria-disabled="true"]`. Zero new tokens, no raw colour literal;
+  `npm run check:telemetry` scans both sheets for a dimmed tooltip carrier and a wrapper-level
+  disabled dim, and `npm run check:menu` pins the disabled-reason `title` wiring and the colour-only
+  disabled row.
 - Adding to this list is an architecture change: update this rule, `.cline/rules/ui-standards.md`
   and the barrel doc comment in the same change.
 - **Single documented exception:** the runtime fault overlay and the missing-`#root` fallback in

@@ -11,7 +11,9 @@ import { Button, cx } from "./ui";
  *
  *  • **A fixed 56 px column.**  Every entry carries a native `title`, which is the collapsed-state
  *    tooltip — no bespoke tooltip component, and the platform's own affordance is the one a keyboard
- *    and a screen reader already understand.
+ *    and a screen reader already understand.  A disabled entry keeps `aria-disabled` (never the
+ *    native `disabled` attribute) so that tooltip still surfaces on hover and focus — Rule 7's
+ *    tooltip-safe disabled shape; the `Button` sheet dims it and excludes it from every hover state.
  *  • **Expansion is an overlay, not a push.**  The open surface leaves the flow
  *    (`.nav-rail__inner--open` is absolutely positioned), so opening the rail never reflows the
  *    canvas behind it, and the same single set of buttons renders in both states — the label hides,
@@ -62,8 +64,9 @@ export function NavRail({
 }: NavRailProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
 
-  /** Every selection collapses the rail. */
+  /** Every selection collapses the rail; a disabled entry cannot be chosen. */
   function choose(entry: NavRailEntry): void {
+    if (entry.disabled) return;
     setExpanded(false);
     entry.onSelect?.();
   }
@@ -83,7 +86,7 @@ export function NavRail({
         align={expanded ? "start" : "center"}
         block={expanded}
         current={entry.current}
-        disabled={entry.disabled}
+        aria-disabled={entry.disabled || undefined}
         title={entry.label}
         aria-label={entry.label}
         icon={expanded ? glyph : undefined}

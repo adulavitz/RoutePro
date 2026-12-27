@@ -720,7 +720,7 @@
 
 /* The edge tab is a live control on hover and keyboard focus; the focus outline itself is the
    global `:focus-visible` rule in theme.css, so only the border colour is added here. */
-.ui-btn.context-grip:hover:not(:disabled) {
+.ui-btn.context-grip:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--accent);
 }
 
@@ -821,7 +821,7 @@
   color: var(--text-dim);
 }
 
-.ui-btn.setup-drawer__tab:hover:not(:disabled):not([aria-selected="true"]) {
+.ui-btn.setup-drawer__tab:hover:not(:disabled):not([aria-disabled="true"]):not([aria-selected="true"]) {
   background: var(--surface-raised);
   border-color: var(--border-strong);
   color: var(--text);
@@ -911,7 +911,7 @@
    faces in the dark theme, and ≥ 3.40:1 there in the light one.  The `ghost` variant's own hover
    would swap the face for `--surface-raised` and the ink for `--text` — unreadable on the light
    Day face — so this rule re-asserts both. */
-.ui-btn.setup-drawer__scheme-button:hover:not(:disabled):not([aria-checked="true"]) {
+.ui-btn.setup-drawer__scheme-button:hover:not(:disabled):not([aria-disabled="true"]):not([aria-checked="true"]) {
   background: var(--scheme-surface);
   color: var(--scheme-ink);
   box-shadow: 0 0 0 2px var(--scheme-halo), 0 0 12px 2px var(--scheme-glow);
@@ -1375,7 +1375,7 @@
   touch-action: none;
 }
 
-.vrm-ebl__handle.ui-btn--secondary:hover:not(:disabled) {
+.vrm-ebl__handle.ui-btn--secondary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--chart-hud-surface);
   border-color: var(--chart-text);
   color: var(--chart-text);
@@ -1400,7 +1400,7 @@
   white-space: nowrap;
 }
 
-.app__statusbar__left .app__statusbar__tool-pill:hover:not(:disabled) {
+.app__statusbar__left .app__statusbar__tool-pill:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--surface-raised);
   border-color: var(--border-strong);
   color: var(--text);
@@ -1500,7 +1500,7 @@
   box-shadow: var(--shadow-raised);
 }
 
-.chart-zoom .chart-zoom__btn:hover:not(:disabled) {
+.chart-zoom .chart-zoom__btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--chart-hud-surface);
   border-color: var(--chart-text);
   color: var(--chart-text);
@@ -1512,7 +1512,7 @@
   box-shadow: none;
 }
 
-.chart-zoom--transparent .chart-zoom__btn:hover:not(:disabled) {
+.chart-zoom--transparent .chart-zoom__btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--chart-hud-surface);
   border-color: var(--chart-rim);
 }

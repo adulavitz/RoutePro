@@ -4889,3 +4889,56 @@
   127.23 kB, JS 1,687.18 kB); `git diff --check` clean. `src-tauri/Cargo.toml` untouched.
 - **Not re-run:** live `npm run tauri:dev` confirmation of the focus-loss scenario and
   `npm run tauri build` — both remain owed.
+
+## [2026-12-26] Tooltip & Disabled-Reason Readability (Rule 7 Global Rule)
+
+- **Audit (measured, not assumed):** the product has no bespoke tooltip component — tooltips are
+  native `title` attributes (`Button`, `Badge`, `Popover` trigger, drawer handle, zoom buttons,
+  VRM/EBL handles/pills, the context menu's disabled rows) and the rich tooltip is the curated
+  `Popover` (`triggerMode="hover"`, mounted as `SetupInfoPopover`). `src/` carries **no**
+  `role="tooltip"`, `.ui-tooltip` or `filter:` rule. Disabled-state CSS in `ui.css`:
+  `.ui-btn:disabled`, `.ui-input:disabled`, `.ui-switch:has(…)`, `.ui-toggle-row:has(…)`,
+  `.ui-radio:has(…)`, `.ui-radio--segment:has(…)`, `.ui-slider__input:disabled`,
+  `.ui-checkbox:has(…)` (all `opacity: 0.55`), plus
+  `.ui-context-menu__item[aria-disabled="true"]` (`color: var(--text-faint)` only). `App.css` has
+  no dimming rule.
+- **Leak found and fixed:** `.ui-toggle-row:has(.ui-switch__input:disabled) { opacity: 0.55 }` dimmed
+  the whole row — and `SetupChartsSection`'s `— not installed` overlay rows are a **disabled** row
+  whose `ⓘ` tooltip (`SetupInfoPopover`) lives in the sibling `ui-toggle__info` slot inside that row,
+  so the popover plate and ink were multiplied by 0.55 (and an ancestor `opacity` cannot be undone
+  from a child). The dim is now scoped to `.ui-toggle-row:has(.ui-switch__input:disabled) .ui-toggle`;
+  the row itself keeps only `cursor: default` + the hover suppression, and `Toggle` renders `info`
+  outside its `<label>`.
+- **Decision (tooltip surface):** `.ui-popover` declares its plate and ink from tokens and pins
+  itself opaque/unfiltered — `color: var(--text)`, `background: var(--surface-card)`,
+  `opacity: 1`, `filter: none`; `.ui-popover__title` keeps `color: var(--text)`. Zero new tokens,
+  no raw colour literal.
+- **Decision (disabled reason shape):** a disabled control that owes the operator a reason keeps
+  `aria-disabled="true"` + `title` (hoverable, focusable) — never the native `disabled` attribute,
+  which swallows the platform tooltip. The context menu's disabled rows (`Tools → Clear measurement`,
+  `Combined VRM/EBL`, `Clear VRM/EBL`, `Properties`; `title={item/subItem.disabled ? disabledReason :
+  undefined}`) dim ink through `color` only and declare no `opacity`/`filter`/`pointer-events`/
+  `visibility`. The `Button` sheet gains `.ui-btn[aria-disabled="true"]` with the same `opacity: 0.55`
+  + `cursor: default`, every `Button` `:hover` guard (5 in `ui.css`, 7 in `App.css` — including
+  `.chart-zoom__btn` and `.app__statusbar__tool-pill`, whose selectors do not name `.ui-btn`) now
+  also excludes `[aria-disabled="true"]`, and `NavRail` (whose `title` **is** the collapsed-state
+  tooltip) moves from `disabled={entry.disabled}` to `aria-disabled={entry.disabled || undefined}`
+  with a `choose()` guard.
+- **Guard:** `check:telemetry` walks every top-level rule of `ui.css` / `App.css` and pins: no
+  tooltip carrier (`.ui-popover*`, `.ui-context-menu*`, `.ui-toggle__info`) carries an `opacity`
+  other than `1` or a `filter` other than `none`; a disabled dim rule targets a leaf control or the
+  toggle row's own `.ui-toggle` label (never a tooltip-host wrapper); the row rule carries no
+  `opacity` while the label rule carries `opacity: 0.55` + `cursor: default`; `.ui-popover` /
+  `.ui-popover__title` declarations; `Toggle`'s `info`-outside-`<label>` shape; the disabled
+  `SetupInfoPopover` row still exists in `overlayRows`; `NavRail`'s `aria-disabled` + `title`; every
+  `Button` hover guard — the pattern matches `.ui-btn*`, `.chart-zoom__btn` and
+  `.app__statusbar__tool-pill`, so the two `App.css` Button classes that do not name `.ui-btn` are
+  covered too — excludes `[aria-disabled="true"]`. `check:menu` pins the disabled-reason `title`
+  wiring on top-level and submenu rows and the colour-only `[aria-disabled="true"]` row.
+  Tamper-tested five ways (row opacity, popover opacity, dropped hover exclusion on `.ui-btn--ghost`
+  and on `.chart-zoom__btn`, NavRail native `disabled`) — each fails with the named message.
+- **Docs:** `ui-standards.md` §6 new "Tooltip & disabled-reason readability (global)" subsection +
+  checklist item; `MASTER_GUARDRAILS.md` Rule 7 bullet; `tauri-standards.md` Rule 7 mirror.
+- **Not re-run:** live `npm run tauri:dev` visual pass of the disabled `— not installed` row's `ⓘ`
+  popover, the context-menu disabled reasons and the `aria-disabled` `Button` styling in Day / Dusk /
+  Night, and `npm run tauri build` — both remain owed.

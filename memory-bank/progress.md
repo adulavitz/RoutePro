@@ -3602,3 +3602,47 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
   1,687.18 kB); `git diff --check` clean. `src-tauri/Cargo.toml` untouched.
 - **Not run (owed):** live `npm run tauri:dev` confirmation of the focus-loss scenario and
   `npm run tauri build`.
+
+## Feature — Tooltip & Disabled-Reason Readability (2026-12-26, on `66027ff`)
+
+- [x] **Rule promoted to a global standard (`ui-standards.md` §6 "Tooltip & disabled-reason
+      readability (global)", `MASTER_GUARDRAILS.md` Rule 7, `tauri-standards.md` Rule 7, checklist
+      item):** a tooltip or disabled reason is a support channel and is never dimmed.
+- [x] **Audit:** no bespoke `Tooltip` primitive exists — tooltips are native `title` attributes
+      (`Button`, `Badge`, `Modal`, `Toast`, `ContextDrawer`, `SetupDrawer` handle/rail, zoom
+      buttons, VRM/EBL handles + pills, `Popover` trigger, the context menu's disabled rows) plus
+      the hover `Popover` (`SetupInfoPopover`); no `role="tooltip"` / `.ui-tooltip`, no `filter:`
+      rule in `src/`. Disabled dimming lives in `ui.css` only (`opacity: 0.55` on eight disabled
+      rules + the context-menu `[aria-disabled="true"]` colour-only rule).
+- [x] **Leak fixed (`ui.css`):** `.ui-toggle-row:has(.ui-switch__input:disabled)` dimmed the whole
+      row, and `SetupChartsSection`'s disabled `— not installed` overlay row hosts its `ⓘ`
+      `SetupInfoPopover` in the sibling `ui-toggle__info` slot, so the popover plate/ink were
+      multiplied by 0.55. The dim is now scoped to
+      `.ui-toggle-row:has(.ui-switch__input:disabled) .ui-toggle`; the row keeps `cursor: default`
+      and the hover suppression. `.ui-popover` declares its token plate and ink and pins
+      `opacity: 1` / `filter: none` (zero new token, no raw colour).
+- [x] **Tooltip-safe disabled shape:** `.ui-btn:disabled, .ui-btn[aria-disabled="true"]` share
+      `opacity: 0.55` + `cursor: default`; every `Button` `:hover` guard (5 in `ui.css`, 7 in
+      `App.css` — incl. `.chart-zoom__btn` / `.app__statusbar__tool-pill`) also excludes
+      `[aria-disabled="true"]`; `NavRail` disables entries with `aria-disabled` + `title` (its
+      collapsed-state tooltip) and `choose()` early-returns; the context menu's disabled reasons
+      (`Tools → Clear measurement`, `Combined VRM/EBL`, `Clear VRM/EBL`, `Properties`) keep
+      `aria-disabled` + `title` and dim ink with `color` only.
+- [x] **Gates:** `check:telemetry` §4 walks every top-level rule of `ui.css` / `App.css` (dimmed
+      tooltip carrier, disabled dim on a tooltip-host wrapper, leaf/label-only dim targets,
+      label-scoped toggle dim, `.ui-popover` / `.ui-popover__title` declarations, `Toggle` `info`
+      outside `<label>`, the disabled `SetupInfoPopover` row, `NavRail` shape, `Button` hover
+      guards); `check:menu` pins the disabled-reason `title` needles and the colour-only row rule
+      (**674** checks, was 666). Tamper-tested five ways.
+- [x] **Pre-commit Open Code review:** no issue in the dim scoping / focus / hover isolation; the
+      one gap found — the hover-guard assertion matched `.ui-btn` selectors only, missing
+      `.chart-zoom__btn` and `.app__statusbar__tool-pill` — was fixed by broadening the pattern to
+      those three Button classes and re-tamper-tested.
+- **Verified gates (2026-12-26):** `npx tsc --noEmit` 0; `check:tokens` 210/4; `check:settings` 7;
+  `check:telemetry` OK; `check:menu` 674; `check:view` 436; `check:display` 394; `check:palette` /
+  `check:catalog` / `check:symbols` OK; `npm run build` exit 0 (197 modules, CSS 127.67 kB, JS
+  1,687.18 kB); `git diff --check` clean. No Rust change; `src-tauri/Cargo.toml` untouched and
+  excluded from the commit.
+- **Not run (owed):** live `npm run tauri:dev` visual pass (disabled `— not installed` row's `ⓘ`
+  popover at full strength, context-menu disabled reasons, `aria-disabled` `Button` styling in
+  Day/Dusk/Night) and `npm run tauri build`.

@@ -491,6 +491,8 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     'closest(\'[role="menuitem"]\')',
     'event.key === "Tab"',
     "closeSubmenu()",
+    "title={item.disabled ? item.disabledReason : undefined}",
+    "title={subItem.disabled ? subItem.disabledReason : undefined}",
   ]) {
     expect(surface.includes(needle), `ContextMenuSurface.tsx must provide ${needle}`);
   }
@@ -542,6 +544,24 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     expect(rule.selector.startsWith(".ui-context-menu"), `ui.css: "${rule.selector}" is not a context-menu rule`);
     expect(!/#[0-9a-fA-F]{3,8}\b/.test(rule.body), `ui.css: "${rule.selector}" uses a raw hex colour`);
     expect(!/\b(?:rgba?|hsla?)\(/.test(rule.body), `ui.css: "${rule.selector}" uses a raw rgb/hsl colour`);
+  }
+  // A disabled row dims its INK only and stays hoverable, so the native `title` reason the surface
+  // attaches to it (e.g. Tools → Clear measurement / Combined VRM/EBL) stays readable at full
+  // strength — the global tooltip rule (Rule 7; `check:telemetry` scans every sheet for dimmed
+  // tooltip surfaces and wrapper-level disabled opacity).
+  const disabledItemRule = menuRules.find(
+    (rule) => rule.selector === '.ui-context-menu__item[aria-disabled="true"]',
+  );
+  expect(!!disabledItemRule, "ui.css declares the disabled context-menu row rule");
+  expect(
+    disabledItemRule?.body.includes("color: var(--text-faint);"),
+    "the disabled menu row dims its ink through `color` only",
+  );
+  for (const forbidden of ["opacity", "filter", "pointer-events", "visibility"]) {
+    expect(
+      !(disabledItemRule?.body ?? "").includes(forbidden),
+      `the disabled menu row must not declare ${forbidden} — its title reason stays readable and hoverable`,
+    );
   }
   const rootRule = menuRules.find((rule) => rule.selector === ".ui-context-menu");
   expect(!!rootRule, "ui.css declares .ui-context-menu");

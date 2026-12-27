@@ -154,7 +154,13 @@
     color var(--transition-fast);
 }
 
-.ui-btn:disabled {
+/* Two disabled shapes, one visual: the native `disabled` attribute, and `aria-disabled="true"` —
+   the tooltip-safe form.  A disabled control that owes the operator a reason (`title`) keeps
+   `aria-disabled`, because a native disabled form control does not surface its tooltip on hover;
+   the button stays hoverable and focusable, dims like the native state and never lights up (every
+   `:hover` guard below excludes both).  Rule 7 global tooltip rule; `check:telemetry` enforces it. */
+.ui-btn:disabled,
+.ui-btn[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;
 }
@@ -199,7 +205,7 @@
   color: var(--accent-ink);
 }
 
-.ui-btn--primary:hover:not(:disabled) {
+.ui-btn--primary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
@@ -211,7 +217,7 @@
   color: var(--control-secondary-ink);
 }
 
-.ui-btn--secondary:hover:not(:disabled) {
+.ui-btn--secondary:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--accent-bright);
   color: var(--accent-bright);
 }
@@ -224,15 +230,15 @@
   font-weight: var(--weight-medium);
 }
 
-.ui-btn--ghost:hover:not(:disabled) {
+.ui-btn--ghost:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--surface-raised);
   color: var(--text);
 }
 
-/* Selected rail entry.  The `:not(:disabled)` keeps this selector's specificity
-   at or above the `:hover` rule above, so hovering the current tab does not
+/* Selected rail entry.  The `:not(:disabled)` / `:not([aria-disabled="true"])` keeps this selector's
+   specificity at or above the `:hover` rule above, so hovering the current tab does not
    momentarily drop its accent tint. */
-.ui-btn--ghost.ui-btn--active:not(:disabled) {
+.ui-btn--ghost.ui-btn--active:not(:disabled):not([aria-disabled="true"]) {
   background: var(--accent-soft);
   border-color: var(--border);
   color: var(--accent-bright);
@@ -261,7 +267,7 @@
   font-size: var(--text-xl);
 }
 
-.ui-btn--icon:hover:not(:disabled) {
+.ui-btn--icon:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--accent-soft);
   border-color: var(--accent-bright);
   color: var(--accent-bright);
@@ -504,7 +510,16 @@
   padding-right: var(--space-3);
 }
 
+/* A disabled row dims its own label only — never the row wrapper.  The compact row's `ⓘ` tooltip
+   (`Popover`) lives in the sibling `ui-toggle__info` slot, and `opacity` on an ancestor multiplies
+   into the panel and its ink with no way for the child to undo it; scoping the dim to `.ui-toggle`
+   (label + switch) leaves the tooltip's plate and text at full token strength (Rule 7 global
+   tooltip rule — a disabled row must still show a readable reason). */
 .ui-toggle-row:has(.ui-switch__input:disabled) {
+  cursor: default;
+}
+
+.ui-toggle-row:has(.ui-switch__input:disabled) .ui-toggle {
   opacity: 0.55;
   cursor: default;
 }
@@ -1334,11 +1349,18 @@
      by the drawer's own overflow.  280px still holds a two-line reference paragraph comfortably. */
   width: min(280px, 82vw);
   padding: var(--space-3);
+  /* Tooltip surface (Rule 7 global tooltip rule): plate and ink are declared here from tokens and
+     the panel is pinned opaque and unfiltered.  `opacity`/`filter` on an ancestor cannot be undone
+     from a child, so disabled-state dimming is scoped to the control's own label
+     (`.ui-toggle-row:has(…) .ui-toggle`) and this rule keeps the tooltip at full strength;
+     `check:telemetry` fails a dimmed tooltip rule. */
   color: var(--text);
   background: var(--surface-card);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-overlay);
+  opacity: 1;
+  filter: none;
 }
 
 .ui-popover--start {
@@ -1539,6 +1561,10 @@
   color: var(--danger);
 }
 
+/* Disabled row: its ink dims through `color` only — never `opacity` or `filter` — so the native
+   `title` reason `ContextMenuSurface` attaches to the row (e.g. Tools → Clear measurement /
+   Combined VRM/EBL) stays at full strength, and the row stays hoverable (`aria-disabled`, never the
+   native `disabled` attribute, which would swallow the tooltip).  Rule 7 global tooltip rule. */
 .ui-context-menu__item[aria-disabled="true"] {
   color: var(--text-faint);
   cursor: default;
