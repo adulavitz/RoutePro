@@ -1171,7 +1171,7 @@
 }
 
 .ui-checkbox__mark::after {
-  content: "âœ“";
+  content: "✓";
   font-size: var(--text-sm);
   line-height: 1;
   color: var(--accent-ink);

@@ -42,7 +42,13 @@
  *     archive change, and calling it here would rebuild the style and re-lay out every symbol on
  *     the first switch.
  */
-import { Map as MapLibreMap, setWorkerUrl, type MapMouseEvent, type MapOptions } from "maplibre-gl";
+import {
+  Map as MapLibreMap,
+  setWorkerUrl,
+  type MapLayerMouseEvent,
+  type MapMouseEvent,
+  type MapOptions,
+} from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 // MapLibre's own stylesheet: the canvas and its controls are laid out by it, and it scopes every
 // rule to `.maplibregl-*`.  A dependency's stylesheet is not a second design system (Rule 7) —
@@ -119,6 +125,7 @@ import { vrmEblMenuState, isToolOverlaySourceId } from "../vrmEbl";
 import { createVrmEblOverlay, type VrmEblOverlay } from "../vrmEblOverlay";
 import { useVrmEbl } from "../vrmEblProvider";
 import { useRoute } from "../routeProvider";
+import { nearestUpstreamIndex, resetWaypointOverrides } from "../route";
 import { createVoyageOverlay, type VoyageOverlay } from "../voyageOverlay";
 import { VOYAGE_SOURCE_ID } from "../voyage";
 import type { ChartPreset } from "../chartPreset";
@@ -132,9 +139,10 @@ import {
   type ChartStatus,
 } from "../types";
 import type { SettingsTab } from "./settings";
-import { Button, Toast, useContextMenu } from "./ui";
+import { Button, Combobox, Modal, Toast, useContextMenu } from "./ui";
 import { ChartCatalogModal } from "./ChartCatalogModal";
 import { WaypointPropertiesModal } from "./WaypointPropertiesModal";
+import { SharedRouteSaveHost } from "./SharedRouteSaveHost";
 import { ChartFeatureInspector } from "./ChartFeatureInspector";
 import { MeasureScratchpad } from "./MeasureScratchpad";
 import { SetupDrawer } from "./SetupDrawer";
@@ -395,6 +403,13 @@ export function ChartView({
   /** The voyage provider (mounted in App): the draft waypoints the route overlay draws. */
   const route = useRoute();
   const voyageWaypointsRef = useRef(route.waypoints);
+  /** Route-Build editing, read by the once-subscribed map listeners through refs. */
+  const routeActionsRef = useRef({
+    updateWaypoint: route.updateWaypoint,
+    openWaypointProperties: route.openWaypointProperties,
+    commitWaypoints: route.commitWaypoints,
+  });
+  const routeBuildModeRef = useRef(route.routeBuildMode);
   useLayoutEffect(() => {
     displayRef.current = display;
     onDisplayChangeRef.current = onDisplayChange;
@@ -402,7 +417,24 @@ export function ChartView({
     overlayControlsRef.current = overlays;
     unitsRef.current = units;
     voyageWaypointsRef.current = route.waypoints;
-  }, [display, onDisplayChange, status, overlays, units, route.waypoints]);
+    routeActionsRef.current = {
+      updateWaypoint: route.updateWaypoint,
+      openWaypointProperties: route.openWaypointProperties,
+      commitWaypoints: route.commitWaypoints,
+    };
+    routeBuildModeRef.current = route.routeBuildMode;
+  }, [
+    display,
+    onDisplayChange,
+    status,
+    overlays,
+    units,
+    route.waypoints,
+    route.updateWaypoint,
+    route.openWaypointProperties,
+    route.commitWaypoints,
+    route.routeBuildMode,
+  ]);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [protocolReady, setProtocolReady] = useState(true);
@@ -413,8 +445,14 @@ export function ChartView({
   const scaleLockRef = useRef<ScaleLockState>(SCALE_LOCK_OFF);
   const [scaleLockViolation, setScaleLockViolation] = useState<ScaleLockViolation | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
-  /** The route waypoint whose properties modal is open (its draft index), or `null`. */
-  const [waypointEdit, setWaypointEdit] = useState<number | null>(null);
+  /** The right-clicked fix waiting for the "Insert waypoint after:" choice, or `null`. */
+  const [insertTarget, setInsertTarget] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
+  /** The draft index chosen in the "Insert waypoint after:" picker. */
+  const [insertAfter, setInsertAfter] = useState<number | null>(null);
+  const [insertLabel, setInsertLabel] = useState("");
   /** The last click's chart features, or `null` when nothing is inspected. */
   const [inspect, setInspect] = useState<ChartInspectResult | null>(null);
   /**
@@ -480,7 +518,19 @@ export function ChartView({
         if ((statusRef.current.active?.archive_id ?? null) !== archiveId) return;
         setInspect(result);
       },
-      showWaypointProperties: (seqOrder) => setWaypointEdit(seqOrder),
+      showWaypointProperties: (seqOrder) => route.openWaypointProperties(seqOrder),
+      addWaypointAt: (latitude, longitude) => route.addWaypoint(latitude, longitude),
+      insertWaypointPrompt: (latitude, longitude) => {
+        // Preselect the upstream waypoint of the leg nearest the clicked fix.
+        const index = nearestUpstreamIndex(voyageWaypointsRef.current, latitude, longitude);
+        setInsertTarget({ latitude, longitude });
+        setInsertAfter(index);
+        setInsertLabel(
+          index === null ? "" : `W${index + 1} ${voyageWaypointsRef.current[index]?.name || "—"}`,
+        );
+      },
+      deleteWaypoint: (seqOrder) => route.removeWaypoint(seqOrder),
+      exitRouteBuild: () => route.exitRouteBuild(),
       startMeasure: (tool) => {
         setInspect(null);
         vrmEblActionsRef.current.disarm();
@@ -830,17 +880,27 @@ export function ChartView({
       }
       return { result, waypointSeqOrder };
     };
+    // Waypoint vertex editing state for this map: a drag moves a draft waypoint, and a
+    // double-click over a vertex opens its properties sheet (the container capture handler below).
+    let dragSeq: number | null = null;
+    let dragOrigin: { x: number; y: number } | null = null;
+    let dragMoved = false;
+    let suppressClickAfterDrag = false;
+    let hoverSeq: number | null = null;
+    /** A press that has not travelled this far is a click, not a drag (4–6 px band). */
+    const VERTEX_DRAG_THRESHOLD_PX = 5;
     const onClick = (event: MapMouseEvent) => {
       // While a measurement tool is active the left click belongs to the tool — the inspector
       // pauses and resumes on idle (the overlay keeps its own `map.on("click")` placement).
       if (measureOverlayRef.current?.isConsumingClicks()) return;
       // The Combined VRM/EBL placement click is likewise consumed by its overlay.
       if (vrmEblOverlayRef.current?.isConsumingClicks()) return;
-      const hit = readInspectResult(event);
-      if (hit.waypointSeqOrder !== null) {
-        setWaypointEdit(hit.waypointSeqOrder);
+      // The click that ends a vertex drag is the same gesture — the waypoint already moved.
+      if (suppressClickAfterDrag) {
+        suppressClickAfterDrag = false;
         return;
       }
+      const hit = readInspectResult(event);
       setInspect(hit.result);
     };
     map.on("click", onClick);
@@ -910,6 +970,10 @@ export function ChartView({
           measure: measureOverlayRef.current?.getSummary() ?? EMPTY_MEASURE_SUMMARY,
           vrmEbl: vrmEblMenuState(vrmEblGetStateRef.current()),
           waypointSeqOrder: hit.waypointSeqOrder,
+          routeBuild: {
+            active: routeBuildModeRef.current,
+            waypointCount: voyageWaypointsRef.current.length,
+          },
           actions,
         }),
       });
@@ -972,6 +1036,76 @@ export function ChartView({
       getWaypoints: () => voyageWaypointsRef.current,
     });
 
+    // ---- Mouse-first waypoint editing on the route overlay ----
+    // The vertex layer is the hit target: MapLibre resolves the feature under the pointer itself,
+    // so the view keeps its single explicit rendered-feature query.
+    const seqOf = (event: MapLayerMouseEvent): number | null => {
+      const raw = Number(
+        (event.features?.[0]?.properties as { seqOrder?: unknown } | null | undefined)?.seqOrder,
+      );
+      return Number.isFinite(raw) ? raw : null;
+    };
+    const onVertexMouseDown = (event: MapLayerMouseEvent) => {
+      const seq = seqOf(event);
+      if (seq === null) return;
+      dragSeq = seq;
+      dragOrigin = { x: event.point.x, y: event.point.y };
+      dragMoved = false;
+      event.preventDefault();
+      map.dragPan.disable();
+      map.getCanvas().style.cursor = "grabbing";
+    };
+    const onDragMove = (event: MapMouseEvent) => {
+      if (dragSeq === null || dragOrigin === null) return;
+      // Below the threshold the press is still a click: nothing moves on screen and nothing is
+      // written on the release.
+      if (
+        !dragMoved &&
+        Math.hypot(event.point.x - dragOrigin.x, event.point.y - dragOrigin.y) <
+          VERTEX_DRAG_THRESHOLD_PX
+      ) {
+        return;
+      }
+      const point = map.unproject([event.point.x, event.point.y]);
+      dragMoved = true;
+      routeActionsRef.current.updateWaypoint(dragSeq, { lat: point.lat, lon: point.lng });
+    };
+    const onVertexMouseUp = () => {
+      if (dragSeq === null) return;
+      suppressClickAfterDrag = dragMoved;
+      const dropped = dragMoved;
+      dragSeq = null;
+      dragOrigin = null;
+      dragMoved = false;
+      if (!map.dragPan.isEnabled()) map.dragPan.enable();
+      map.getCanvas().style.cursor = "";
+      // Dropping the vertex commits it: the drag paints live, the lift writes to SQLite.
+      if (dropped) void routeActionsRef.current.commitWaypoints();
+    };
+    const onVertexHover = (event: MapLayerMouseEvent) => {
+      hoverSeq = seqOf(event);
+    };
+    const clearWaypointHover = () => {
+      hoverSeq = null;
+    };
+    map.on("mousedown", "voyage-vertex", onVertexMouseDown);
+    map.on("mousemove", onDragMove);
+    map.on("mouseup", onVertexMouseUp);
+    map.on("mousemove", "voyage-vertex", onVertexHover);
+    map.on("mouseleave", "voyage-vertex", clearWaypointHover);
+    map.on("movestart", clearWaypointHover);
+    // Double-click over a waypoint opens its properties sheet.  The container CAPTURE listener
+    // runs before MapLibre's canvas listeners, so it stops the double-click zoom in the same
+    // gesture rather than zooming first and opening afterwards.
+    const mapContainer = map.getContainer();
+    const onContainerDoubleClick = (event: MouseEvent) => {
+      if (hoverSeq === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      routeActionsRef.current.openWaypointProperties(hoverSeq);
+    };
+    mapContainer.addEventListener("dblclick", onContainerDoubleClick, true);
+
     logInfo("[chart] MapLibre map created");
     return () => {
       cancelAnimationFrame(hudFrame);
@@ -989,6 +1123,13 @@ export function ChartView({
       map.off("mousedown", onMapMouseDown);
       map.off("mousemove", onMapMouseMove);
       map.off("contextmenu", onContextMenu);
+      map.off("mousedown", "voyage-vertex", onVertexMouseDown);
+      map.off("mousemove", onDragMove);
+      map.off("mouseup", onVertexMouseUp);
+      map.off("mousemove", "voyage-vertex", onVertexHover);
+      map.off("mouseleave", "voyage-vertex", clearWaypointHover);
+      map.off("movestart", clearWaypointHover);
+      mapContainer.removeEventListener("dblclick", onContainerDoubleClick, true);
       clearMoveClose();
       measureOverlayRef.current?.dispose();
       measureOverlayRef.current = null;
@@ -1857,6 +1998,27 @@ export function ChartView({
           />
         )}
 
+        {/* Route-Build mode: the top-centre banner names the route being built and offers the
+            one action that leaves the workflow.  `pointer-events: none` on the plate keeps the
+            map draggable beneath it; only the Close button takes the pointer. */}
+        {route.routeBuildMode && (
+          <div className="chart-build-banner" role="status" aria-label="Route builder">
+            <span className="chart-build-banner__label">Route Builder Active</span>
+            <span className="chart-build-banner__name" title={route.detail?.route.name ?? ""}>
+              {route.detail?.route.name ?? ""}
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              radius="full"
+              className="chart-build-banner__close"
+              onClick={() => route.exitRouteBuild()}
+            >
+              Close
+            </Button>
+          </div>
+        )}
+
         {/* The left floating setup drawer (`ui-standards.md` §4d): a sibling of the MapLibre
             container, anchored to this frame so it overlays the map and never resizes the canvas.
             Its rail carries the top-level modules (Charts, Voyage Planning, Hydro & Met,
@@ -1918,20 +2080,95 @@ export function ChartView({
           onArchivesChanged={syncChartStatus}
         />
 
-        {/* The shared Waypoint Properties modal: opened by a click on a route waypoint or by
-            the context menu's Properties command over one; it edits the provider's draft. */}
+        {/* The shared Waypoint Properties sheet: opened by a double-click on a waypoint vertex,
+            its Route Details card, or the context menu's Properties command over one; it edits the
+            provider's draft. */}
         <WaypointPropertiesModal
-          open={waypointEdit !== null}
-          index={waypointEdit}
-          waypoint={waypointEdit !== null ? (route.waypoints[waypointEdit] ?? null) : null}
+          open={route.waypointEditor !== null}
+          index={route.waypointEditor}
+          waypoint={
+            route.waypointEditor !== null ? (route.waypoints[route.waypointEditor] ?? null) : null
+          }
           onApply={(next) => {
-            if (waypointEdit === null) return;
-            route.setWaypoints(
-              route.waypoints.map((row, index) => (index === waypointEdit ? next : row)),
+            if (route.waypointEditor === null) return;
+            void route.commitWaypoint(route.waypointEditor, next);
+          }}
+          onClose={() => route.closeWaypointProperties()}
+          onResetOverrides={() => {
+            if (route.waypointEditor === null) return;
+            void route.commitWaypoints(
+              resetWaypointOverrides(route.waypoints, [route.waypointEditor]),
             );
           }}
-          onClose={() => setWaypointEdit(null)}
         />
+
+        {/* The shared-route prompt host: every waypoint edit persists immediately, so a route
+            2+ open voyages reference raises the prompt here rather than writing silently. */}
+        <SharedRouteSaveHost />
+
+        {/* Route-Build: "Insert waypoint after:" — picks the draft position for the right-clicked
+            fix, then inserts there (the array position IS the sequence). */}
+        <Modal
+          open={insertTarget !== null}
+          title="Insert waypoint"
+          size="sm"
+          onClose={() => {
+            setInsertTarget(null);
+            setInsertAfter(null);
+          }}
+          footer={
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setInsertTarget(null);
+                  setInsertAfter(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                aria-disabled={insertAfter === null ? "true" : undefined}
+                title={insertAfter === null ? "Pick the waypoint to insert after" : undefined}
+                onClick={() => {
+                  if (!insertTarget || insertAfter === null) return;
+                  route.insertWaypoint(insertAfter, insertTarget.latitude, insertTarget.longitude);
+                  setInsertTarget(null);
+                  setInsertAfter(null);
+                }}
+              >
+                Insert
+              </Button>
+            </>
+          }
+        >
+          <div className="ui-stack ui-stack--tight">
+            <Combobox
+              label="Insert waypoint after:"
+              value={insertLabel}
+              onValueChange={setInsertLabel}
+              selectedValue={insertAfter === null ? "" : String(insertAfter)}
+              options={route.waypoints.map((row, index) => ({
+                value: String(index),
+                label: `W${index + 1} ${row.name || "—"}`,
+              }))}
+              onSelect={(value) => {
+                const index = Number(value);
+                setInsertAfter(index);
+                setInsertLabel(`W${index + 1} ${route.waypoints[index]?.name || "—"}`);
+              }}
+              emptyMessage="No waypoints yet"
+            />
+            <p className="ui-hint ui-mono">
+              {insertTarget
+                ? `${formatLatitude(insertTarget.latitude)} ${formatLongitude(insertTarget.longitude)}`
+                : ""}
+            </p>
+          </div>
+        </Modal>
       </div>
     </div>
   );

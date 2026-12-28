@@ -56,6 +56,40 @@ export function formatLongitude(degrees: number): string {
   return formatAngle(degrees, 180, "E", "W");
 }
 
+/**
+ * The inverse of `formatAngle` for a typed coordinate: degrees + decimal minutes + hemisphere
+ * (`33°17.4′N`, `33 17.4 N`, `33 17.4`), or plain signed decimal degrees (`-33.2917`).  A minute
+ * value of 60 or more, a wrong-axis hemisphere, an out-of-range value or any other text answers
+ * `NaN` — the caller refuses it rather than guessing a position.
+ */
+function parseAngle(text: string, limit: number, positive: string, negative: string): number {
+  const raw = text.trim();
+  if (raw === "") return Number.NaN;
+  if (/^[+-]?\d+(\.\d+)?$/.test(raw)) {
+    const value = Number.parseFloat(raw);
+    return Number.isFinite(value) && Math.abs(value) <= limit ? value : Number.NaN;
+  }
+  const match = /^(\d{1,3})\s*[°º]?\s*(\d{1,2}(?:\.\d+)?)\s*['′]?\s*([A-Za-z])?$/.exec(raw);
+  if (!match) return Number.NaN;
+  const degrees = Number.parseInt(match[1], 10);
+  const minutes = Number.parseFloat(match[2]);
+  if (!Number.isFinite(minutes) || minutes >= 60 || degrees > limit) return Number.NaN;
+  const hemisphere = (match[3] ?? "").toUpperCase();
+  if (hemisphere !== "" && hemisphere !== positive && hemisphere !== negative) return Number.NaN;
+  const signed = (hemisphere === negative ? -1 : 1) * (degrees + minutes / 60);
+  return Math.abs(signed) <= limit ? signed : Number.NaN;
+}
+
+/** Parses a typed latitude in DDM or signed decimal degrees; `NaN` when it is not one. */
+export function parseLatitudeDdm(text: string): number {
+  return parseAngle(text, 90, "N", "S");
+}
+
+/** Parses a typed longitude in DDM or signed decimal degrees; `NaN` when it is not one. */
+export function parseLongitudeDdm(text: string): number {
+  return parseAngle(text, 180, "E", "W");
+}
+
 /** Zoom level → one decimal in a two-digit integer slot (`09.0` / `11.4`) or the placeholder. */
 export function formatZoom(zoom: number): string {
   if (!Number.isFinite(zoom) || zoom < ZOOM_MIN || zoom > ZOOM_MAX) return TELEMETRY_PLACEHOLDER;

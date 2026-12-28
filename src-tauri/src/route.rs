@@ -37,6 +37,13 @@ pub(crate) const MAX_SPEED_KN: f64 = 60.0;
 /// The widest an XTD or turn radius may be, in nautical miles.
 pub(crate) const MAX_CLEARANCE_NM: f64 = 1_000.0;
 
+/// The longest a hold / loiter at a waypoint may be, in hours (30 days).
+pub(crate) const MAX_HOLD_HOURS: f64 = 720.0;
+
+/// The stop vocabulary (V015) — mirrored by the schema CHECK, `WAYPOINT_STOP_KINDS` in
+/// `src/route.ts` and `WaypointStopKind` in `src/types.ts`.  `""` is a transit fix (no stop).
+pub(crate) const STOP_KINDS: [&str; 6] = ["", "waypoint", "pilot", "anchorage", "port", "canal"];
+
 /// The most waypoints one route may carry.
 pub(crate) const MAX_WAYPOINTS: usize = 1_000;
 
@@ -98,6 +105,25 @@ pub(crate) fn bounded_text(label: &str, value: &str, limit: usize) -> Result<(),
         ));
     }
     Ok(())
+}
+
+/// Refuses a hold / loiter that is not a finite number in `[0, 720]` hours; `None` is "not stated".
+pub(crate) fn bounded_hold_hours(label: &str, value: Option<f64>) -> Result<Option<f64>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if !value.is_finite() {
+        return Err(format!("the {label} must be a number"));
+    }
+    if value < 0.0 {
+        return Err(format!("the {label} cannot be negative (read {value})"));
+    }
+    if value > MAX_HOLD_HOURS {
+        return Err(format!(
+            "the {label} is {value} h; the limit is {MAX_HOLD_HOURS}"
+        ));
+    }
+    Ok(Some(value))
 }
 
 /// Whether an IANA time-zone identifier has a plausible shape — empty ("not stated") or up to 64
@@ -195,6 +221,13 @@ pub struct RouteWaypoint {
     pub notes: String,
     /// Draw the waypoint's radius circle (`turn_radius_nm`) on the chart.
     pub radius_circle: bool,
+    /// What the stop is (`""` = transit fix) — one of `STOP_KINDS`.
+    pub stop_kind: String,
+    /// Loiter / hold at the stop, in hours; `None` = not stated.
+    pub hold_hours: Option<f64>,
+    /// Per-waypoint chart symbol id (`""` = use the route default).  Display-only: deliberately
+    /// NOT part of the fingerprint, so changing a glyph never raises the route-changed notice.
+    pub symbol: String,
 }
 
 /// A waypoint as `route_waypoints_replace` accepts it — no `id`, no `route_id`, no `seq_order`
@@ -212,6 +245,14 @@ pub struct RouteWaypointInput {
     pub notes: String,
     #[serde(default)]
     pub radius_circle: bool,
+    /// `""` = transit fix (the `#[serde(default)]` keeps a V013-era payload deserialisable).
+    #[serde(default)]
+    pub stop_kind: String,
+    #[serde(default)]
+    pub hold_hours: Option<f64>,
+    /// Per-waypoint symbol id; `""` = the route default (V016, `#[serde(default)]` for old payloads).
+    #[serde(default)]
+    pub symbol: String,
 }
 
 /// The route plus its ordered waypoints — what `route_get` answers.
@@ -276,11 +317,28 @@ impl RouteWaypointInput {
             chart_ref: self.chart_ref.trim().to_string(),
             notes: self.notes.trim().to_string(),
             radius_circle: self.radius_circle,
+            stop_kind: self.stop_kind.trim().to_string(),
+            hold_hours: self.hold_hours,
+            symbol: self.symbol.trim().to_string(),
         };
 
         bounded_text("waypoint name", &trimmed.name, MAX_FIELD_CHARS)?;
         bounded_text("chart reference", &trimmed.chart_ref, MAX_FIELD_CHARS)?;
         bounded_text("waypoint notes", &trimmed.notes, MAX_NOTES_CHARS)?;
+        bounded_text("waypoint symbol", &trimmed.symbol, MAX_SYMBOL_CHARS)?;
+        if !STOP_KINDS.contains(&trimmed.stop_kind.as_str()) {
+            return Err(format!(
+                "the stop kind must be one of {} (or empty for a transit fix) — read \"{}\"",
+                STOP_KINDS
+                    .iter()
+                    .filter(|kind| !kind.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                trimmed.stop_kind
+            ));
+        }
+        bounded_hold_hours("hold hours", trimmed.hold_hours)?;
 
         if !trimmed.lat.is_finite() || trimmed.lat < -90.0 || trimmed.lat > 90.0 {
             return Err(format!(
@@ -319,10 +377,20 @@ fn fnv1a_hex(text: &str) -> String {
 /// The canonical text the fingerprint hashes: the route's defaults, then every waypoint in its
 /// stored order.  Free-text notes are excluded so editing a note never raises the voyage notice,
 /// and a `None` number is the empty field (never a fabricated zero).
+///
+/// The stop seam (V015) is **versioned**: a route whose waypoints use only the V013 fields keeps
+/// the exact `v1` text — so every stored fingerprint and the shared golden vector `b6ae79dd` stand
+/// — and the text switches to `v2` (the same head, plus `stop_kind` and `hold_hours` per waypoint)
+/// the moment any waypoint carries a stop or a hold.  That is also the honest moment to raise the
+/// voyage notice: it is exactly when the passage the voyage was created on changes.
 fn fingerprint_text(route: &Route, waypoints: &[RouteWaypoint]) -> String {
     let number = |value: Option<f64>| value.map(|v| format!("{v}")).unwrap_or_default();
+    let v2 = waypoints
+        .iter()
+        .any(|waypoint| !waypoint.stop_kind.is_empty() || waypoint.hold_hours.is_some());
     let mut text = format!(
-        "v1|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}",
+        if v2 { "v2" } else { "v1" },
         route.default_calc_method,
         route.default_wp_symbol,
         number(route.planned_speed_kn),
@@ -344,6 +412,13 @@ fn fingerprint_text(route: &Route, waypoints: &[RouteWaypoint]) -> String {
             waypoint.chart_ref,
             if waypoint.radius_circle { "1" } else { "0" },
         ));
+        if v2 {
+            text.push_str(&format!(
+                "|{}|{}",
+                waypoint.stop_kind,
+                number(waypoint.hold_hours)
+            ));
+        }
     }
     text
 }
@@ -357,7 +432,8 @@ const ROUTE_COLUMNS: &str = "id, name, default_calc_method, default_wp_symbol, p
     departure_tz, is_template, notes, created_epoch_secs, updated_epoch_secs";
 
 const WAYPOINT_COLUMNS: &str = "id, route_id, seq_order, name, lat, lon, leg_speed_kn, \
-    turn_radius_nm, xtd_port_nm, xtd_stbd_nm, chart_ref, notes, radius_circle";
+    turn_radius_nm, xtd_port_nm, xtd_stbd_nm, chart_ref, notes, radius_circle, stop_kind, \
+    hold_hours, symbol";
 
 fn route_from_row(row: &Row<'_>) -> rusqlite::Result<Route> {
     Ok(Route {
@@ -389,6 +465,9 @@ fn waypoint_from_row(row: &Row<'_>) -> rusqlite::Result<RouteWaypoint> {
         chart_ref: row.get(10)?,
         notes: row.get(11)?,
         radius_circle: row.get::<_, i64>(12)? != 0,
+        stop_kind: row.get(13)?,
+        hold_hours: row.get(14)?,
+        symbol: row.get(15)?,
     })
 }
 
@@ -438,7 +517,7 @@ fn list_routes_in(conn: &Connection) -> rusqlite::Result<Vec<RouteSummary>> {
 }
 
 /// Inserts one route and answers with its id; `created` and `updated` are both `now`.
-fn insert_route(conn: &Connection, draft: &RouteDraft, now: i64) -> rusqlite::Result<i64> {
+pub(crate) fn insert_route(conn: &Connection, draft: &RouteDraft, now: i64) -> rusqlite::Result<i64> {
     conn.execute(
         "INSERT INTO routes (name, default_calc_method, default_wp_symbol, planned_speed_kn, \
                              departure_tz, is_template, notes, created_epoch_secs, updated_epoch_secs) \
@@ -486,19 +565,46 @@ fn update_route(
     Ok(changed > 0)
 }
 
+/// How many voyages reference one route, split by whether they are still open (`draft`/`active`)
+/// or archived.  One measured query — the number an operator needs to decide what happens next.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct RouteVoyageUsage {
+    pub route_id: i64,
+    /// `draft` + `active` voyages referencing the route.
+    pub open_count: i64,
+    /// `archived` voyages referencing the route (their audit PDF stays on disk either way).
+    pub archived_count: i64,
+}
+
+/// The two-branch count of the voyages referencing one route.
+pub(crate) fn voyage_usage_in(conn: &Connection, route_id: i64) -> Result<RouteVoyageUsage, String> {
+    conn.query_row(
+        "SELECT COALESCE(SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN status <> 'archived' THEN 1 ELSE 0 END), 0) \
+           FROM voyages WHERE route_id = ?1",
+        params![route_id],
+        |row| {
+            Ok(RouteVoyageUsage {
+                route_id,
+                archived_count: row.get(0)?,
+                open_count: row.get(1)?,
+            })
+        },
+    )
+    .map_err(|err| format!("the route's voyages could not be counted ({err})"))
+}
+
 /// Deletes one route (its waypoints cascade) unless a voyage references it; a refusal names the
-/// count.  `false` when the id did not exist.
+/// open and archived counts and what the operator can do about them.  `false` when the id did not
+/// exist.
 fn delete_route_in(conn: &Connection, id: i64) -> Result<bool, String> {
-    let used: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM voyages WHERE route_id = ?1",
-            params![id],
-            |row| row.get(0),
-        )
-        .map_err(|err| format!("the route's voyages could not be counted ({err})"))?;
-    if used > 0 {
+    let usage = voyage_usage_in(conn, id)?;
+    if usage.open_count > 0 || usage.archived_count > 0 {
         return Err(format!(
-            "route {id} is used by {used} voyage(s) — delete the voyage(s) first"
+            "route {id} is used by {} open voyage(s) and {} archived voyage(s) — close or delete \
+             those voyages (an archived voyage still references the route for its audit PDF), or \
+             keep this route, before deleting it",
+            usage.open_count, usage.archived_count
         ));
     }
     let removed = conn
@@ -507,21 +613,18 @@ fn delete_route_in(conn: &Connection, id: i64) -> Result<bool, String> {
     Ok(removed > 0)
 }
 
-/// Replaces one route's waypoint list inside a single `BEGIN IMMEDIATE` transaction.
+/// Replaces one route's waypoint list on `conn` WITHOUT opening a transaction — the body the
+/// transaction wrapper below and the cross-table writers (`route_create_with_waypoints`, the
+/// voyage fork) call inside their own `BEGIN IMMEDIATE`, so one insert statement exists (Rule 12).
 ///
-/// Order is assigned HERE from array position (0..n-1); the delete and the inserts commit together
-/// or not at all, and the route's `updated_epoch_secs` moves in the same transaction because its
-/// content changed.
-fn write_waypoints_tx(
-    conn: &mut Connection,
+/// Order is assigned HERE from array position (0..n-1), and the route's `updated_epoch_secs` moves
+/// because its content changed.
+pub(crate) fn write_waypoints_in(
+    conn: &Connection,
     route_id: i64,
     inputs: &[RouteWaypointInput],
 ) -> Result<Vec<RouteWaypoint>, String> {
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|err| format!("the waypoint transaction could not begin ({err})"))?;
-
-    let exists: Option<i64> = tx
+    let exists: Option<i64> = conn
         .query_row("SELECT id FROM routes WHERE id = ?1", params![route_id], |row| {
             row.get(0)
         })
@@ -531,16 +634,17 @@ fn write_waypoints_tx(
         return Err(format!("route {route_id} does not exist"));
     }
 
-    tx.execute("DELETE FROM route_waypoints WHERE route_id = ?1", params![route_id])
+    conn.execute("DELETE FROM route_waypoints WHERE route_id = ?1", params![route_id])
         .map_err(|err| format!("the previous waypoints could not be cleared ({err})"))?;
 
     {
-        let mut insert = tx
+        let mut insert = conn
             .prepare(
                 "INSERT INTO route_waypoints (route_id, seq_order, name, lat, lon, leg_speed_kn, \
                                               turn_radius_nm, xtd_port_nm, xtd_stbd_nm, \
-                                              chart_ref, notes, radius_circle) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                              chart_ref, notes, radius_circle, stop_kind, hold_hours, \
+                                              symbol) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             )
             .map_err(|err| format!("the waypoint insert could not be prepared ({err})"))?;
         for (index, waypoint) in inputs.iter().enumerate() {
@@ -558,22 +662,62 @@ fn write_waypoints_tx(
                     waypoint.chart_ref,
                     waypoint.notes,
                     i64::from(waypoint.radius_circle),
+                    waypoint.stop_kind,
+                    waypoint.hold_hours,
+                    waypoint.symbol,
                 ])
                 .map_err(|err| format!("waypoint {} could not be stored ({err})", index + 1))?;
         }
     }
 
-    tx.execute(
+    conn.execute(
         "UPDATE routes SET updated_epoch_secs = ?1 WHERE id = ?2",
         params![get_current_epoch_secs(), route_id],
     )
     .map_err(|err| format!("the route stamp could not be moved ({err})"))?;
 
-    let stored = read_waypoints(&tx, route_id)
-        .map_err(|err| format!("the waypoints could not be read back ({err})"))?;
+    read_waypoints(conn, route_id)
+        .map_err(|err| format!("the waypoints could not be read back ({err})"))
+}
+
+/// Replaces one route's waypoint list inside a single `BEGIN IMMEDIATE` transaction: the delete
+/// and the inserts commit together or not at all.
+fn write_waypoints_tx(
+    conn: &mut Connection,
+    route_id: i64,
+    inputs: &[RouteWaypointInput],
+) -> Result<Vec<RouteWaypoint>, String> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| format!("the waypoint transaction could not begin ({err})"))?;
+    let stored = write_waypoints_in(&tx, route_id, inputs)?;
     tx.commit()
         .map_err(|err| format!("the waypoint transaction could not be committed ({err})"))?;
     Ok(stored)
+}
+
+/// Validates a whole waypoint payload before any write: the entry cap, then every row through
+/// `RouteWaypointInput::normalized()` with its 1-based position in the message.  Shared by
+/// `route_waypoints_replace`, `route_create_with_waypoints` and the voyage fork so all three refuse
+/// the same values with the same sentences.
+pub(crate) fn validate_waypoint_list(
+    inputs: Vec<RouteWaypointInput>,
+) -> Result<Vec<RouteWaypointInput>, String> {
+    if inputs.len() > MAX_WAYPOINTS {
+        return Err(format!(
+            "the waypoint list has {} entries; the limit is {MAX_WAYPOINTS}",
+            inputs.len()
+        ));
+    }
+    let mut normalized = Vec::with_capacity(inputs.len());
+    for (index, input) in inputs.into_iter().enumerate() {
+        normalized.push(
+            input
+                .normalized()
+                .map_err(|err| format!("waypoint {}: {err}", index + 1))?,
+        );
+    }
+    Ok(normalized)
 }
 
 /// The stored routes, newest-touched first.
@@ -659,8 +803,9 @@ pub(crate) fn duplicate_route_record(db: &Db, id: i64) -> Result<Route, String> 
                 tx.execute(
                     "INSERT INTO route_waypoints (route_id, seq_order, name, lat, lon, leg_speed_kn, \
                                                   turn_radius_nm, xtd_port_nm, xtd_stbd_nm, \
-                                                  chart_ref, notes, radius_circle) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                                  chart_ref, notes, radius_circle, stop_kind, hold_hours, \
+                                                  symbol) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                     params![
                         copy_id,
                         waypoint.seq_order,
@@ -674,6 +819,9 @@ pub(crate) fn duplicate_route_record(db: &Db, id: i64) -> Result<Route, String> 
                         waypoint.chart_ref,
                         waypoint.notes,
                         i64::from(waypoint.radius_circle),
+                        waypoint.stop_kind,
+                        waypoint.hold_hours,
+                        waypoint.symbol,
                     ],
                 )
                 .map_err(|err| format!("a copied waypoint could not be stored ({err})"))?;
@@ -695,22 +843,46 @@ pub(crate) fn replace_route_waypoints(
     route_id: i64,
     inputs: Vec<RouteWaypointInput>,
 ) -> Result<Vec<RouteWaypoint>, String> {
-    if inputs.len() > MAX_WAYPOINTS {
-        return Err(format!(
-            "the waypoint list has {} entries; the limit is {MAX_WAYPOINTS}",
-            inputs.len()
-        ));
-    }
-    let mut normalized = Vec::with_capacity(inputs.len());
-    for (index, input) in inputs.into_iter().enumerate() {
-        normalized.push(
-            input
-                .normalized()
-                .map_err(|err| format!("waypoint {}: {err}", index + 1))?,
-        );
-    }
+    let normalized = validate_waypoint_list(inputs)?;
     db.with_conn("replace route waypoints", |conn| {
         write_waypoints_tx(conn, route_id, &normalized)
+    })
+}
+
+/// Creates a route AND its ordered waypoints in one `BEGIN IMMEDIATE` transaction and answers with
+/// the stored route.  The one write path for "a new route built from an edited list" — Reverse
+/// Route and a fork without a bound voyage both call it, so neither can leave a header without the
+/// waypoints it was created for (Rule 11 §6).
+pub(crate) fn create_route_with_waypoints(
+    db: &Db,
+    draft: &RouteDraft,
+    inputs: Vec<RouteWaypointInput>,
+) -> Result<Route, String> {
+    let normalized = validate_waypoint_list(inputs)?;
+    db.with_conn(
+        "create route with waypoints",
+        |conn| -> Result<Option<Route>, String> {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| format!("the route transaction could not begin ({err})"))?;
+            let id = insert_route(&tx, draft, get_current_epoch_secs())
+                .map_err(|err| format!("the route could not be created ({err})"))?;
+            write_waypoints_in(&tx, id, &normalized)?;
+            let stored = read_route(&tx, id)
+                .map_err(|err| format!("the route could not be read back ({err})"))?;
+            tx.commit()
+                .map_err(|err| format!("the route transaction could not be committed ({err})"))?;
+            Ok(stored)
+        },
+    )?
+    .ok_or_else(|| "the route could not be read back after it was created".to_string())
+}
+
+/// How many voyages reference one route, split open / archived (the read behind the shared-route
+/// prompt and the delete refusal).
+pub(crate) fn load_route_voyage_usage(db: &Db, route_id: i64) -> Result<RouteVoyageUsage, String> {
+    db.with_conn("route voyage usage", |conn| {
+        voyage_usage_in(conn, route_id)
     })
 }
 
@@ -802,6 +974,36 @@ pub async fn route_waypoints_replace(
     Ok(stored)
 }
 
+/// Creates a route together with its ordered waypoints in one transaction (the Reverse Route and
+/// fork-without-voyage write path) and answers with the stored route.
+#[tauri::command]
+pub async fn route_create_with_waypoints(
+    db: State<'_, Arc<Db>>,
+    draft: RouteDraft,
+    waypoints: Vec<RouteWaypointInput>,
+) -> Result<Route, String> {
+    let draft = draft.normalized()?;
+    let db = Arc::clone(&db);
+    let stored = create_route_with_waypoints(&db, &draft, waypoints)?;
+    log::info!(
+        "route: created \"{}\" with waypoints (id {})",
+        stored.name,
+        stored.id
+    );
+    Ok(stored)
+}
+
+/// How many voyages reference a route — the read behind the shared-route prompt and the delete
+/// refusal (measured, never assumed).
+#[tauri::command(rename_all = "camelCase")]
+pub async fn route_voyage_usage(
+    db: State<'_, Arc<Db>>,
+    route_id: i64,
+) -> Result<RouteVoyageUsage, String> {
+    let db = Arc::clone(&db);
+    load_route_voyage_usage(&db, route_id)
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -867,6 +1069,9 @@ mod tests {
             chart_ref: String::new(),
             notes: String::new(),
             radius_circle: false,
+            stop_kind: String::new(),
+            hold_hours: None,
+            symbol: String::new(),
         }
     }
 
@@ -901,6 +1106,9 @@ mod tests {
                 chart_ref: String::new(),
                 notes: String::new(),
                 radius_circle: false,
+                stop_kind: String::new(),
+                hold_hours: None,
+                symbol: String::new(),
             },
             RouteWaypoint {
                 id: 2,
@@ -916,6 +1124,9 @@ mod tests {
                 chart_ref: "101".to_string(),
                 notes: String::new(),
                 radius_circle: true,
+                stop_kind: String::new(),
+                hold_hours: None,
+                symbol: String::new(),
             },
         ];
         assert_eq!(route_fingerprint(&route, &waypoints), "b6ae79dd");
@@ -924,10 +1135,26 @@ mod tests {
         let mut noted = route.clone();
         noted.notes = "a longer note".to_string();
         assert_eq!(route_fingerprint(&noted, &waypoints), "b6ae79dd");
+        // The per-waypoint symbol is display-only, so it is excluded too.
+        let mut glyph = waypoints.clone();
+        glyph[1].symbol = "wp_diamond".to_string();
+        assert_eq!(route_fingerprint(&route, &glyph), "b6ae79dd");
         // Moving a waypoint changes it.
         let mut moved = waypoints.clone();
         moved[0].lat = 35.91;
         assert_ne!(route_fingerprint(&route, &moved), "b6ae79dd");
+
+        // The stop seam (V015) is versioned: a waypoint carrying a stop or a hold moves the text to
+        // `v2`, which is the moment the passage a voyage was created on actually changes.  The exact
+        // fixture `check:voyage` pins on the TypeScript side as well.
+        let mut stopped = waypoints.clone();
+        stopped[1].stop_kind = "pilot".to_string();
+        stopped[1].hold_hours = Some(12.0);
+        assert_eq!(route_fingerprint(&route, &stopped), "344688ed");
+        let mut held = waypoints.clone();
+        held[1].hold_hours = Some(12.0);
+        assert_ne!(route_fingerprint(&route, &held), "b6ae79dd");
+        assert_ne!(route_fingerprint(&route, &stopped), route_fingerprint(&route, &held));
     }
 
     #[test]
@@ -1069,7 +1296,29 @@ mod tests {
         .expect("seed voyage");
 
         let refused = delete_route(&db, route.id).expect_err("a route in use must be refused");
-        assert!(refused.contains("used by 1 voyage"), "{refused}");
+        assert!(
+            refused.contains("used by 1 open voyage(s) and 0 archived voyage(s)"),
+            "{refused}"
+        );
+        assert!(refused.contains("close or delete those voyages"), "{refused}");
+
+        // Archive the voyage: the refusal now names the archived branch too — an archived voyage
+        // still references the route for its audit PDF.
+        db.with_conn("archive voyage", |conn| -> rusqlite::Result<usize> {
+            conn.execute(
+                "UPDATE voyages SET status = 'archived' WHERE route_id = ?1",
+                params![route.id],
+            )
+        })
+        .expect("archive voyage");
+        let archived_refusal = delete_route(&db, route.id).expect_err("still referenced");
+        assert!(
+            archived_refusal.contains("used by 0 open voyage(s) and 1 archived voyage(s)"),
+            "{archived_refusal}"
+        );
+        let usage = load_route_voyage_usage(&db, route.id).expect("usage");
+        assert_eq!(usage.open_count, 0);
+        assert_eq!(usage.archived_count, 1);
 
         db.with_conn("drop voyage", |conn| -> rusqlite::Result<usize> {
             conn.execute("DELETE FROM voyages WHERE route_id = ?1", params![route.id])
@@ -1078,14 +1327,65 @@ mod tests {
         assert!(delete_route(&db, route.id).expect("delete"));
         assert!(!delete_route(&db, route.id).expect("second delete"));
     }
+
+    #[test]
+    fn usage_splits_open_and_archived_voyages() {
+        let scratch = Scratch::new("usage");
+        let db = Db::open(scratch.path()).expect("open");
+        let route = create_route(&db, &draft("Passage").normalized().expect("normalized"))
+            .expect("create");
+        db.with_conn("seed voyages", |conn| -> rusqlite::Result<()> {
+            conn.execute_batch(&format!(
+                "INSERT INTO voyages (route_id, name, status) VALUES ({0}, 'Open one', 'draft');
+                 INSERT INTO voyages (route_id, name, status) VALUES ({0}, 'Open two', 'active');
+                 INSERT INTO voyages (route_id, name, status) VALUES ({0}, 'Closed', 'archived');",
+                route.id
+            ))
+        })
+        .expect("seed voyages");
+
+        let usage = load_route_voyage_usage(&db, route.id).expect("usage");
+        assert_eq!(usage.route_id, route.id);
+        assert_eq!(usage.open_count, 2);
+        assert_eq!(usage.archived_count, 1);
+    }
+
+    #[test]
+    fn create_with_waypoints_is_one_transaction_and_stores_the_new_fields() {
+        let scratch = Scratch::new("createwp");
+        let db = Db::open(scratch.path()).expect("open");
+        let created = create_route_with_waypoints(
+            &db,
+            &draft("Passage").normalized().expect("normalized"),
+            vec![
+                waypoint("Start", 35.9, 14.5),
+                RouteWaypointInput {
+                    stop_kind: "pilot".to_string(),
+                    hold_hours: Some(12.0),
+                    ..waypoint("Pilot station", 36.0, 14.6)
+                },
+            ],
+        )
+        .expect("create with waypoints");
+        let detail = load_route_detail(&db, created.id).expect("detail").expect("a route");
+        assert_eq!(detail.waypoints.len(), 2);
+        assert_eq!(detail.waypoints[0].seq_order, 0);
+        assert_eq!(detail.waypoints[1].stop_kind, "pilot");
+        assert_eq!(detail.waypoints[1].hold_hours, Some(12.0));
+
+        // A bad waypoint refuses the whole write — the header must not survive without its list.
+        let refused = create_route_with_waypoints(
+            &db,
+            &draft("Broken").normalized().expect("normalized"),
+            vec![waypoint("Off sphere", 91.0, 14.5)],
+        )
+        .expect_err("an off-sphere waypoint must be refused");
+        assert!(refused.contains("waypoint 1"), "{refused}");
+        let count: i64 = db
+            .with_conn("count routes", |conn| -> rusqlite::Result<i64> {
+                conn.query_row("SELECT COUNT(*) FROM routes WHERE name = 'Broken'", [], |row| row.get(0))
+            })
+            .expect("count");
+        assert_eq!(count, 0, "a refused waypoint list must not leave a route behind");
+    }
 }
-
-
-
-
-
-
-
-
-
-

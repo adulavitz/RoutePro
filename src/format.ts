@@ -119,6 +119,36 @@ export function epochSecsFromDateInput(value: string): number | null {
 }
 
 /**
+ * `YYYY-MM-DD HH:MM` (UTC) for an epoch, or `""` for the zero sentinel — the edit form of an
+ * ETD/ETA.  Paired with `epochSecsFromUtcDateTimeInput`, so the typed text and the stored epoch
+ * cannot disagree about the zone (the sheet says UTC, and this is UTC).
+ */
+export function formatUtcDateTimeInput(epochSecs: number): string {
+  if (!epochSecs) return "";
+  const date = new Date(epochSecs * 1000);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toISOString().slice(0, 16).replace("T", " ");
+}
+
+/**
+ * The inverse of `formatUtcDateTimeInput`: `YYYY-MM-DD HH:MM` (or the `T` form) as i64 epoch
+ * seconds UTC.  An empty or malformed value is `null` (never a fabricated instant).
+ */
+export function epochSecsFromUtcDateTimeInput(value: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const [, year, month, day, hour, minute] = match;
+  const millis = Date.UTC(
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour),
+    Number(minute),
+  );
+  return Number.isNaN(millis) ? null : Math.floor(millis / 1000);
+}
+
+/**
  * An ETA in seconds as a short operator label, or the honest "estimating…" when Rust has not yet
  * measured enough samples (`null`).  Never rounds a missing value into "0s".
  */

@@ -14,7 +14,16 @@
  */
 import { safeInvokeDetailed, type DetailedInvoke } from "./ipc";
 import { logError } from "./logging";
-import type { Voyage, VoyageDetail, VoyageDraft, VoyageSummary } from "./types";
+import type {
+  RouteDraft,
+  RouteVoyageFork,
+  RouteWaypointInput,
+  Voyage,
+  VoyageCopyResult,
+  VoyageDetail,
+  VoyageDraft,
+  VoyageSummary,
+} from "./types";
 
 /** One call's outcome: the value (or `null`) plus why it could not be obtained. */
 async function call<T>(
@@ -64,4 +73,31 @@ export async function acknowledgeVoyageRoute(
 /** Closes a voyage: bakes its audit PDF into the data root and archives the row. */
 export async function closeVoyage(id: number): Promise<DetailedInvoke<Voyage | null>> {
   return call<Voyage>("close_voyage", { id });
+}
+
+/** Opens a voyage's baked audit PDF with the OS handler (the id, never a path — Rule 11 §5). */
+export async function openVoyageAuditPdf(id: number): Promise<DetailedInvoke<null>> {
+  return call<null>("voyage_open_audit_pdf", { id });
+}
+
+/** Keeps a stale voyage open: stamps its stale acknowledgement so the scan stops flagging it. */
+export async function acknowledgeVoyageStale(id: number): Promise<DetailedInvoke<Voyage | null>> {
+  return call<Voyage>("voyage_stale_ack", { id });
+}
+
+/**
+ * Copy Voyage: persists the copy first, then closes/archives the original and records the
+ * supersession link.  `voyageId` is camelCase — `voyage_fork_route` declares `rename_all`.
+ */
+export async function forkRouteForVoyage(
+  voyageId: number | null,
+  draft: RouteDraft,
+  waypoints: ReadonlyArray<RouteWaypointInput>,
+): Promise<DetailedInvoke<RouteVoyageFork | null>> {
+  return call<RouteVoyageFork>("voyage_fork_route", { voyageId, draft, waypoints });
+}
+
+/** Copy Voyage — the copy is persisted before the original is closed and superseded. */
+export async function copyVoyage(id: number): Promise<DetailedInvoke<VoyageCopyResult | null>> {
+  return call<VoyageCopyResult>("voyage_copy", { id });
 }

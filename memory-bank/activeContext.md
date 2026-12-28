@@ -1,6 +1,97 @@
 # Active Context
 
-## Latest — Routes & Voyages, Commit 2 (4-tab drawer, Waypoint Properties modal, 2026-12-27)
+## Latest — Immediate waypoint persistence, 5 px drag threshold, Insert preselect (V016, 2026-12-27)
+- **Immediate persistence:** `RouteProvider.commitWaypoints(next?)` / `commitWaypoint(index, patch)`
+  → `writeWaypoints` (`replaceRouteWaypoints` + `loadRoute` re-read).  Add / insert / delete /
+  drag drop / card blur-Enter / sheet Apply / Save all commit; `updateWaypoint` is the live drag
+  patch only.  `waypointsEqual` short-circuits an identical draft (an untouched blur writes
+  nothing; a clean Save answers with the stored rows).
+- **Shared-route prompt:** `pendingSharedSave` + `resolveSharedSave` / `cancelSharedSave` /
+  `clearSharedSave` on the provider; `SharedRouteSaveHost.tsx` (mounted once in `ChartView`)
+  renders `SharedRouteSaveModal`.  `SetupRouteDetailsSection` is geometry only now (no
+  `loadRouteVoyageUsage` / `forkRouteForVoyage` / prompt state).
+- **Drag threshold:** `VERTEX_DRAG_THRESHOLD_PX = 5` in `ChartView` — a press below it is a click
+  (no move, no write, click not suppressed), above it the vertex paints live and the mouseup
+  commits via `routeActionsRef.current.commitWaypoints()`.
+- **Insert preselect:** `nearestUpstreamIndex(waypoints, lat, lon)` (pure, in `src/route.ts`)
+  preselects the upstream waypoint in the "Insert waypoint after:" prompt.
+- **Route hygiene:** `uniqueRouteName` disambiguates the `Route_MMDDYY` prefill (` (2)`, ` (3)` …);
+  a new route is created with `mercator` + `wp_circle`; an archived voyage row has **Open PDF**;
+  `RouteProvider.setWaypoints` / `resetOverrides` removed (Rule 12).
+- **Gates:** `cargo check --all-targets` 0 · `cargo test --lib` **295** / 0 failed / 2 ignored ·
+  `tsc` 0 · `check:voyage` **671** · `check:telemetry` OK · `check:menu` **745** ·
+  `check:display` 394 · `check:view` 436 · `check:tokens` 210/4 · `check:settings` 7 ·
+  `npm run build` 0 · mojibake scan 0 · `git diff --check` clean. `Cargo.toml` untouched.
+- **Owed:** live `npm run tauri:dev` pass (one write per edit, shared prompt from the chart, 5 px
+  drag threshold, Insert preselect) and `npm run tauri build`.
+- **Owed tomorrow:** re-entering Route Builder on an **existing** route; click a `WaypointCard` to
+  pan the chart; `WaypointCard` / `WaypointPropertiesModal` / `Routes` tab layout polish.  Review
+  notes kept, not fixed: **Save waypoints** / **Discard** / the manual DDM **Add waypoint** row are
+  recovery-only now (every edit commits); a failed *Update shared route* closes the prompt and the
+  reason only reaches `route.error` (rendered in the drawer, not in `ChartView`); a drag released
+  outside the canvas leaves `dragPan` disabled.
+## Previous — Route-Build workflow, compact property sheets, 3-tab drawer, UTF-8 repair (V016, 2026-12-27)
+- **Mojibake fixed:** the CP1252-misread UTF-8 sequences (`â€"` / `·` / `â†’` / `â‰¤` …) in
+  `SetupRouteDetailsSection`, `SetupVoyagesSection`, `SetupVoyageDetailsSection` (since deleted),
+  `route.rs`, `voyage.rs` and `ui.css` (a checkbox glyph) were decoded back to real UTF-8; a
+  scan of `src`, `src-tauri/src`, `scripts` and `src-tauri/migrations` finds none left.
+- **`V016__waypoint_symbol_and_brm_notes.sql`:** `route_waypoints.symbol` (per-waypoint glyph,
+  display-only — excluded from the fingerprint) and the voyage dossier's `squat_ukc_notes`,
+  `pilotage_notes`, `weather_notes`, `tides_currents_notes`, `vts_contingency_notes`; registered in
+  `db.rs` with a forward-migration test; `audit_spec` bakes the BRM notes into the PDF.
+- **Route-Build mode:** `RouteProvider` gained `routeBuildMode` / `startRouteBuild` /
+  `exitRouteBuild`, `waypointEditor` + `openWaypointProperties` / `closeWaypointProperties`, and
+  `addWaypoint` / `insertWaypoint` / `removeWaypoint` / `updateWaypoint`. New route prefills
+  `Route_MMDDYY` and arms build mode; `ChartView` shows the top-centre **Route Builder Active**
+  banner; the context menu gained the gated `route` group (Add / Insert / Delete Waypoint,
+  Exit Route Builder); `voyage-vertex` handles drag (live `unproject` → `updateWaypoint`),
+  hover-tracked double-click (container capture listener → `openWaypointProperties`) and keeps the
+  single `queryRenderedFeatures` call.
+- **3-tab drawer:** `ROUTES_TABS` = Routes / Route Details / Voyages (`SetupVoyageDetailsSection`
+  deleted). Routes: filter + `Route_MMDDYY` New-route prompt + double-click → `RoutePropertiesModal`.
+  Route Details: summary strip (Total Dist / Time / WPTs) + `WaypointCard` cards (DDM Lat/Lon,
+  leg speed, Cse/Dist/leg time) + double-click → Waypoint sheet. Voyages: double-click →
+  `VoyagePropertiesModal` (Passage · Drafts & UKC · BRM · Audit tabs, read-only when archived).
+- **Compact sheets:** `WaypointPropertiesModal` (incoming-leg strip + 2-col grid),
+  `RoutePropertiesModal` (2-col, shared-route prompt on Save), `VoyagePropertiesModal` (4-tab
+  segmented sheet); DDM parsers `parseLatitudeDdm` / `parseLongitudeDdm` + UTC datetime helpers in
+  `chartTelemetry.ts` / `format.ts`; layout-only `.prop-sheet*`, `.route-card*`, `.route-row`,
+  `.chart-build-banner*` in `App.css`.
+- **Gates:** `cargo test --lib` **295** / 0 failed / 2 ignored · `cargo check --all-targets` 0 ·
+  `tsc` 0 · `check:voyage` **638** · `check:telemetry` OK · `check:menu` **743** · `check:display`
+  394 · `check:view` 436 · `check:tokens` 210/4 · `check:settings` 7 · `palette` / `catalog` /
+  `symbols` OK · `npm run build` 0 · `git diff --check` clean. `Cargo.toml` untouched/unstaged.
+- **Owed:** live `npm run tauri:dev` pass (Route-Build add/insert/delete/drag, banner, the three
+  sheets at ≤15% map area, double-click from chart/card/row, V016 migration line) and
+  `npm run tauri build`.
+
+## Previous — Routes & Voyages workflow: guarded switching, fork, copy-then-close, stale scan, reverse, stop seam (V014–V015, 2026-12-27)
+- **Schema:** `V014__voyage_supersession.sql` (`voyages.superseded_by_voyage_id` FK SET NULL +
+  `stale_ack_epoch_secs`), `V015__waypoint_stops.sql` (`route_waypoints.stop_kind` CHECK +
+  `hold_hours` 0–720 CHECK); both registered in `db.rs` with forward-migration tests.
+- **Rust:** `route_voyage_usage` (open/archived split), two-branch `ON DELETE RESTRICT` refusal
+  copy, `route_create_with_waypoints`, `voyage_fork_route` (bind + re-baseline fingerprint),
+  `voyage_copy` (copy persisted first → supersession stamped → audit PDF names its successor →
+  original archived), `voyage_stale_ack`, `voyage_open_audit_pdf` (id, not path; safe relative +
+  canonical containment); shared `validate_waypoint_list` / `write_waypoints_in`; fingerprint
+  `v1` legacy text kept, `v2` (`344688ed`) once a stop/hold is present.
+- **Front end:** `activeRouteId` / `activeVoyageId` / `routeRevision`; `requestSelect` guard +
+  `RouteSwitchGuard` modal; `SharedRouteSaveModal` (prompt only at `open_count >= 2`) with
+  `Save as new route & bind here`; `SetupRoutesSection` two-line rows; `SetupVoyagesSection`
+  working/archived `Toggle`, stale-scan card (Close & Bake PDF / Keep Open / Discard Draft),
+  gated New-voyage form + `onOpenRoutes`; `SetupVoyageDetailsSection` Copy voyage + superseded
+  row; `WaypointPropertiesModal` stop kind + hold; `src/route.ts` added to `check:display`
+  `pureFiles`; status shown as telemetry text (no `Badge`).
+- **Gates:** `cargo test --lib` **294** / 0 failed / 2 ignored · `cargo check --all-targets` 0 ·
+  `tsc` 0 · `check:voyage` **541** · `check:telemetry` OK · `check:menu` **722** · `check:display`
+  394 · `check:tokens` 210/4 · `check:view` 436 · `check:settings` 7 · `check:palette` /
+  `check:catalog` / `check:symbols` OK · `npm run build` exit 0 · `git diff --check` clean.
+  `src-tauri/Cargo.toml` untouched and unstaged.
+- **Owed:** live `npm run tauri:dev` pass (V012→V013→V014→V015 migration lines, 4-tab drawer,
+  guard + shared-route prompt, stale card, Copy voyage PDF + superseded row, Reverse route,
+  waypoint stop/hold) and `npm run tauri build`.
+
+## Previous — Routes & Voyages, Commit 2 (4-tab drawer, Waypoint Properties modal, 2026-12-27)
 - `SetupDrawer`: module `routes-voyages` (`Routes & Voyages`) with four simulated tabs —
   `Routes` / `Route Details` / `Voyages` / `Voyage Details` → `SetupRoutesSection`,
   `SetupRouteDetailsSection`, `SetupVoyagesSection`, `SetupVoyageDetailsSection`

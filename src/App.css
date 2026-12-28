@@ -1867,3 +1867,126 @@
 }
 
 
+
+
+/* ---- Route-Build banner (`ChartView.tsx`): names the route being built and offers the one action
+   that leaves the workflow.  The plate never takes the pointer — the map stays draggable beneath
+   it — and only the Close button does.  Layout + the `--chart-*` chrome trio. ---- */
+.chart-build-banner {
+  position: absolute;
+  inset-block-start: var(--space-3);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  z-index: 112;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: calc(100% - 2 * var(--space-3));
+  padding: var(--space-1) var(--space-2);
+  pointer-events: none;
+  background: var(--chart-hud-surface);
+  border: 1px solid var(--chart-rim);
+  border-radius: var(--radius-full);
+  color: var(--chart-text);
+  font-size: var(--text-xs);
+  box-shadow: var(--shadow-raised);
+}
+
+.chart-build-banner__label {
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.chart-build-banner__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--chart-text);
+}
+
+.chart-build-banner__close {
+  flex: none;
+  pointer-events: auto;
+}
+
+/* ---- Property sheets (`WaypointPropertiesModal`, `RoutePropertiesModal`,
+   `VoyagePropertiesModal`): the compact two-column grid and the one-line strip above it.
+   Layout only — every value is a token. ---- */
+.prop-sheet {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.prop-sheet__col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.prop-sheet__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.prop-sheet__strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.prop-sheet__cell {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+/* ---- Route Details waypoint card (`WaypointCard.tsx`): two compact input rows plus the leg
+   readout.  Layout only. ---- */
+.route-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.route-card__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.route-card__seq {
+  flex: none;
+  width: 5ch;
+}
+
+.route-card__speed {
+  flex: none;
+  width: 7ch;
+}
+
+.route-card__leg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A route / voyage row opens its property sheet on double-click. */
+.route-row {
+  cursor: pointer;
+}
+

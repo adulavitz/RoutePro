@@ -134,6 +134,21 @@ const MIGRATIONS: &[Migration] = &[
         name: "V013__routes_and_voyages.sql",
         sql: include_str!("../migrations/V013__routes_and_voyages.sql"),
     },
+    Migration {
+        version: 14,
+        name: "V014__voyage_supersession.sql",
+        sql: include_str!("../migrations/V014__voyage_supersession.sql"),
+    },
+    Migration {
+        version: 15,
+        name: "V015__waypoint_stops.sql",
+        sql: include_str!("../migrations/V015__waypoint_stops.sql"),
+    },
+    Migration {
+        version: 16,
+        name: "V016__waypoint_symbol_and_brm_notes.sql",
+        sql: include_str!("../migrations/V016__waypoint_symbol_and_brm_notes.sql"),
+    },
 ];
 
 /// The shared database handle, managed by Tauri as `Arc<Db>`.
@@ -796,6 +811,166 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM voyages", [], |row| row.get(0))
             .expect("count");
         assert_eq!(voyages, 0, "no voyage rows are invented from routes");
+    }
+
+    #[test]
+    fn v014_adds_supersession_and_stale_ack_to_a_v013_voyage() {
+        let conn = test_connection();
+        for migration in &MIGRATIONS[..13] {
+            conn.execute_batch(migration.sql).expect("v013 step");
+        }
+        conn.pragma_update(None, "user_version", 13_i64)
+            .expect("version");
+        conn.execute_batch(
+            "INSERT INTO routes (id, name) VALUES (1, 'Legacy route');
+             INSERT INTO voyages (id, route_id, name, status) VALUES (5, 1, 'Open voyage', 'active');
+             INSERT INTO voyages (id, route_id, name, status) VALUES (6, 1, 'Copy', 'draft');",
+        )
+        .expect("seed v013 rows");
+
+        // Apply only the V014 addendum (V015 follows in the registry, and the runner-wide path is
+        // exercised by the idempotency test).
+        conn.execute_batch(MIGRATIONS[13].sql).expect("v014 applies");
+
+        // Existing rows take the defaults: no supersession and never kept open.
+        let (superseded, ack): (Option<i64>, i64) = conn
+            .query_row(
+                "SELECT superseded_by_voyage_id, stale_ack_epoch_secs FROM voyages WHERE id = 5",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("the voyage row survived the migration");
+        assert_eq!(superseded, None);
+        assert_eq!(ack, 0);
+
+        // The pointer records the copy, and ON DELETE SET NULL clears it when the copy goes.
+        conn.execute(
+            "UPDATE voyages SET superseded_by_voyage_id = 6 WHERE id = 5",
+            [],
+        )
+        .expect("stamp");
+        conn.execute("DELETE FROM voyages WHERE id = 6", [])
+            .expect("delete the copy");
+        let after: Option<i64> = conn
+            .query_row(
+                "SELECT superseded_by_voyage_id FROM voyages WHERE id = 5",
+                [],
+                |row| row.get(0),
+            )
+            .expect("row");
+        assert_eq!(after, None, "deleting the copy must clear the pointer");
+
+        // The stale-ack CHECK refuses a negative stamp.
+        assert!(conn
+            .execute(
+                "UPDATE voyages SET stale_ack_epoch_secs = -1 WHERE id = 5",
+                []
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn v015_adds_waypoint_stops_to_a_v014_waypoint() {
+        let conn = test_connection();
+        for migration in &MIGRATIONS[..14] {
+            conn.execute_batch(migration.sql).expect("v014 step");
+        }
+        conn.pragma_update(None, "user_version", 14_i64)
+            .expect("version");
+        conn.execute_batch(
+            "INSERT INTO routes (id, name) VALUES (1, 'Legacy route');
+             INSERT INTO route_waypoints (id, route_id, seq_order, name, lat, lon)
+             VALUES (3, 1, 0, 'Start', 35.9, 14.5);",
+        )
+        .expect("seed v014 rows");
+
+        conn.execute_batch(MIGRATIONS[14].sql).expect("v015 applies");
+
+        // Existing waypoints read back as transit fixes with no hold (NULL, never a zero).
+        let (kind, hold): (String, Option<f64>) = conn
+            .query_row(
+                "SELECT stop_kind, hold_hours FROM route_waypoints WHERE id = 3",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("the waypoint row survived the migration");
+        assert_eq!(kind, "");
+        assert_eq!(hold, None);
+
+        // The vocabulary and the hold band are enforced by the schema, not only by Rust.
+        assert!(conn
+            .execute(
+                "UPDATE route_waypoints SET stop_kind = 'spaceship' WHERE id = 3",
+                []
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "UPDATE route_waypoints SET hold_hours = 721 WHERE id = 3",
+                []
+            )
+            .is_err());
+        conn.execute(
+            "UPDATE route_waypoints SET stop_kind = 'pilot', hold_hours = 12 WHERE id = 3",
+            [],
+        )
+        .expect("a valid stop is accepted");
+    }
+
+    #[test]
+    fn v016_adds_the_waypoint_symbol_and_brm_notes_to_a_v015_row() {
+        let conn = test_connection();
+        for migration in &MIGRATIONS[..15] {
+            conn.execute_batch(migration.sql).expect("v015 step");
+        }
+        conn.pragma_update(None, "user_version", 15_i64)
+            .expect("version");
+        conn.execute_batch(
+            "INSERT INTO routes (id, name) VALUES (1, 'Legacy route');
+             INSERT INTO route_waypoints (id, route_id, seq_order, name, lat, lon)
+             VALUES (3, 1, 0, 'Start', 35.9, 14.5);
+             INSERT INTO voyages (id, route_id, name, status) VALUES (5, 1, 'Legacy voyage', 'draft');",
+        )
+        .expect("seed v015 rows");
+
+        conn.execute_batch(MIGRATIONS[15].sql).expect("v016 applies");
+
+        // Existing rows read back with the empty "not stated" default on every new column.
+        let (symbol,): (String,) = conn
+            .query_row(
+                "SELECT symbol FROM route_waypoints WHERE id = 3",
+                [],
+                |row| Ok((row.get(0)?,)),
+            )
+            .expect("the waypoint row survived the migration");
+        assert_eq!(symbol, "");
+        let notes: (String, String, String, String, String) = conn
+            .query_row(
+                "SELECT squat_ukc_notes, pilotage_notes, weather_notes, tides_currents_notes,
+                        vts_contingency_notes
+                   FROM voyages WHERE id = 5",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .expect("the voyage row survived the migration");
+        assert_eq!(
+            notes,
+            (
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new()
+            )
+        );
     }
 
     #[test]

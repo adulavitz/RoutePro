@@ -682,6 +682,20 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
     "closeVrmEbl(instance.id)",
     "VRM/EBL limit reached",
     '"No VRM/EBL overlay to clear."',
+    // V016 — the Route-Build group: present only while building, on the route overlay's gestures.
+    'id: "route.add-waypoint"',
+    'id: "route.insert-waypoint"',
+    'id: "route.delete-waypoint"',
+    'id: "route.exit-builder"',
+    'label: "Add Waypoint"',
+    'label: "Insert Waypoint…"',
+    'label: "Delete Waypoint"',
+    'label: "Exit Route Builder"',
+    "routeBuild.active === true",
+    "actions.addWaypointAt(",
+    "actions.insertWaypointPrompt(",
+    "actions.deleteWaypoint(",
+    "actions.exitRouteBuild()",
   ]) {
     expect(table.includes(needle), `src/contextMenu/chartMenu.ts must provide ${needle}`);
   }

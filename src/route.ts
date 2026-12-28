@@ -40,6 +40,7 @@ import type {
   RouteWaypoint,
   RouteWaypointInput,
   VoyageCalcMethod,
+  WaypointStopKind,
 } from "./types";
 
 export type {
@@ -47,9 +48,12 @@ export type {
   RouteDetail,
   RouteDraft,
   RouteSummary,
+  RouteVoyageFork,
+  RouteVoyageUsage,
   RouteWaypoint,
   RouteWaypointInput,
   VoyageCalcMethod,
+  WaypointStopKind,
 } from "./types";
 
 /** Bounds — the mirror of the constants in `src-tauri/src/route.rs` (Rule 12: one number each). */
@@ -62,6 +66,21 @@ export const ROUTE_MAX_TZ_CHARS = 64;
 export const ROUTE_MAX_SYMBOL_CHARS = 64;
 export const ROUTE_MAX_DRAFT_M = 100;
 export const ROUTE_MAX_PLANNED_EPOCH_SECS = 4102444800;
+/** The longest a waypoint hold / loiter may be, in hours — mirrors `MAX_HOLD_HOURS` (V015). */
+export const ROUTE_MAX_HOLD_HOURS = 720;
+
+/**
+ * The waypoint stop vocabulary (V015) — mirrors `STOP_KINDS` in `src-tauri/src/route.rs`; `""` is
+ * a transit fix (no stop).
+ */
+export const WAYPOINT_STOP_KINDS: readonly WaypointStopKind[] = [
+  "",
+  "waypoint",
+  "pilot",
+  "anchorage",
+  "port",
+  "canal",
+];
 
 /** Leg-calculation vocabulary — mirrors `CALC_METHODS` in `src-tauri/src/route.rs`. */
 export const ROUTE_CALC_METHODS: readonly VoyageCalcMethod[] = [
@@ -114,6 +133,8 @@ export interface RouteLeg {
   readonly elapsedHours: number | null;
   /** Cumulative hours through this leg; `null` from the first unknown-speed leg onward. */
   readonly cumulativeHours: number | null;
+  /** Hold / loiter recorded at the leg's END waypoint, in hours (0 when unstated — V015). */
+  readonly holdHours: number;
   /** ETA at the leg's end (i64 epoch seconds); `null` while the ETD or the hours are unstated. */
   readonly etaEpochSecs: number | null;
 }
@@ -152,6 +173,16 @@ function usableSpeed(value: number | null | undefined): number | null {
 /** The leg's governing speed: its own override when usable, else the route default, else null. */
 function legSpeed(override: number | null | undefined, routeDefault: number | null): number | null {
   return usableSpeed(override) ?? usableSpeed(routeDefault);
+}
+
+/**
+ * A hold the ETA maths can add — finite and inside `[0, 720]` h.  Anything else (null, negative,
+ * `NaN`, past the limit) is treated as "no hold" rather than poisoning the arrival times.
+ */
+function usableHold(value: number | null | undefined): number {
+  if (value === null || value === undefined) return 0;
+  if (!Number.isFinite(value) || value < 0 || value > ROUTE_MAX_HOLD_HOURS) return 0;
+  return value;
 }
 
 function toRadians(degrees: number): number {
@@ -227,7 +258,11 @@ export function routeLegs(
     readonly default_calc_method?: VoyageCalcMethod;
     readonly planned_etd_epoch_secs?: number;
   },
-  waypoints: ReadonlyArray<Pick<RouteWaypoint, "seq_order" | "lat" | "lon" | "leg_speed_kn">>,
+  waypoints: ReadonlyArray<
+    Pick<RouteWaypoint, "seq_order" | "lat" | "lon" | "leg_speed_kn"> & {
+      readonly hold_hours?: number | null;
+    }
+  >,
   calcMethod?: VoyageCalcMethod,
 ): RoutePlan {
   const ordered = [...waypoints].sort((a, b) => a.seq_order - b.seq_order);
@@ -264,8 +299,15 @@ export function routeLegs(
     const speedKn = legSpeed(toFix.leg_speed_kn, route.planned_speed_kn);
     const elapsedHours =
       distanceNm !== null && speedKn !== null ? distanceNm / speedKn : null;
+    // A hold at the waypoint this leg sails FROM delays its departure; the hold at the waypoint it
+    // arrives at is recorded on the leg but is not passage time (a hold after arrival is not part
+    // of the passage the ETA describes).  With every hold unstated the arithmetic is unchanged.
+    const holdAtFrom = usableHold(fromFix.hold_hours);
+    const holdHours = usableHold(toFix.hold_hours);
     cumulativeHours =
-      cumulativeHours === null || elapsedHours === null ? null : cumulativeHours + elapsedHours;
+      cumulativeHours === null || elapsedHours === null
+        ? null
+        : cumulativeHours + holdAtFrom + elapsedHours;
     const etaEpochSecs =
       etdUsable && cumulativeHours !== null ? Math.round(etd + cumulativeHours * 3600) : null;
 
@@ -281,6 +323,7 @@ export function routeLegs(
       speedKn,
       elapsedHours,
       cumulativeHours,
+      holdHours,
       etaEpochSecs,
     });
   }
@@ -364,6 +407,35 @@ function pushClearanceProblem(errors: string[], label: string, value: number | n
   }
 }
 
+/** Pushes a hold-hours refusal for one optional field (null is "not stated"). */
+function pushHoldProblem(errors: string[], label: string, value: number | null): void {
+  if (value === null) return;
+  if (!Number.isFinite(value)) {
+    errors.push(`the ${label} must be a number`);
+    return;
+  }
+  if (value < 0) {
+    errors.push(`the ${label} cannot be negative (read ${value})`);
+    return;
+  }
+  if (value > ROUTE_MAX_HOLD_HOURS) {
+    errors.push(`the ${label} is ${value} h; the limit is ${ROUTE_MAX_HOLD_HOURS}`);
+  }
+}
+
+/** The stop-kind refusal sentence — the same wording `RouteWaypointInput::normalized()` uses. */
+const STOP_KIND_LIST = WAYPOINT_STOP_KINDS.filter((kind) => kind !== "").join(", ");
+
+/** Pushes a stop-kind refusal for one field (the vocabulary plus the empty transit fix). */
+function pushStopKindProblem(errors: string[], value: string): void {
+  const trimmed = value.trim();
+  if (!(WAYPOINT_STOP_KINDS as readonly string[]).includes(trimmed)) {
+    errors.push(
+      `the stop kind must be one of ${STOP_KIND_LIST} (or empty for a transit fix) — read "${value}"`,
+    );
+  }
+}
+
 /** The IANA identifier shape — empty ("not stated") or letters/digits/`_ + - /` up to 64 chars. */
 const TIME_ZONE_CHARACTERS = /^[A-Za-z0-9_+\-/]*$/;
 
@@ -440,6 +512,8 @@ export function validateRouteWaypoints(waypoints: ReadonlyArray<RouteWaypointInp
     pushClearanceProblem(local, "turn radius", waypoint.turn_radius_nm);
     pushClearanceProblem(local, "port XTD", waypoint.xtd_port_nm);
     pushClearanceProblem(local, "starboard XTD", waypoint.xtd_stbd_nm);
+    pushStopKindProblem(local, waypoint.stop_kind ?? "");
+    pushHoldProblem(local, "hold hours", waypoint.hold_hours ?? null);
 
     for (const message of local) errors.push(`waypoint ${index + 1}: ${message}`);
   });
@@ -587,7 +661,11 @@ export type FingerprintWaypoint = Pick<
   | "xtd_stbd_nm"
   | "chart_ref"
   | "radius_circle"
->;
+> & {
+  /** V015 stop seam — optional so a V013-era fixture still fingerprints as `v1`. */
+  readonly stop_kind?: string;
+  readonly hold_hours?: number | null;
+};
 
 /** The route fields the fingerprint reads. */
 export type FingerprintRoute = Pick<
@@ -607,16 +685,22 @@ export function routeFingerprint(
   waypoints: ReadonlyArray<FingerprintWaypoint>,
 ): string {
   const number = (value: number | null): string => (value === null ? "" : String(value));
+  // The stop seam (V015) is versioned exactly as `fingerprint_text` in Rust is: `v1` while no
+  // waypoint carries a stop or a hold (every existing fingerprint and the golden `b6ae79dd` stand),
+  // `v2` the moment one does — which is the moment the passage's ETA maths actually changes.
+  const v2 = waypoints.some(
+    (waypoint) => (waypoint.stop_kind ?? "") !== "" || (waypoint.hold_hours ?? null) !== null,
+  );
   const head = [
-    "v1",
+    v2 ? "v2" : "v1",
     route.default_calc_method,
     route.default_wp_symbol,
     number(route.planned_speed_kn),
     route.departure_tz,
     route.name,
   ].join("|");
-  const rows = waypoints.map((waypoint, index) =>
-    [
+  const rows = waypoints.map((waypoint, index) => {
+    const fields = [
       // The array position IS the stored seq_order (contiguous 0..n-1, assigned by Rust).
       String(index),
       waypoint.name,
@@ -628,8 +712,12 @@ export function routeFingerprint(
       number(waypoint.xtd_stbd_nm),
       waypoint.chart_ref,
       waypoint.radius_circle ? "1" : "0",
-    ].join("|"),
-  );
+    ];
+    if (v2) {
+      fields.push(waypoint.stop_kind ?? "", number(waypoint.hold_hours ?? null));
+    }
+    return fields.join("|");
+  });
   return fnv1aUtf8Hex([head, ...rows].join("\n"));
 }
 
@@ -755,6 +843,9 @@ export function waypointInputFromRecord(waypoint: RouteWaypoint): RouteWaypointI
     chart_ref: waypoint.chart_ref,
     notes: waypoint.notes,
     radius_circle: waypoint.radius_circle,
+    stop_kind: waypoint.stop_kind,
+    hold_hours: waypoint.hold_hours,
+    symbol: waypoint.symbol,
   };
 }
 
@@ -771,6 +862,169 @@ export function blankWaypoint(lat: number, lon: number, name = ""): RouteWaypoin
     chart_ref: "",
     notes: "",
     radius_circle: false,
+    stop_kind: "",
+    hold_hours: null,
+    symbol: "",
+  };
+}
+
+/**
+ * Reverses a route's waypoint list for the **Reverse Route** duplicate — never an in-place flip.
+ *
+ * Returns a NEW list whose index IS the new `seq_order`, built from two rules that follow the
+ * schema's own meaning of each field:
+ *
+ *   • **Waypoint fields stay with their waypoint** — `name`, `lat`, `lon`, `turn_radius_nm`,
+ *     `radius_circle`, `chart_ref`, `notes`, `stop_kind` and `hold_hours` all describe the fix, so
+ *     the reversed row is the same fix at a new position.
+ *   • **Leg fields move with the leg, and `xtd_port_nm` ↔ `xtd_stbd_nm` swap** — the overrides
+ *     (`leg_speed_kn`, `xtd_port_nm`, `xtd_stbd_nm`) describe the leg INTO a waypoint.  Reversing
+ *     turns the original leg `j-1 → j` into the leg whose target is the original waypoint `j-1`
+ *     (new index `n - j`), and the reverse heading makes the old port side the new starboard side.
+ *     The original first waypoint's leg fields described no leg (legs start at index 1), so they
+ *     are dropped rather than re-attached to the last leg of the reversed route.
+ *
+ * `seq_order` is not on the input: the array position is the order Rust stamps.
+ */
+export function reverseRouteWaypoints<T extends RouteWaypointInput>(
+  waypoints: ReadonlyArray<T>,
+): RouteWaypointInput[] {
+  const count = waypoints.length;
+  const reversed: RouteWaypointInput[] = new Array(count);
+  for (let index = 0; index < count; index += 1) {
+    // The fix at this new position — identity fields only, its leg fields cleared for now.
+    const source = waypoints[count - 1 - index];
+    reversed[index] = {
+      name: source.name,
+      lat: source.lat,
+      lon: source.lon,
+      leg_speed_kn: null,
+      turn_radius_nm: source.turn_radius_nm,
+      xtd_port_nm: null,
+      xtd_stbd_nm: null,
+      chart_ref: source.chart_ref,
+      notes: source.notes,
+      radius_circle: source.radius_circle,
+      stop_kind: source.stop_kind,
+      hold_hours: source.hold_hours,
+      symbol: source.symbol,
+    };
+  }
+  // Re-attach each reversed leg's overrides to the waypoint the reversed leg arrives at, with the
+  // port / starboard sides swapped for the reversed heading.
+  for (let j = 1; j < count; j += 1) {
+    const original = waypoints[j];
+    const target = reversed[count - j];
+    target.leg_speed_kn = original.leg_speed_kn;
+    target.xtd_port_nm = original.xtd_stbd_nm;
+    target.xtd_stbd_nm = original.xtd_port_nm;
+  }
+  return reversed;
+}
+
+/**
+ * Value equality for two waypoint drafts: same length, same own keys, same primitive values.  The
+ * commit path uses it so a blur on an untouched field never costs a write.
+ */
+export function waypointsEqual(
+  a: ReadonlyArray<RouteWaypointInput>,
+  b: ReadonlyArray<RouteWaypointInput>,
+): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((row, index) => {
+    const other = b[index];
+    if (row === other) return true;
+    const left = row as unknown as Record<string, unknown>;
+    const right = other as unknown as Record<string, unknown>;
+    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+    for (const key of keys) {
+      if (left[key] !== right[key]) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * A route name that is not already taken: the base name itself, or `"<base> (2)"`, `"(3)"` … for
+ * the first free suffix (the `duplicate_route_record` ` (copy)` shape, but numbered so a run of
+ * new routes never collides).  Trimmed to the field cap from the LEFT of the suffix search, so the
+ * suffix is never cut off.
+ */
+export function uniqueRouteName(base: string, existing: ReadonlyArray<string>): string {
+  const taken = new Set(existing.map((name) => name.trim()));
+  const trimmed = base.trim();
+  if (!taken.has(trimmed)) return trimmed;
+  for (let suffix = 2; suffix < 10_000; suffix += 1) {
+    const tail = ` (${suffix})`;
+    const room = Math.max(1, ROUTE_MAX_FIELD_CHARS - tail.length);
+    const candidate = `${[...trimmed].slice(0, room).join("").trimEnd()}${tail}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return trimmed;
+}
+
+/**
+ * The upstream waypoint to preselect in "Insert waypoint after:" for a fix clicked on the chart.
+ *
+ * The clicked fix is compared with every leg of the draft in a local equirectangular frame (the
+ * distances involved are the click-to-leg gap, so the projection is exact enough): the leg with
+ * the closest segment wins and its FROM waypoint is the answer — the upstream end of that leg.
+ * A route with a single waypoint inserts after it (index 0); an empty route has nothing to insert
+ * after (`null`).
+ */
+export function nearestUpstreamIndex(
+  waypoints: ReadonlyArray<{ readonly lat: number; readonly lon: number }>,
+  lat: number,
+  lon: number,
+): number | null {
+  const count = waypoints.length;
+  if (count === 0) return null;
+  if (count === 1) return 0;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return 0;
+  const nmPerDegLat = 60;
+  const nmPerDegLon = 60 * Math.cos((lat * Math.PI) / 180);
+  /** Distance from the origin to the segment a→b (both relative to the clicked fix). */
+  const originToSegment = (
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+  ): number => {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lengthSq = dx * dx + dy * dy;
+    if (lengthSq === 0) return Math.hypot(a.x, a.y);
+    // Closest point on a→b to the origin is `a + t·(b - a)`; the origin is at t = -a·d / |d|².
+    const t = Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / lengthSq));
+    return Math.hypot(a.x + t * dx, a.y + t * dy);
+  };
+  let bestIndex = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < count - 1; index += 1) {
+    const from = waypoints[index];
+    const to = waypoints[index + 1];
+    const a = { x: (from.lon - lon) * nmPerDegLon, y: (from.lat - lat) * nmPerDegLat };
+    const b = { x: (to.lon - lon) * nmPerDegLon, y: (to.lat - lat) * nmPerDegLat };
+    const distance = originToSegment(a, b);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = index;
+    }
+  }
+  return bestIndex;
+}
+
+/**
+ * Swaps a passage's departure / destination labels — the port half of a reversed passage.  Routes
+ * and their waypoints carry no port labels at V013 (only a voyage has `departure_port` /
+ * `destination_port`), so this is the seam a voyage-level reverse will call; today it is a pure
+ * helper with its own pinned test and nothing silently claims a swap happened.
+ */
+export function swapPassagePorts<T extends { departure_port: string; destination_port: string }>(
+  passage: T,
+): T {
+  return {
+    ...passage,
+    departure_port: passage.destination_port,
+    destination_port: passage.departure_port,
   };
 }
 

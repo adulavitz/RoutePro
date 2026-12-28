@@ -5191,3 +5191,166 @@
 - **Not run (owed):** live `npm run tauri:dev` pass (4-tab drawer, waypoint click + right-click
   Properties modal, route → voyage → close PDF round-trip, V012→V013 migration) and
   `npm run tauri build`.
+
+## [2026-12-27] Routes & Voyages Workflow: Guarded Switching, Shared-Route Fork, Copy-then-Close, Stale Scan, Reverse Route, Stop Seam (V014–V015)
+- **Decision:** **one active route** (`activeRouteId`) and **one active voyage** (`activeVoyageId`,
+  session-only — no `AppSettings` field).  Selecting a voyage switches the active route FIRST
+  through `RouteProvider.requestSelect(id, then)` with the voyage selection as the continuation, so
+  the `routepro-voyage` overlay, `Route Details` and the route-changed notice all describe the same
+  passage.  `VoyageProvider` calls `useRoute()` (hence `RouteProvider` stays the outer provider) and
+  re-reads the voyage detail whenever `routeRevision` moves.
+- **Decision:** the **dirty-draft switch guard lives once, in `RouteProvider`** (`pendingSwitch`,
+  `saveAndSwitch`, `discardAndSwitch`, `cancelSwitch`); `RouteSwitchGuard` is only its face,
+  mounted beside the Routes & Voyages tab panel so it is up on all four tabs.  `select` stays
+  unguarded for switches after a committed write (create / duplicate / fork / reverse).  Known
+  limit recorded in the provider: the Route Details header form is section-local, so only the
+  waypoint draft is guarded.
+- **Decision:** saving edits to a route that **2+ open voyages** reference prompts (measured by
+  `route_voyage_usage`, never a cached count): **Update shared route** or **Save as new route &
+  bind here** (fork + re-point one voyage in one Rust transaction, fingerprint re-baselined so a
+  deliberate fork raises no notice).  `open_count <= 1` saves in place and relies on the
+  non-blocking notice.  Archived voyages stay frozen; the fork forces `is_template: false`.
+- **Decision:** the `ON DELETE RESTRICT` refusal names both branches — `used by N open voyage(s)
+  and M archived voyage(s)` — and says what the operator can do; the schema constraint stays the
+  backstop.
+- **Decision:** **Copy Voyage** persists the copy first (unplanned: ETD/ETA `0`, status `draft`,
+  fingerprint re-baselined), stamps `superseded_by_voyage_id` on the original in the same
+  transaction, and only then closes/archives the original — so the baked audit PDF names its
+  successor and a validation failure strands nothing.  A close failure after the insert reports
+  both facts and leaves the copy as a real row.
+- **Decision:** the **stale scan is pure** (`voyageStaleness` / `staleVoyages` /
+  `isUnstartedDraft` in `src/voyage.ts`, the clock passed in by the tab).  Stale = ETD + 24 h or
+  untouched 30 d, `archived` never, suppressed while `stale_ack_epoch_secs >= triggerEpochSecs`.
+  `Keep Open` stamps `stale_ack_epoch_secs` and deliberately leaves `updated_epoch_secs` alone (it
+  is not an edit).  `Discard Draft` is offered only for an unstarted draft and asks in a `Modal`.
+- **Decision:** **Reverse Route is a duplicate**, never an in-place flip, built from the stored
+  waypoints with the draft clean (`route_create_with_waypoints`).  **Option A leg mapping**:
+  waypoint fields (`name`, `lat/lon`, `turn_radius_nm`, `radius_circle`, `chart_ref`, `notes`,
+  `stop_kind`, `hold_hours`) stay with their waypoint; leg fields (`leg_speed_kn`, `xtd_port_nm`,
+  `xtd_stbd_nm`) move with the leg and port↔starboard swap; the original first row's leg fields are
+  dropped.  `swapPassagePorts` is the port seam — routes carry no port labels at V013, so nothing
+  pretends a swap happened.
+- **Decision:** **V015 stop seam**: `stop_kind` vocabulary (`'' | waypoint | pilot | anchorage |
+  port | canal`) + `hold_hours` (0–720).  ETA maths: a hold at the waypoint a leg sails from
+  delays its departure; the destination's hold is recorded on the leg but is not passage time; zero
+  holds reproduce the V013 numbers exactly.  The **fingerprint is versioned**: `v1` text (golden
+  `b6ae79dd`) while no waypoint carries a stop or hold, `v2` (golden `344688ed`) the moment one
+  does — the moment the passage's maths changes.
+- **Decision:** `voyage_open_audit_pdf` takes a voyage **id**, reads the stored relative path,
+  re-validates it lexically (`file_ops::safe_relative_path`) and checks canonical containment in
+  the data root before calling the opener plugin's Rust API — no new capability scope.
+- **Verification:** `cargo check --all-targets` 0; `cargo test --lib` **294** passed / 0 failed /
+  2 ignored; `npx tsc --noEmit` 0; `check:voyage` **541**; `check:telemetry` OK; `check:menu`
+  **722**; `check:display` 394 (`src/route.ts` now in `pureFiles`); `check:tokens` 210/4;
+  `check:view` 436; `check:settings` 7; `check:palette` / `check:catalog` / `check:symbols` OK;
+  `npm run build` exit 0; `git diff --check` clean.  `src-tauri/Cargo.toml` untouched and unstaged.
+- **Not run (owed):** live `npm run tauri:dev` pass (V012→V013→V014→V015 migration, guard, shared
+  route prompt, stale card, Copy voyage PDF, Reverse route, stop/hold) and `npm run tauri build`.
+
+
+## [2026-12-27] Route-Build Workflow, Compact Property Sheets, 3-Tab Drawer and UTF-8 Repair (V016)
+- **Decision:** UTF-8 mojibake was repaired at the source (one shared decoder for CP1252-misread
+  UTF-8 sequences) across the route/voyage sources and `ui.css`; no gate pattern can catch a
+  corrupted glyph, so the fix is recorded here and the scan is `node`-based, not visual.
+- **Decision:** **one click from "new" to building**. `New route` prompts for a name prefilled
+  `Route_MMDDYY`, creates the route, selects it and arms `routeBuildMode` (held as `buildRouteId`,
+  so the mode follows the active route rather than needing an exit on every switch).  The banner is
+  top-centre (`pointer-events: none` plate, only the Close button takes the pointer) and the
+  context menu's `route` group (priority 250, gated on `routeBuild.active`) carries Add / Insert /
+  Delete Waypoint and Exit Route Builder.
+- **Decision:** **mouse-first waypoint editing on the chart** uses MapLibre's layer-scoped events
+  (`mousedown` / `mousemove` / `mouseleave` on `voyage-vertex`), never a second
+  `queryRenderedFeatures` call: MapLibre resolves the vertex itself, the drag maps the pointer with
+  `map.unproject` into `updateWaypoint`, and a double-click is caught by a CAPTURE listener on the
+  map container (which runs before MapLibre's canvas listeners) so the sheet opens instead of the
+  double-click zoom.  The click that ends a drag is suppressed.
+- **Decision:** the **waypoint sequence is immutable**.  It is the array position, rendered as a
+  fixed `WPT N` label on the card and in the sheet; order changes by insert / remove / reverse,
+  never by typing a number.  Coordinates are typed and displayed as **DDM**
+  (`parseLatitudeDdm` / `parseLongitudeDdm` in `chartTelemetry.ts`, accepting the `formatLatitude`
+  / `formatLongitude` output plus decimal degrees); an unparsable value reverts rather than
+  guessing a position.
+- **Decision:** the drawer carries **three** tabs (Routes / Route Details / Voyages).  The dossier
+  moved into `VoyagePropertiesModal` — a segmented-tab sheet (Passage · Drafts & UKC · BRM · Audit)
+  so it stays compact instead of a tall scroll; an archived voyage is read-only throughout.
+  `RoutePropertiesModal` owns the route defaults and hands a shared-route save to
+  `SharedRouteSaveModal`; `WaypointPropertiesModal` is a 2-column sheet with the incoming-leg strip.
+- **Decision (schema, V016):** `route_waypoints.symbol` is a per-waypoint glyph and is
+  **excluded from the fingerprint** (display-only, like notes); the voyage's BRM narrative
+  (`squat_ukc_notes`, `pilotage_notes`, `weather_notes`, `tides_currents_notes`,
+  `vts_contingency_notes`) is free text bounded at `MAX_NOTES_CHARS` and is baked into the audit
+  PDF body.
+- **Verification:** `cargo check --all-targets` 0; `cargo test --lib` **295** passed / 0 failed /
+  2 ignored; `npx tsc --noEmit` 0; `check:voyage` **638**; `check:telemetry` OK; `check:menu`
+  **743**; `check:display` 394; `check:view` 436; `check:tokens` 210/4; `check:settings` 7;
+  `check:palette` / `check:catalog` / `check:symbols` OK; `npm run build` exit 0;
+  `git diff --check` clean.  `src-tauri/Cargo.toml` untouched and unstaged.
+- **Not run (owed):** live `npm run tauri:dev` pass (Route-Build add/insert/delete/drag, the banner,
+  the three sheets, double-click from chart / card / row, V016 migration line) and
+  `npm run tauri build`.
+
+## [2026-12-27] Immediate Waypoint Persistence (Route-Build writes on every edit)
+
+- **Decision:** every waypoint edit commits to SQLite **immediately** — add, insert, delete, a
+  vertex drag's drop, a `WaypointCard` blur / Enter, the properties sheet's Apply and the explicit
+  Save all funnel through `RouteProvider.commitWaypoints(next?)` / `commitWaypoint(index, patch)`
+  → `writeWaypoints(id, list)` (`replaceRouteWaypoints` plus a `loadRoute` re-read, so the route's
+  `updated_epoch_secs` is the store's stamp).  `updateWaypoint` stays a **live draft patch**: a
+  drag paints on every pointer move and nothing is written until the release.
+- **Drag threshold:** a press on a vertex only becomes a drag after **5 px**
+  (`VERTEX_DRAG_THRESHOLD_PX`, the 4–6 px band).  Below it the press is still a click (nothing
+  moves, nothing is written on release, the click handler is not suppressed); above it the vertex
+  paints live and the mouseup commits.
+- **No-op guard:** `waypointsEqual` (`src/route.ts`) short-circuits an identical draft, so a blur
+  on an untouched field costs no round-trip and a clean draft answers Save with the stored rows.
+- **The shared-route prompt has one host.** `pendingSharedSave` (`{ openCount }`) is raised by
+  `commitWaypoints` when `route_voyage_usage.open_count >= 2`; `SharedRouteSaveHost` (mounted once
+  in `ChartView`) renders `SharedRouteSaveModal` — Update shared route → `resolveSharedSave`,
+  Save as new route & bind here → `forkRouteForVoyage` + `clearSharedSave`, Cancel →
+  `cancelSharedSave` (the draft re-seeds from the stored rows).  `SetupRouteDetailsSection`
+  therefore lost its own `loadRouteVoyageUsage` / `forkRouteForVoyage` / prompt state and is
+  geometry only, and `saveAndSwitch` treats a pending prompt as "the prompt took over" (its
+  pending switch is dropped so dialogs never stack).
+- **Route-Build ergonomics:** `nearestUpstreamIndex(waypoints, lat, lon)` (pure, equirectangular
+  segment distance) preselects the upstream waypoint of the nearest leg in the "Insert waypoint
+  after:" prompt; a new route prefills `Route_MMDDYY` through `uniqueRouteName` (` (2)`, ` (3)` …
+  against the current list) and is created with `mercator` + `wp_circle`; an archived voyage row
+  carries an **Open PDF** action; setup defaults never gate plotting — only **Create Voyage**
+  reads `routeReadiness`.
+- **Removed (Rule 12):** `RouteProvider.setWaypoints` and `resetOverrides`, superseded by the
+  commit path (the sheet's Reset overrides now commits
+  `resetWaypointOverrides(waypoints, [index])`).
+- **Verification:** `cargo check --all-targets` 0; `cargo test --lib` **295** passed / 0 failed /
+  2 ignored; `npx tsc --noEmit` 0; `check:voyage` **671**; `check:telemetry` OK; `check:menu`
+  **745**; `check:display` 394; `check:view` 436; `check:tokens` 210/4; `check:settings` 7;
+  `npm run build` exit 0; mojibake scan 0 hits; `git diff --check` clean.
+- **Not run (owed):** live `npm run tauri:dev` pass (one write per edit, the shared-route prompt
+  from the chart, the 5 px drag threshold, the Insert preselect) and `npm run tauri build`.
+
+## [2026-12-27] Checkpoint review — V014–V016 routes & voyages working tree
+
+- **Decision:** the 42-path working tree is committed as **one** checkpoint (V014–V016, Route-Build
+  mode, immediate waypoint persistence, 3-tab drawer + property sheets).  Earlier phases in this
+  tree were never committed separately, so no intermediate commits were invented.
+- **Decision:** `src-tauri/Cargo.toml` stays untouched and unstaged — `git diff --exit-code` on it
+  returned 0 (empty content diff; the only output is the LF/CRLF working-copy warning).
+- **Reviewed (the code, not only the gates):** `ChartView`'s vertex block — one `commitWaypoints()`
+  call site on the drag path (after `mouseup`), the 5 px `VERTEX_DRAG_THRESHOLD_PX` gate before any
+  `updateWaypoint`, `suppressClickAfterDrag` set only from `dragMoved`, and the container
+  capture-phase `dblclick` listener removed with the same handler identity and `true` in cleanup.
+  `SharedRouteSaveHost` — a Fork failure keeps the prompt open with its reason, Cancel →
+  `cancelSharedSave` (draft re-seeds from the stored rows), Update → `resolveSharedSave`.
+- **Left as notes, not fixed (no scope creep):** the recovery-only controls in
+  `SetupRouteDetailsSection` (**Save waypoints**, **Discard**, the manual DDM **Add waypoint** row)
+  now that every edit commits; a failed *Update shared route* closes the prompt and its reason only
+  reaches `route.error`, which `ChartView` does not render; a drag whose `mouseup` lands outside the
+  canvas leaves `dragPan` disabled.  All three, plus the tomorrow workflow items (re-entering Route
+  Builder on an existing route, click-card-to-pan, the `WaypointCard` / `WaypointPropertiesModal` /
+  `Routes` tab polish), are recorded in `progress.md` and `activeContext.md`.
+- **Verification:** `git diff --check` 0 · `cargo check --all-targets` 0 warnings ·
+  `cargo test --lib` **295** passed / 0 failed / 2 ignored · `npx tsc --noEmit` 0 ·
+  `npm run build` exit 0 · `check:voyage` **671** · `check:menu` **745** · `check:telemetry` OK ·
+  `check:display` 394 · `check:view` 436 · `check:tokens` 210/4 · `check:settings` 7 ·
+  `check:palette` / `check:catalog` / `check:symbols` OK.  No secrets, no scratch files and no
+  generated artifact among the changed paths.
+- **Not run (owed):** `npm run tauri:dev` and `npm run tauri build`.

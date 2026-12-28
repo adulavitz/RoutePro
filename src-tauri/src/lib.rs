@@ -363,6 +363,10 @@ pub fn run() {
             route::route_delete,
             route::route_duplicate,
             route::route_waypoints_replace,
+            // A route built from an edited waypoint list in one transaction (Reverse Route and the
+            // shared-route fork), and the measured open/archived voyage count a route is used by.
+            route::route_create_with_waypoints,
+            route::route_voyage_usage,
             // Voyages (src/voyage.rs, V013): the operational BRM dossier created from a route —
             // it references the route (route-fingerprint notice when the route changes) and, on
             // close, bakes a hardcopy audit PDF into the data root and archives the row.
@@ -373,6 +377,13 @@ pub fn run() {
             voyage::voyage_delete,
             voyage::voyage_acknowledge_route,
             voyage::close_voyage,
+            // The planning workflow verbs (V014): open a baked audit PDF by id (the path is
+            // re-validated in Rust), keep a stale voyage open, copy-then-close with a supersession
+            // link, and fork a route while binding one voyage to the fork (Rules 11–12).
+            voyage::voyage_open_audit_pdf,
+            voyage::voyage_stale_ack,
+            voyage::voyage_copy,
+            voyage::voyage_fork_route,
             // Report generation (src/report_api.rs): a portrait or landscape layout from
             // `src-tauri/src/report.rs`, written by Rust into `<local data dir>/reports/`, with the
             // vessel's own fields in the header when one is recorded.

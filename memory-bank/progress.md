@@ -3823,3 +3823,67 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
       (`waypointSeqOrder` from the single `matches` array; `showWaypointProperties`).
 - [x] Gates: `check:voyage` **404**, `check:telemetry` OK, `check:menu` **718**.
 - [ ] **Owed:** live `npm run tauri:dev` pass and `npm run tauri build`.
+
+### Routes & Voyages workflow (V014–V015: guard, fork, copy-then-close, stale scan, reverse, stop seam)
+- [x] `V014__voyage_supersession.sql` + `V015__waypoint_stops.sql` registered in `db.rs` with
+      forward-migration tests (`v014_…`, `v015_…`).
+- [x] Rust: `route_voyage_usage`, two-branch delete refusal, `route_create_with_waypoints`,
+      `voyage_fork_route`, `voyage_copy`, `voyage_stale_ack`, `voyage_open_audit_pdf`; shared
+      `validate_waypoint_list` / `write_waypoints_in`; fingerprint `v1`/`v2`.
+- [x] Front end: `activeRouteId` / `activeVoyageId` / `routeRevision`, `requestSelect` +
+      `RouteSwitchGuard`, `SharedRouteSaveModal`, stale-scan card, archived `Toggle`, gated
+      New-voyage form + `onOpenRoutes`, Copy voyage, Reverse route, waypoint stop/hold fields.
+- [x] Gates: `check:voyage` **541**, `check:telemetry` OK, `check:menu` **722**, `check:display`
+      394 (`src/route.ts` in `pureFiles`), `cargo test --lib` **294**, `npm run build` exit 0.
+- [ ] **Owed:** live `npm run tauri:dev` pass (V012→V013→V014→V015 migration lines, 4-tab drawer,
+      guard + shared-route prompt, stale card, Copy voyage PDF + superseded row, Reverse route,
+      waypoint stop/hold) and `npm run tauri build`.
+
+
+### Route-Build workflow, compact property sheets, 3-tab drawer (V016)
+- [x] Mojibake decoded back to UTF-8 in the route/voyage sources and `ui.css`.
+- [x] `V016__waypoint_symbol_and_brm_notes.sql` (`route_waypoints.symbol` + five voyage BRM notes)
+      registered with a forward-migration test; `audit_spec` bakes the BRM notes.
+- [x] Route-Build mode in `RouteProvider` (`routeBuildMode`, add / insert / remove / update
+      waypoint), the **Route Builder Active** banner, the context-menu `route` group, vertex drag
+      and double-click in `ChartView` (single rendered-feature query preserved).
+- [x] 3-tab drawer; `RoutePropertiesModal`, `VoyagePropertiesModal` (4 tabs), compact
+      `WaypointPropertiesModal`, `WaypointCard`; `SetupVoyageDetailsSection` deleted.
+- [x] Gates: `check:voyage` **638**, `check:telemetry` OK, `check:menu` **743**, `check:display`
+      394, `check:view` 436, `check:tokens` 210/4, `check:settings` 7, `cargo test --lib` **295**,
+      `npm run build` exit 0.
+- [ ] **Owed:** live `npm run tauri:dev` pass (Route-Build add/insert/delete/drag, banner, the
+      three sheets, double-click from chart / card / row, V016 migration) and `npm run tauri build`.
+
+### Immediate waypoint persistence (V016, 2026-12-27)
+- [x] `RouteProvider.commitWaypoints` / `commitWaypoint` + the `waypointsEqual` no-op guard: add,
+      insert, delete, drag drop, card edit, sheet Apply and Save all write immediately.
+- [x] The shared-route prompt is raised by the commit path (`pendingSharedSave`) with one host
+      (`SharedRouteSaveHost` in `ChartView`); the Route Details tab is geometry only.
+- [x] `nearestUpstreamIndex` preselection on Insert, `uniqueRouteName` disambiguation of the
+      `Route_MMDDYY` prefill, `mercator` + `wp_circle` defaults, archived-voyage **Open PDF**.
+- [x] A vertex drag needs 5 px (`VERTEX_DRAG_THRESHOLD_PX`) before it moves or commits.
+- [x] Gates: `check:voyage` **671**, `check:telemetry` OK, `check:menu` **745**, `check:display`
+      394, `check:view` 436, `check:tokens` 210/4, `check:settings` 7, `cargo test --lib` **295**,
+      `npm run build` exit 0.
+- [ ] **Owed:** live `npm run tauri:dev` pass (one write per edit, the shared prompt from the
+      chart, the 5 px drag threshold, the Insert preselect) and `npm run tauri build`.
+- [ ] **Owed tomorrow — workflow items (not fixed in this checkpoint):**
+      - Re-entering **Route Builder** on an existing route: the context-menu `route` group, the
+        vertex drag / double-click and the "right-click the chart in Route-Builder mode" hint all
+        hinge on `routeBuildMode`, which only a *new* route arms.
+      - Click a `WaypointCard` (or a Routes row) to centre the chart on that waypoint.
+      - Layout polish: `WaypointCard`, `WaypointPropertiesModal`, the `Routes` tab.
+- [ ] **Owed tomorrow — review notes (leftover controls / edges, flagged 2026-12-27):**
+      - `SetupRouteDetailsSection` still carries **recovery-only** controls: **Save waypoints** and
+        **Discard** are disabled in the happy path now that every edit commits (`dirty` is only true
+        after a failed write or while the shared prompt is up), the manual DDM **Add waypoint** row
+        is secondary to the chart click, and `Reverse route`'s reason "Save or discard your waypoint
+        changes first" is only reachable after a failure.
+      - `resolveSharedSave` clears `pendingSharedSave` **before** awaiting the write: a failed
+        *Update shared route* closes the prompt, and the reason reaches only `route.error` — which
+        renders in the drawer's Routes tabs and `RoutePropertiesModal`, **not** in `ChartView` where
+        `SharedRouteSaveHost` lives.
+      - A vertex drag whose `mouseup` lands outside the canvas never runs `onVertexMouseUp` (MapLibre
+        binds `mouseup` to the canvas container), so `dragPan` stays disabled until the next press.
+      - Live `npm run tauri:dev` pass and `npm run tauri build` (see the line above).

@@ -480,6 +480,9 @@ export type VoyageStatus = "draft" | "active" | "archived";
 /** Leg-calculation method vocabulary — mirrors `CALC_METHODS` in `src-tauri/src/route.rs`. */
 export type VoyageCalcMethod = "mercator" | "great_circle" | "composite_gc";
 
+/** Waypoint stop vocabulary (V015) — mirrors `STOP_KINDS`; `""` is a transit fix (no stop). */
+export type WaypointStopKind = "" | "waypoint" | "pilot" | "anchorage" | "port" | "canal";
+
 /** One route — the mirror of `Route` in `src-tauri/src/route.rs`. */
 export interface Route {
   id: number;
@@ -540,6 +543,12 @@ export interface RouteWaypoint {
   notes: string;
   /** Draw the waypoint's radius circle (`turn_radius_nm`) on the chart. */
   radius_circle: boolean;
+  /** What the stop is (`""` = transit fix) — V015. */
+  stop_kind: WaypointStopKind;
+  /** Loiter / hold at the stop, in hours; `null` = not stated — V015. */
+  hold_hours: number | null;
+  /** Per-waypoint chart symbol id; `""` = the route default (V016, display-only). */
+  symbol: string;
 }
 
 /** A waypoint as `route_waypoints_replace` accepts it — the mirror of `RouteWaypointInput`. */
@@ -554,6 +563,9 @@ export interface RouteWaypointInput {
   chart_ref: string;
   notes: string;
   radius_circle: boolean;
+  stop_kind: WaypointStopKind;
+  hold_hours: number | null;
+  symbol: string;
 }
 
 /** The route plus its ordered waypoints — the mirror of `RouteDetail` (`route_get`). */
@@ -585,6 +597,13 @@ export interface Voyage {
   mean_draft_m: number | null;
   lightest_draft_m: number | null;
   notes: string;
+  /** Squat / UKC narrative beside the expected drafts (V016); `""` = not stated. */
+  squat_ukc_notes: string;
+  /** Passage-briefing blocks (V016): pilotage, weather, tides & currents, VTS / contingency. */
+  pilotage_notes: string;
+  weather_notes: string;
+  tides_currents_notes: string;
+  vts_contingency_notes: string;
   created_epoch_secs: number;
   updated_epoch_secs: number;
   /** The baked audit snapshot (relative to the data root, `/`-separated); `""` until closed. */
@@ -593,6 +612,50 @@ export interface Voyage {
   audit_pdf_sha256: string;
   /** Epoch seconds the voyage was closed; `0` = still open. */
   closed_epoch_secs: number;
+  /** The voyage that replaced this one (Copy Voyage); `null` = no supersession (V014). */
+  superseded_by_voyage_id: number | null;
+  /** Epoch seconds the operator last answered "Keep Open" to the stale scan; `0` = never. */
+  stale_ack_epoch_secs: number;
+}
+
+/** One row of `voyage_list` — the mirror of `VoyageSummary` (V014 adds the scan/archived fields). */
+export interface VoyageSummary {
+  id: number;
+  route_id: number;
+  route_name: string;
+  name: string;
+  status: VoyageStatus;
+  departure_port: string;
+  destination_port: string;
+  planned_etd_epoch_secs: number;
+  updated_epoch_secs: number;
+  /** Epoch seconds the operator last answered "Keep Open" to the stale scan; `0` = never (V014). */
+  stale_ack_epoch_secs: number;
+  /** Epoch seconds the voyage was closed; `0` = still open. */
+  closed_epoch_secs: number;
+  /** The baked audit snapshot (relative to the data root); `""` until closed. */
+  audit_pdf_relative_path: string;
+  /** The voyage that replaced this one (Copy Voyage); `null` = no supersession (V014). */
+  superseded_by_voyage_id: number | null;
+}
+
+/** How many voyages reference one route, split open / archived (`route_voyage_usage`). */
+export interface RouteVoyageUsage {
+  route_id: number;
+  open_count: number;
+  archived_count: number;
+}
+
+/** The answer to `voyage_fork_route`: the new route and the voyage it was bound to (if any). */
+export interface RouteVoyageFork {
+  route: Route;
+  voyage: Voyage | null;
+}
+
+/** The answer to `voyage_copy`: the persisted copy and the original (now archived, superseded). */
+export interface VoyageCopyResult {
+  copy: Voyage;
+  original: Voyage;
 }
 
 /** The editable half of a voyage — the mirror of `VoyageDraft` (`voyage_create` / `voyage_update`). */
@@ -610,19 +673,11 @@ export interface VoyageDraft {
   mean_draft_m: number | null;
   lightest_draft_m: number | null;
   notes: string;
-}
-
-/** One row of `voyage_list` — the mirror of `VoyageSummary`. */
-export interface VoyageSummary {
-  id: number;
-  route_id: number;
-  route_name: string;
-  name: string;
-  status: VoyageStatus;
-  departure_port: string;
-  destination_port: string;
-  planned_etd_epoch_secs: number;
-  updated_epoch_secs: number;
+  squat_ukc_notes: string;
+  pilotage_notes: string;
+  weather_notes: string;
+  tides_currents_notes: string;
+  vts_contingency_notes: string;
 }
 
 /** The dossier plus its route's name and the route's CURRENT fingerprint — the notice compares

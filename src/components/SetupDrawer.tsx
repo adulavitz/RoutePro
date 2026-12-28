@@ -17,9 +17,9 @@ import { SetupDepthsSection } from "./SetupDepthsSection";
 import { SetupDisplaySection } from "./SetupDisplaySection";
 import { SetupInfoPopover } from "./SetupInfoPopover";
 import { SetupRoutesSection } from "./SetupRoutesSection";
+import { RouteSwitchGuard } from "./RouteSwitchGuard";
 import { SetupRouteDetailsSection } from "./SetupRouteDetailsSection";
 import { SetupVoyagesSection } from "./SetupVoyagesSection";
-import { SetupVoyageDetailsSection } from "./SetupVoyageDetailsSection";
 import { SetupTextSymbolsSection } from "./SetupTextSymbolsSection";
 import {
   SetupTidesCurrentsSection,
@@ -83,13 +83,13 @@ import { Button } from "./ui";
  *     saved-for-future-readouts preferences).
  *   • `Help & Support` — `SetupWorkspaceSection`: Settings, Vessel settings, Support, About and the
  *     embedded Documentation window.
- *   • `Routes & Voyages` — four simulated tabs: `Routes` (`SetupRoutesSection` — the reusable
- *     route list, duplicate and delete), `Route Details` (`SetupRouteDetailsSection` — the route
- *     defaults, the readiness verdict and the ordered waypoint editor with the derived course /
- *     distance / elapsed figures from `src/route.ts`), `Voyages` (`SetupVoyagesSection` — the
- *     dossier list and the route-first "New voyage" gate) and `Voyage Details`
- *     (`SetupVoyageDetailsSection` — the passage dossier, the route-changed notice and the
- *     Close voyage audit snapshot), with the route drawn by `voyageOverlay.ts`.
+ *   • `Routes & Voyages` — three simulated tabs: `Routes` (`SetupRoutesSection` — the filtered
+ *     route list, the one-click New route that arms Route-Build mode, and double-click to the
+ *     Route properties sheet), `Route Details` (`SetupRouteDetailsSection` — the summary header
+ *     and the waypoint cards with the derived course / distance / elapsed figures from
+ *     `src/route.ts`) and `Voyages` (`SetupVoyagesSection` — the dossier list, the stale scan, the
+ *     route-first "New voyage" gate and double-click to the Voyage properties sheet), with the
+ *     route drawn by `voyageOverlay.ts`.
  *
  * **Three states.**  `closed` → `rail` (`icons` | `expanded`) → `module`.  A module remembers
  * `returnRailMode`, so the top chevron (or Escape) returns to whichever rail state opened it.
@@ -199,10 +199,10 @@ const RESOURCE_TABS: ReadonlyArray<ResourceTab> = [
 ];
 
 /**
- * The `Routes & Voyages` module's four simulated tabs, in order — the Charts tab cap applied to
- * the route-first workflow (Routes → Route Details → Voyages → Voyage Details).
+ * The `Routes & Voyages` module's three simulated tabs, in order — the Charts tab cap applied to
+ * the route-first workflow (Routes → Route Details → Voyages).
  */
-export type RoutesTabId = "routes" | "route-details" | "voyages" | "voyage-details";
+export type RoutesTabId = "routes" | "route-details" | "voyages";
 
 interface RoutesTab {
   id: RoutesTabId;
@@ -213,7 +213,6 @@ const ROUTES_TABS: ReadonlyArray<RoutesTab> = [
   { id: "routes", label: "Routes" },
   { id: "route-details", label: "Route Details" },
   { id: "voyages", label: "Voyages" },
-  { id: "voyage-details", label: "Voyage Details" },
 ];
 
 /**
@@ -677,10 +676,10 @@ export function SetupDrawer({
         <SetupRoutesSection />
       ) : state.routesTab === "route-details" ? (
         <SetupRouteDetailsSection />
-      ) : state.routesTab === "voyages" ? (
-        <SetupVoyagesSection />
       ) : (
-        <SetupVoyageDetailsSection />
+        <SetupVoyagesSection
+          onOpenRoutes={() => dispatch({ type: "SET_ROUTES_TAB", id: "routes" })}
+        />
       );
     body = (
       <div className="ui-stack">
@@ -720,6 +719,9 @@ export function SetupDrawer({
         >
           {routesTabBody}
         </div>
+        {/* The dirty-draft switch guard: mounted beside the tab panel so it is up whichever of
+            the four tabs is active (the guard state lives in RouteProvider). */}
+        <RouteSwitchGuard />
       </div>
     );
   } else if (activeModule.id === "hydro-met") {

@@ -1,21 +1,53 @@
 /**
- * WaypointPropertiesModal.tsx — the shared editor for ONE route waypoint (V013).
+ * WaypointPropertiesModal.tsx — the compact property sheet for ONE route waypoint (V013–V016).
  *
- * Opened from two places that describe the same hit: a click on a waypoint on the chart
- * (`ChartView`'s single `matches` array) and the right-click `Properties` command when the
- * pointer is over a waypoint (`chartContextMenu` → `showWaypointProperties`).  It edits every
- * field of the waypoint — name, position, leg override, clearances, radius circle, chart
- * reference and notes — and applies the result to the provider's waypoint draft (the draft stays
- * the single editable truth; Save waypoints in Route Details submits it).
+ * A mariner-grade sheet, not a form: a one-line strip naming the waypoint and the leg INTO it
+ * (course, distance, ETA), then a two-column grid — identity on the left (name, DDM position,
+ * symbol, stop kind, notes) and leg/clearance overrides on the right (hold, turn radius + radius
+ * circle, leg speed, XTD port/starboard, chart reference).  Labels carry units; the few fields
+ * whose meaning is not self-evident keep their explanation in a `title` tooltip.
  *
- * Composes the approved primitives only (`Modal`, `Input`, `Toggle`, `Button`); no data access of
- * its own (Rules 1/2/11).
+ * Opened from the chart (double-click a waypoint vertex, or the context menu's Properties over
+ * one) and from the waypoint's Route Details card; Apply patches the provider's draft, so nothing
+ * is written until `Save waypoints`.  Composes the approved primitives only (Rules 1/2/11).
  */
 import { useEffect, useState } from "react";
 
-import { validateRouteWaypoints } from "../route";
-import type { RouteWaypointInput } from "../types";
-import { Button, Input, Modal, Toggle, ToggleList } from "./ui";
+import { formatEpochSecs } from "../format";
+import {
+  formatLatitude,
+  formatLongitude,
+  parseLatitudeDdm,
+  parseLongitudeDdm,
+} from "../chartTelemetry";
+import {
+  WAYPOINT_STOP_KINDS,
+  WAYPOINT_SYMBOLS,
+  formatRouteCourse,
+  formatRouteDistance,
+  routeLegs,
+  validateRouteWaypoints,
+  waypointSymbolGlyph,
+} from "../route";
+import type { RouteWaypointInput, WaypointStopKind } from "../types";
+import { useRoute } from "../routeProvider";
+import { useVoyage } from "../voyageProvider";
+import { Button, Combobox, Input, Modal, Toggle, ToggleList } from "./ui";
+
+const STOP_OPTIONS = WAYPOINT_STOP_KINDS.map((value) => ({
+  value,
+  label: value === "" ? "Transit fix" : value,
+}));
+
+const SYMBOL_OPTIONS = [
+  { value: "", label: "Route default" },
+  ...WAYPOINT_SYMBOLS.map((value) => ({ value, label: `${waypointSymbolGlyph(value)} ${value}` })),
+];
+
+/** The symbol label for a stored id (the Combobox reads the label, not the value). */
+function symbolLabel(id: string): string {
+  return SYMBOL_OPTIONS.find((option) => option.value === id)?.label ?? id;
+}
 
 export interface WaypointPropertiesModalProps {
   open: boolean;
@@ -24,6 +56,8 @@ export interface WaypointPropertiesModalProps {
   waypoint: RouteWaypointInput | null;
   /** Applies the edited waypoint to the draft (the caller owns the write). */
   onApply: (next: RouteWaypointInput) => void;
+  /** Clears this waypoint's leg overrides (`Reset overrides`). */
+  onResetOverrides: () => void;
   onClose: () => void;
 }
 
@@ -37,6 +71,7 @@ interface TextDraft {
   xtdStbd: string;
   chartRef: string;
   notes: string;
+  holdHours: string;
 }
 
 function textFrom(waypoint: RouteWaypointInput | null): TextDraft {
@@ -44,14 +79,15 @@ function textFrom(waypoint: RouteWaypointInput | null): TextDraft {
     value === null || value === undefined ? "" : String(value);
   return {
     name: waypoint?.name ?? "",
-    lat: waypoint ? String(waypoint.lat) : "",
-    lon: waypoint ? String(waypoint.lon) : "",
+    lat: waypoint ? formatLatitude(waypoint.lat) : "",
+    lon: waypoint ? formatLongitude(waypoint.lon) : "",
     legSpeed: text(waypoint?.leg_speed_kn),
     turnRadius: text(waypoint?.turn_radius_nm),
     xtdPort: text(waypoint?.xtd_port_nm),
     xtdStbd: text(waypoint?.xtd_stbd_nm),
     chartRef: waypoint?.chart_ref ?? "",
     notes: waypoint?.notes ?? "",
+    holdHours: text(waypoint?.hold_hours),
   };
 }
 
@@ -68,25 +104,61 @@ export function WaypointPropertiesModal({
   index,
   waypoint,
   onApply,
+  onResetOverrides,
   onClose,
 }: WaypointPropertiesModalProps) {
+  const route = useRoute();
+  const voyage = useVoyage();
   const [text, setText] = useState<TextDraft>(textFrom(waypoint));
   const [radiusCircle, setRadiusCircle] = useState(waypoint?.radius_circle ?? false);
+  const [stopKind, setStopKind] = useState<WaypointStopKind>(waypoint?.stop_kind ?? "");
+  const [stopText, setStopText] = useState("");
+  const [symbolId, setSymbolId] = useState(waypoint?.symbol ?? "");
+  const [symbolText, setSymbolText] = useState(symbolLabel(waypoint?.symbol ?? ""));
   const [failure, setFailure] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    const kind = (waypoint?.stop_kind ?? "") as WaypointStopKind;
+    const glyph = waypoint?.symbol ?? "";
     setText(textFrom(waypoint));
     setRadiusCircle(waypoint?.radius_circle ?? false);
+    setStopKind(kind);
+    setStopText(STOP_OPTIONS.find((option) => option.value === kind)?.label ?? "");
+    setSymbolId(glyph);
+    setSymbolText(symbolLabel(glyph));
     setFailure(null);
   }, [open, index, waypoint]);
 
+  /** The leg INTO this waypoint (course / distance / ETA) — `null` for the first row. */
+  const plan =
+    route.detail && open
+      ? routeLegs(
+          {
+            ...route.detail.route,
+            planned_etd_epoch_secs: voyage.detail?.voyage.planned_etd_epoch_secs ?? 0,
+          },
+          route.waypoints.map((row, position) => ({ ...row, seq_order: position })),
+        )
+      : null;
+  const inbound = plan && index !== null && index > 0 ? (plan.legs[index - 1] ?? null) : null;
+
   function onApplyClick() {
     setFailure(null);
+    const lat = parseLatitudeDdm(text.lat);
+    const lon = parseLongitudeDdm(text.lon);
+    if (!Number.isFinite(lat)) {
+      setFailure("the latitude must be a DDM value like 35°54.0′N (or decimal degrees)");
+      return;
+    }
+    if (!Number.isFinite(lon)) {
+      setFailure("the longitude must be a DDM value like 014°30.0′E (or decimal degrees)");
+      return;
+    }
     const next: RouteWaypointInput = {
       name: text.name.trim(),
-      lat: Number.parseFloat(text.lat),
-      lon: Number.parseFloat(text.lon),
+      lat,
+      lon,
       leg_speed_kn: optionalNumber(text.legSpeed),
       turn_radius_nm: optionalNumber(text.turnRadius),
       xtd_port_nm: optionalNumber(text.xtdPort),
@@ -94,6 +166,9 @@ export function WaypointPropertiesModal({
       chart_ref: text.chartRef.trim(),
       notes: text.notes.trim(),
       radius_circle: radiusCircle,
+      stop_kind: stopKind,
+      hold_hours: optionalNumber(text.holdHours),
+      symbol: symbolId,
     };
     const errors = validateRouteWaypoints([next]);
     if (errors.length > 0) {
@@ -104,16 +179,20 @@ export function WaypointPropertiesModal({
     onClose();
   }
 
-  const title = index === null ? "Waypoint properties" : `Waypoint ${index + 1} properties`;
+  const title = index === null ? "Waypoint properties" : `WPT ${index + 1} properties`;
 
   return (
     <Modal
       open={open}
       title={title}
       onClose={onClose}
-      size="md"
+      size="lg"
       footer={
         <>
+          <Button variant="ghost" size="sm" onClick={onResetOverrides}>
+            Reset overrides
+          </Button>
+          <span className="ui-fill" />
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
           </Button>
@@ -124,71 +203,143 @@ export function WaypointPropertiesModal({
       }
     >
       <div className="ui-stack ui-stack--tight">
-        <Input
-          label="Name"
-          value={text.name}
-          onChange={(event) => setText({ ...text, name: event.target.value })}
-        />
-        <Input
-          label="Latitude"
-          inputSize="sm"
-          mono
-          value={text.lat}
-          onChange={(event) => setText({ ...text, lat: event.target.value })}
-        />
-        <Input
-          label="Longitude"
-          inputSize="sm"
-          mono
-          value={text.lon}
-          onChange={(event) => setText({ ...text, lon: event.target.value })}
-        />
-        <Input
-          label="Leg speed (kn, optional)"
-          inputSize="sm"
-          mono
-          value={text.legSpeed}
-          onChange={(event) => setText({ ...text, legSpeed: event.target.value })}
-        />
-        <Input
-          label="Turn radius (nm, optional)"
-          inputSize="sm"
-          mono
-          value={text.turnRadius}
-          onChange={(event) => setText({ ...text, turnRadius: event.target.value })}
-        />
-        <Input
-          label="XTD port (nm, optional)"
-          inputSize="sm"
-          mono
-          value={text.xtdPort}
-          onChange={(event) => setText({ ...text, xtdPort: event.target.value })}
-        />
-        <Input
-          label="XTD starboard (nm, optional)"
-          inputSize="sm"
-          mono
-          value={text.xtdStbd}
-          onChange={(event) => setText({ ...text, xtdStbd: event.target.value })}
-        />
-        <ToggleList label="Chart display">
-          <Toggle
-            title="Radius circle"
-            state={radiusCircle ? "Shown" : "Hidden"}
-            checked={radiusCircle}
-            onChange={setRadiusCircle}
-          />
-        </ToggleList>
-        <Input
-          label="Chart reference"
-          value={text.chartRef}
-          onChange={(event) => setText({ ...text, chartRef: event.target.value })}
-        />
-        <Input
-          label="Notes"
-          value={text.notes}
-          onChange={(event) => setText({ ...text, notes: event.target.value })}
-        />
+        <div className="prop-sheet__strip ui-mono">
+          <span className="ui-label">WPT {index === null ? "—" : index + 1}</span>
+          <span className="prop-sheet__cell">
+            <span className="ui-hint">Cse</span> {formatRouteCourse(inbound?.courseDeg ?? null)}
+          </span>
+          <span className="prop-sheet__cell">
+            <span className="ui-hint">Dist</span> {formatRouteDistance(inbound?.distanceNm ?? null)}
+          </span>
+          <span className="prop-sheet__cell">
+            <span className="ui-hint">ETA</span>{" "}
+            {inbound && inbound.etaEpochSecs !== null
+              ? formatEpochSecs(inbound.etaEpochSecs)
+              : "—"}
+          </span>
+        </div>
+
+
+        <div className="prop-sheet">
+          <div className="prop-sheet__col">
+            <Input
+              label="Name"
+              inputSize="sm"
+              value={text.name}
+              onChange={(event) => setText({ ...text, name: event.target.value })}
+            />
+            <Input
+              label="Lat"
+              title="Degrees + decimal minutes (35°54.0′N) or signed decimal degrees"
+              inputSize="sm"
+              mono
+              value={text.lat}
+              onChange={(event) => setText({ ...text, lat: event.target.value })}
+            />
+            <Input
+              label="Lon"
+              title="Degrees + decimal minutes (014°30.0′E) or signed decimal degrees"
+              inputSize="sm"
+              mono
+              value={text.lon}
+              onChange={(event) => setText({ ...text, lon: event.target.value })}
+            />
+            <Combobox
+              label="Symbol"
+              value={symbolText}
+              onValueChange={setSymbolText}
+              selectedValue={symbolId}
+              options={SYMBOL_OPTIONS}
+              onSelect={(value) => {
+                setSymbolId(value);
+                setSymbolText(symbolLabel(value));
+              }}
+              emptyMessage="Pick one of the listed symbols."
+            />
+            <Combobox
+              label="Stop Kind"
+              value={stopText}
+              onValueChange={setStopText}
+              selectedValue={stopKind}
+              options={STOP_OPTIONS}
+              onSelect={(value) => {
+                const kind = value as WaypointStopKind;
+                setStopKind(kind);
+                setStopText(STOP_OPTIONS.find((option) => option.value === kind)?.label ?? "");
+              }}
+              emptyMessage="Pick one of the listed stop kinds."
+            />
+            <Input
+              label="Notes"
+              inputSize="sm"
+              value={text.notes}
+              onChange={(event) => setText({ ...text, notes: event.target.value })}
+            />
+          </div>
+
+          <div className="prop-sheet__col">
+            <Input
+              label="Hold (hrs)"
+              title="Loiter time at this waypoint — delays every later arrival"
+              inputSize="sm"
+              mono
+              value={text.holdHours}
+              onChange={(event) => setText({ ...text, holdHours: event.target.value })}
+            />
+            <Input
+              label="Turn Radius (nm)"
+              inputSize="sm"
+              mono
+              value={text.turnRadius}
+              onChange={(event) => setText({ ...text, turnRadius: event.target.value })}
+            />
+            <ToggleList label="Turn radius display">
+              <Toggle
+                title="Radius Circle"
+                info={
+                  <span className="ui-hint">
+                    Draw the turn-radius circle at this waypoint on the chart.
+                  </span>
+                }
+                checked={radiusCircle}
+                onChange={setRadiusCircle}
+              />
+            </ToggleList>
+            <Input
+              label="Leg Speed (kn)"
+              title="Overrides the route's planned speed for the leg INTO this waypoint"
+              inputSize="sm"
+              mono
+              value={text.legSpeed}
+              onChange={(event) => setText({ ...text, legSpeed: event.target.value })}
+            />
+            <div className="prop-sheet__pair">
+              <Input
+                label="XTD Port (nm)"
+                title="Port cross-track distance limit for the leg into this waypoint"
+                inputSize="sm"
+                mono
+                value={text.xtdPort}
+                onChange={(event) => setText({ ...text, xtdPort: event.target.value })}
+              />
+              <Input
+                label="XTD Stbd (nm)"
+                title="Starboard cross-track distance limit for the leg into this waypoint"
+                inputSize="sm"
+                mono
+                value={text.xtdStbd}
+                onChange={(event) => setText({ ...text, xtdStbd: event.target.value })}
+              />
+            </div>
+            <Input
+              label="Chart Ref"
+              inputSize="sm"
+              value={text.chartRef}
+              onChange={(event) => setText({ ...text, chartRef: event.target.value })}
+            />
+          </div>
+        </div>
+
         {failure ? <p className="ui-hint ui-text--danger">{failure}</p> : null}
       </div>
     </Modal>
@@ -196,4 +347,3 @@ export function WaypointPropertiesModal({
 }
 
 export default WaypointPropertiesModal;
-

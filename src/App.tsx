@@ -472,6 +472,8 @@ function Dashboard() {
     <ErrorBoundary label="Dashboard">
       <VrmEblProvider maxCount={settings.vrm_ebl_max_count}>
         <RouteProvider>
+        {/* RouteProvider must stay OUTER: VoyageProvider calls useRoute() to sync the active route
+            to the selected voyage through the dirty-draft guard. */}
         <VoyageProvider>
         <AppContextMenu
           onEditFailed={(reason) =>

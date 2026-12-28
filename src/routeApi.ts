@@ -18,6 +18,7 @@ import type {
   RouteDetail,
   RouteDraft,
   RouteSummary,
+  RouteVoyageUsage,
   RouteWaypoint,
   RouteWaypointInput,
 } from "./types";
@@ -75,4 +76,25 @@ export async function replaceRouteWaypoints(
   waypoints: ReadonlyArray<RouteWaypointInput>,
 ): Promise<DetailedInvoke<RouteWaypoint[] | null>> {
   return call<RouteWaypoint[]>("route_waypoints_replace", { routeId, waypoints });
+}
+
+/**
+ * Creates a route together with its ordered waypoint list in one transaction (Reverse Route and a
+ * fork without a bound voyage) and answers with the stored route.
+ */
+export async function createRouteWithWaypoints(
+  draft: RouteDraft,
+  waypoints: ReadonlyArray<RouteWaypointInput>,
+): Promise<DetailedInvoke<Route | null>> {
+  return call<Route>("route_create_with_waypoints", { draft, waypoints });
+}
+
+/**
+ * How many voyages reference a route, split open / archived — the measured read behind the
+ * shared-route prompt and the delete refusal.
+ */
+export async function loadRouteVoyageUsage(
+  routeId: number,
+): Promise<DetailedInvoke<RouteVoyageUsage | null>> {
+  return call<RouteVoyageUsage>("route_voyage_usage", { routeId });
 }

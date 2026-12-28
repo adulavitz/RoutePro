@@ -26,7 +26,12 @@ import fs, { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { METRES_PER_NAUTICAL_MILE, TELEMETRY_PLACEHOLDER } from "../src/chartTelemetry.ts";
+import {
+  METRES_PER_NAUTICAL_MILE,
+  TELEMETRY_PLACEHOLDER,
+  parseLatitudeDdm,
+  parseLongitudeDdm,
+} from "../src/chartTelemetry.ts";
 import {
   EARTH_MEAN_RADIUS_M,
   MEASUREMENT_SOURCE_ID,
@@ -43,25 +48,39 @@ import {
   VOYAGE_MAX_TZ_CHARS,
   VOYAGE_MAX_WAYPOINTS,
   VOYAGE_SOURCE_ID,
+  VOYAGE_STALE_ETD_GRACE_SECS,
+  VOYAGE_STALE_IDLE_SECS,
   VOYAGE_STATUSES,
   formatVoyageCourse,
   formatVoyageDistance,
   formatVoyageElapsed,
+  isUnstartedDraft,
   resetWaypointOverrides,
   resolveCalcMethod,
+  staleVoyages,
   validateVoyageDraft,
   validateVoyageWaypoints,
   voyageFeatureCollection,
   voyageLegs,
+  voyageStaleness,
   waypointHasOverride,
   waypointInputFromRecord,
 } from "../src/voyage.ts";
 import {
+  ROUTE_MAX_FIELD_CHARS,
+  ROUTE_MAX_HOLD_HOURS,
+  WAYPOINT_STOP_KINDS,
   WAYPOINT_SYMBOLS,
+  blankWaypoint,
+  nearestUpstreamIndex,
+  reverseRouteWaypoints,
   routeFingerprint,
   routeReadiness,
   routeSetupIssues,
   routeVoyageGate,
+  swapPassagePorts,
+  uniqueRouteName,
+  waypointsEqual,
   validateRouteDraft,
 } from "../src/route.ts";
 import { VRM_EBL_SOURCE_ID, isToolOverlaySourceId } from "../src/vrmEbl.ts";
@@ -286,6 +305,11 @@ const validDraft = {
   mean_draft_m: 5.4,
   lightest_draft_m: 5.1,
   notes: "",
+  squat_ukc_notes: "",
+  pilotage_notes: "",
+  weather_notes: "",
+  tides_currents_notes: "",
+  vts_contingency_notes: "",
 };
 
 /** A route draft (V013 — the defaults; the waypoints are the ordered geometry). */
@@ -839,7 +863,7 @@ for (const needle of ["export function VoyageProvider", "export function useVoya
   check(providerTs.includes(needle), `voyageProvider.tsx must provide ${needle}`);
 }
 const routeProviderTs = read("src/routeProvider.tsx");
-for (const needle of ["export function RouteProvider", "export function useRoute", "resetWaypointOverrides", "validateRouteWaypoints", "replaceRouteWaypoints", "useRoute must be called inside"]) {
+for (const needle of ["export function RouteProvider", "export function useRoute", "validateRouteWaypoints", "replaceRouteWaypoints", "useRoute must be called inside"]) {
   check(routeProviderTs.includes(needle), `routeProvider.tsx must provide ${needle}`);
 }
 
@@ -862,23 +886,32 @@ check(
     drawerTs.includes('{ id: "routes", label: "Routes" }') &&
     drawerTs.includes('{ id: "route-details", label: "Route Details" }') &&
     drawerTs.includes('{ id: "voyages", label: "Voyages" }') &&
-    drawerTs.includes('{ id: "voyage-details", label: "Voyage Details" }') &&
     drawerTs.includes('id: "routes-voyages"') &&
     drawerTs.includes('label: "Routes & Voyages"'),
-  "SetupDrawer must carry the Routes & Voyages module with its four tabs",
+  "SetupDrawer must carry the Routes & Voyages module with its three tabs",
 );
-for (const section of [
-  "SetupRoutesSection",
-  "SetupRouteDetailsSection",
-  "SetupVoyagesSection",
-  "SetupVoyageDetailsSection",
-]) {
+check(
+  !drawerTs.includes('"voyage-details"') && !drawerTs.includes("SetupVoyageDetailsSection"),
+  "the Voyage Details tab is retired — the Voyage properties sheet owns the dossier",
+);
+for (const section of ["SetupRoutesSection", "SetupRouteDetailsSection", "SetupVoyagesSection"]) {
+  // `SetupVoyagesSection` takes the `onOpenRoutes` callback (the gated form's way into Routes), so
+  // it mounts with props rather than self-closing.
+  const mounted = drawerTs.includes(`<${section}`);
   check(
-    drawerTs.includes(`import { ${section} } from "./${section}";`) &&
-      drawerTs.includes(`<${section} />`),
+    drawerTs.includes(`import { ${section} } from "./${section}";`) && mounted,
     `SetupDrawer must mount ${section} for the Routes & Voyages tabs`,
   );
 }
+check(
+  drawerTs.includes('onOpenRoutes={() => dispatch({ type: "SET_ROUTES_TAB", id: "routes" })}'),
+  "SetupDrawer must hand SetupVoyagesSection the way back to the Routes tab",
+);
+check(
+  drawerTs.includes('import { RouteSwitchGuard } from "./RouteSwitchGuard";') &&
+    drawerTs.includes("<RouteSwitchGuard />"),
+  "SetupDrawer must mount RouteSwitchGuard beside the Routes & Voyages tab panel",
+);
 check(
   !drawerTs.includes("voyage-planning") && !drawerTs.includes("SetupVoyageSection"),
   "SetupDrawer must no longer reference voyage-planning / SetupVoyageSection (replaced by Routes & Voyages)",
@@ -899,6 +932,9 @@ for (const needle of [
   "radius_circle: radiusCircle",
   "onApply(next)",
   "<Modal",
+  "parseLatitudeDdm",
+  "parseLongitudeDdm",
+  "prop-sheet",
 ]) {
   check(modalTs.includes(needle), `WaypointPropertiesModal.tsx must provide ${needle}`);
 }
@@ -906,10 +942,63 @@ check(
   !modalTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(modalTs),
   "WaypointPropertiesModal.tsx performs no data access of its own",
 );
+check(
+  existsSync(path.join(REPO_ROOT, "src/components/RoutePropertiesModal.tsx")) &&
+    existsSync(path.join(REPO_ROOT, "src/components/VoyagePropertiesModal.tsx")) &&
+    existsSync(path.join(REPO_ROOT, "src/components/WaypointCard.tsx")),
+  "the Route / Voyage property sheets and the waypoint card must exist",
+);
+const routeSheetTs = read("src/components/RoutePropertiesModal.tsx");
+for (const needle of [
+  "export function RoutePropertiesModal",
+  "SharedRouteSaveModal",
+  "loadRouteVoyageUsage",
+  "forkRouteForVoyage",
+  "Save route",
+  "prop-sheet",
+]) {
+  check(routeSheetTs.includes(needle), `RoutePropertiesModal.tsx must provide ${needle}`);
+}
+const voyageSheetTs = read("src/components/VoyagePropertiesModal.tsx");
+for (const needle of [
+  "export function VoyagePropertiesModal",
+  "Passage",
+  "Drafts & UKC",
+  "BRM",
+  "Audit",
+  "Accept changes",
+  "Open route",
+  "Open audit PDF",
+  "Copy voyage",
+  "Close &amp; bake PDF",
+  "readOnly={archived}",
+  "RadioGroup",
+]) {
+  check(voyageSheetTs.includes(needle), `VoyagePropertiesModal.tsx must provide ${needle}`);
+}
+const waypointCardTs = read("src/components/WaypointCard.tsx");
+for (const needle of [
+  "export function WaypointCard",
+  "WPT {index + 1}",
+  "parseLatitudeDdm",
+  "parseLongitudeDdm",
+  "onOpenProperties",
+]) {
+  check(waypointCardTs.includes(needle), `WaypointCard.tsx must provide ${needle}`);
+}
 
 /* ---- the Routes & Voyages sections (each owns its tab, no raw data access) ---- */
 const routesSectionTs = read("src/components/SetupRoutesSection.tsx");
-for (const needle of ["useRoute()", "route.create(", "route.duplicate(", "route.remove(", "aria-disabled"]) {
+for (const needle of [
+  "useRoute()",
+  "route.create(",
+  "route.duplicate(",
+  "route.remove(",
+  "route.startRouteBuild(",
+  "RoutePropertiesModal",
+  "Route_${",
+  "aria-disabled",
+]) {
   check(routesSectionTs.includes(needle), `SetupRoutesSection.tsx must provide ${needle}`);
 }
 const routeDetailsTs = read("src/components/SetupRouteDetailsSection.tsx");
@@ -917,12 +1006,12 @@ for (const needle of [
   "useRoute()",
   "routeLegs(",
   "routeReadiness(",
-  "validateRouteDraft(",
   "validateRouteWaypoints(",
-  "resetOverrides([index])",
-  'resetOverrides("all")',
   "route.save()",
-  "route.update(",
+  "route.commitWaypoint(",
+  "route.removeWaypoint(",
+  "WaypointCard",
+  "reverseRouteWaypoints",
   "aria-disabled",
 ]) {
   check(routeDetailsTs.includes(needle), `SetupRouteDetailsSection.tsx must provide ${needle}`);
@@ -935,28 +1024,22 @@ for (const needle of [
   "routeReadiness(",
   "voyage.create(",
   "is_template",
+  "VoyagePropertiesModal",
   "aria-disabled",
 ]) {
   check(voyagesSectionTs.includes(needle), `SetupVoyagesSection.tsx must provide ${needle}`);
 }
-const voyageDetailsTs = read("src/components/SetupVoyageDetailsSection.tsx");
-for (const needle of [
-  "useVoyage()",
-  "routeChanged",
-  "voyage.acknowledge(",
-  "voyage.close(",
-  "voyage.update(",
-  "Close voyage",
-  "audit_pdf_relative_path",
-  "audit_pdf_sha256",
-]) {
-  check(voyageDetailsTs.includes(needle), `SetupVoyageDetailsSection.tsx must provide ${needle}`);
-}
+check(
+  !existsSync(path.join(REPO_ROOT, "src/components/SetupVoyageDetailsSection.tsx")),
+  "SetupVoyageDetailsSection.tsx must be gone — the Voyage properties sheet replaced it",
+);
 for (const [label, text] of [
   ["SetupRoutesSection.tsx", routesSectionTs],
   ["SetupRouteDetailsSection.tsx", routeDetailsTs],
   ["SetupVoyagesSection.tsx", voyagesSectionTs],
-  ["SetupVoyageDetailsSection.tsx", voyageDetailsTs],
+  ["WaypointCard.tsx", waypointCardTs],
+  ["RoutePropertiesModal.tsx", routeSheetTs],
+  ["VoyagePropertiesModal.tsx", voyageSheetTs],
 ] ) {
   check(
     !text.includes("@tauri-apps/api") && !/\binvoke\(/.test(text),
@@ -967,12 +1050,529 @@ const appTs = read("src/App.tsx");
 check(appTs.includes("<VoyageProvider>") && appTs.includes("</VoyageProvider>") && appTs.includes('import { VoyageProvider } from "./voyageProvider";'), "App.tsx must mount VoyageProvider around the dashboard");
 check(appTs.includes("<RouteProvider>") && appTs.includes("</RouteProvider>") && appTs.includes('import { RouteProvider } from "./routeProvider";'), "App.tsx must mount RouteProvider around the dashboard");
 const chartViewTs = read("src/components/ChartView.tsx");
+const chartMenuTs = read("src/contextMenu/chartMenu.ts");
+const chartContextMenuTs = read("src/chartContextMenu.ts");
 for (const needle of ["createVoyageOverlay(", "voyageOverlayRef.current?.refresh();", "voyageOverlayRef.current?.dispose();", "isToolOverlaySourceId(feature.source)", "useRoute()"]) {
   check(chartViewTs.includes(needle), `ChartView.tsx must wire the route overlay (${needle})`);
 }
 check(!chartViewTs.includes("MEASUREMENT_SOURCE_ID"), "ChartView.tsx must filter tool-overlay hits through isToolOverlaySourceId (not a single source id)");
 const measureTs = read("src/chartMeasure.ts");
 check(!measureTs.includes("rhumb") && !measureTs.includes("resetWaypointOverrides"), "chartMeasure.ts stays untouched by the voyage maths (rhumb + reset live in voyage.ts)");
+
+/* ------------------------------------ 9 — V014/V015 planning workflow (pure) -- */
+
+// The stale-voyage scan takes the clock as an argument (the module stays pure).
+const voyageRow = (patch = {}) => ({
+  id: 1,
+  route_id: 1,
+  route_name: "Passage",
+  name: "Voyage one",
+  status: "active",
+  departure_port: "Valletta",
+  destination_port: "Marsaxlokk",
+  planned_etd_epoch_secs: 0,
+  updated_epoch_secs: 1_800_000_000,
+  stale_ack_epoch_secs: 0,
+  closed_epoch_secs: 0,
+  audit_pdf_relative_path: "",
+  superseded_by_voyage_id: null,
+  ...patch,
+});
+const SCAN_NOW = 1_800_100_000;
+check(voyageStaleness(voyageRow({ status: "archived" }), SCAN_NOW).stale === false, "an archived voyage is never stale");
+check(
+  voyageStaleness(voyageRow({ planned_etd_epoch_secs: SCAN_NOW - 2 * 86_400 }), SCAN_NOW).stale === true,
+  "a voyage past its ETD plus the grace window is stale",
+);
+check(
+  voyageStaleness(voyageRow({ planned_etd_epoch_secs: SCAN_NOW - 3_600 }), SCAN_NOW).stale === false,
+  "a voyage inside the ETD grace window is not stale",
+);
+const pastEtd = voyageRow({ planned_etd_epoch_secs: SCAN_NOW - 2 * 86_400 });
+const pastEtdTrigger = pastEtd.planned_etd_epoch_secs + VOYAGE_STALE_ETD_GRACE_SECS;
+check(voyageStaleness(pastEtd, SCAN_NOW).triggerEpochSecs === pastEtdTrigger, "the ETD trigger is the ETD plus the grace window");
+check(voyageStaleness({ ...pastEtd, stale_ack_epoch_secs: SCAN_NOW }, SCAN_NOW).stale === false, "Keep Open suppresses the flag until a new trigger");
+check(voyageStaleness({ ...pastEtd, stale_ack_epoch_secs: pastEtdTrigger }, SCAN_NOW).stale === false, "an acknowledgement at the trigger suppresses it");
+check(voyageStaleness({ ...pastEtd, stale_ack_epoch_secs: pastEtdTrigger - 1 }, SCAN_NOW).stale === true, "an acknowledgement before the trigger does not suppress it");
+const idleDraft = voyageRow({ status: "draft", updated_epoch_secs: SCAN_NOW - VOYAGE_STALE_IDLE_SECS - 86_400 });
+check(voyageStaleness(idleDraft, SCAN_NOW).stale === true, "an unplanned voyage untouched past the idle window is stale");
+check(
+  voyageStaleness(voyageRow({ status: "draft", updated_epoch_secs: SCAN_NOW - 86_400 }), SCAN_NOW).stale === false,
+  "a recently touched draft is not stale",
+);
+check(voyageStaleness(voyageRow(), Number.NaN).stale === false, "a non-finite clock never flags anything");
+check(
+  staleVoyages([pastEtd, voyageRow({ id: 2, status: "archived" }), voyageRow({ id: 3, updated_epoch_secs: SCAN_NOW })], SCAN_NOW)
+    .map((entry) => entry.voyage.id)
+    .join(",") === "1",
+  "staleVoyages returns only the stale rows, in list order",
+);
+check(staleVoyages([], SCAN_NOW).length === 0, "an empty list produces no stale rows");
+check(
+  isUnstartedDraft(voyageRow({ status: "draft", departure_port: "", destination_port: "" })) === true,
+  "a draft with no ETD, ports or snapshot is an unstarted draft",
+);
+check(isUnstartedDraft(voyageRow({ status: "draft" })) === false, "a draft with ports is not unstarted");
+check(
+  isUnstartedDraft(voyageRow({ status: "active", departure_port: "", destination_port: "" })) === false,
+  "an active voyage is never an unstarted draft",
+);
+check(
+  isUnstartedDraft(voyageRow({ status: "draft", departure_port: "", destination_port: "", audit_pdf_relative_path: "voyages/1/x.pdf" })) === false,
+  "a draft with an audit snapshot is not unstarted",
+);
+
+// Reverse Route — a duplicate: leg fields move with the leg, port/stbd swap, waypoint fields stay.
+const reverseInput = [
+  { ...validWaypoint, name: "A", lat: 35.9, lon: 14.5 },
+  { ...validWaypoint, name: "B", lat: 36.0, lon: 14.6, leg_speed_kn: 8, xtd_port_nm: 1.5 },
+  {
+    ...validWaypoint,
+    name: "C",
+    lat: 36.1,
+    lon: 14.7,
+    xtd_stbd_nm: 2,
+    turn_radius_nm: 0.3,
+    radius_circle: true,
+    stop_kind: "pilot",
+    hold_hours: 12,
+  },
+];
+const reversed = reverseRouteWaypoints(reverseInput);
+check(reversed.map((row) => row.name).join(",") === "C,B,A", "reverseRouteWaypoints reverses the order");
+check(
+  reversed[0].turn_radius_nm === 0.3 && reversed[0].radius_circle === true && reversed[0].stop_kind === "pilot" && reversed[0].hold_hours === 12,
+  "waypoint fields (turn radius, radius circle, stop, hold) stay with their waypoint",
+);
+check(
+  reversed[0].leg_speed_kn === null && reversed[0].xtd_port_nm === null && reversed[0].xtd_stbd_nm === null,
+  "the reversed first waypoint has no leg fields (the original's described no leg)",
+);
+check(
+  reversed[1].leg_speed_kn === null && reversed[1].xtd_port_nm === 2 && reversed[1].xtd_stbd_nm === null,
+  "the reversed second waypoint takes the original C leg fields with port/starboard swapped",
+);
+check(
+  reversed[2].leg_speed_kn === 8 && reversed[2].xtd_port_nm === null && reversed[2].xtd_stbd_nm === 1.5,
+  "the reversed last waypoint takes the original B leg fields with port/starboard swapped",
+);
+check(reverseInput[1].xtd_port_nm === 1.5 && reverseInput[2].xtd_stbd_nm === 2, "reverseRouteWaypoints never mutates its input");
+check(reverseRouteWaypoints([]).length === 0 && reverseRouteWaypoints([reverseInput[0]]).length === 1, "an empty or single-waypoint route reverses cleanly");
+check(
+  swapPassagePorts({ departure_port: "Valletta", destination_port: "Marsaxlokk" }).departure_port === "Marsaxlokk",
+  "swapPassagePorts swaps the departure and destination labels",
+);
+
+// V015 — the stop seam validation and the ETA hold maths.
+check(WAYPOINT_STOP_KINDS.join(",") === ",waypoint,pilot,anchorage,port,canal", "the stop vocabulary stays the schema CHECK");
+check(ROUTE_MAX_HOLD_HOURS === 720, "the hold band is mirrored (720 h)");
+check(
+  validateVoyageWaypoints([{ ...validWaypoint, stop_kind: "spaceship" }]).some((m) => m.includes("stop kind")),
+  "a stop kind outside the vocabulary is refused",
+);
+check(
+  validateVoyageWaypoints([{ ...validWaypoint, hold_hours: -1 }]).some((m) => m.includes("hold hours")),
+  "a negative hold is refused",
+);
+check(
+  validateVoyageWaypoints([{ ...validWaypoint, hold_hours: ROUTE_MAX_HOLD_HOURS + 1 }]).some((m) => m.includes("hold hours")),
+  "an over-limit hold is refused",
+);
+check(
+  validateVoyageWaypoints([{ ...validWaypoint, stop_kind: "pilot", hold_hours: 12 }]).length === 0,
+  "a valid stop and hold passes validation",
+);
+const heldPlan = voyageLegs({ planned_etd_epoch_secs: 1_800_000_000, planned_speed_kn: 12 }, [
+  { ...wp(0, 35.9, 14.5), hold_hours: 2 },
+  { ...wp(1, 36.0, 14.6), hold_hours: 5 },
+  { ...wp(2, 36.1, 14.7) },
+]);
+const unheldPlan = voyageLegs({ planned_etd_epoch_secs: 1_800_000_000, planned_speed_kn: 12 }, [
+  wp(0, 35.9, 14.5),
+  wp(1, 36.0, 14.6),
+  wp(2, 36.1, 14.7),
+]);
+check(close(heldPlan.totalNm, unheldPlan.totalNm), "a hold never changes the passage distance");
+check(close(heldPlan.legs[0].cumulativeHours, unheldPlan.legs[0].cumulativeHours + 2), "a hold at the origin delays the first arrival by its hours");
+check(heldPlan.legs[0].holdHours === 5 && heldPlan.legs[1].holdHours === 0, "each leg carries the hold recorded at the waypoint it arrives at");
+check(close(heldPlan.legs[1].cumulativeHours, unheldPlan.legs[1].cumulativeHours + 7), "an intermediate hold delays every later arrival (2 h origin + 5 h intermediate)");
+check(
+  heldPlan.etaEpochSecs === Math.round(1_800_000_000 + (unheldPlan.totalHours + 7) * 3600),
+  "the ETA includes the holds before the destination",
+);
+check(planIsNanFree(heldPlan), "the hold maths is NaN-free");
+const badHold = voyageLegs({ planned_etd_epoch_secs: 1_800_000_000, planned_speed_kn: 12 }, [
+  { ...wp(0, 35.9, 14.5), hold_hours: Number.NaN },
+  { ...wp(1, 36.0, 14.6), hold_hours: -3 },
+]);
+check(close(badHold.totalHours, unheldPlan.legs[0].cumulativeHours), "an unusable hold is treated as no hold, never poisoning the ETA");
+
+// The fingerprint is versioned: neutral stop fields keep the v1 golden, a real stop moves to v2.
+check(
+  routeFingerprint(goldenRoute, goldenWaypoints.map((row) => ({ ...row, stop_kind: "", hold_hours: null }))) === "b6ae79dd",
+  "neutral stop fields keep the v1 fingerprint golden vector",
+);
+const v2Waypoints = [
+  goldenWaypoints[0],
+  { ...goldenWaypoints[1], stop_kind: "pilot", hold_hours: 12 },
+];
+check(
+  routeFingerprint(goldenRoute, v2Waypoints) === "344688ed",
+  `the v2 fingerprint must match its golden vector (got ${routeFingerprint(goldenRoute, v2Waypoints)})`,
+);
+
+/* ------------------------------------------- 10 — V014/V015 static wiring -- */
+
+const schemaV014 = read("src-tauri/migrations/V014__voyage_supersession.sql");
+for (const needle of [
+  "ALTER TABLE voyages ADD COLUMN superseded_by_voyage_id INTEGER REFERENCES voyages(id) ON DELETE SET NULL",
+  "ALTER TABLE voyages ADD COLUMN stale_ack_epoch_secs INTEGER NOT NULL DEFAULT 0",
+]) {
+  check(schemaV014.includes(needle), `V014 must carry: ${needle}`);
+}
+check(
+  dbRs.includes('name: "V014__voyage_supersession.sql"') && dbRs.includes("version: 14"),
+  "db.rs must register V014",
+);
+check(
+  dbRs.includes("fn v014_adds_supersession_and_stale_ack_to_a_v013_voyage"),
+  "db.rs must carry the V014 forward-migration test",
+);
+const schemaV015 = read("src-tauri/migrations/V015__waypoint_stops.sql");
+for (const needle of [
+  "ALTER TABLE route_waypoints ADD COLUMN stop_kind TEXT NOT NULL DEFAULT ''",
+  "CHECK (stop_kind IN ('', 'waypoint', 'pilot', 'anchorage', 'port', 'canal'))",
+  "ALTER TABLE route_waypoints ADD COLUMN hold_hours REAL",
+  "CHECK (hold_hours IS NULL OR (hold_hours >= 0 AND hold_hours <= 720))",
+]) {
+  check(schemaV015.includes(needle), `V015 must carry: ${needle}`);
+}
+check(
+  dbRs.includes('name: "V015__waypoint_stops.sql"') && dbRs.includes("version: 15"),
+  "db.rs must register V015",
+);
+check(
+  dbRs.includes("fn v015_adds_waypoint_stops_to_a_v014_waypoint"),
+  "db.rs must carry the V015 forward-migration test",
+);
+
+for (const command of ["route_create_with_waypoints", "route_voyage_usage"]) {
+  check(libRs.includes(`route::${command}`), `lib.rs must register route::${command}`);
+  check(routeRs.includes(`pub async fn ${command}`), `route.rs must define ${command}`);
+}
+for (const command of ["voyage_open_audit_pdf", "voyage_stale_ack", "voyage_copy", "voyage_fork_route"]) {
+  check(libRs.includes(`voyage::${command}`), `lib.rs must register voyage::${command}`);
+  check(voyageRs.includes(`pub async fn ${command}`), `voyage.rs must define ${command}`);
+}
+check(
+  routeRs.includes("is used by {} open voyage(s) and {} archived voyage(s)"),
+  "route_delete must refuse with the two-branch open/archived count",
+);
+check(
+  routeRs.includes("pub(crate) fn validate_waypoint_list") &&
+    routeRs.includes("pub(crate) fn write_waypoints_in"),
+  "route.rs must expose the shared waypoint validation and transaction-free writer",
+);
+check(
+  voyageRs.includes("pub(crate) fn copy_voyage_record") &&
+    voyageRs.includes("pub(crate) fn fork_route_for_voyage") &&
+    voyageRs.includes("pub(crate) fn open_audit_pdf") &&
+    voyageRs.includes("pub(crate) fn acknowledge_stale_voyage"),
+  "voyage.rs must define the V014 workflow verbs",
+);
+check(
+  voyageRs.includes("safe_relative_path") && voyageRs.includes("starts_with(&canonical_root)"),
+  "open_audit_pdf must re-validate the stored path and check canonical containment",
+);
+check(
+  voyageRs.includes('"Superseded by"') && voyageRs.includes("superseded_by_voyage_id = ?1"),
+  "copy_voyage must stamp the supersession BEFORE the audit PDF is rendered",
+);
+for (const command of [
+  '"route_create_with_waypoints"',
+  '"route_voyage_usage"',
+  '"voyage_open_audit_pdf"',
+  '"voyage_stale_ack"',
+  '"voyage_copy"',
+  '"voyage_fork_route"',
+]) {
+  check(routeApiTs.includes(command) || apiTs.includes(command), `the API door must call ${command}`);
+}
+for (const name of ["export async function createRouteWithWaypoints", "export async function loadRouteVoyageUsage"]) {
+  check(routeApiTs.includes(name), `routeApi.ts must provide ${name}`);
+}
+for (const name of [
+  "export async function openVoyageAuditPdf",
+  "export async function acknowledgeVoyageStale",
+  "export async function forkRouteForVoyage",
+  "export async function copyVoyage",
+]) {
+  check(apiTs.includes(name), `voyageApi.ts must provide ${name}`);
+}
+
+// The provider invariants: one active selection each, the guard, the revision re-read.
+check(
+  routeProviderTs.includes("activeRouteId") && routeProviderTs.includes("requestSelect"),
+  "routeProvider must carry activeRouteId and the guarded requestSelect",
+);
+for (const needle of ["pendingSwitch", "saveAndSwitch", "discardAndSwitch", "cancelSwitch", "routeRevision"]) {
+  check(routeProviderTs.includes(needle), `routeProvider.tsx must provide ${needle}`);
+}
+check(
+  providerTs.includes("activeVoyageId") && providerTs.includes("route.requestSelect("),
+  "voyageProvider must sync the active route through requestSelect when a voyage is selected",
+);
+check(
+  providerTs.includes("useRoute()") && providerTs.includes("route.routeRevision"),
+  "voyageProvider must re-read the voyage detail when the route revision moves",
+);
+for (const needle of ["copyVoyage", "acknowledgeVoyageStale", "openVoyageAuditPdf", "reload"]) {
+  check(providerTs.includes(needle), `voyageProvider.tsx must provide ${needle}`);
+}
+check(
+  existsSync(path.join(REPO_ROOT, "src/components/RouteSwitchGuard.tsx")) &&
+    existsSync(path.join(REPO_ROOT, "src/components/SharedRouteSaveModal.tsx")),
+  "the switch guard and the shared-route prompt must exist",
+);
+const guardTs = read("src/components/RouteSwitchGuard.tsx");
+for (const needle of ["saveAndSwitch", "discardAndSwitch", "cancelSwitch", "<Modal"]) {
+  check(guardTs.includes(needle), `RouteSwitchGuard.tsx must provide ${needle}`);
+}
+const sharedTs = read("src/components/SharedRouteSaveModal.tsx");
+for (const needle of ["Update shared route", "Save as new route", "onFork", "openCount >= 2"]) {
+  check(sharedTs.includes(needle), `SharedRouteSaveModal.tsx must provide ${needle}`);
+}
+for (const needle of [
+  "createRouteWithWaypoints",
+  "reverseRouteWaypoints",
+  "Reverse route",
+  "commitWaypoint(",
+]) {
+  check(routeDetailsTs.includes(needle), `SetupRouteDetailsSection.tsx must provide ${needle}`);
+}
+for (const needle of [
+  "staleVoyages",
+  "isUnstartedDraft",
+  "Close & Bake PDF",
+  "Keep Open",
+  "Discard Draft",
+  "Show archived voyages",
+  "onOpenRoutes",
+  "Go to Routes",
+  "voyage.markStale(",
+]) {
+  check(voyagesSectionTs.includes(needle), `SetupVoyagesSection.tsx must provide ${needle}`);
+}
+// The voyage property sheet owns the dossier actions the retired Voyage Details tab carried.
+for (const needle of [
+  "voyage.copy(",
+  "Copy voyage",
+  "superseded_by_voyage_id",
+  "Open audit PDF",
+  "voyage.acknowledge(",
+  "voyage.close(",
+  "voyage.update(",
+  "routeChanged",
+]) {
+  check(voyageSheetTs.includes(needle), `VoyagePropertiesModal.tsx must provide ${needle}`);
+}
+for (const needle of ["stop_kind", "hold_hours", "Stop Kind", "Hold (hrs)", "symbol"]) {
+  check(modalTs.includes(needle), `WaypointPropertiesModal.tsx must provide ${needle} (V015/V016 seam)`);
+}
+// Route-Build mode: the provider state, the banner, the menu group and the vertex gestures.
+for (const needle of ["routeBuildMode", "startRouteBuild", "exitRouteBuild"]) {
+  check(routeProviderTs.includes(needle), `routeProvider.tsx must provide ${needle}`);
+}
+for (const needle of ["addWaypoint", "insertWaypoint", "removeWaypoint", "updateWaypoint"]) {
+  check(routeProviderTs.includes(needle), `routeProvider.tsx must provide ${needle} (Route-Build editing)`);
+}
+for (const needle of ["chart-build-banner", "Route Builder Active", "route.exitRouteBuild()"]) {
+  check(chartViewTs.includes(needle), `ChartView.tsx must provide ${needle}`);
+}
+for (const needle of ['"route"', '"route.add-waypoint"', '"route.insert-waypoint"', '"route.delete-waypoint"', '"route.exit-builder"', "Add Waypoint", "Insert Waypoint", "Delete Waypoint", "Exit Route Builder"]) {
+  check(chartMenuTs.includes(needle), `contextMenu/chartMenu.ts must provide ${needle}`);
+}
+check(
+  chartMenuTs.includes("chartDataOf(ctx)?.routeBuild.active === true") &&
+    chartContextMenuTs.includes("readonly routeBuild"),
+  "the route menu group must be gated on the Route-Build state",
+);
+check(
+  chartContextMenuTs.includes("addWaypointAt") && chartContextMenuTs.includes("insertWaypointPrompt"),
+  "the chart menu payload must carry the Route-Build actions",
+);
+// The vertex gestures: drag moves the waypoint, double-click opens the sheet, no second query.
+for (const needle of ['map.on("mousedown", "voyage-vertex"', "unproject(", "addEventListener(\"dblclick\"", "routeActionsRef.current.updateWaypoint(", "routeActionsRef.current.openWaypointProperties("]) {
+  check(chartViewTs.includes(needle), `ChartView.tsx must wire the waypoint gestures (${needle})`);
+}
+// The routes rows wrap on two lines (name + actions, then the meta line) and select through the guard.
+check(
+  routesSectionTs.includes("route.requestSelect(") && routesSectionTs.includes("activeRouteId"),
+  "SetupRoutesSection must select through requestSelect and read activeRouteId",
+);
+check(
+  !routesSectionTs.includes("Badge") && !voyagesSectionTs.includes("Badge"),
+  "status is telemetry (plain text), not a Badge — Badge stays for actionable states and faults",
+);
+// V015/V016 field parity on both sides.
+for (const field of [
+  "stop_kind",
+  "hold_hours",
+  "symbol",
+  "superseded_by_voyage_id",
+  "stale_ack_epoch_secs",
+  "squat_ukc_notes",
+  "pilotage_notes",
+  "weather_notes",
+  "tides_currents_notes",
+  "vts_contingency_notes",
+]) {
+  check(rustSources.includes(`pub ${field}:`), `route.rs / voyage.rs must declare the field ${field}`);
+  check(typesTs.includes(field), `src/types.ts must mirror the field ${field}`);
+}
+// V016 migration + the DDM coordinate parser.
+const schemaV016 = read("src-tauri/migrations/V016__waypoint_symbol_and_brm_notes.sql");
+for (const needle of [
+  "ALTER TABLE route_waypoints ADD COLUMN symbol TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE voyages ADD COLUMN squat_ukc_notes TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE voyages ADD COLUMN pilotage_notes TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE voyages ADD COLUMN weather_notes TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE voyages ADD COLUMN tides_currents_notes TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE voyages ADD COLUMN vts_contingency_notes TEXT NOT NULL DEFAULT ''",
+]) {
+  check(schemaV016.includes(needle), `V016 must carry: ${needle}`);
+}
+check(
+  dbRs.includes('name: "V016__waypoint_symbol_and_brm_notes.sql"') && dbRs.includes("version: 16"),
+  "db.rs must register V016",
+);
+check(
+  dbRs.includes("fn v016_adds_the_waypoint_symbol_and_brm_notes_to_a_v015_row"),
+  "db.rs must carry the V016 forward-migration test",
+);
+const telemetryTs = read("src/chartTelemetry.ts");
+for (const needle of ["export function parseLatitudeDdm", "export function parseLongitudeDdm"]) {
+  check(telemetryTs.includes(needle), `chartTelemetry.ts must provide ${needle}`);
+}
+for (const [label, expected] of [
+  ["35°54.0′N", 35.9],
+  ["35 54 N", 35.9],
+  ["-35.9", -35.9],
+  ["35.9", 35.9],
+]) {
+  const parsed = parseLatitudeDdm(label);
+  check(Math.abs(parsed - expected) < 1e-9, `parseLatitudeDdm(${JSON.stringify(label)}) must be ${expected} (got ${parsed})`);
+}
+for (const [label, expected] of [
+  ["014°30.0′E", 14.5],
+  ["14 30 W", -14.5],
+  ["-14.5", -14.5],
+]) {
+  const parsed = parseLongitudeDdm(label);
+  check(Math.abs(parsed - expected) < 1e-9, `parseLongitudeDdm(${JSON.stringify(label)}) must be ${expected} (got ${parsed})`);
+}
+for (const bad of ["", "north", "35°60.0′N", "35 54 E", "91", "abc"]) {
+  check(Number.isNaN(parseLatitudeDdm(bad)), `parseLatitudeDdm(${JSON.stringify(bad)}) must be NaN`);
+}
+for (const bad of ["", "east", "014°60.0′E", "014°30.0′N", "181", "abc"]) {
+  check(Number.isNaN(parseLongitudeDdm(bad)), `parseLongitudeDdm(${JSON.stringify(bad)}) must be NaN`);
+}
+
+// Immediate persistence: every waypoint edit commits; the shared-route prompt has one host.
+for (const needle of [
+  "commitWaypoints",
+  "commitWaypoint",
+  "pendingSharedSave",
+  "resolveSharedSave",
+  "cancelSharedSave",
+  "clearSharedSave",
+  "writeWaypoints",
+]) {
+  check(routeProviderTs.includes(needle), `routeProvider.tsx must provide ${needle}`);
+}
+check(
+  existsSync(path.join(REPO_ROOT, "src/components/SharedRouteSaveHost.tsx")),
+  "SharedRouteSaveHost.tsx must exist (the one host for the shared-route prompt)",
+);
+const sharedHostTs = read("src/components/SharedRouteSaveHost.tsx");
+for (const needle of ["resolveSharedSave", "cancelSharedSave", "clearSharedSave", "forkRouteForVoyage"]) {
+  check(sharedHostTs.includes(needle), `SharedRouteSaveHost.tsx must provide ${needle}`);
+}
+for (const needle of ["commitWaypoints()", "SharedRouteSaveHost", "nearestUpstreamIndex(", "commitWaypoint(", "VERTEX_DRAG_THRESHOLD_PX"]) {
+  check(chartViewTs.includes(needle), `ChartView.tsx must provide ${needle}`);
+}
+check(
+  routesSectionTs.includes("uniqueRouteName(") && routesSectionTs.includes("Route_${"),
+  "SetupRoutesSection must prefill the day-stamped name through uniqueRouteName",
+);
+check(
+  routesSectionTs.includes('default_wp_symbol: "wp_circle"'),
+  "a new route must be created with sensible defaults (mercator + the standard waypoint symbol)",
+);
+for (const needle of ["openAuditPdf(", "Open PDF"]) {
+  check(voyagesSectionTs.includes(needle), `SetupVoyagesSection.tsx must provide ${needle}`);
+}
+// The day-stamped name is disambiguated against the current list.
+check(uniqueRouteName("Route_122726", []) === "Route_122726", "a free name is kept as-is");
+check(
+  uniqueRouteName("Route_122726", ["Route_122726"]) === "Route_122726 (2)",
+  "a taken name takes the (2) suffix",
+);
+check(
+  uniqueRouteName("Route_122726", ["Route_122726", "Route_122726 (2)"]) === "Route_122726 (3)",
+  "a second collision takes (3)",
+);
+check(
+  uniqueRouteName(" Route_A ", ["Other"]) === "Route_A",
+  "uniqueRouteName trims the base name",
+);
+const longName = "R".repeat(ROUTE_MAX_FIELD_CHARS);
+const suffixed = uniqueRouteName(longName, [longName]);
+check(
+  suffixed.endsWith(" (2)") && [...suffixed].length === ROUTE_MAX_FIELD_CHARS,
+  "the suffix survives the field cap (the base is trimmed, never the suffix)",
+);
+// Insert Waypoint preselects the upstream waypoint of the leg nearest the clicked fix.
+const legA = { lat: 0, lon: 0 };
+const legB = { lat: 0, lon: 1 };
+const legC = { lat: 0, lon: 2 };
+check(nearestUpstreamIndex([], 0.5, 0.5) === null, "an empty route has no upstream waypoint");
+check(nearestUpstreamIndex([legA], 10, 10) === 0, "a single-waypoint route inserts after it");
+check(
+  nearestUpstreamIndex([legA, legB, legC], 0, 0.2) === 0,
+  "a click on the first leg preselects waypoint 1",
+);
+check(
+  nearestUpstreamIndex([legA, legB, legC], 0, 1.8) === 1,
+  "a click on the second leg preselects waypoint 2",
+);
+check(
+  nearestUpstreamIndex([legA, legB, legC], 0.4, 0.5) === 0,
+  "a click off the leg still preselects the nearest leg's upstream waypoint",
+);
+check(
+  Number.isNaN(nearestUpstreamIndex([legA, legB], Number.NaN, 0)) === false,
+  "a non-finite click falls back to the first upstream waypoint",
+);
+
+// Untouched-field blurs must not cost a write: identical drafts are a no-op.
+const wpA = blankWaypoint(0, 0, "W1");
+const wpB = { ...wpA, name: "W2" };
+check(waypointsEqual([wpA], [{ ...wpA }]) === true, "identical waypoint drafts compare equal");
+check(waypointsEqual([wpA], [wpB]) === false, "a changed field makes the drafts differ");
+check(waypointsEqual([wpA], [wpA, wpB]) === false, "a different length is never equal");
+check(
+  waypointsEqual([wpA], [{ ...wpA, extra: 1 }]) === false,
+  "an added key on one side makes the drafts differ",
+);
+check(
+  routeProviderTs.includes("waypointsEqual("),
+  "commitWaypoints must short-circuit an unchanged draft (no write for an untouched blur)",
+);
+check(
+  routeProviderTs.includes("Waypoints not saved"),
+  "a failed waypoint write must surface its reason (`Waypoints not saved: …`), never drop it",
+);
 
 if (problems.length > 0) {
   console.error("Voyage gate FAILED:");
@@ -982,8 +1582,10 @@ if (problems.length > 0) {
 
 console.log(
   `Voyage gate OK — ${checks} checks: leg maths agree with chartMeasure, no NaN crosses the ` +
-    `boundary, validation + V011–V013 schema + command registrations pinned, the shared fingerprint ` +
-    `golden vector holds on both sides, routepro-voyage excluded from the display plan.`,
+    `boundary, validation + V011–V016 schema + command registrations pinned, the shared fingerprint ` +
+    `golden vector holds on both sides (v1 legacy + v2 stop seam), reverse-route / stale-scan / ` +
+    `DDM-coordinate behaviour pinned, Route-Build gestures wired, routepro-voyage excluded from ` +
+    `the display plan.`,
 );
 
 

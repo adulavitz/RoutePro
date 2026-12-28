@@ -5,9 +5,9 @@
  * `execute` predicates that read `ctx.data` (the RoutePro payload).  The core evaluates them; no
  * app-specific conditional lives in the renderer.
  *
- * Groups: `edit` (the provider's baseline Edit table) → `chart.view` (200) → `chart.clipboard`
- * (300) → `tools` (350 — the one-level Measurement submenu, the first real submenu consumer) →
- * `inspect` (900, reserved — the `Properties` command).
+ * Groups: `edit` (the provider's baseline Edit table) → `chart.view` (200) → `route` (250 — the
+ * Route-Build commands) → `chart.clipboard` (300) → `tools` (350 — the one-level Measurement
+ * submenu, the first real submenu consumer) → `inspect` (900, reserved — the `Properties` command).
  */
 import {
   propertiesItem,
@@ -222,6 +222,50 @@ const CHART_TOOL_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = [
   },
 ];
 
+/** Route-Build commands: present only while the operator is building a route. */
+const CHART_ROUTE_ITEMS: ReadonlyArray<ContextMenuItem<RouteProMenuData>> = [
+  {
+    id: "route.add-waypoint",
+    group: "route",
+    priority: 10,
+    label: "Add Waypoint",
+    execute: (ctx) => {
+      const data = chartDataOf(ctx);
+      if (data) data.actions.addWaypointAt(data.latitude, data.longitude);
+    },
+  },
+  {
+    id: "route.insert-waypoint",
+    group: "route",
+    priority: 20,
+    label: "Insert Waypoint…",
+    disabled: (ctx) => (chartDataOf(ctx)?.routeBuild.waypointCount ?? 0) === 0,
+    disabledReason: () => "No waypoints to insert after.",
+    execute: (ctx) => {
+      const data = chartDataOf(ctx);
+      if (data) data.actions.insertWaypointPrompt(data.latitude, data.longitude);
+    },
+  },
+  {
+    id: "route.delete-waypoint",
+    group: "route",
+    priority: 30,
+    label: "Delete Waypoint",
+    when: (ctx) => (chartDataOf(ctx)?.waypointSeqOrder ?? null) !== null,
+    execute: (ctx) => {
+      const data = chartDataOf(ctx);
+      if (data && data.waypointSeqOrder !== null) data.actions.deleteWaypoint(data.waypointSeqOrder);
+    },
+  },
+  {
+    id: "route.exit-builder",
+    group: "route",
+    priority: 40,
+    label: "Exit Route Builder",
+    execute: (ctx) => chartDataOf(ctx)?.actions.exitRouteBuild(),
+  },
+];
+
 /**
  * The reserved `Properties` command: visible (disabled with a reason) on the chart with nothing
  * eligible under the pointer.  Over a route waypoint it opens the Waypoint Properties modal
@@ -258,8 +302,15 @@ export const ROUTE_PRO_CONTEXT_MENU_TABLE: ContextMenuTable<RouteProMenuData> = 
   id: "routepro-context-menu",
   groups: [
     { id: "chart.view", priority: 200, when: isChart },
+    { id: "route", priority: 250, when: (ctx) => chartDataOf(ctx)?.routeBuild.active === true },
     { id: "chart.clipboard", priority: 300, when: isChart },
     { id: "tools", priority: 350, when: isChart },
   ],
-  items: [...CHART_VIEW_ITEMS, ...CHART_CLIPBOARD_ITEMS, ...CHART_TOOL_ITEMS, CHART_PROPERTIES],
+  items: [
+    ...CHART_VIEW_ITEMS,
+    ...CHART_ROUTE_ITEMS,
+    ...CHART_CLIPBOARD_ITEMS,
+    ...CHART_TOOL_ITEMS,
+    CHART_PROPERTIES,
+  ],
 };

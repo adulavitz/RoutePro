@@ -1,112 +1,53 @@
 /**
- * SetupRouteDetailsSection.tsx — the `Routes & Voyages` drawer's **Route Details** tab (V013).
+ * SetupRouteDetailsSection.tsx — the `Routes & Voyages` drawer's **Route Details** tab (V013–V016).
  *
- * The selected route's defaults editor (name, calculation method, waypoint symbol, planned speed,
- * departure time zone, template flag, notes), its readiness verdict (`routeReadiness` — the same
- * reasons the voyage gate reads) and the ordered waypoint editor with the derived leg figures
- * (`routeLegs`).  Everything composes the approved primitives; the draft lives in `RouteProvider`
- * and every write goes through `src/routeApi.ts` (Rules 1/2/11).
+ * The active route's build surface: a summary header (total distance, total calculated time,
+ * waypoint count) above one compact card per waypoint.  A card carries the editable name, the DDM
+ * position and the leg speed beside the derived leg readout; the sequence is a fixed `WPT N` label
+ * because order is the array position.  Double-clicking a card opens the Waypoint Properties sheet.
+ *
+ * The route's own defaults (name, method, symbol, speed, time zone, notes) live in the Route
+ * properties sheet — opened by double-clicking a row in the Routes tab — so this tab is purely
+ * geometry.  Every waypoint edit persists immediately through `RouteProvider.commitWaypoint` /
+ * `commitWaypoints` (add, insert, delete, drag drop, card edit, Apply), and a route 2+ open
+ * voyages reference raises the shared-route prompt instead of writing silently.  Composes the
+ * approved primitives only; all data access lives in `RouteProvider` / `src/routeApi.ts`
+ * (Rules 1/2/11).
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
+import { parseLatitudeDdm, parseLongitudeDdm } from "../chartTelemetry";
 import {
-  ROUTE_CALC_METHODS,
-  WAYPOINT_SYMBOLS,
-  formatRouteCourse,
+  ROUTE_MAX_FIELD_CHARS,
   formatRouteDistance,
   formatRouteElapsed,
+  reverseRouteWaypoints,
   routeLegs,
   routeReadiness,
-  validateRouteDraft,
   validateRouteWaypoints,
-  waypointHasOverride,
-  waypointSymbolGlyph,
 } from "../route";
-import type { Route, RouteDraft, VoyageCalcMethod } from "../types";
+import { createRouteWithWaypoints } from "../routeApi";
+import type { RouteDraft } from "../types";
 import { useRoute } from "../routeProvider";
-import { SetupInfoPopover } from "./SetupInfoPopover";
-import {
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  Combobox,
-  Input,
-  Spinner,
-  Toast,
-  Toggle,
-  ToggleList,
-} from "./ui";
+import { WaypointCard } from "./WaypointCard";
+import { Button, Card, CardBody, CardHeader, Input, Spinner, Toast } from "./ui";
 
-const METHOD_LABELS: Readonly<Record<VoyageCalcMethod, string>> = {
-  mercator: "Mercator (rhumb line)",
-  great_circle: "Great circle",
-  composite_gc: "Composite great circle",
-};
-
-const METHOD_OPTIONS = ROUTE_CALC_METHODS.map((value) => ({
-  value,
-  label: METHOD_LABELS[value],
-}));
-
-const SYMBOL_OPTIONS = WAYPOINT_SYMBOLS.map((value) => ({
-  value,
-  label: `${waypointSymbolGlyph(value)} ${value}`,
-}));
-
-function draftFromRoute(route: Route): RouteDraft {
-  return {
-    name: route.name,
-    default_calc_method: route.default_calc_method,
-    default_wp_symbol: route.default_wp_symbol,
-    planned_speed_kn: route.planned_speed_kn,
-    departure_tz: route.departure_tz,
-    is_template: route.is_template,
-    notes: route.notes,
-  };
-}
-
-/** The leg into waypoint `index` (legs[i] spans waypoint i → i+1), or `null` for the first row. */
-function legInto(plan: ReturnType<typeof routeLegs> | null, index: number) {
-  if (!plan || index === 0) return null;
-  return plan.legs[index - 1] ?? null;
+/** The name a Reverse Route duplicate takes, trimmed to the field cap. */
+function reversedRouteName(name: string): string {
+  const suffix = " (reversed)";
+  const room = ROUTE_MAX_FIELD_CHARS - suffix.length;
+  return `${[...name].slice(0, Math.max(0, room)).join("").trimEnd()}${suffix}`;
 }
 
 export function SetupRouteDetailsSection() {
   const route = useRoute();
-  const { detail, loadingDetail, waypoints, dirty, selectedId } = route;
+  const { detail, loadingDetail, waypoints, dirty, activeRouteId } = route;
 
-  const [draft, setDraft] = useState<RouteDraft | null>(null);
-  const [methodText, setMethodText] = useState("");
-  const [symbolText, setSymbolText] = useState("");
-  const [speedText, setSpeedText] = useState("");
-  const [detailsFailure, setDetailsFailure] = useState<string | null>(null);
-  const [newName, setNewName] = useState("");
   const [newLat, setNewLat] = useState("");
   const [newLon, setNewLon] = useState("");
-  const [newSpeed, setNewSpeed] = useState("");
   const [addFailure, setAddFailure] = useState<string | null>(null);
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const storedRouteId = detail?.route.id ?? null;
-  const storedRouteStamp = detail?.route.updated_epoch_secs ?? null;
-  useEffect(() => {
-    if (!detail) {
-      setDraft(null);
-      return;
-    }
-    const next = draftFromRoute(detail.route);
-    setDraft(next);
-    setMethodText(METHOD_LABELS[next.default_calc_method] ?? "");
-    setSymbolText(
-      next.default_wp_symbol === ""
-        ? ""
-        : `${waypointSymbolGlyph(next.default_wp_symbol)} ${next.default_wp_symbol}`,
-    );
-    setSpeedText(next.planned_speed_kn === null ? "" : String(next.planned_speed_kn));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storedRouteId, storedRouteStamp]);
 
   const plan = useMemo(
     () =>
@@ -123,71 +64,66 @@ export function SetupRouteDetailsSection() {
     [detail, waypoints],
   );
   const validation = useMemo(() => validateRouteWaypoints(waypoints), [waypoints]);
-  const anyOverride = waypoints.some((row) => waypointHasOverride(row));
-
-  async function onSaveDetails() {
-    setDetailsFailure(null);
-    if (!draft) return;
-    const speed = speedText.trim() === "" ? null : Number.parseFloat(speedText);
-    const next: RouteDraft = { ...draft, planned_speed_kn: speed };
-    const errors = validateRouteDraft(next);
-    if (errors.length > 0) {
-      setDetailsFailure(errors.join("; "));
-      return;
-    }
-    setBusy(true);
-    const outcome = await route.update(next);
-    setBusy(false);
-    if (!outcome.value) setDetailsFailure(outcome.failure ?? "the route details could not be saved");
-  }
 
   function onAddWaypoint() {
     setAddFailure(null);
-    const lat = Number.parseFloat(newLat);
-    const lon = Number.parseFloat(newLon);
+    const lat = parseLatitudeDdm(newLat);
+    const lon = parseLongitudeDdm(newLon);
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-      setAddFailure("a waypoint needs a numeric latitude and longitude");
+      setAddFailure("a waypoint needs a valid latitude and longitude (DDM or decimal degrees)");
       return;
     }
-    const speedInput = newSpeed.trim();
-    const speed = speedInput === "" ? null : Number.parseFloat(speedInput);
-    if (speed !== null && !Number.isFinite(speed)) {
-      setAddFailure("the leg speed must be a number or left blank");
-      return;
-    }
-    route.setWaypoints([
-      ...waypoints,
-      {
-        name: newName.trim(),
-        lat,
-        lon,
-        leg_speed_kn: speed,
-        turn_radius_nm: null,
-        xtd_port_nm: null,
-        xtd_stbd_nm: null,
-        chart_ref: "",
-        notes: "",
-        radius_circle: false,
-      },
-    ]);
-    setNewName("");
+    route.addWaypoint(lat, lon);
     setNewLat("");
     setNewLon("");
-    setNewSpeed("");
   }
 
+  /**
+   * Save is the recovery path now: every waypoint edit already commits through the provider, so
+   * this button only matters when a commit failed and left the draft dirty.  `route.save()` runs
+   * the same shared-route check, so the prompt still appears for a shared route.
+   */
   async function onSaveWaypoints() {
     setSaveFailure(null);
     setBusy(true);
     const outcome = await route.save();
     setBusy(false);
-    if (!outcome.value) setSaveFailure(outcome.failure ?? "the waypoints could not be saved");
+    if (!outcome.value) {
+      setSaveFailure(outcome.failure ?? "the waypoints could not be saved");
+    }
   }
 
-  if (selectedId === null) {
-    return (
-      <p className="ui-hint">Select a route in Routes, or create one, to edit its details.</p>
-    );
+  /**
+   * Reverse Route — a DUPLICATE, never an in-place flip.  Built from the stored waypoints (the
+   * draft must be clean — the button is disabled with a reason otherwise) so the new route is the
+   * saved geometry, reversed, and then selected.
+   */
+  async function onReverse() {
+    if (!detail || dirty || busy) return;
+    setSaveFailure(null);
+    setBusy(true);
+    const reversed = reverseRouteWaypoints(detail.waypoints);
+    const header: RouteDraft = {
+      name: reversedRouteName(detail.route.name),
+      default_calc_method: detail.route.default_calc_method,
+      default_wp_symbol: detail.route.default_wp_symbol,
+      planned_speed_kn: detail.route.planned_speed_kn,
+      departure_tz: detail.route.departure_tz,
+      is_template: false,
+      notes: detail.route.notes,
+    };
+    const outcome = await createRouteWithWaypoints(header, reversed);
+    setBusy(false);
+    if (!outcome.value) {
+      setSaveFailure(outcome.failure ?? "the route could not be reversed");
+      return;
+    }
+    await route.refresh();
+    await route.select(outcome.value.id);
+  }
+
+  if (activeRouteId === null) {
+    return <p className="ui-hint">Select a route in Routes, or create one, to edit its waypoints.</p>;
   }
 
   return (
@@ -200,106 +136,27 @@ export function SetupRouteDetailsSection() {
 
       {loadingDetail ? (
         <Spinner label="Reading the route" />
-      ) : detail && draft ? (
+      ) : detail ? (
         <>
           <Card variant="surface" padding="md">
-            <CardHeader title={`${detail.route.name} — defaults`} />
+            <CardHeader title={detail.route.name} />
             <CardBody>
-              <div className="ui-stack ui-stack--tight">
-                <Input
-                  label="Name"
-                  value={draft.name}
-                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-                />
-                <Combobox
-                  label="Calculation method"
-                  value={methodText}
-                  onValueChange={setMethodText}
-                  selectedValue={draft.default_calc_method}
-                  options={METHOD_OPTIONS}
-                  onSelect={(value) => {
-                    const method = value as VoyageCalcMethod;
-                    setDraft({ ...draft, default_calc_method: method });
-                    setMethodText(METHOD_LABELS[method] ?? value);
-                  }}
-                  emptyMessage="Pick one of the listed methods."
-                />
-                <Combobox
-                  label="Waypoint symbol"
-                  value={symbolText}
-                  onValueChange={setSymbolText}
-                  selectedValue={draft.default_wp_symbol}
-                  options={SYMBOL_OPTIONS}
-                  onSelect={(value) => {
-                    setDraft({ ...draft, default_wp_symbol: value });
-                    setSymbolText(`${waypointSymbolGlyph(value)} ${value}`);
-                  }}
-                  emptyMessage="Pick one of the listed symbols."
-                />
-                <Input
-                  label="Planned speed (kn)"
-                  inputSize="sm"
-                  mono
-                  value={speedText}
-                  onChange={(event) => setSpeedText(event.target.value)}
-                />
-                <Input
-                  label="Departure time zone (IANA, e.g. Europe/Malta)"
-                  value={draft.departure_tz}
-                  onChange={(event) => setDraft({ ...draft, departure_tz: event.target.value })}
-                />
-                <ToggleList label="Route kind">
-                  <Toggle
-                    title="Template"
-                    state={draft.is_template ? "Template" : "Working route"}
-                    info={
-                      <SetupInfoPopover
-                        title="Template route"
-                        detail="Templates are reusable starting points — they are never offered as a voyage source."
-                      />
-                    }
-                    checked={draft.is_template}
-                    onChange={(checked) => setDraft({ ...draft, is_template: checked })}
-                  />
-                </ToggleList>
-                <Input
-                  label="Notes"
-                  value={draft.notes}
-                  onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
-                />
-                {detailsFailure ? (
-                  <p className="ui-hint ui-text--danger">{detailsFailure}</p>
-                ) : null}
-                <div className="ui-cluster">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    aria-disabled={busy ? "true" : undefined}
-                    onClick={() => {
-                      if (!busy) void onSaveDetails();
-                    }}
-                  >
-                    Save route details
-                  </Button>
-                </div>
+              <div className="prop-sheet__strip ui-mono">
+                <span className="prop-sheet__cell">
+                  <span className="ui-hint">Total Dist</span>{" "}
+                  {formatRouteDistance(plan?.totalNm ?? null)}
+                </span>
+                <span className="prop-sheet__cell">
+                  <span className="ui-hint">Total Time</span>{" "}
+                  {formatRouteElapsed(plan?.totalHours ?? null)}
+                </span>
+                <span className="prop-sheet__cell">
+                  <span className="ui-hint">Waypoints</span> {waypoints.length}
+                </span>
               </div>
-            </CardBody>
-          </Card>
-
-          <Card variant="surface" padding="md">
-            <CardHeader title="Readiness" />
-            <CardBody>
-              <div className="ui-stack ui-stack--tight">
-                {readiness && readiness.ready ? (
-                  <p className="ui-hint">Ready — this route can be plotted and used for a voyage.</p>
-                ) : (
-                  readiness?.reasons.map((reason, index) => (
-                    <p key={index} className="ui-hint ui-text--danger">
-                      {reason}
-                    </p>
-                  ))
-                )}
-              </div>
+              {readiness && !readiness.ready ? (
+                <p className="ui-hint ui-text--danger">{readiness.reasons[0]}</p>
+              ) : null}
             </CardBody>
           </Card>
 
@@ -308,109 +165,52 @@ export function SetupRouteDetailsSection() {
             <CardBody>
               <div className="ui-stack ui-stack--tight">
                 {waypoints.length === 0 ? (
-                  <p className="ui-hint">No waypoints yet — add the first fix below.</p>
+                  <p className="ui-hint">
+                    No waypoints yet — add one below, or right-click the chart in Route-Builder mode.
+                  </p>
                 ) : (
-                  <div className="ui-stack ui-stack--tight">
-                    {waypoints.map((waypoint, index) => {
-                      const leg = legInto(plan, index);
-                      const overridden = waypointHasOverride(waypoint);
-                      return (
-                        <div key={index} className="ui-defrow">
-                          <span className="ui-defrow__label">W{index + 1}</span>
-                          <span className="ui-defrow__value ui-mono">
-                            {waypoint.name || "—"} {waypoint.lat.toFixed(4)},{" "}
-                            {waypoint.lon.toFixed(4)}
-                            {leg
-                              ? ` · ${formatRouteCourse(leg.courseDeg)} · ${formatRouteDistance(leg.distanceNm)} · ${formatRouteElapsed(leg.elapsedHours)}`
-                              : ""}
-                          </span>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-disabled={overridden ? undefined : "true"}
-                            title={
-                              overridden
-                                ? "Reset this leg's overrides"
-                                : "No override on this waypoint"
-                            }
-                            onClick={() => {
-                              if (overridden) route.resetOverrides([index]);
-                            }}
-                          >
-                            Reset overrides
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              route.setWaypoints(waypoints.filter((_, row) => row !== index))
-                            }
-                          >
-                            Remove
-                          </Button>
-                        </div>
-                      );
-                    })}
-                    <div className="ui-defrow">
-                      <span className="ui-defrow__label">Total</span>
-                      <span className="ui-defrow__value ui-mono">
-                        {formatRouteDistance(plan?.totalNm ?? null)} ·{" "}
-                        {formatRouteElapsed(plan?.totalHours ?? null)}
-                      </span>
-                    </div>
-                  </div>
+                  waypoints.map((waypoint, index) => (
+                    <WaypointCard
+                      key={index}
+                      index={index}
+                      waypoint={waypoint}
+                      leg={index > 0 ? (plan?.legs[index - 1] ?? null) : null}
+                      onPatch={(patch) => {
+                        void route.commitWaypoint(index, patch);
+                      }}
+                      onRemove={() => route.removeWaypoint(index)}
+                      onOpenProperties={() => route.openWaypointProperties(index)}
+                    />
+                  ))
                 )}
 
-                <div className="ui-stack ui-stack--tight">
+                <div className="ui-cluster">
                   <Input
-                    label="Waypoint name"
-                    value={newName}
-                    onChange={(event) => setNewName(event.target.value)}
-                  />
-                  <Input
-                    label="Latitude"
+                    aria-label="New waypoint latitude"
+                    title="Latitude — DDM (35°54.0′N) or decimal degrees"
                     inputSize="sm"
                     mono
+                    className="ui-fill"
                     value={newLat}
                     onChange={(event) => setNewLat(event.target.value)}
                   />
                   <Input
-                    label="Longitude"
+                    aria-label="New waypoint longitude"
+                    title="Longitude — DDM (014°30.0′E) or decimal degrees"
                     inputSize="sm"
                     mono
+                    className="ui-fill"
                     value={newLon}
                     onChange={(event) => setNewLon(event.target.value)}
                   />
-                  <Input
-                    label="Leg speed (kn, optional)"
-                    inputSize="sm"
-                    mono
-                    value={newSpeed}
-                    onChange={(event) => setNewSpeed(event.target.value)}
-                  />
-                  {addFailure ? <p className="ui-hint ui-text--danger">{addFailure}</p> : null}
-                  <div className="ui-cluster">
-                    <Button variant="secondary" size="sm" onClick={onAddWaypoint}>
-                      Add waypoint
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-disabled={anyOverride ? undefined : "true"}
-                      title={
-                        anyOverride
-                          ? "Clear every leg override on this route"
-                          : "No overrides on this route"
-                      }
-                      onClick={() => {
-                        if (anyOverride) route.resetOverrides("all");
-                      }}
-                    >
-                      Reset all overrides
-                    </Button>
-                  </div>
+                  <Button variant="secondary" size="sm" onClick={onAddWaypoint}>
+                    Add waypoint
+                  </Button>
                 </div>
-
+                <p className="ui-hint">
+                  Double-click a card (or a waypoint on the chart) for its properties sheet.
+                </p>
+                {addFailure ? <p className="ui-hint ui-text--danger">{addFailure}</p> : null}
                 {validation.length > 0 ? (
                   <p className="ui-hint ui-text--danger">{validation[0]}</p>
                 ) : null}
@@ -425,7 +225,7 @@ export function SetupRouteDetailsSection() {
                       validation.length > 0
                         ? validation[0]
                         : dirty
-                          ? undefined
+                          ? "Save the waypoint edits"
                           : "No changes to save"
                     }
                     onClick={() => {
@@ -445,6 +245,23 @@ export function SetupRouteDetailsSection() {
                   >
                     Discard
                   </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-disabled={dirty || busy || waypoints.length < 2 ? "true" : undefined}
+                    title={
+                      dirty
+                        ? "Save or discard your waypoint changes first"
+                        : waypoints.length < 2
+                          ? "A route needs at least two waypoints to reverse"
+                          : "Create a reversed copy of this route (never an in-place flip)"
+                    }
+                    onClick={() => {
+                      if (!dirty && !busy && waypoints.length >= 2) void onReverse();
+                    }}
+                  >
+                    Reverse route
+                  </Button>
                 </div>
               </div>
             </CardBody>
@@ -458,6 +275,3 @@ export function SetupRouteDetailsSection() {
 }
 
 export default SetupRouteDetailsSection;
-
-
-

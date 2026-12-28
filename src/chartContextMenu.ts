@@ -18,6 +18,14 @@ export interface ChartMenuActions {
   showProperties(result: ChartInspectResult, archiveId: string | null): void;
   /** Opens the Waypoint Properties modal for the route waypoint under the pointer (seq order). */
   showWaypointProperties(seqOrder: number): void;
+  /** Route-Build mode: appends a waypoint at the right-clicked fix. */
+  addWaypointAt(latitude: number, longitude: number): void;
+  /** Route-Build mode: opens the "Insert waypoint after:" editor for the right-clicked fix. */
+  insertWaypointPrompt(latitude: number, longitude: number): void;
+  /** Route-Build mode: removes one draft waypoint. */
+  deleteWaypoint(seqOrder: number): void;
+  /** Leaves Route-Build mode. */
+  exitRouteBuild(): void;
   /** Arms a measurement tool (closes the inspector; click-to-inspect pauses until idle). */
   startMeasure(tool: MeasureTool): void;
   /** Finishes the active polyline draft (no-op unless it has at least one leg). */
@@ -57,6 +65,11 @@ export interface ChartMenuData {
    * `matches` array as the chart rows — `null` when the pointer is not over a waypoint.
    */
   readonly waypointSeqOrder: number | null;
+  /** The Route-Build workflow state — drives the build group's presence and enablement. */
+  readonly routeBuild: {
+    readonly active: boolean;
+    readonly waypointCount: number;
+  };
   readonly actions: ChartMenuActions;
 }
 
@@ -81,6 +94,7 @@ export function chartMenuDataFromHit(input: {
   readonly measure: MeasureSummary;
   readonly vrmEbl: VrmEblMenuState;
   readonly waypointSeqOrder: number | null;
+  readonly routeBuild: ChartMenuData["routeBuild"];
   readonly actions: ChartMenuActions;
 }): ChartMenuData {
   return { ...input, kind: "chart" };
