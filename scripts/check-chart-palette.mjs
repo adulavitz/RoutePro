@@ -53,7 +53,10 @@ const WHITE = "#ffffff";
 
 /** The roles a scheme block overrides; the rest are scheme-independent. */
 const SCHEME_ROLES = Object.keys(CHART_TOKEN_ROLES).filter(
-  (role) => !["haloLight", "haloDark", "outlineIdle", "outlineActive"].includes(role),
+  (role) =>
+    !["haloLight", "haloDark", "outlineIdle", "outlineActive", "wptLabel", "wptLabelInk"].includes(
+      role,
+    ),
 );
 
 const problems = [];

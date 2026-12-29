@@ -188,7 +188,7 @@ pub struct RouteDraft {
     pub notes: String,
 }
 
-/// One row of `route_list`: the header plus the measured waypoint count.
+/// One row of `route_list`: the header plus the measured waypoint count and the total distance.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct RouteSummary {
     pub id: i64,
@@ -199,6 +199,10 @@ pub struct RouteSummary {
     pub is_template: bool,
     /// `COUNT(*)` of the route's waypoints — measured, not assumed.
     pub waypoint_count: i64,
+    /// The total leg distance in nautical miles, in the route's own calculation geometry;
+    /// `None` while fewer than two waypoints exist (or a leg cannot be computed) — never a
+    /// fabricated zero.  Measured here so a route card needs no per-route round trip.
+    pub total_distance_nm: Option<f64>,
     pub updated_epoch_secs: i64,
 }
 
@@ -491,29 +495,135 @@ pub(crate) fn read_waypoints(conn: &Connection, route_id: i64) -> rusqlite::Resu
     rows.collect()
 }
 
-/// The list query: every route, newest-touched first, with its measured waypoint count.
+/// Mean Earth radius in metres — the mirror of `EARTH_MEAN_RADIUS_M` in `src/chartMeasure.ts`.
+const EARTH_MEAN_RADIUS_M: f64 = 6_371_008.8;
+
+/// Exact international nautical mile in metres — the mirror of `METRES_PER_NAUTICAL_MILE`.
+const METRES_PER_NAUTICAL_MILE: f64 = 1852.0;
+
+/// True when `lat` / `lon` name a point on the sphere (mirrors `validCoordinate` in `route.ts`).
+fn valid_coordinate(lat: f64, lon: f64) -> bool {
+    lat.is_finite()
+        && lon.is_finite()
+        && (-90.0..=90.0).contains(&lat)
+        && (-180.0..=180.0).contains(&lon)
+}
+
+fn to_radians(degrees: f64) -> f64 {
+    degrees * std::f64::consts::PI / 180.0
+}
+
+/// Great-circle distance in nautical miles (haversine; mirrors `haversineMetres`).
+fn great_circle_nm(from: (f64, f64), to: (f64, f64)) -> Option<f64> {
+    let phi1 = to_radians(from.0);
+    let phi2 = to_radians(to.0);
+    let delta_phi = to_radians(to.0 - from.0);
+    let delta_lambda = to_radians(to.1 - from.1);
+    let h = (delta_phi / 2.0).sin().powi(2)
+        + phi1.cos() * phi2.cos() * (delta_lambda / 2.0).sin().powi(2);
+    let metres = 2.0 * EARTH_MEAN_RADIUS_M * h.clamp(0.0, 1.0).sqrt().asin();
+    let nm = metres / METRES_PER_NAUTICAL_MILE;
+    nm.is_finite().then_some(nm)
+}
+
+/// Rhumb-line (Mercator) distance in nautical miles — one constant course, the straight line the
+/// chart's projection draws (mirrors `rhumbLineLeg` in `route.ts`).
+fn rhumb_line_nm(from: (f64, f64), to: (f64, f64)) -> Option<f64> {
+    let phi1 = to_radians(from.0);
+    let phi2 = to_radians(to.0);
+    let delta_phi = phi2 - phi1;
+    let mut delta_lambda = to_radians(to.1 - from.1);
+    if delta_lambda > std::f64::consts::PI {
+        delta_lambda -= 2.0 * std::f64::consts::PI;
+    }
+    if delta_lambda < -std::f64::consts::PI {
+        delta_lambda += 2.0 * std::f64::consts::PI;
+    }
+    if delta_phi == 0.0 && delta_lambda == 0.0 {
+        return Some(0.0);
+    }
+    let delta_psi = ((std::f64::consts::PI / 4.0 + phi2 / 2.0).tan()
+        / (std::f64::consts::PI / 4.0 + phi1 / 2.0).tan())
+    .ln();
+    let q = if delta_psi.abs() > 1e-12 {
+        delta_phi / delta_psi
+    } else {
+        phi1.cos()
+    };
+    let metres = EARTH_MEAN_RADIUS_M * (delta_phi * delta_phi + q * q * delta_lambda * delta_lambda).sqrt();
+    let nm = metres / METRES_PER_NAUTICAL_MILE;
+    nm.is_finite().then_some(nm)
+}
+
+/// The total leg distance of an ordered waypoint list, in `default_calc_method`'s geometry:
+/// `mercator` is the rhumb-line run, `great_circle` / `composite_gc` the spherical one — the same
+/// split `routeLegs` makes.  `None` for fewer than two waypoints or an off-sphere coordinate,
+/// never a fabricated zero.
+pub(crate) fn total_distance_nm(method: &str, points: &[(f64, f64)]) -> Option<f64> {
+    if points.len() < 2 {
+        return None;
+    }
+    let mut total = 0.0;
+    for pair in points.windows(2) {
+        let (from, to) = (pair[0], pair[1]);
+        if !valid_coordinate(from.0, from.1) || !valid_coordinate(to.0, to.1) {
+            return None;
+        }
+        total += if method == "mercator" {
+            rhumb_line_nm(from, to)?
+        } else {
+            great_circle_nm(from, to)?
+        };
+    }
+    total.is_finite().then_some(total)
+}
+
+/// The list query: every route, newest-touched first, with its measured waypoint count and total
+/// distance (one pass over `route_waypoints` grouped by route — no per-route round trip).
 fn list_routes_in(conn: &Connection) -> rusqlite::Result<Vec<RouteSummary>> {
-    let mut statement = conn.prepare(
-        "SELECT r.id, r.name, r.default_calc_method, r.default_wp_symbol, r.planned_speed_kn, \
-                r.is_template, \
-                (SELECT COUNT(*) FROM route_waypoints w WHERE w.route_id = r.id), \
-                r.updated_epoch_secs \
-           FROM routes r \
-          ORDER BY r.updated_epoch_secs DESC, r.id DESC",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok(RouteSummary {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            default_calc_method: row.get(2)?,
-            default_wp_symbol: row.get(3)?,
-            planned_speed_kn: row.get(4)?,
-            is_template: row.get::<_, i64>(5)? != 0,
-            waypoint_count: row.get(6)?,
-            updated_epoch_secs: row.get(7)?,
-        })
-    })?;
-    rows.collect()
+    let mut summaries: Vec<RouteSummary> = {
+        let mut statement = conn.prepare(
+            "SELECT r.id, r.name, r.default_calc_method, r.default_wp_symbol, r.planned_speed_kn, \
+                    r.is_template, \
+                    (SELECT COUNT(*) FROM route_waypoints w WHERE w.route_id = r.id), \
+                    r.updated_epoch_secs \
+               FROM routes r \
+              ORDER BY r.updated_epoch_secs DESC, r.id DESC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(RouteSummary {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                default_calc_method: row.get(2)?,
+                default_wp_symbol: row.get(3)?,
+                planned_speed_kn: row.get(4)?,
+                is_template: row.get::<_, i64>(5)? != 0,
+                waypoint_count: row.get(6)?,
+                total_distance_nm: None,
+                updated_epoch_secs: row.get(7)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    let mut points: std::collections::HashMap<i64, Vec<(f64, f64)>> = std::collections::HashMap::new();
+    {
+        let mut statement =
+            conn.prepare("SELECT route_id, lat, lon FROM route_waypoints ORDER BY route_id, seq_order")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let route_id: i64 = row.get(0)?;
+            let lat: f64 = row.get(1)?;
+            let lon: f64 = row.get(2)?;
+            points.entry(route_id).or_default().push((lat, lon));
+        }
+    }
+    for summary in &mut summaries {
+        if let Some(list) = points.get(&summary.id) {
+            summary.total_distance_nm = total_distance_nm(&summary.default_calc_method, list);
+        }
+    }
+    Ok(summaries)
 }
 
 /// Inserts one route and answers with its id; `created` and `updated` are both `now`.
@@ -1387,5 +1497,71 @@ mod tests {
             })
             .expect("count");
         assert_eq!(count, 0, "a refused waypoint list must not leave a route behind");
+    }
+
+    #[test]
+    fn total_distance_matches_the_leg_geometry_and_never_fabricates_zero() {
+        // One degree of latitude is ~60.04 nm on both geometries (a meridian has no departure).
+        let meridian = [(0.0, 0.0), (1.0, 0.0)];
+        let great = total_distance_nm("great_circle", &meridian).expect("a leg");
+        assert!((great - 60.04).abs() < 0.05, "{great}");
+        let mercator = total_distance_nm("mercator", &meridian).expect("a leg");
+        assert!((mercator - 60.04).abs() < 0.05, "{mercator}");
+
+        // On an east-west leg the rhumb run is the longer one; `composite_gc` keeps the spherical
+        // geometry until the banded splice lands (the `routeLegs` shortcut).
+        let parallel = [(40.0, 0.0), (40.0, 1.0)];
+        let circle = total_distance_nm("great_circle", &parallel).expect("a leg");
+        let rhumb = total_distance_nm("mercator", &parallel).expect("a leg");
+        assert!(rhumb > circle, "{rhumb} vs {circle}");
+        assert_eq!(total_distance_nm("composite_gc", &parallel), Some(circle));
+
+        // Fewer than two waypoints, or an off-sphere fix: no total at all.
+        assert_eq!(total_distance_nm("great_circle", &[]), None);
+        assert_eq!(total_distance_nm("great_circle", &[(0.0, 0.0)]), None);
+        assert_eq!(total_distance_nm("great_circle", &[(0.0, 0.0), (91.0, 0.0)]), None);
+
+        // Coincident fixes are zero distance, not a refusal.
+        assert_eq!(total_distance_nm("mercator", &[(0.0, 0.0), (0.0, 0.0)]), Some(0.0));
+    }
+
+    #[test]
+    fn route_list_measures_each_route_total_distance() {
+        let scratch = Scratch::new("listdist");
+        let db = Db::open(scratch.path()).expect("open");
+        let with_two = create_route_with_waypoints(
+            &db,
+            &draft("Two fixes").normalized().expect("normalized"),
+            vec![waypoint("A", 0.0, 0.0), waypoint("B", 1.0, 0.0)],
+        )
+        .expect("create");
+        let with_one = create_route_with_waypoints(
+            &db,
+            &draft("One fix").normalized().expect("normalized"),
+            vec![waypoint("A", 0.0, 0.0)],
+        )
+        .expect("create");
+        let with_none = create_route(&db, &draft("No fixes").normalized().expect("normalized"))
+            .expect("create");
+
+        let listed = list_routes(&db).expect("list");
+        let total = |id: i64| {
+            listed
+                .iter()
+                .find(|summary| summary.id == id)
+                .and_then(|summary| summary.total_distance_nm)
+        };
+        let two = total(with_two.id).expect("two fixes measure a distance");
+        // The shared `draft` is great_circle, so the meridian leg is the spherical ~60.04 nm.
+        assert!((two - 60.04).abs() < 0.05, "{two}");
+        assert_eq!(total(with_one.id), None);
+        assert_eq!(total(with_none.id), None);
+        assert_eq!(
+            listed
+                .iter()
+                .find(|summary| summary.id == with_none.id)
+                .map(|summary| summary.waypoint_count),
+            Some(0)
+        );
     }
 }

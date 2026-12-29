@@ -25,6 +25,8 @@
   --surface-canvas-glow: #16233d; /* radial top glow over the canvas      */
   --surface-sunken: #0b1220; /* wells: inputs, switches, code blocks      */
   --surface-card: #1e293b; /* card / panel / modal surfaces (slate-800)  */
+  --surface-drawer: #1e293b; /* drawer / menu canvas behind the cards      */
+  --surface-field: #0b1220; /* text inputs, selects, combobox fields     */
   --surface-raised: #273549; /* hover + secondary-control surfaces       */
   --surface-overlay: rgba(4, 10, 22, 0.72); /* modal backdrop            */
 
@@ -218,63 +220,71 @@
      whatever chart feature passes beneath it (a translucent plate would make that a variable).
      Day is `:root`; dusk and night override it beside the scheme-dependent chart roles. */
   --chart-hud-surface: #ffffff;
+  /* The route waypoint label: a light-yellow pill ground with near-black ink — task chrome,
+     scheme-independent, so `Wpt 02 - Bollinger QR` stands out from navaids and chart features in
+     Day, Dusk and Night alike. */
+  --chart-wpt-label: #ffe98a;
+  --chart-wpt-label-ink: #14110a;
 }
 
 
 /* ============================================================================
    Light theme — the same token names, remapped.  Nothing downstream changes.
-   Surfaces become off-white while the operational blues keep their identity,
-   and every text tier stays at or above the WCAG AA 4.5:1 ratio on its own
-   surface so 11–13px labels remain readable.
+   Surfaces are a cool light grey-green ramp: the card is **#dee2e1**, the
+   canvas #c9d0cf (so the card lifts off it), the well #e9edec and the raised
+   fill #f0f3f2 — while text inputs, selects and combobox fields sit on their
+   own lighter `--surface-field` (#f7f9f8) so a control never blends into the
+   card.  Every text tier stays well above the WCAG AA 4.5:1 ratio on its own
+   surface.
 
-   The light remap is deliberately one step deeper than the palest slate tints:
-   measured against the white card surface, `--border` went 1.48:1 → 2.02:1 and
-   `--border-strong` 2.56:1 → 3.44:1 (so a control edge now clears the 3:1
-   non-text floor), the sunken well went #f8fafc → #eef2f7 so it reads as a well
-   on a white card, and the canvas went #f1f5f9 → #e8eef4 so a card lifts off
-   it.  `--accent-bright` on the raised surface 4.9:1.
+   Measured on the #dee2e1 card: `--tab-border` (#6d7f95) 3.14:1 (a control edge
+   clears the 3:1 non-text floor), the teal `--tab-active-bg` 3.63:1, the orange
+   `--segment-active-bg` 3.49:1, the Day-mode preview rims 4.54:1 (Dusk) /
+   7.92:1 (Night) and the Day halo 3.64:1.  `--accent-bright` (#0369a1) on the
+   sunken well 5.03:1 and on the raised fill 5.27:1; the orange
+   `--segment-active-bg` on the sunken well 3.86:1; `--surface-raised` is
+   1.17:1 off the card and `--surface-field` 1.24:1 off it.
 
-   `--text-faint` (the ~11 px hint / metadata tier the catalog modal's small copy
-   reads) stepped twice: #475569 → #3f4c5e → **#2d3748**, a dark charcoal that is
-   deliberately not #000.  Measured on the light surfaces: white card 8.73:1 → 11.99:1,
-   sunken well 7.76:1 → 10.66:1, canvas 10.26:1, raised 9.80:1, drop-zone tint
-   10.85:1, its active step 9.80:1, secondary-button fill 9.50:1.  It now sits one
-   step below `--text-dim` (#334155, 10.35:1 on white) rather than above it — the hint
-   tier is the darker ink in light mode — while `--text` (#0f172a, 17.85:1) stays the
-   primary.  To restore the old order instead, either raise this back to #3a4658 or
-   step `--text-dim` down to #283444; neither is a gate change.
+   `--text-faint` (#2d3748, a dark charcoal deliberately not #000) measures
+   9.18:1 on the card, 10.16:1 on the sunken well, 7.65:1 on the canvas and
+   11.34:1 on a field; `--text-dim` (#334155) 7.92:1 on the card and `--text`
+   (#0f172a) 13.66:1 — the hint tier stays the darker ink above `--text-dim`.
    ============================================================================ */
 [data-theme="light"] {
   color-scheme: light;
 
-  --surface-canvas: #e8eef4;
-  --surface-canvas-glow: #d8e1ec;
-  --surface-sunken: #eef2f7;
-  --surface-card: #ffffff;
-  --surface-raised: #e2e9f1;
+  /* The light ramp: a cool grey-green canvas, the #dee2e1 card, a lighter well and raised fill, a
+     still-lighter field surface for inputs, and the drawer / menu canvas #f3f5f4 behind the cards —
+     all measured against the card above. */
+  --surface-canvas: #c9d0cf;
+  --surface-canvas-glow: #c0c8c7;
+  --surface-sunken: #e9edec;
+  --surface-card: #dee2e1;
+  --surface-drawer: #f3f5f4;
+  --surface-raised: #f0f3f2;
+  --surface-field: #f7f9f8;
   --surface-overlay: rgba(15, 23, 42, 0.42);
 
-  /* The drop zone is a warm callout on the white card — `--surface-sunken` (#eef2f7) stays the
-     well for list boxes, inputs and filter controls.  `--surface-dropzone-active` is the drag
-     state: one step deeper, beside the accent rim and halo. */
-  --surface-dropzone: #fff3d3;
-  --surface-dropzone-active: #ffe6ad;
-  /* Secondary / action buttons: a tinted fill, a 5.6:1 rim against the white card and dark navy
-     ink, so a button can no longer fade into the card the way #e2e9f1 + #a9b8ca did.  The hover
-     rule keeps `--accent-bright` (#0369a1) as its rim + ink, 4.7:1 on this fill. */
-  --control-secondary-bg: #dce6f1;
+  /* The drop zone is a warm callout on the card — `--surface-sunken` stays the well for list boxes
+     and filter controls.  `--surface-dropzone-active` is the drag state: one step deeper, beside the
+     accent rim and halo. */
+  --surface-dropzone: #fbe9bd;
+  --surface-dropzone-active: #f7dfa0;
+  /* Secondary / action buttons: a tinted fill deeper than the card, a 4.26:1 rim against the card
+     and dark navy ink (10.23:1 on the fill). */
+  --control-secondary-bg: #cdd4d3;
   --control-secondary-border: #4a6b8c;
   --control-secondary-ink: #10263c;
 
-  /* Submenu / segmented tabs — the same teal tile on the white card.  Measured here: white on
-     #0e8177 = 4.75:1, the fill 4.75:1 against the card, and the unselected rim (#7b8ca1) 3.44:1
-     on white. */
+  /* Submenu / segmented tabs — the same teal tile on the grey-green card.  Measured here: white on
+     #0e8177 = 4.75:1, the fill 3.63:1 against the card, and the unselected rim (#6d7f95) 3.14:1 on
+     the card. */
   --tab-active-bg: #0e8177;
   --tab-active-fg: #ffffff;
-  --tab-border: #7b8ca1;
+  --tab-border: #6d7f95;
 
-  /* Segmented multi-choice buttons — the same orange tile on the white card: white on #c94f08
-     = 4.56:1, and the fill 4.56:1 against the card. */
+  /* Segmented multi-choice buttons — the same orange tile on the card: white on #c94f08
+     = 4.56:1, and the fill 3.49:1 against the card. */
   --segment-active-bg: #c94f08;
   --segment-active-fg: #ffffff;
 
@@ -289,20 +299,20 @@
      10.35:1; halos Day #64748b 4.76:1, Dusk #0369a1 5.93:1, Night #334155 10.35:1 (each matching
      its rim, 5.93:1 / 10.35:1 against its own light face). */
   --scheme-day-surface: #dbe4ee;
-  --scheme-day-rim: #7b8ca1;
+  --scheme-day-rim: #6d7f95;
   --scheme-day-ink: #475569;
   --scheme-day-active-bg: #e7f5ec;
   --scheme-day-active-fg: #166534;
   --scheme-day-halo: #64748b;
   --scheme-day-glow: rgba(100, 116, 139, 0.5);
-  --scheme-dusk-surface: #ffffff;
+  --scheme-dusk-surface: #dee2e1;
   --scheme-dusk-rim: #0369a1;
   --scheme-dusk-ink: #334155;
   --scheme-dusk-active-bg: #24344c;
   --scheme-dusk-active-fg: #ffffff;
   --scheme-dusk-halo: #0369a1;
   --scheme-dusk-glow: rgba(3, 105, 161, 0.5);
-  --scheme-night-surface: #ffffff;
+  --scheme-night-surface: #dee2e1;
   --scheme-night-rim: #334155;
   --scheme-night-ink: #334155;
   --scheme-night-active-bg: #0b1220;

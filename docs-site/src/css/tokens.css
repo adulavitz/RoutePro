@@ -30,6 +30,8 @@
   --surface-canvas-glow: #16233d; /* radial top glow over the canvas      */
   --surface-sunken: #0b1220; /* wells: inputs, switches, code blocks      */
   --surface-card: #1e293b; /* card / panel / modal surfaces (slate-800)  */
+  --surface-drawer: #1e293b; /* drawer / menu canvas behind the cards      */
+  --surface-field: #0b1220; /* text inputs, selects, combobox fields     */
   --surface-raised: #273549; /* hover + secondary-control surfaces       */
   --surface-overlay: rgba(4, 10, 22, 0.72); /* modal backdrop            */
 
@@ -169,37 +171,43 @@
   --chart-outline-idle: #475569;
   --chart-outline-active: #0284c7;
   --chart-hud-surface: #ffffff;
+  /* The route waypoint label: a light-yellow pill ground with near-black ink — task chrome,
+     scheme-independent. */
+  --chart-wpt-label: #ffe98a;
+  --chart-wpt-label-ink: #14110a;
 }
 
 /* ============================================================================
    Light theme — the same token names, remapped.  Nothing downstream changes.
-   Surfaces become off-white while the operational blues keep their identity.
+   Surfaces are a cool light grey-green ramp: the card is #dee2e1, the canvas #c9d0cf,
+   the well #e9edec, the raised fill #f0f3f2 and text fields their own #f7f9f8.
    ============================================================================ */
 [data-theme="light"] {
   color-scheme: light;
 
-  --surface-canvas: #e8eef4;
-  --surface-canvas-glow: #d8e1ec;
-  --surface-sunken: #eef2f7;
-  --surface-card: #ffffff;
-  --surface-raised: #e2e9f1;
+  --surface-canvas: #c9d0cf;
+  --surface-canvas-glow: #c0c8c7;
+  --surface-sunken: #e9edec;
+  --surface-card: #dee2e1;
+  --surface-drawer: #f3f5f4;
+  --surface-raised: #f0f3f2;
+  --surface-field: #f7f9f8;
   --surface-overlay: rgba(15, 23, 42, 0.42);
 
-  /* The drop zone is a warm callout on the white card — `--surface-sunken` (#eef2f7) stays the
-     well for list boxes, inputs and filter controls. */
-  --surface-dropzone: #fff3d3;
-  --surface-dropzone-active: #ffe6ad;
-  /* Secondary / action buttons: tinted fill, 5.6:1 rim, dark navy ink. */
-  --control-secondary-bg: #dce6f1;
+  /* The drop zone is a warm callout on the card. */
+  --surface-dropzone: #fbe9bd;
+  --surface-dropzone-active: #f7dfa0;
+  /* Secondary / action buttons: tinted fill, rim, dark navy ink. */
+  --control-secondary-bg: #cdd4d3;
   --control-secondary-border: #4a6b8c;
   --control-secondary-ink: #10263c;
 
-  /* Submenu / segmented tabs — the same teal tile on the white card. */
+  /* Submenu / segmented tabs — the same teal tile on the grey-green card. */
   --tab-active-bg: #0e8177;
   --tab-active-fg: #ffffff;
-  --tab-border: #7b8ca1;
+  --tab-border: #6d7f95;
 
-  /* Segmented multi-choice buttons — the same orange tile on the white card. */
+  /* Segmented multi-choice buttons — the same orange tile on the card. */
   --segment-active-bg: #c94f08;
   --segment-active-fg: #ffffff;
 
@@ -207,20 +215,20 @@
      Day mode is the light theme, so the unselected Dusk / Night tiles rest on the card surface with
      the tabs' ink and only their dark-blue / charcoal rims (halos match the rims). */
   --scheme-day-surface: #dbe4ee;
-  --scheme-day-rim: #7b8ca1;
+  --scheme-day-rim: #6d7f95;
   --scheme-day-ink: #475569;
   --scheme-day-active-bg: #e7f5ec;
   --scheme-day-active-fg: #166534;
   --scheme-day-halo: #64748b;
   --scheme-day-glow: rgba(100, 116, 139, 0.5);
-  --scheme-dusk-surface: #ffffff;
+  --scheme-dusk-surface: #dee2e1;
   --scheme-dusk-rim: #0369a1;
   --scheme-dusk-ink: #334155;
   --scheme-dusk-active-bg: #24344c;
   --scheme-dusk-active-fg: #ffffff;
   --scheme-dusk-halo: #0369a1;
   --scheme-dusk-glow: rgba(3, 105, 161, 0.5);
-  --scheme-night-surface: #ffffff;
+  --scheme-night-surface: #dee2e1;
   --scheme-night-rim: #334155;
   --scheme-night-ink: #334155;
   --scheme-night-active-bg: #0b1220;

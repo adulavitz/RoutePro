@@ -80,7 +80,8 @@
 - **Approved inventory:** `Button`, `Input`, `Textarea`, `Slider`, `Combobox`, `Switch` (+ `SwitchControl`),
   `Toggle` (+ `ToggleList`, the stacked-list container), `RadioGroup`, `Checkbox` (+ its `boxed`
   tile), `Card` (+ `CardHeader` / `CardBody` / `CardFooter`), `Badge` (+ its `glow` halo), `Modal`
-  (+ `inert` for stacked dialogs and `sm`/`md`/`lg` sizes), `Popover` (the anchored disclosure),
+  (+ `inert` for stacked dialogs, `draggable` for a header-drag sheet and `sm`/`md`/`lg` sizes),
+  `Popover` (the anchored disclosure),
   `Progress` (the native `<progress>` meter), `Spinner` (the indeterminate mark), `Toast` (+
   `ToastRegion` / `useToasts`), plus the `ui-*` layout and typography primitives in `ui.css`.
   `Button` radii are `md`, `lg` and `full` (`--radius-full` — a round glyph button is an `icon`

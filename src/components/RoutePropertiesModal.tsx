@@ -85,6 +85,15 @@ export function RoutePropertiesModal({ open, routeId, onClose }: RouteProperties
   const detail = route.detail && route.detail.route.id === routeId ? route.detail : null;
   const stamp = detail?.route.updated_epoch_secs ?? null;
 
+  // The sheet edits the ACTIVE route (its detail is the provider's).  Opened for a route that is
+  // not selected yet — a Routes-tab card's Properties action — it selects that route first, so
+  // the form appears the moment the detail lands instead of showing a spinner forever.
+  useEffect(() => {
+    if (!open || routeId === null) return;
+    if (detail !== null || route.activeRouteId === routeId) return;
+    route.requestSelect(routeId);
+  }, [open, routeId, detail, route.activeRouteId, route.requestSelect]);
+
   useEffect(() => {
     if (!open) return;
     if (!detail) {
@@ -252,13 +261,9 @@ export function RoutePropertiesModal({ open, routeId, onClose }: RouteProperties
                 />
                 <ToggleList label="Route kind">
                   <Toggle
-                    title="Template"
+                    title="Route template"
                     state={draft.is_template ? "Template" : "Working route"}
-                    info={
-                      <span className="ui-hint">
-                        Templates are reusable starting points; never offered as a voyage source.
-                      </span>
-                    }
+                    description="Save as route template — kept as a reusable starting point, offered in New route (From template), never as a voyage source."
                     checked={draft.is_template}
                     onChange={(checked) => setDraft({ ...draft, is_template: checked })}
                   />

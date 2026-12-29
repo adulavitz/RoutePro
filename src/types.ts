@@ -522,6 +522,11 @@ export interface RouteSummary {
   is_template: boolean;
   /** Measured `COUNT(*)` of the route's waypoints. */
   waypoint_count: number;
+  /**
+   * The total leg distance in nautical miles, measured in Rust in the route's own calculation
+   * geometry; `null` while the route has fewer than two waypoints — never a fabricated zero.
+   */
+  total_distance_nm: number | null;
   updated_epoch_secs: number;
 }
 

@@ -57,6 +57,11 @@ export const CHART_TOKEN_ROLES = {
   // the map style — registered here so `--chart-*` stays one audited table and the palette gate
   // can require it in every scheme block.
   hudSurface: "--chart-hud-surface",
+  // The route waypoint label's pill ground and ink (task chrome, scheme-independent): a light
+  // yellow pill with near-black ink, so `Wpt 02 - Bollinger QR` reads over sea, land and navaids
+  // alike in every scheme and at every dimmer setting.
+  wptLabel: "--chart-wpt-label",
+  wptLabelInk: "--chart-wpt-label-ink",
 } as const;
 
 export type ChartColorRole = keyof typeof CHART_TOKEN_ROLES;
@@ -134,7 +139,13 @@ export const DEPTH_TIER_FLOOR = 1.04;
 const INK_ROLES: ReadonlyArray<ChartColorRole> = ["haloLight", "haloDark"];
 
 /** Roles the dimmer leaves alone outright — chrome the operator aims with. */
-const CHROME_ROLES: ReadonlyArray<ChartColorRole> = ["outlineIdle", "outlineActive", "hudSurface"];
+const CHROME_ROLES: ReadonlyArray<ChartColorRole> = [
+  "outlineIdle",
+  "outlineActive",
+  "hudSurface",
+  "wptLabel",
+  "wptLabelInk",
+];
 
 type Rgb = [number, number, number];
 

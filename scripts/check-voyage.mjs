@@ -67,22 +67,39 @@ import {
   waypointInputFromRecord,
 } from "../src/voyage.ts";
 import {
+  DEFAULT_ROUTE_BUILD_DEFAULTS,
+  ROUTE_DATE_FILTERS,
   ROUTE_MAX_FIELD_CHARS,
   ROUTE_MAX_HOLD_HOURS,
+  ROUTE_SORTS,
   WAYPOINT_STOP_KINDS,
   WAYPOINT_SYMBOLS,
   blankWaypoint,
+  formatRouteCourseCard,
+  formatRouteDistanceCard,
+  formatRouteDistanceShort,
+  formatRouteLegTime,
+  formatRouteSpeedCard,
+  legChartLabel,
   nearestUpstreamIndex,
+  parseRouteBuildDefaults,
   reverseRouteWaypoints,
+  routeBuildDefaultsText,
+  routeDateFilterOptions,
   routeFingerprint,
+  routeMatchesDateFilter,
   routeReadiness,
   routeSetupIssues,
   routeVoyageGate,
+  sortRouteSummaries,
   swapPassagePorts,
   uniqueRouteName,
+  waypointFromBuildDefaults,
+  waypointLabel,
   waypointsEqual,
   validateRouteDraft,
 } from "../src/route.ts";
+import { formatEpochDateLong } from "../src/format.ts";
 import { VRM_EBL_SOURCE_ID, isToolOverlaySourceId } from "../src/vrmEbl.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -536,7 +553,19 @@ check(
 
 const collection = voyageFeatureCollection([wp(1, 36.0, 14.6), wp(0, 35.9, 14.5)]);
 check(collection.type === "FeatureCollection", "the builder answers a FeatureCollection");
-check(collection.features.length === 3, "two waypoints build one route line and two points");
+check(
+  collection.features.length === 4,
+  "two waypoints build one route line, two points and one leg label feature",
+);
+const legFeatures = collection.features.filter((feature) => feature.properties.kind === "leg");
+check(
+  legFeatures.length === 1 && legFeatures[0].geometry.type === "LineString",
+  "one leg feature per leg, a LineString from its FROM fix to its TO fix",
+);
+check(
+  /^Cse: \d{1,3}\nDist: .+ nm$/.test(legFeatures[0].properties.label),
+  `the leg label is \`Cse: NNN\` over \`Dist: X.XXX nm\` (read "${legFeatures[0].properties.label}")`,
+);
 const route = collection.features.find((feature) => feature.properties.kind === "route");
 check(route !== undefined && route.geometry.type === "LineString", "the route feature is a LineString");
 check(
@@ -772,6 +801,7 @@ for (const field of [
   "xtd_stbd_nm",
   "chart_ref",
   "waypoint_count",
+  "total_distance_nm",
   "default_calc_method",
   "default_wp_symbol",
   "departure_tz",
@@ -868,7 +898,7 @@ for (const needle of ["export function RouteProvider", "export function useRoute
 }
 
 const overlayTs = read("src/voyageOverlay.ts");
-for (const needle of ['"voyage-line-casing"', '"voyage-line"', '"voyage-vertex"', "export const VOYAGE_LAYER_IDS", "styleReady", "map.getStyle()", 'map.on("style.load", onStyleLoad)', 'map.on("idle", onIdle)', "voyageFeatureCollection(waypoints)", "setData("]) {
+for (const needle of ['"voyage-line-casing"', '"voyage-line"', '"voyage-leg-label"', '"voyage-vertex"', '"voyage-label"', "export const VOYAGE_LAYER_IDS", "styleReady", "map.getStyle()", 'map.on("style.load", onStyleLoad)', 'map.on("idle", onIdle)', "voyageFeatureCollection(", "setData(", "getCalcMethod", '"symbol-placement": "line"', '"text-rotation-alignment": "map"', '"line-width": 4.4']) {
   check(overlayTs.includes(needle), `voyageOverlay.ts must provide ${needle}`);
 }
 const overlayCode = overlayTs
@@ -979,13 +1009,102 @@ for (const needle of [
 const waypointCardTs = read("src/components/WaypointCard.tsx");
 for (const needle of [
   "export function WaypointCard",
-  "WPT {index + 1}",
-  "parseLatitudeDdm",
-  "parseLongitudeDdm",
+  "waypoint-card",
+  "waypoint-card__seq",
+  "Pan chart to waypoint",
+  'String(index + 1).padStart(2, "0")',
+  "formatLatitudeDdm(",
+  "formatLongitudeDdm(",
+  "formatRouteSpeedCard(",
+  "formatRouteLegTime(",
+  "formatRouteCourseCard(",
+  "formatRouteDistanceCard(",
+  "focused",
+  "data-focused",
+  "onSelect",
+  "onFocus",
   "onOpenProperties",
+  "onDoubleClick",
 ]) {
   check(waypointCardTs.includes(needle), `WaypointCard.tsx must provide ${needle}`);
 }
+check(
+  !waypointCardTs.includes("<Input") &&
+    !waypointCardTs.includes("onPatch") &&
+    !waypointCardTs.includes("parseLatitudeDdm") &&
+    !waypointCardTs.includes("parseLongitudeDdm"),
+  "WaypointCard is read-only — no Input, no patch/parse path (every edit lives in the Waypoint Properties sheet)",
+);
+const routeDefaultsFieldsTs = read("src/components/RouteDefaultsFields.tsx");
+for (const needle of [
+  "export function RouteDefaultsFields",
+  "Speed (kn)",
+  "Turn radius (nm)",
+  "XTD port (nm)",
+  "XTD stbd (nm)",
+  "WP symbol",
+]) {
+  check(routeDefaultsFieldsTs.includes(needle), `RouteDefaultsFields.tsx must provide ${needle}`);
+}
+const routeDefaultsModalTs = read("src/components/RouteDefaultsModal.tsx");
+for (const needle of [
+  "export function RouteDefaultsModal",
+  "Route defaults",
+  "Save defaults",
+  "parseRouteBuildDefaults(",
+  "routeBuildDefaultsText(",
+  "RouteDefaultsFields",
+]) {
+  check(routeDefaultsModalTs.includes(needle), `RouteDefaultsModal.tsx must provide ${needle}`);
+}
+const uiModalTs = read("src/components/ui/Modal.tsx");
+for (const needle of [
+  "draggable?: boolean;",
+  "clampModalOffset(",
+  'setProperty("--ui-modal-drag-x"',
+  "setPointerCapture(",
+  "releasePointerCapture(",
+  'data-dragging={dragging ? "true" : undefined}',
+  "user-select: none",
+]) {
+  check(uiModalTs.includes(needle), `Modal.tsx must provide ${needle}`);
+}
+check(
+  uiModalTs.includes("event.preventDefault();") && /closest\("button"\)/.test(uiModalTs),
+  "the draggable header must not select text on drag and must leave the close button a click",
+);
+check(
+  !/\bstyle=\{/.test(uiModalTs),
+  "Modal must publish the drag offset as CSS custom properties — no inline style prop",
+);
+const routeCardTs = read("src/components/RouteCard.tsx");
+for (const needle of [
+  "export function RouteCard",
+  "route-tile",
+  "route-tile__name",
+  "route-tile__facts",
+  "route-tile__actions",
+  "Last edited",
+  "formatEpochDateLong(",
+  "formatRouteDistanceShort(",
+  "Waypoint${",
+  "Properties",
+  "Edit",
+  "Duplicate",
+  "Delete",
+  "onOpenProperties",
+  "onEdit",
+  "onDuplicate",
+  "onDelete",
+  "aria-disabled",
+  "title=",
+]) {
+  check(routeCardTs.includes(needle), `RouteCard.tsx must provide ${needle}`);
+}
+check(
+  !routeCardTs.includes("Badge") && !/\buseRoute\(/.test(routeCardTs),
+  "RouteCard is presentation only — no Badge (facts are plain text) and no provider access",
+);
 
 /* ---- the Routes & Voyages sections (each owns its tab, no raw data access) ---- */
 const routesSectionTs = read("src/components/SetupRoutesSection.tsx");
@@ -995,12 +1114,28 @@ for (const needle of [
   "route.duplicate(",
   "route.remove(",
   "route.startRouteBuild(",
+  "route.requestSelect(",
   "RoutePropertiesModal",
+  "RouteCard",
+  "Create New Route",
+  "Hide templates",
+  "Date filter",
+  "Sort",
+  "Combobox",
+  "onOpenRouteDetails",
+  "routeDateFilterOptions(",
+  "routeMatchesDateFilter(",
+  "sortRouteSummaries(",
+  "ROUTE_SORTS",
   "Route_${",
   "aria-disabled",
 ]) {
   check(routesSectionTs.includes(needle), `SetupRoutesSection.tsx must provide ${needle}`);
 }
+check(
+  !routesSectionTs.includes('aria-label="Filter routes by name"'),
+  "the Routes tab replaced the cramped name-filter row with the header action + date filter + sort",
+);
 const routeDetailsTs = read("src/components/SetupRouteDetailsSection.tsx");
 for (const needle of [
   "useRoute()",
@@ -1008,10 +1143,18 @@ for (const needle of [
   "routeReadiness(",
   "validateRouteWaypoints(",
   "route.save()",
-  "route.commitWaypoint(",
-  "route.removeWaypoint(",
+  "route.addWaypoint(",
   "WaypointCard",
   "reverseRouteWaypoints",
+  "RouteDefaultsModal",
+  "route.setRouteDefaults",
+  "Route Defaults…",
+  "Popover",
+  "onFocusWaypoint",
+  "focusedWaypoint",
+  "setFocusedWaypoint",
+  "focused={focusedIndex === index}",
+  'className="route-frame"',
   "aria-disabled",
 ]) {
   check(routeDetailsTs.includes(needle), `SetupRouteDetailsSection.tsx must provide ${needle}`);
@@ -1038,6 +1181,9 @@ for (const [label, text] of [
   ["SetupRouteDetailsSection.tsx", routeDetailsTs],
   ["SetupVoyagesSection.tsx", voyagesSectionTs],
   ["WaypointCard.tsx", waypointCardTs],
+  ["RouteCard.tsx", routeCardTs],
+  ["RouteDefaultsFields.tsx", routeDefaultsFieldsTs],
+  ["RouteDefaultsModal.tsx", routeDefaultsModalTs],
   ["RoutePropertiesModal.tsx", routeSheetTs],
   ["VoyagePropertiesModal.tsx", voyageSheetTs],
 ] ) {
@@ -1346,7 +1492,7 @@ for (const needle of [
   "createRouteWithWaypoints",
   "reverseRouteWaypoints",
   "Reverse route",
-  "commitWaypoint(",
+  "route.addWaypoint(",
 ]) {
   check(routeDetailsTs.includes(needle), `SetupRouteDetailsSection.tsx must provide ${needle}`);
 }
@@ -1572,6 +1718,358 @@ check(
 check(
   routeProviderTs.includes("Waypoints not saved"),
   "a failed waypoint write must surface its reason (`Waypoints not saved: …`), never drop it",
+);
+
+// The Routes tab: Create from Template copies a stored template into a working route.
+for (const needle of [
+  "createFromTemplate",
+  "createRouteWithWaypoints(",
+  "template.waypoints.map(waypointInputFromRecord)",
+  "is_template: false",
+]) {
+  check(routeProviderTs.includes(needle), `routeProvider.tsx must provide ${needle}`);
+}
+check(
+  routeProviderTs.includes("createFromTemplate,") &&
+    routeProviderTs.match(/createFromTemplate,/g).length === 2,
+  "createFromTemplate must be on the context value and in its dependency list",
+);
+check(
+  routeCardTs.includes("route-tile__badge") &&
+    routeCardTs.includes('title="Route template"') &&
+    routeCardTs.includes("<abbr") &&
+    !routeCardTs.includes("route-tile__tag"),
+  "RouteCard must mark a template with the compact T badge (title=\"Route template\"), not a hint",
+);
+for (const needle of [
+  "createFromTemplate(",
+  "From template",
+  "Blank route",
+  "Save as template",
+  'name="new-route-start"',
+  'variant="segment"',
+  "No route templates saved yet.",
+  "Starting point",
+  "is_template: saveAsTemplate",
+  'className="route-frame"',
+]) {
+  check(routesSectionTs.includes(needle), `SetupRoutesSection.tsx must provide ${needle}`);
+}
+check(
+  !routesSectionTs.includes("Create from template"),
+  "the New-route dialog must not keep the vague Create from template toggle / Template copy sub-label",
+);
+check(
+  routeSheetTs.includes("Save as route template"),
+  "RoutePropertiesModal must label the template toggle as saving the route as a template",
+);
+check(
+  routeSheetTs.includes('title="Route template"') &&
+    routeSheetTs.includes('description="Save as route template') &&
+    !routeSheetTs.includes("info={"),
+  "the Route template toggle must keep the label short with the note as a description in the label column (no info slot crowding the switch)",
+);
+
+// The Routes tab: date filter, year options, sort and the card formatters — pinned behaviour.
+const nowSecs = Math.floor(new Date(2026, 5, 15, 12, 0, 0).getTime() / 1000);
+const DAY = 86_400;
+check(routeMatchesDateFilter(nowSecs, "all", nowSecs) === true, "the All filter keeps every route");
+check(
+  routeMatchesDateFilter(nowSecs - 10 * DAY, "last-month", nowSecs) === true &&
+    routeMatchesDateFilter(nowSecs - 40 * DAY, "last-month", nowSecs) === false,
+  "Last month is a 30-day cutoff",
+);
+check(
+  routeMatchesDateFilter(nowSecs - 80 * DAY, "last-3-months", nowSecs) === true &&
+    routeMatchesDateFilter(nowSecs - 100 * DAY, "last-3-months", nowSecs) === false,
+  "Last 3 months is a 91-day cutoff",
+);
+check(
+  routeMatchesDateFilter(nowSecs - 150 * DAY, "last-6-months", nowSecs) === true &&
+    routeMatchesDateFilter(nowSecs - 200 * DAY, "last-6-months", nowSecs) === false,
+  "Last 6 months is a 182-day cutoff",
+);
+const stampIn = (year, monthIndex = 5, day = 15) =>
+  Math.floor(new Date(year, monthIndex, day, 12, 0, 0).getTime() / 1000);
+check(
+  routeMatchesDateFilter(stampIn(2026), "year:2026", nowSecs) === true &&
+    routeMatchesDateFilter(stampIn(2025), "year:2026", nowSecs) === false,
+  "a year filter keeps exactly that local calendar year",
+);
+check(
+  routeMatchesDateFilter(0, "year:2026", nowSecs) === false &&
+    routeMatchesDateFilter(0, "last-month", nowSecs) === false,
+  "an unstated stamp (0) never passes a window or a year filter",
+);
+const filterChoices = routeDateFilterOptions(
+  [{ updated_epoch_secs: stampIn(2024) }, { updated_epoch_secs: stampIn(2025) }, { updated_epoch_secs: stampIn(2025) }],
+  2026,
+);
+check(
+  filterChoices.slice(0, 4).map((entry) => entry.label).join("|") ===
+    "All|Last month|Last 3 months|Last 6 months",
+  "the date filter leads with the four fixed ranges",
+);
+check(
+  filterChoices.slice(4).map((entry) => entry.value).join("|") === "year:2026|year:2025|year:2024",
+  "the year entries are the current year plus every route year, deduped and newest first",
+);
+check(
+  ROUTE_DATE_FILTERS.length === 4 && ROUTE_DATE_FILTERS[0].value === "all",
+  "the fixed date-filter vocabulary is the four ranges, defaulting to All",
+);
+check(
+  ROUTE_SORTS.map((entry) => entry.label).join("|") ===
+    "Date (newest)|Date (oldest)|Name (A\u2013Z)",
+  "the sort vocabulary is Date (newest) / Date (oldest) / Name (A–Z)",
+);
+const sortable = [
+  { id: 1, name: "Bravo", updated_epoch_secs: 300 },
+  { id: 2, name: "alpha", updated_epoch_secs: 100 },
+  { id: 3, name: "Charlie", updated_epoch_secs: 200 },
+];
+check(
+  sortRouteSummaries(sortable, "date-newest").map((s) => s.id).join(",") === "1,3,2",
+  "Date (newest) orders by updated_epoch_secs descending",
+);
+check(
+  sortRouteSummaries(sortable, "date-oldest").map((s) => s.id).join(",") === "2,3,1",
+  "Date (oldest) orders by updated_epoch_secs ascending",
+);
+check(
+  sortRouteSummaries(sortable, "name-az").map((s) => s.id).join(",") === "2,1,3",
+  "Name (A–Z) is case-insensitive",
+);
+check(
+  sortRouteSummaries(sortable, "name-az") !== sortable &&
+    sortable.map((s) => s.id).join(",") === "1,2,3",
+  "sorting returns a copy and never mutates the provider's list",
+);
+check(
+  formatRouteDistanceShort(null) === "\u2014" && formatRouteDistanceShort(Number.NaN) === "\u2014",
+  "an unstated route total prints the placeholder, never a fabricated 0.0 NM",
+);
+check(
+  formatRouteDistanceShort(12.34) === "12.3 NM" && formatRouteDistanceShort(0) === "0.0 NM",
+  "the card distance is one decimal with the NM unit",
+);
+check(
+  formatEpochDateLong(0) === "\u2014" &&
+    formatEpochDateLong(Math.floor(new Date(2026, 11, 27, 12, 0, 0).getTime() / 1000)) ===
+      "27 December 2026",
+  "the card date prints the long day-month-year local label",
+);
+
+// The read-only waypoint card's figures (the mockup strings) and the route-build defaults.
+check(
+  formatRouteSpeedCard(9.5) === "9.5 Kts" && formatRouteSpeedCard(null) === "\u2014",
+  "the card speed is 9.5 Kts or the placeholder",
+);
+check(
+  formatRouteLegTime(37 / 60) === "0 h 37 m" &&
+    formatRouteLegTime(3.7) === "3 h 42 m" &&
+    formatRouteLegTime(null) === "\u2014",
+  "the card leg time always prints the hours (0 h 37 m) and rounds to whole minutes",
+);
+check(
+  formatRouteCourseCard(51.4) === "051 T" &&
+    formatRouteCourseCard(359.7) === "000 T" &&
+    formatRouteCourseCard(null) === "\u2014",
+  "the card course is whole degrees 000..359 with the true suffix, or the placeholder",
+);
+check(
+  formatRouteDistanceCard(3.2124) === "3.212 NM" && formatRouteDistanceCard(null) === "\u2014",
+  "the card distance is three decimals with NM, or the placeholder",
+);
+check(
+  DEFAULT_ROUTE_BUILD_DEFAULTS.speedKn === 10 &&
+    DEFAULT_ROUTE_BUILD_DEFAULTS.xtdPortNm === 0.5 &&
+    DEFAULT_ROUTE_BUILD_DEFAULTS.xtdStbdNm === 0.5 &&
+    DEFAULT_ROUTE_BUILD_DEFAULTS.turnRadiusNm === 0.1 &&
+    DEFAULT_ROUTE_BUILD_DEFAULTS.wpSymbol === "wp_circle",
+  "the built-in route defaults are 10 kn, 0.5 nm XTD each side, 0.1 nm radius and wp_circle",
+);
+const defaultsText = routeBuildDefaultsText(DEFAULT_ROUTE_BUILD_DEFAULTS);
+check(
+  defaultsText.speedKn === "10" && defaultsText.wpSymbol === "wp_circle",
+  "the route-defaults form text round-trips the built-ins",
+);
+check(
+  parseRouteBuildDefaults(defaultsText).value?.speedKn === 10 &&
+    parseRouteBuildDefaults(defaultsText).failure === null,
+  "the built-in route defaults parse cleanly",
+);
+check(
+  parseRouteBuildDefaults({ ...defaultsText, speedKn: "0" }).failure !== null &&
+    parseRouteBuildDefaults({ ...defaultsText, speedKn: "61" }).failure !== null &&
+    parseRouteBuildDefaults({ ...defaultsText, speedKn: "" }).failure !== null,
+  "a default speed outside (0, 60] kn is refused",
+);
+check(
+  parseRouteBuildDefaults({ ...defaultsText, xtdPortNm: "-1" }).failure !== null &&
+    parseRouteBuildDefaults({ ...defaultsText, xtdStbdNm: "1001" }).failure !== null &&
+    parseRouteBuildDefaults({ ...defaultsText, turnRadiusNm: "" }).failure !== null,
+  "a default clearance outside 0..1000 nm is refused",
+);
+check(
+  parseRouteBuildDefaults({ ...defaultsText, wpSymbol: "wp_hex" }).failure !== null,
+  "an unknown waypoint symbol is refused",
+);
+const dropped = waypointFromBuildDefaults(10, 20, "Waypoint 1", {
+  speedKn: 12.5,
+  xtdPortNm: 0.7,
+  xtdStbdNm: 0.8,
+  turnRadiusNm: 0.2,
+  wpSymbol: "wp_triangle",
+});
+check(
+  dropped.name === "Waypoint 1" && dropped.lat === 10 && dropped.lon === 20,
+  "a dropped waypoint keeps the fix and the Waypoint N name",
+);
+check(
+  dropped.leg_speed_kn === 12.5 &&
+    dropped.xtd_port_nm === 0.7 &&
+    dropped.xtd_stbd_nm === 0.8 &&
+    dropped.turn_radius_nm === 0.2 &&
+    dropped.symbol === "wp_triangle",
+  "a dropped waypoint carries every route default (speed, XTD both sides, radius, symbol)",
+);
+for (const needle of [
+  "routeDefaults: RouteBuildDefaults",
+  "setRouteDefaults: (next: RouteBuildDefaults) => void;",
+  "waypointFromBuildDefaults(",
+  "DEFAULT_ROUTE_BUILD_DEFAULTS",
+  "routeDefaultsRef.current)",
+]) {
+  check(routeProviderTs.includes(needle), `routeProvider.tsx must provide ${needle}`);
+}
+check(
+  routeProviderTs.includes("waypointFromBuildDefaults(lat, lon, `Waypoint ${current.length + 1}`") &&
+    routeProviderTs.includes("waypointFromBuildDefaults(lat, lon, `Waypoint ${at + 1}`"),
+  "addWaypoint / insertWaypoint must stamp the operator's defaults on the new waypoint",
+);
+for (const needle of [
+  "RouteDefaultsFields",
+  "parseRouteBuildDefaults(",
+  "route.setRouteDefaults(",
+  "planned_speed_kn: parsed.value.speedKn",
+  "default_wp_symbol: parsed.value.wpSymbol",
+  "Route defaults",
+]) {
+  check(routesSectionTs.includes(needle), `SetupRoutesSection.tsx must provide ${needle}`);
+}
+check(
+  modalTs.includes("draggable"),
+  "the Waypoint Properties sheet must be draggable by its header (Modal's draggable prop)",
+);
+for (const needle of [
+  "function focusWaypoint(",
+  "map.easeTo({ center: [longitude, latitude], duration: 400 })",
+  "onFocusWaypoint={focusWaypoint}",
+]) {
+  check(chartViewTs.includes(needle), `ChartView.tsx must provide ${needle}`);
+}
+for (const needle of [
+  "onFocusWaypoint: (latitude: number, longitude: number) => void;",
+  "onFocusWaypoint={onFocusWaypoint}",
+]) {
+  check(drawerTs.includes(needle), `SetupDrawer.tsx must provide ${needle}`);
+}
+check(
+  routeDetailsTs.includes("Route Defaults…") && routeDetailsTs.includes("Route menu"),
+  "Route Details must open Route Defaults… from the route title card's hamburger menu",
+);
+
+// The Route Details title card: `Route:` + name, a large primary hamburger, the vertical stat
+// block, and a double-click that opens the route properties sheet.
+for (const needle of [
+  "Route:",
+  "route-title__heading",
+  "route-title__menu",
+  "route-title__menu-glyph",
+  'triggerVariant="ghost"',
+  "route-title__stats",
+  "Total Dist:",
+  "Total Time:",
+  "Waypoints:",
+  "setRoutePropsOpen(true)",
+  "routePropsOpen",
+  "<RoutePropertiesModal",
+]) {
+  check(routeDetailsTs.includes(needle), `SetupRouteDetailsSection.tsx must provide ${needle}`);
+}
+check(
+  /if \(target\.closest\("button"\) \|\| target\.closest\('\[role="dialog"\]'\)\) return;/.test(
+    routeDetailsTs,
+  ),
+  "the title-card double-click must ignore presses on the hamburger / its menu",
+);
+// Create New Route is a primary blue action; the template picker is a real selectable list.
+check(
+  routesSectionTs.includes('<Button variant="primary" size="sm" onClick={openNewRoutePrompt}>'),
+  "Create New Route must be the primary blue Button",
+);
+for (const needle of ["RadioGroup", 'name="new-route-template"', "caption=\"Template\"", "onOpenRouteDetails?.();"]) {
+  check(routesSectionTs.includes(needle), `SetupRoutesSection.tsx must provide ${needle}`);
+}
+check(
+  routesSectionTs.includes("No route templates saved yet."),
+  "the New-route dialog must say so when no route templates exist yet",
+);
+// The route properties sheet selects the route it was opened for (no endless spinner), and a
+// template copy inherits the operator's defaults for a template saved without a speed / symbol.
+check(
+  routeSheetTs.includes("route.requestSelect(routeId)"),
+  "RoutePropertiesModal must select the route it is opened for before rendering the form",
+);
+check(
+  routeProviderTs.includes("template.route.planned_speed_kn ?? fallback.speedKn") &&
+    routeProviderTs.includes("? fallback.wpSymbol"),
+  "createFromTemplate must fill a template's missing planned speed / symbol from the operator's defaults",
+);
+
+// The chart waypoint label: `Wpt 02 - Bollinger QR` on the waypoint feature, on a yellow pill.
+check(
+  waypointLabel(1, "Bollinger QR") === "Wpt 02 - Bollinger QR",
+  "waypointLabel pads the 1-based sequence and names the fix",
+);
+check(
+  waypointLabel(0, "   ") === "Wpt 01",
+  "a nameless waypoint label is just the padded sequence (no dangling separator)",
+);
+const labelled = voyageFeatureCollection([
+  { seq_order: 1, lat: 36.0, lon: 14.6, name: "Bollinger QR" },
+  { seq_order: 0, lat: 35.9, lon: 14.5, name: "Start" },
+]);
+const labelledPoints = labelled.features.filter((feature) => feature.properties.kind === "waypoint");
+check(
+  labelledPoints.length === 2 &&
+    labelledPoints[0].properties.label === "Wpt 01 - Start" &&
+    labelledPoints[1].properties.label === "Wpt 02 - Bollinger QR",
+  "every waypoint feature carries its `Wpt NN - Name` label",
+);
+for (const needle of [
+  '"voyage-label"',
+  '"text-field": ["get", "label"]',
+  '"text-halo-color": palette.wptLabel',
+  '"text-color": palette.wptLabelInk',
+  '"text-halo-width"',
+]) {
+  check(overlayTs.includes(needle), `voyageOverlay.ts must provide ${needle}`);
+}
+check(
+  overlayTs.indexOf('"voyage-label"') > overlayTs.indexOf('"voyage-vertex"'),
+  "the label layer sits above the waypoint disc in VOYAGE_LAYER_IDS",
+);
+// The chart leg label: `Cse: 220` over `Dist: 2.323 nm`.
+check(
+  legChartLabel(220.4, 2.323) === "Cse: 220\nDist: 2.323 nm",
+  "legChartLabel prints the whole-degree true course over the three-decimal distance in nm",
+);
+check(
+  legChartLabel(359.7, null) === "Cse: 000\nDist: \u2014" &&
+    legChartLabel(null, 1) === "Cse: \u2014\nDist: 1.000 nm",
+  "an uncomputable course or distance prints the placeholder, never a fabricated zero",
 );
 
 if (problems.length > 0) {

@@ -1,32 +1,42 @@
 /**
- * WaypointCard.tsx — one compact waypoint card in the Route Details tab (V013–V016).
+ * WaypointCard.tsx — one compact, READ-ONLY waypoint card in the Route Details tab (V013–V016).
  *
- * Two editable fields the operator uses while building (Name, DDM Lat / Lon, leg speed) and the
- * derived leg readout (course, distance, leg time) for the leg INTO this waypoint.  The sequence
- * number is a fixed `WPT N` label — order comes from the array position and is changed by
- * inserting/removing/reversing, never by typing a number.
+ * Every edit lives in the Waypoint Properties sheet (`WaypointPropertiesModal`); the card is the
+ * readout, laid out as the mockup's three bands:
  *
- * Every edit commits on blur or Enter and reverts to the stored value when the text cannot be
- * parsed (`parseLatitudeDdm` / `parseLongitudeDdm`).  The commit persists immediately through the
- * provider (one write, then the stored rows re-seed the card), so the route and the chart overlay
- * follow each edit at once.  A double-click on anything but an input opens
- * the Waypoint Properties sheet (the caller owns that action).
+ *   • **Top** — the blue **`WPT NN`** badge: a `Button` (`title="Pan chart to waypoint"`) that eases
+ *     the chart onto this waypoint and focuses the card, beside the read-only waypoint name.
+ *   • **Middle** — two columns: `Lat` / `Lon` in the compact 0.001′ DDM on the left, the governing
+ *     leg speed (`Speed 9.5 Kts`) and the leg time (`0 h 37 m`) on the right.
+ *   • **Bottom** — `Cse 051 T` (bold) on the left, `Dist 3.212 NM` on the right.
+ *
+ * A double-click anywhere on the card opens the Waypoint Properties sheet (the caller owns that
+ * action); the badge button keeps its own click — the double-click handler ignores presses that
+ * land on a button.
  */
-import { useEffect, useState } from "react";
-
-import { formatLatitude, formatLongitude, parseLatitudeDdm, parseLongitudeDdm } from "../chartTelemetry";
-import { formatRouteCourse, formatRouteDistance, formatRouteElapsed, type RouteLeg } from "../route";
+import { formatLatitudeDdm, formatLongitudeDdm } from "../chartTelemetry";
+import {
+  formatRouteCourseCard,
+  formatRouteDistanceCard,
+  formatRouteLegTime,
+  formatRouteSpeedCard,
+  type RouteLeg,
+} from "../route";
 import type { RouteWaypointInput } from "../types";
-import { Button, Input } from "./ui";
+import { Button } from "./ui";
 
 export interface WaypointCardProps {
-  /** 0-based index in the draft — the immutable display sequence is `index + 1`. */
+  /** 0-based index in the draft — the badge prints `index + 1`, zero-padded to two digits. */
   index: number;
   waypoint: RouteWaypointInput;
   /** The leg INTO this waypoint, or `null` for the first row. */
   leg: RouteLeg | null;
-  onPatch: (patch: Partial<RouteWaypointInput>) => void;
-  onRemove: () => void;
+  /** True while this card is the focused waypoint — a heavy 2 px accent rim. */
+  focused: boolean;
+  /** Ease the chart onto this waypoint (the badge's one action; also focuses the card). */
+  onFocus: () => void;
+  /** Focus this card (a click anywhere on the card that is not a button). */
+  onSelect: () => void;
   onOpenProperties: () => void;
 }
 
@@ -34,125 +44,62 @@ export function WaypointCard({
   index,
   waypoint,
   leg,
-  onPatch,
-  onRemove,
+  focused,
+  onFocus,
+  onSelect,
   onOpenProperties,
 }: WaypointCardProps) {
-  const [name, setName] = useState(waypoint.name);
-  const [lat, setLat] = useState(formatLatitude(waypoint.lat));
-  const [lon, setLon] = useState(formatLongitude(waypoint.lon));
-  const [speed, setSpeed] = useState(waypoint.leg_speed_kn === null ? "" : String(waypoint.leg_speed_kn));
-
-  // Re-seed when the draft row changes underneath the card (discard, drag on the chart, insert).
-  useEffect(() => {
-    setName(waypoint.name);
-    setLat(formatLatitude(waypoint.lat));
-    setLon(formatLongitude(waypoint.lon));
-    setSpeed(waypoint.leg_speed_kn === null ? "" : String(waypoint.leg_speed_kn));
-  }, [index, waypoint.name, waypoint.lat, waypoint.lon, waypoint.leg_speed_kn]);
-
-  function commitLat() {
-    const parsed = parseLatitudeDdm(lat);
-    if (Number.isFinite(parsed)) onPatch({ lat: parsed });
-    else setLat(formatLatitude(waypoint.lat));
-  }
-
-  function commitLon() {
-    const parsed = parseLongitudeDdm(lon);
-    if (Number.isFinite(parsed)) onPatch({ lon: parsed });
-    else setLon(formatLongitude(waypoint.lon));
-  }
-
-  function commitSpeed() {
-    const trimmed = speed.trim();
-    if (trimmed === "") {
-      onPatch({ leg_speed_kn: null });
-      return;
-    }
-    const parsed = Number.parseFloat(trimmed);
-    if (Number.isFinite(parsed)) onPatch({ leg_speed_kn: parsed });
-    else setSpeed(waypoint.leg_speed_kn === null ? "" : String(waypoint.leg_speed_kn));
-  }
-
-  const onEnter = (commit: () => void) => (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") commit();
-  };
-
+  const sequence = String(index + 1).padStart(2, "0");
   return (
     <div
-      className="route-card"
+      className="waypoint-card"
+      data-focused={focused ? "true" : undefined}
+      onClick={(event) => {
+        // The `WPT NN` badge keeps its own click (it pans the chart and focuses through `onFocus`).
+        if ((event.target as HTMLElement).closest("button")) return;
+        onSelect();
+      }}
       onDoubleClick={(event) => {
-        const target = event.target as HTMLElement;
-        if (target.closest("input, button")) return;
+        if ((event.target as HTMLElement).closest("button")) return;
         onOpenProperties();
       }}
     >
-      <div className="route-card__row">
-        <span className="ui-label route-card__seq" title="Sequence is the waypoint's order in the route">
-          WPT {index + 1}
-        </span>
-        <Input
-          aria-label={`Waypoint ${index + 1} name`}
-          title="Waypoint name"
-          inputSize="sm"
-          className="ui-fill"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          onBlur={() => onPatch({ name: name.trim() })}
-          onKeyDown={onEnter(() => onPatch({ name: name.trim() }))}
-        />
+      <div className="waypoint-card__top">
         <Button
-          variant="ghost"
+          variant="primary"
           size="sm"
-          aria-label={`Remove waypoint ${index + 1}`}
-          title="Remove this waypoint"
-          onClick={onRemove}
+          className="waypoint-card__seq"
+          title="Pan chart to waypoint"
+          aria-label={`WPT ${sequence} — pan chart to waypoint`}
+          onClick={onFocus}
         >
-          ×
+          <span className="waypoint-card__seq-label">WPT</span>
+          <span className="waypoint-card__seq-number">{sequence}</span>
         </Button>
+        <span className="waypoint-card__name">{waypoint.name || "—"}</span>
       </div>
-      <div className="route-card__row">
-        <Input
-          aria-label={`Waypoint ${index + 1} latitude`}
-          title="Latitude — DDM (35°54.0′N) or decimal degrees"
-          inputSize="sm"
-          mono
-          className="ui-fill"
-          value={lat}
-          onChange={(event) => setLat(event.target.value)}
-          onBlur={commitLat}
-          onKeyDown={onEnter(commitLat)}
-        />
-        <Input
-          aria-label={`Waypoint ${index + 1} longitude`}
-          title="Longitude — DDM (014°30.0′E) or decimal degrees"
-          inputSize="sm"
-          mono
-          className="ui-fill"
-          value={lon}
-          onChange={(event) => setLon(event.target.value)}
-          onBlur={commitLon}
-          onKeyDown={onEnter(commitLon)}
-        />
-        <Input
-          aria-label={`Waypoint ${index + 1} leg speed`}
-          title="Leg speed override (kn) for the leg into this waypoint — blank uses the route speed"
-          inputSize="sm"
-          mono
-          className="route-card__speed"
-          value={speed}
-          onChange={(event) => setSpeed(event.target.value)}
-          onBlur={commitSpeed}
-          onKeyDown={onEnter(commitSpeed)}
-        />
+
+      <div className="waypoint-card__facts">
+        <div className="waypoint-card__col">
+          <span className="waypoint-card__value">Lat {formatLatitudeDdm(waypoint.lat)}</span>
+          <span className="waypoint-card__value">Lon {formatLongitudeDdm(waypoint.lon)}</span>
+        </div>
+        <div className="waypoint-card__col waypoint-card__col--end">
+          <span className="waypoint-card__value">
+            Speed {formatRouteSpeedCard(leg?.speedKn ?? null)}
+          </span>
+          <span className="waypoint-card__value">{formatRouteLegTime(leg?.elapsedHours ?? null)}</span>
+        </div>
       </div>
-      <p className="ui-hint ui-mono route-card__leg">
-        Cse {formatRouteCourse(leg?.courseDeg ?? null)} · Dist{" "}
-        {formatRouteDistance(leg?.distanceNm ?? null)} ·{" "}
-        {formatRouteElapsed(leg?.elapsedHours ?? null)}
-        {waypoint.stop_kind ? ` · ${waypoint.stop_kind}` : ""}
-        {waypoint.hold_hours !== null ? ` · hold ${waypoint.hold_hours} h` : ""}
-      </p>
+
+      <div className="waypoint-card__bottom">
+        <span className="waypoint-card__course">
+          Cse {formatRouteCourseCard(leg?.courseDeg ?? null)}
+        </span>
+        <span className="waypoint-card__value">
+          Dist {formatRouteDistanceCard(leg?.distanceNm ?? null)}
+        </span>
+      </div>
     </div>
   );
 }

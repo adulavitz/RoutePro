@@ -9,14 +9,17 @@
  *
  * Opened from the chart (double-click a waypoint vertex, or the context menu's Properties over
  * one) and from the waypoint's Route Details card; Apply patches the provider's draft, so nothing
- * is written until `Save waypoints`.  Composes the approved primitives only (Rules 1/2/11).
+ * is written until `Save waypoints`.  The sheet is **draggable** by its header bar so it can be
+ * slid aside to inspect the chart behind it, and its DDM fields render to 0.001′ while an
+ * untouched coordinate keeps the stored double exactly (only edited text is re-parsed).  Composes
+ * the approved primitives only (Rules 1/2/11).
  */
 import { useEffect, useState } from "react";
 
 import { formatEpochSecs } from "../format";
 import {
-  formatLatitude,
-  formatLongitude,
+  formatLatitudeDdm,
+  formatLongitudeDdm,
   parseLatitudeDdm,
   parseLongitudeDdm,
 } from "../chartTelemetry";
@@ -79,8 +82,8 @@ function textFrom(waypoint: RouteWaypointInput | null): TextDraft {
     value === null || value === undefined ? "" : String(value);
   return {
     name: waypoint?.name ?? "",
-    lat: waypoint ? formatLatitude(waypoint.lat) : "",
-    lon: waypoint ? formatLongitude(waypoint.lon) : "",
+    lat: waypoint ? formatLatitudeDdm(waypoint.lat) : "",
+    lon: waypoint ? formatLongitudeDdm(waypoint.lon) : "",
     legSpeed: text(waypoint?.leg_speed_kn),
     turnRadius: text(waypoint?.turn_radius_nm),
     xtdPort: text(waypoint?.xtd_port_nm),
@@ -145,14 +148,25 @@ export function WaypointPropertiesModal({
 
   function onApplyClick() {
     setFailure(null);
-    const lat = parseLatitudeDdm(text.lat);
-    const lon = parseLongitudeDdm(text.lon);
+    // An untouched coordinate keeps the stored double exactly: the DDM text is a 0.001′-rounded
+    // rendering, so re-parsing it would move a waypoint the operator never edited (~2 m).  Only
+    // text that differs from that rendering is parsed as a new position.
+    const latText = text.lat.trim();
+    const lonText = text.lon.trim();
+    const lat =
+      waypoint && latText === formatLatitudeDdm(waypoint.lat)
+        ? waypoint.lat
+        : parseLatitudeDdm(latText);
+    const lon =
+      waypoint && lonText === formatLongitudeDdm(waypoint.lon)
+        ? waypoint.lon
+        : parseLongitudeDdm(lonText);
     if (!Number.isFinite(lat)) {
-      setFailure("the latitude must be a DDM value like 35°54.0′N (or decimal degrees)");
+      setFailure("the latitude must be a DDM value like 29-07.600'N (or decimal degrees)");
       return;
     }
     if (!Number.isFinite(lon)) {
-      setFailure("the longitude must be a DDM value like 014°30.0′E (or decimal degrees)");
+      setFailure("the longitude must be a DDM value like 090-13.010'W (or decimal degrees)");
       return;
     }
     const next: RouteWaypointInput = {
@@ -187,6 +201,7 @@ export function WaypointPropertiesModal({
       title={title}
       onClose={onClose}
       size="lg"
+      draggable
       footer={
         <>
           <Button variant="ghost" size="sm" onClick={onResetOverrides}>
@@ -230,7 +245,7 @@ export function WaypointPropertiesModal({
             />
             <Input
               label="Lat"
-              title="Degrees + decimal minutes (35°54.0′N) or signed decimal degrees"
+              title="Degrees + decimal minutes (29-07.600'N, to 0.001′) or signed decimal degrees"
               inputSize="sm"
               mono
               value={text.lat}
@@ -238,7 +253,7 @@ export function WaypointPropertiesModal({
             />
             <Input
               label="Lon"
-              title="Degrees + decimal minutes (014°30.0′E) or signed decimal degrees"
+              title="Degrees + decimal minutes (090-13.010'W, to 0.001′) or signed decimal degrees"
               inputSize="sm"
               mono
               value={text.lon}

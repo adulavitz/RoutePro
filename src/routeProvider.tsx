@@ -48,6 +48,7 @@ import type {
 } from "./types";
 import {
   createRoute as createRouteRequest,
+  createRouteWithWaypoints,
   deleteRoute as deleteRouteRequest,
   duplicateRoute as duplicateRouteRequest,
   loadRoute,
@@ -56,7 +57,14 @@ import {
   replaceRouteWaypoints,
   updateRoute as updateRouteRequest,
 } from "./routeApi";
-import { blankWaypoint, validateRouteWaypoints, waypointInputFromRecord, waypointsEqual } from "./route";
+import {
+  DEFAULT_ROUTE_BUILD_DEFAULTS,
+  validateRouteWaypoints,
+  waypointFromBuildDefaults,
+  waypointInputFromRecord,
+  waypointsEqual,
+  type RouteBuildDefaults,
+} from "./route";
 
 /** A switch that is waiting on the operator because the waypoint draft is unsaved. */
 export interface PendingRouteSwitch {
@@ -142,6 +150,19 @@ export interface RouteContextValue {
   /** Cancels the pending switch; nothing changes. */
   cancelSwitch: () => void;
   create: (draft: RouteDraft) => Promise<DetailedInvoke<Route | null>>;
+  /**
+   * Creates a **working** route from a stored template: the template's defaults and stored
+   * waypoints under `name`, with `is_template: false` — one `route_create_with_waypoints`
+   * transaction, so a template copy can never exist as a header without its waypoints.
+   */
+  createFromTemplate: (templateId: number, name: string) => Promise<DetailedInvoke<Route | null>>;
+  /**
+   * The operator's route defaults — a new route is created from them and every waypoint dropped /
+   * inserted in Route-Build mode inherits them.  Session state: the built-ins on launch.
+   */
+  routeDefaults: RouteBuildDefaults;
+  /** Replaces the route defaults (the New-route dialog and Route Defaults write it). */
+  setRouteDefaults: (next: RouteBuildDefaults) => void;
   update: (draft: RouteDraft) => Promise<DetailedInvoke<Route | null>>;
   duplicate: (id: number) => Promise<DetailedInvoke<Route | null>>;
   remove: (id: number) => Promise<boolean>;
@@ -174,6 +195,19 @@ export function RouteProvider({ children }: { children: ReactNode }) {
   /** The route the Route-Build workflow was armed on; the mode follows the active route. */
   const [buildRouteId, setBuildRouteId] = useState<number | null>(null);
   const [waypointEditor, setWaypointEditor] = useState<number | null>(null);
+  /**
+   * The operator's route defaults (session state — the built-ins on launch): the New-route dialog
+   * starts from them, Route Defaults edits them, and every waypoint dropped / inserted in
+   * Route-Build mode inherits them.
+   */
+  const [routeDefaults, setRouteDefaultsState] = useState<RouteBuildDefaults>(
+    DEFAULT_ROUTE_BUILD_DEFAULTS,
+  );
+  const routeDefaultsRef = useRef<RouteBuildDefaults>(DEFAULT_ROUTE_BUILD_DEFAULTS);
+  const setRouteDefaults = useCallback((next: RouteBuildDefaults) => {
+    routeDefaultsRef.current = next;
+    setRouteDefaultsState(next);
+  }, []);
 
   /** Refs are the synchronous truth the callbacks compare and submit against. */
   const selectedRef = useRef<number | null>(null);
@@ -271,6 +305,45 @@ export function RouteProvider({ children }: { children: ReactNode }) {
   const create = useCallback(
     async (draft: RouteDraft) => {
       const outcome = await createRouteRequest(draft);
+      if (outcome.value) {
+        await refresh();
+        requestSelect(outcome.value.id);
+        setRouteRevision((revision) => revision + 1);
+      }
+      return outcome;
+    },
+    [refresh, requestSelect],
+  );
+
+  const createFromTemplate = useCallback(
+    async (templateId: number, name: string) => {
+      const source = await loadRoute(templateId);
+      if (!source.value) {
+        return {
+          value: null,
+          failure: source.failure ?? `route ${templateId} could not be read`,
+        };
+      }
+      const template = source.value;
+      // A template saved without a planned speed (or symbol) still makes a ready working route:
+      // the operator's own defaults fill the gaps, so the copy does not open with a setup warning.
+      const fallback = routeDefaultsRef.current;
+      const header: RouteDraft = {
+        name,
+        default_calc_method: template.route.default_calc_method,
+        default_wp_symbol:
+          template.route.default_wp_symbol.trim() === ""
+            ? fallback.wpSymbol
+            : template.route.default_wp_symbol,
+        planned_speed_kn: template.route.planned_speed_kn ?? fallback.speedKn,
+        departure_tz: template.route.departure_tz,
+        is_template: false,
+        notes: template.route.notes,
+      };
+      const outcome = await createRouteWithWaypoints(
+        header,
+        template.waypoints.map(waypointInputFromRecord),
+      );
       if (outcome.value) {
         await refresh();
         requestSelect(outcome.value.id);
@@ -452,13 +525,13 @@ export function RouteProvider({ children }: { children: ReactNode }) {
   /** Closes the prompt without touching the draft (a fork replaced the route already). */
   const clearSharedSave = useCallback(() => setPendingSharedSave(null), []);
 
-  /** A waypoint at the end of the draft — named `Waypoint N` from its 1-based position. */
+  /** A waypoint at the end of the draft — named `Waypoint N`, carrying the operator's defaults. */
   const addWaypoint = useCallback(
     (lat: number, lon: number) => {
       const current = waypointsRef.current;
       const next = [
         ...current,
-        blankWaypoint(lat, lon, `Waypoint ${current.length + 1}`),
+        waypointFromBuildDefaults(lat, lon, `Waypoint ${current.length + 1}`, routeDefaultsRef.current),
       ];
       void commitWaypoints(next);
     },
@@ -474,7 +547,11 @@ export function RouteProvider({ children }: { children: ReactNode }) {
       const current = waypointsRef.current;
       const at = Math.min(Math.max(afterIndex + 1, 0), current.length);
       const next = [...current];
-      next.splice(at, 0, blankWaypoint(lat, lon, `Waypoint ${at + 1}`));
+      next.splice(
+        at,
+        0,
+        waypointFromBuildDefaults(lat, lon, `Waypoint ${at + 1}`, routeDefaultsRef.current),
+      );
       setWaypointEditor(null);
       void commitWaypoints(next);
     },
@@ -585,6 +662,9 @@ export function RouteProvider({ children }: { children: ReactNode }) {
       discardAndSwitch,
       cancelSwitch,
       create,
+      createFromTemplate,
+      routeDefaults,
+      setRouteDefaults,
       update,
       duplicate,
       remove,
@@ -626,6 +706,9 @@ export function RouteProvider({ children }: { children: ReactNode }) {
       discardAndSwitch,
       cancelSwitch,
       create,
+      createFromTemplate,
+      routeDefaults,
+      setRouteDefaults,
       update,
       duplicate,
       remove,

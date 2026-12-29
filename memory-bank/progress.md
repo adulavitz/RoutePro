@@ -3887,3 +3887,181 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
       - A vertex drag whose `mouseup` lands outside the canvas never runs `onVertexMouseUp` (MapLibre
         binds `mouseup` to the canvas container), so `dragPan` stays disabled until the next press.
       - Live `npm run tauri:dev` pass and `npm run tauri build` (see the line above).
+
+### Routes tab + route cards redesign (2026-12-28)
+- [x] Routes tab header: `Routes` title + **Create New Route** action on the right (the cramped
+      name-filter + wrapped `New route` row is retired); full-width **Hide templates** row;
+      **Date filter** (`All` / `Last month` / `Last 3 months` / `Last 6 months` + one entry per
+      route year and the current year) and **Sort** (`Date (newest)` / `Date (oldest)` /
+      `Name (A–Z)`) as `Combobox` dropdowns in a 2-column `.route-toolbar`.
+- [x] New `RouteCard.tsx` (`.route-tile*`): bold truncating name + optional `Template` hint, a
+      2-column fact band (`N Waypoints` + `12.4 NM` tabular · `Last edited` + `27 December 2026`),
+      and the link-style action row **Properties · Edit · Duplicate · Delete** with tooltips; a card
+      click selects, a double-click opens `RoutePropertiesModal`; **Edit** selects through the guard
+      (`requestSelect(id, then)`), arms `startRouteBuild(id)` once the selection lands, and the
+      drawer switches to Route Details via the new `onOpenRouteDetails` prop.
+- [x] `RouteSummary.total_distance_nm` (Rust): `list_routes_in` measures every route's total in one
+      grouped pass over `route_waypoints`, in the route's own geometry (rhumb for `mercator`,
+      haversine for `great_circle` / `composite_gc`); `None` under two waypoints or off-sphere —
+      never a fabricated zero.  Mirrored in `src/types.ts`.
+- [x] Pure helpers in `src/route.ts`: `routeDateFilterOptions`, `routeMatchesDateFilter`,
+      `sortRouteSummaries`, `ROUTE_DATE_FILTERS`, `ROUTE_SORTS`, `formatRouteDistanceShort`;
+      `formatEpochDateLong` in `src/format.ts`.
+- [x] The Routes & Voyages tab strip stays on one row (`.setup-drawer__tabs--three`).
+- [x] Gates: `cargo check --all-targets` 0 warnings, `cargo test --lib` **297** (+2), `tsc` 0,
+      `check:voyage` **724**, `check:telemetry` OK, `check:menu` **747**, `check:display` 394,
+      `check:view` 436, `check:tokens` 210/4, `check:settings` 7, `check:palette` / `check:catalog` /
+      `check:symbols` OK, `npm run build` 0, `git diff --check` 0.  `Cargo.toml` untouched/unstaged.
+- [ ] **Owed:** live `npm run tauri:dev` visual pass of the new Routes tab (card at the 320 px
+      drawer width, the single-row 3-tab strip, the two dropdowns, Edit → Route Details + banner)
+      and `npm run tauri build`.
+
+### Routes tab tweaks (2026-12-28)
+- [x] `.route-tile__actions` lost its top divider; `.route-toolbar` gains
+      `margin-block-start: var(--space-3)` (clear of the Hide-templates card).
+- [x] New-route dialog **Create from template**: `Toggle` row ("Blank route" / "Template copy") +
+      template `Combobox` (name + measured waypoint count) or the "No route templates saved yet."
+      notice; **Create & build** disabled with a reason for a missing name / missing template /
+      unpicked template.  Backed by `RouteProvider.createFromTemplate(templateId, name)` →
+      `loadRoute` + `createRoute_with_waypoints` with `is_template: false` (one transaction; no new
+      migration).
+- [x] `RouteCard` template marker is now an `<abbr title="Route template">T</abbr>` chip in
+      `--segment-active-bg` / `--segment-active-fg` (white-on-orange 4.56:1; chip on
+      `--surface-sunken` 4.11:1 dark / 4.06:1 light); `RoutePropertiesModal` toggle reads
+      **Save as route template**.
+- [x] Gates: `cargo test --lib` **297**, `tsc` 0, `check:voyage` **736**, `check:telemetry` OK,
+      `check:menu` 747, `check:display` 394, `check:view` 436, `check:tokens` 210/4,
+      `check:settings` 7, `check:palette` / `check:catalog` / `check:symbols` OK, `npm run build` 0,
+      `git diff --check` 0.  `Cargo.toml` untouched/unstaged.
+- [ ] **Owed:** live `npm run tauri:dev` pass (Create from template end-to-end, T badge, spacing)
+      and `npm run tauri build`.
+
+### Waypoint precision, draggable sheet, route defaults, read-only card, warm tan light theme (2026-12-28)
+- [x] DDM to 0.001′: `formatAngle` → `33°17.417′N` / `118°16.200′W` (HUD lat/lon slots 11ch / 12ch);
+      new `formatLatitudeDdm` / `formatLongitudeDdm` → the card's `29-07.600'N` / `090-13.010'W`;
+      the parser accepts the hyphen form; `WaypointPropertiesModal` keeps the stored double for an
+      untouched coordinate (only edited text is re-parsed).
+- [x] `Modal` gained `draggable` (header drag handle, pointer capture, viewport clamp, offset as
+      CSS custom properties, reset on open, re-clamp on resize, `user-select: none` mid-drag);
+      `WaypointPropertiesModal` passes `draggable`.
+- [x] Route build defaults: `RouteBuildDefaults` (`DEFAULT_ROUTE_BUILD_DEFAULTS`: 10 kn, 0.5/0.5 nm
+      XTD, 0.1 nm radius, `wp_circle`), `routeBuildDefaultsText` / `parseRouteBuildDefaults` /
+      `waypointFromBuildDefaults`; provider `routeDefaults` + `setRouteDefaults` (session state);
+      `addWaypoint` / `insertWaypoint` stamp the defaults; the New-route dialog embeds
+      `RouteDefaultsFields` and remembers the accepted values; Route Details' hamburger menu
+      (`Popover`) opens `RouteDefaultsModal` ("Route Defaults…").
+- [x] `WaypointCard` is read-only (mockup): blue `WPT NN` `Button` (pan chart via
+      `ChartView.focusWaypoint` → `map.easeTo`), name, 2-col Lat/Lon · Speed/Time, Cse/Dist footer,
+      tabular figures; double-click opens the sheet; `ChartView` → `SetupDrawer` →
+      `SetupRouteDetailsSection` `onFocusWaypoint` bridge.
+- [x] Light theme surfaces → warm light tan (`--surface-canvas #efe8dc`, `--surface-card #fdfaf4`,
+      `--surface-sunken #f3ede3`, `--surface-raised #ece3d4`, `--control-secondary-bg #eae0cf`, light
+      `--scheme-dusk/night-surface #fdfaf4`), mirrored in `docs-site/src/css/tokens.css`.
+- [x] Gates: `cargo test --lib` **297**, `tsc` 0, `check:voyage` **804**, `check:telemetry` OK,
+      `check:menu` **751**, `check:display` 394, `check:view` 436, `check:tokens` 210/4,
+      `check:settings` 7, `check:palette` / `check:catalog` / `check:symbols` OK, `npm run build` 0,
+      `git diff --check` 0.  `Cargo.toml` untouched/unstaged.
+- [ ] **Owed:** live `npm run tauri:dev` pass (0.001′ DDM, drag the sheet, Route Defaults from the
+      hamburger, the read-only card + pan badge, the warm light theme) and `npm run tauri build`.
+
+### Route Details polish, chart labels, template picker, warmer tan (2026-12-28)
+- [x] `WaypointCard`: `Dist X.XXX NM` is bold like `Cse`; the non-bold facts (`Lat`/`Lon`,
+      `Speed`, leg time) are `--text` at `--weight-medium` so they stay crisp on the tan card.
+- [x] Route Details title card: `Route: <name>` (wrapping) beside a 40 px primary hamburger
+      (`Popover`), a compact vertical `Total Dist:` / `Total Time:` / `Waypoints:` block, and a
+      double-click on the card opening `RoutePropertiesModal` (hamburger / menu presses ignored).
+- [x] Stuck `set a planned speed (kn)`: root cause — `RoutePropertiesModal` only edits the ACTIVE
+      route, so opening Properties on a non-active card spun forever with Save disabled and the
+      speed never persisted; the sheet now selects the route it was opened for, and
+      `createFromTemplate` fills a template's missing `planned_speed_kn` / `default_wp_symbol` from
+      the operator's defaults.
+- [x] Chart waypoint labels: new `voyage-label` symbol layer (`Wpt NN - Name`, dark ink on a
+      `--chart-wpt-label` light-yellow halo); `waypointLabel` + `routeFeatureCollection` label
+      property; roles `wptLabel` / `wptLabelInk` (scheme-independent chrome, never dimmed) in
+      `chartPalette.ts`, `theme.css` `:root`, docs mirror and the palette gate's fixed-role list.
+- [x] Routes tab: **Create New Route** is a `primary` blue button; the template picker is a
+      `RadioGroup` list of `is_template` routes (name + waypoint count) with the no-templates
+      notice; **Create & build** now also switches the drawer to Route Details (Route Builder).
+- [x] Light theme deepened: `--surface-canvas #e4d8c1`, `--surface-card #f8f0e0`,
+      `--surface-sunken #efe5d0`, `--surface-raised #ece1cb`, `--control-secondary-bg #ecdfc8`,
+      `--surface-dropzone #fbe9bd` / `#f7dfa0`, light preview surfaces `#f8f0e0`; measured on the
+      card: border-strong 3.03:1, tab-active 4.19:1, segment 4.02:1, accent-bright on the well
+      4.74:1, raised 1.14:1 off the card.
+- [x] Gates: `cargo test --lib` **297**, `tsc` 0, `check:voyage` **834**, `check:telemetry` OK,
+      `check:menu` **751**, `check:display` 394, `check:view` 436, `check:tokens` **212/4**,
+      `check:settings` 7, `check:palette` / `check:catalog` / `check:symbols` OK, `npm run build` 0,
+      `git diff --check` 0.  `Cargo.toml` untouched/unstaged.
+- [ ] **Owed:** live `npm run tauri:dev` pass (title card + hamburger, the card typography, the
+      template list, the chart labels, the deeper tan) and `npm run tauri build`.
+
+### Final polish: #DEE2E1 card surface, ghost hamburger, bold route + leg labels, segmented start (2026-12-28)
+- [x] Light surfaces: `--surface-card #dee2e1` (card explicitly on `.ui-card`, `.waypoint-card`,
+      `.route-tile`), canvas `#c9d0cf`, sunken `#e9edec`, raised `#f0f3f2`, **new `--surface-field
+      #f7f9f8`** for `.ui-input` (Input / Textarea / Combobox fields — never on the card surface),
+      secondary `#cdd4d3`, `--tab-border` / `--scheme-day-rim` `#6d7f95` (3.14:1 on the card),
+      preview surfaces `#dee2e1`; dark `:root` gains `--surface-field #0b1220`; docs mirror
+      mirrored (`check:tokens` 214/4).
+- [x] Route Details hamburger: ghost `Popover` trigger (no blue box), 32 px hit target, `--text-hero`
+      glyph, subtle raised hover.
+- [x] Chart overlay: active route line 4.4 px (casing 8.5); new `voyage-leg-label` symbol layer
+      (`symbol-placement: "line"`, rotated with the leg) printing `Cse: 220` over
+      `Dist: 2.323 nm` (`legChartLabel`), features `kind: "leg"` from `routeFeatureCollection`,
+      `getCalcMethod` through `routeCalcMethodRef`.
+- [x] New-route dialog: segmented **Blank route | From template** switch (`RadioGroup
+      variant="segment"`), template list / no-templates notice under `From template`, and a
+      **Save as template** `Toggle` in the blank view (`is_template: saveAsTemplate`).
+- [x] Gates: `cargo test --lib` **297**, `tsc` 0, `check:voyage` **849**, `check:telemetry` OK,
+      `check:menu` **751**, `check:display` 394, `check:view` 436, `check:tokens` **214/4**,
+      `check:settings` 7, `check:palette` / `check:catalog` / `check:symbols` OK, `npm run build` 0,
+      `git diff --check` 0.  `Cargo.toml` untouched/unstaged.
+- [ ] **Owed:** live `npm run tauri:dev` pass (the #dee2e1 cards + field surfaces, ghost hamburger,
+      bold route line + leg labels, segmented start switch) and `npm run tauri build`.
+
+### UI fixes: template toggle layout, drawer canvas, 2 px active rims (2026-12-28)
+- [x] `RoutePropertiesModal` template toggle: title **Route template** with the note as a
+      `description` inside the label column (no `info` sibling crowding the switch) — nothing
+      overlaps or overflows.
+- [x] New **`--surface-drawer`** token (light `#f3f5f4`, dark `#1e293b` = unchanged) painted on
+      `.context-drawer` so the drawer / menu canvas is lighter than the `#dee2e1` cards
+      (`.route-tile`, `.waypoint-card`, `.ui-card`); fields stay on `--surface-field`; docs mirror
+      updated (`check:tokens` 216/4).
+- [x] Heavy active rims: `.route-tile[data-active="true"]` and `.waypoint-card[data-focused="true"]`
+      at `2px solid var(--accent)`; `SetupRouteDetailsSection` tracks `focusedWaypoint` (set by a
+      card click, the `WPT NN` pan badge and the properties open; cleared on route change / a stale
+      index), `WaypointCard` gained `focused` + `onSelect`.
+- [x] Gates: `cargo test --lib` **297**, `tsc` 0, `check:voyage` **856**, `check:telemetry` OK,
+      `check:menu` **751**, `check:display` 394, `check:view` 436, `check:tokens` **216/4**,
+      `check:settings` 7, `check:palette` / `check:catalog` / `check:symbols` OK, `npm run build` 0,
+      `git diff --check` 0.  `Cargo.toml` untouched/unstaged.
+- [ ] **Owed:** live `npm run tauri:dev` pass (drawer canvas vs card separation, the 2 px active
+      rims, the Route template toggle layout) and `npm run tauri build`.
+
+### Surface hierarchy: section frames on `--surface-field`, entity cards on `--surface-card` (2026-12-28)
+- [x] New `.ui-card.route-frame` rule in `App.css` (`background: var(--surface-field)`, light
+      `#f7f9f8` / dark `#0b1220`) applied to the **two outer rounded section frames**: the Routes
+      tab's Routes list wrapper and the Route Details tab's **Waypoints** wrapper.  The entity cards
+      inside stay on `--surface-card` (`#dee2e1` light) — `.route-tile`, `.waypoint-card` — and so
+      does the **`Route: <name>`** title card (it is an entity card, not a frame).  Three levels in
+      the light theme: drawer canvas `--surface-drawer` `#f3f5f4` → frame `--surface-field`
+      `#f7f9f8` → entity card `#dee2e1`.
+- [x] Gate pins: `check:telemetry` pins `.ui-card.route-frame { background: var(--surface-field); }`;
+      `check:voyage` pins `className="route-frame"` in both `SetupRoutesSection.tsx` and
+      `SetupRouteDetailsSection.tsx` (858 checks).
+- [x] Code-review fixes on the 33-path tree: `RouteCard`'s `notOnButton` helper renamed `onButton`
+      (it returns `true` when the click IS on a button — the old name inverted the reading); the
+      internal `isWaypointSymbol` type guard in `route.ts` lost an unused `export`; no dead exports
+      found among the new `route.ts` / `chartTelemetry.ts` / `format.ts` helpers (every one is
+      consumed by a component or a gate); no raw colour literal in the added CSS; `App.css` comment
+      reworded hex-free (`check:catalog` scans from `.chart-catalog__head` to EOF and a `#dee2e1`
+      mention in a comment fails it).
+
+### Owed (outstanding work after the Routes & Voyages polish checkpoint)
+- [ ] **Live verification:** `npm run tauri:dev` visual pass — drawer canvas vs section frame vs
+      entity-card separation, the 2 px active/focus rims, the Route template toggle layout, the
+      segmented Blank route | From template switch, the chart leg `Cse:` / `Dist:` labels — and
+      `npm run tauri build`.
+- [ ] **Help-doc coverage for Save as template / From template:** `docs-site/docs` has no Routes &
+      Voyages page at all — the New-route **From template** switch, the **Route template** toggle
+      on the properties sheet and the `T` marker on a route card are undocumented in the embedded
+      documentation.  Needs a Routes help page (or a section on the existing voyage docs) with the
+      template workflow, the DDM 0.001′ readout and the Route Defaults sheet.

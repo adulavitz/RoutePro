@@ -403,6 +403,8 @@ export function ChartView({
   /** The voyage provider (mounted in App): the draft waypoints the route overlay draws. */
   const route = useRoute();
   const voyageWaypointsRef = useRef(route.waypoints);
+  /** The active route's leg calculation method — read by the overlay when it builds leg labels. */
+  const routeCalcMethodRef = useRef(route.detail?.route.default_calc_method ?? "mercator");
   /** Route-Build editing, read by the once-subscribed map listeners through refs. */
   const routeActionsRef = useRef({
     updateWaypoint: route.updateWaypoint,
@@ -417,6 +419,7 @@ export function ChartView({
     overlayControlsRef.current = overlays;
     unitsRef.current = units;
     voyageWaypointsRef.current = route.waypoints;
+    routeCalcMethodRef.current = route.detail?.route.default_calc_method ?? "mercator";
     routeActionsRef.current = {
       updateWaypoint: route.updateWaypoint,
       openWaypointProperties: route.openWaypointProperties,
@@ -430,6 +433,7 @@ export function ChartView({
     overlays,
     units,
     route.waypoints,
+    route.detail?.route.default_calc_method,
     route.updateWaypoint,
     route.openWaypointProperties,
     route.commitWaypoints,
@@ -1034,6 +1038,7 @@ export function ChartView({
       map,
       getPalette: () => readChartPalette(),
       getWaypoints: () => voyageWaypointsRef.current,
+      getCalcMethod: () => routeCalcMethodRef.current,
     });
 
     // ---- Mouse-first waypoint editing on the route overlay ----
@@ -1157,10 +1162,11 @@ export function ChartView({
   }, [vrmEbl.state, units.distance]);
 
   // The voyage route re-pushes the draft waypoints on every draft change (add / remove / reset /
-  // save) — the overlay reads the current list through the layout-effect ref.
+  // save) and on a calculation-method change (the leg labels are measured in that geometry) — the
+  // overlay reads the current list through the layout-effect ref.
   useEffect(() => {
     voyageOverlayRef.current?.refresh();
-  }, [route.waypoints]);
+  }, [route.waypoints, route.detail?.route.default_calc_method]);
 
   const active: ChartArchiveInfo | null = status.active;
 
@@ -1590,6 +1596,16 @@ export function ChartView({
     const map = mapRef.current;
     if (!map) return;
     map.zoomTo(map.getZoom() + delta, { duration: ZOOM_BUTTON_MS });
+  }
+
+  /**
+   * Eases the chart onto a fix — the Route Details waypoint card's `WPT NN` badge.  An operator
+   * gesture, not a programmatic move: the viewport's auto-switch evaluates the new centre normally.
+   */
+  function focusWaypoint(latitude: number, longitude: number): void {
+    const map = mapRef.current;
+    if (!map) return;
+    map.easeTo({ center: [longitude, latitude], duration: 400 });
   }
 
   /**
@@ -2063,6 +2079,7 @@ export function ChartView({
           }}
           zoomControls={zoomControls}
           onZoomControlsChange={onZoomControlsChange}
+          onFocusWaypoint={focusWaypoint}
         />
 
         {/* The catalog-first chart manager: a dedicated dialog opened from the Charts section,

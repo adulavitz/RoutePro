@@ -1,20 +1,17 @@
 /**
  * SetupRouteDetailsSection.tsx — the `Routes & Voyages` drawer's **Route Details** tab (V013–V016).
  *
- * The active route's build surface: a summary header (total distance, total calculated time,
- * waypoint count) above one compact card per waypoint.  A card carries the editable name, the DDM
- * position and the leg speed beside the derived leg readout; the sequence is a fixed `WPT N` label
- * because order is the array position.  Double-clicking a card opens the Waypoint Properties sheet.
- *
- * The route's own defaults (name, method, symbol, speed, time zone, notes) live in the Route
- * properties sheet — opened by double-clicking a row in the Routes tab — so this tab is purely
- * geometry.  Every waypoint edit persists immediately through `RouteProvider.commitWaypoint` /
- * `commitWaypoints` (add, insert, delete, drag drop, card edit, Apply), and a route 2+ open
- * voyages reference raises the shared-route prompt instead of writing silently.  Composes the
- * approved primitives only; all data access lives in `RouteProvider` / `src/routeApi.ts`
+ * The active route's build surface: a **Route:** title card (the `☰` hamburger menu with
+ * **Route Defaults…**, a compact Total Dist / Total Time / Waypoints stat block, and a
+ * double-click that opens the route properties sheet) above one read-only `WaypointCard` per
+ * waypoint.  Every waypoint edit happens in the Waypoint Properties sheet (double-click a card,
+ * or the chart), and the card's `WPT NN` badge eases the chart onto that waypoint.  Every
+ * waypoint write persists through `RouteProvider.commitWaypoint` / `commitWaypoints`, and a route
+ * 2+ open voyages reference raises the shared-route prompt instead of writing silently.  Composes
+ * the approved primitives only; all data access lives in `RouteProvider` / `src/routeApi.ts`
  * (Rules 1/2/11).
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { parseLatitudeDdm, parseLongitudeDdm } from "../chartTelemetry";
 import {
@@ -29,8 +26,10 @@ import {
 import { createRouteWithWaypoints } from "../routeApi";
 import type { RouteDraft } from "../types";
 import { useRoute } from "../routeProvider";
+import { RouteDefaultsModal } from "./RouteDefaultsModal";
+import { RoutePropertiesModal } from "./RoutePropertiesModal";
 import { WaypointCard } from "./WaypointCard";
-import { Button, Card, CardBody, CardHeader, Input, Spinner, Toast } from "./ui";
+import { Button, Card, CardBody, CardHeader, Input, Popover, Spinner, Toast } from "./ui";
 
 /** The name a Reverse Route duplicate takes, trimmed to the field cap. */
 function reversedRouteName(name: string): string {
@@ -39,7 +38,12 @@ function reversedRouteName(name: string): string {
   return `${[...name].slice(0, Math.max(0, room)).join("").trimEnd()}${suffix}`;
 }
 
-export function SetupRouteDetailsSection() {
+export interface SetupRouteDetailsSectionProps {
+  /** Eases the chart onto a fix — the waypoint card's `WPT NN` badge. */
+  onFocusWaypoint?: (latitude: number, longitude: number) => void;
+}
+
+export function SetupRouteDetailsSection({ onFocusWaypoint }: SetupRouteDetailsSectionProps) {
   const route = useRoute();
   const { detail, loadingDetail, waypoints, dirty, activeRouteId } = route;
 
@@ -48,6 +52,14 @@ export function SetupRouteDetailsSection() {
   const [addFailure, setAddFailure] = useState<string | null>(null);
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The Route Defaults sheet (opened from the route title card's hamburger menu). */
+  const [defaultsOpen, setDefaultsOpen] = useState(false);
+  /** The route properties sheet (a double-click on the title card). */
+  const [routePropsOpen, setRoutePropsOpen] = useState(false);
+  /** The focused waypoint card index (a click on the card or its pan badge), or `null`. */
+  const [focusedWaypoint, setFocusedWaypoint] = useState<number | null>(null);
+  // A different route (or a deselection) has no focused waypoint; an index past the list is stale.
+  useEffect(() => setFocusedWaypoint(null), [activeRouteId]);
 
   const plan = useMemo(
     () =>
@@ -64,6 +76,9 @@ export function SetupRouteDetailsSection() {
     [detail, waypoints],
   );
   const validation = useMemo(() => validateRouteWaypoints(waypoints), [waypoints]);
+  /** The focused card only while the index still names a waypoint in the draft. */
+  const focusedIndex =
+    focusedWaypoint !== null && focusedWaypoint < waypoints.length ? focusedWaypoint : null;
 
   function onAddWaypoint() {
     setAddFailure(null);
@@ -138,29 +153,77 @@ export function SetupRouteDetailsSection() {
         <Spinner label="Reading the route" />
       ) : detail ? (
         <>
-          <Card variant="surface" padding="md">
-            <CardHeader title={detail.route.name} />
-            <CardBody>
-              <div className="prop-sheet__strip ui-mono">
-                <span className="prop-sheet__cell">
-                  <span className="ui-hint">Total Dist</span>{" "}
-                  {formatRouteDistance(plan?.totalNm ?? null)}
-                </span>
-                <span className="prop-sheet__cell">
-                  <span className="ui-hint">Total Time</span>{" "}
-                  {formatRouteElapsed(plan?.totalHours ?? null)}
-                </span>
-                <span className="prop-sheet__cell">
-                  <span className="ui-hint">Waypoints</span> {waypoints.length}
-                </span>
-              </div>
-              {readiness && !readiness.ready ? (
-                <p className="ui-hint ui-text--danger">{readiness.reasons[0]}</p>
-              ) : null}
-            </CardBody>
-          </Card>
+          <div
+            className="route-title"
+            onDoubleClick={(event) => {
+              const target = event.target as HTMLElement;
+              // The hamburger, its menu and every control keep their own clicks.
+              if (target.closest("button") || target.closest('[role="dialog"]')) return;
+              setRoutePropsOpen(true);
+            }}
+          >
+            <Card variant="surface" padding="md">
+              <CardHeader
+                title={
+                  <span className="route-title__heading">
+                    <span className="route-title__label">Route:</span> {detail.route.name}
+                  </span>
+                }
+                actions={
+                  <Popover
+                    title="Route menu"
+                    align="end"
+                    className="route-title__menu"
+                    triggerLabel="Route menu"
+                    triggerVariant="ghost"
+                    trigger={
+                      <span className="route-title__menu-glyph" aria-hidden="true">
+                        ☰
+                      </span>
+                    }
+                  >
+                    <div className="ui-stack ui-stack--tight">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        align="start"
+                        block
+                        title="View or edit the defaults a new route and a dropped waypoint use"
+                        onClick={() => setDefaultsOpen(true)}
+                      >
+                        Route Defaults…
+                      </Button>
+                    </div>
+                  </Popover>
+                }
+              />
+              <CardBody>
+                <div className="route-title__stats ui-mono">
+                  <span className="route-title__stat">
+                    <span className="route-title__stat-label">Total Dist:</span>{" "}
+                    <span className="route-title__stat-value">
+                      {formatRouteDistance(plan?.totalNm ?? null)}
+                    </span>
+                  </span>
+                  <span className="route-title__stat">
+                    <span className="route-title__stat-label">Total Time:</span>{" "}
+                    <span className="route-title__stat-value">
+                      {formatRouteElapsed(plan?.totalHours ?? null)}
+                    </span>
+                  </span>
+                  <span className="route-title__stat">
+                    <span className="route-title__stat-label">Waypoints:</span>{" "}
+                    <span className="route-title__stat-value">{waypoints.length}</span>
+                  </span>
+                </div>
+                {readiness && !readiness.ready ? (
+                  <p className="ui-hint ui-text--danger">{readiness.reasons[0]}</p>
+                ) : null}
+              </CardBody>
+            </Card>
+          </div>
 
-          <Card variant="surface" padding="md">
+          <Card variant="surface" padding="md" className="route-frame">
             <CardHeader title="Waypoints" />
             <CardBody>
               <div className="ui-stack ui-stack--tight">
@@ -175,11 +238,16 @@ export function SetupRouteDetailsSection() {
                       index={index}
                       waypoint={waypoint}
                       leg={index > 0 ? (plan?.legs[index - 1] ?? null) : null}
-                      onPatch={(patch) => {
-                        void route.commitWaypoint(index, patch);
+                      focused={focusedIndex === index}
+                      onFocus={() => {
+                        setFocusedWaypoint(index);
+                        onFocusWaypoint?.(waypoint.lat, waypoint.lon);
                       }}
-                      onRemove={() => route.removeWaypoint(index)}
-                      onOpenProperties={() => route.openWaypointProperties(index)}
+                      onSelect={() => setFocusedWaypoint(index)}
+                      onOpenProperties={() => {
+                        setFocusedWaypoint(index);
+                        route.openWaypointProperties(index);
+                      }}
                     />
                   ))
                 )}
@@ -187,7 +255,7 @@ export function SetupRouteDetailsSection() {
                 <div className="ui-cluster">
                   <Input
                     aria-label="New waypoint latitude"
-                    title="Latitude — DDM (35°54.0′N) or decimal degrees"
+                    title="Latitude — DDM (35-54.000'N, to 0.001′) or decimal degrees"
                     inputSize="sm"
                     mono
                     className="ui-fill"
@@ -196,7 +264,7 @@ export function SetupRouteDetailsSection() {
                   />
                   <Input
                     aria-label="New waypoint longitude"
-                    title="Longitude — DDM (014°30.0′E) or decimal degrees"
+                    title="Longitude — DDM (014-30.000'E, to 0.001′) or decimal degrees"
                     inputSize="sm"
                     mono
                     className="ui-fill"
@@ -270,6 +338,20 @@ export function SetupRouteDetailsSection() {
       ) : (
         <p className="ui-hint">This route could not be read.</p>
       )}
+
+      <RouteDefaultsModal
+        open={defaultsOpen}
+        defaults={route.routeDefaults}
+        onSave={route.setRouteDefaults}
+        onClose={() => setDefaultsOpen(false)}
+      />
+
+      {/* A double-click on the title card opens the route properties sheet for the active route. */}
+      <RoutePropertiesModal
+        open={routePropsOpen}
+        routeId={activeRouteId}
+        onClose={() => setRoutePropsOpen(false)}
+      />
     </div>
   );
 }

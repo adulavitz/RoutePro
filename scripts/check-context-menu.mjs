@@ -624,8 +624,8 @@ const idsOf = (resolved) => resolved.entries.map((entry) => entry.item.id);
   const read = (relative) => fs.readFileSync(path.join(REPO_ROOT, relative), "utf8");
   const { copyFeatureText, copyPositionText } = await import("../src/chartContextMenu.ts");
   expect(
-    copyPositionText(32.99999, -118.2704) === "33°00.0′N 118°16.2′W",
-    "copyPositionText prints the fixed-width position pair",
+    copyPositionText(32.99999, -118.2704) === "32°59.999′N 118°16.224′W",
+    "copyPositionText prints the fixed-width 0.001′ position pair",
   );
   const sample = copyFeatureText([
     { source_layer: "areas", class_name: "DEPARE", geometry: "Polygon", properties: [{ key: "drval1", value: "5" }], s57: [] },

@@ -37,6 +37,7 @@ import {
 import type {
   Route,
   RouteDraft,
+  RouteSummary,
   RouteWaypoint,
   RouteWaypointInput,
   VoyageCalcMethod,
@@ -349,6 +350,42 @@ export function formatRouteDistance(distanceNm: number | null): string {
     return TELEMETRY_PLACEHOLDER;
   }
   return formatMeasureDistance(distanceNm * METRES_PER_NAUTICAL_MILE, "nm");
+}
+
+/** `12.4 NM` — the one-decimal route-card readout, placeholder while the total is unstated. */
+export function formatRouteDistanceShort(distanceNm: number | null): string {
+  if (distanceNm === null || !Number.isFinite(distanceNm) || distanceNm < 0) {
+    return TELEMETRY_PLACEHOLDER;
+  }
+  return `${distanceNm.toFixed(1)} NM`;
+}
+
+/** `3.212 NM` — the waypoint card's three-decimal distance in nautical miles, or the placeholder. */
+export function formatRouteDistanceCard(distanceNm: number | null): string {
+  if (distanceNm === null || !Number.isFinite(distanceNm) || distanceNm < 0) {
+    return TELEMETRY_PLACEHOLDER;
+  }
+  return `${distanceNm.toFixed(3)} NM`;
+}
+
+/** `051 T` — the waypoint card's whole-degree true course (`000 T` .. `359 T`), or the placeholder. */
+export function formatRouteCourseCard(courseDeg: number | null): string {
+  if (courseDeg === null || !Number.isFinite(courseDeg)) return TELEMETRY_PLACEHOLDER;
+  const whole = ((Math.round(courseDeg) % 360) + 360) % 360;
+  return `${String(whole).padStart(3, "0")} T`;
+}
+
+/** `0 h 37 m` — the waypoint card's elapsed time: hours always printed, minutes to two places. */
+export function formatRouteLegTime(hours: number | null): string {
+  if (hours === null || !Number.isFinite(hours) || hours < 0) return TELEMETRY_PLACEHOLDER;
+  const totalMinutes = Math.round(hours * 60);
+  return `${Math.floor(totalMinutes / 60)} h ${totalMinutes % 60} m`;
+}
+
+/** `9.5 Kts` — the waypoint card's governing leg speed, or the placeholder while it is unstated. */
+export function formatRouteSpeedCard(speedKn: number | null): string {
+  if (speedKn === null || !Number.isFinite(speedKn) || speedKn <= 0) return TELEMETRY_PLACEHOLDER;
+  return `${speedKn.toFixed(1)} Kts`;
 }
 
 /** `3 h 42 m` for an elapsed time in hours, or the shared placeholder while it is unstated. */
@@ -730,9 +767,21 @@ export interface RouteLineProperties {
 export interface RouteWaypointProperties {
   readonly kind: "waypoint";
   readonly seqOrder: number;
+  /** `Wpt 02 - Bollinger QR` — the label the chart overlay prints (`waypointLabel`). */
+  readonly label: string;
 }
 
-export type RouteFeatureProperties = RouteLineProperties | RouteWaypointProperties;
+export interface RouteLegProperties {
+  readonly kind: "leg";
+  readonly seqOrder: number;
+  /** `Cse: 220\nDist: 2.323 nm` — the chart leg label (`legChartLabel`). */
+  readonly label: string;
+}
+
+export type RouteFeatureProperties =
+  | RouteLineProperties
+  | RouteLegProperties
+  | RouteWaypointProperties;
 
 export interface RouteLineGeometry {
   readonly type: "LineString";
@@ -763,11 +812,24 @@ export interface RouteFeatureCollection {
  * omitted from both the line and the points, so MapLibre never receives an invalid position.
  */
 export function routeFeatureCollection(
-  waypoints: ReadonlyArray<Pick<RouteWaypoint, "seq_order" | "lat" | "lon">>,
+  waypoints: ReadonlyArray<
+    Pick<RouteWaypoint, "seq_order" | "lat" | "lon"> & { readonly name?: string }
+  >,
+  calcMethod: VoyageCalcMethod = "mercator",
 ): RouteFeatureCollection {
   const drawable = [...waypoints]
     .filter((waypoint) => validCoordinate(waypoint.lat, waypoint.lon))
     .sort((a, b) => a.seq_order - b.seq_order);
+
+  const plan = routeLegs(
+    { planned_speed_kn: null, default_calc_method: calcMethod },
+    drawable.map((waypoint) => ({
+      seq_order: waypoint.seq_order,
+      lat: waypoint.lat,
+      lon: waypoint.lon,
+      leg_speed_kn: null,
+    })),
+  );
 
   const features: RouteFeature[] = [];
   if (drawable.length >= 2) {
@@ -783,11 +845,57 @@ export function routeFeatureCollection(
   for (const waypoint of drawable) {
     features.push({
       type: "Feature",
-      properties: { kind: "waypoint", seqOrder: waypoint.seq_order },
+      properties: {
+        kind: "waypoint",
+        seqOrder: waypoint.seq_order,
+        label: waypointLabel(waypoint.seq_order, waypoint.name ?? ""),
+      },
       geometry: { type: "Point", coordinates: [waypoint.lon, waypoint.lat] as const },
     });
   }
+  // One LineString per leg, carrying the `Cse` / `Dist` chart label the leg layer prints along it.
+  for (const leg of plan.legs) {
+    features.push({
+      type: "Feature",
+      properties: {
+        kind: "leg",
+        seqOrder: leg.fromSeqOrder,
+        label: legChartLabel(leg.courseDeg, leg.distanceNm),
+      },
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [leg.from.longitude, leg.from.latitude] as const,
+          [leg.to.longitude, leg.to.latitude] as const,
+        ],
+      },
+    });
+  }
   return { type: "FeatureCollection", features };
+}
+
+/**
+ * The chart label for one route leg, two lines in one string: `Cse: 220` (the whole-degree true
+ * course) over `Dist: 2.323 nm` (the same three-decimal distance the waypoint card prints).  An
+ * uncomputable course or leg prints the shared placeholder, never a fabricated zero.
+ */
+export function legChartLabel(courseDeg: number | null, distanceNm: number | null): string {
+  const course =
+    courseDeg === null || !Number.isFinite(courseDeg)
+      ? TELEMETRY_PLACEHOLDER
+      : String(((Math.round(courseDeg) % 360) + 360) % 360).padStart(3, "0");
+  return `Cse: ${course}\nDist: ${formatRouteDistance(distanceNm)}`;
+}
+
+/**
+ * The chart label for one route waypoint — `Wpt 02 - Bollinger QR`: the 1-based sequence padded
+ * to two digits, then the waypoint's name.  A nameless fix is just `Wpt 02` (never a dangling
+ * separator), and a long name is printed as stored (MapLibre clips, this does not abbreviate).
+ */
+export function waypointLabel(seqOrder: number, name: string): string {
+  const sequence = String(seqOrder + 1).padStart(2, "0");
+  const trimmed = name.trim();
+  return trimmed === "" ? `Wpt ${sequence}` : `Wpt ${sequence} - ${trimmed}`;
 }
 
 /** True when a waypoint carries at least one per-leg override. */
@@ -1025,6 +1133,227 @@ export function swapPassagePorts<T extends { departure_port: string; destination
     ...passage,
     departure_port: passage.destination_port,
     destination_port: passage.departure_port,
+  };
+}
+
+/* ---- Routes tab filtering and ordering (pure; the section owns the state) -------------------- */
+
+/** The Routes tab's date filter: everything, a rolling window, or one calendar year. */
+export type RouteDateFilter =
+  | "all"
+  | "last-month"
+  | "last-3-months"
+  | "last-6-months"
+  | `year:${number}`;
+
+/**
+ * Rolling-window lengths in **days** — a month is thirty days here, stated rather than implied, so
+ * the cutoff is exact arithmetic on epoch seconds and needs no calendar.
+ */
+const ROUTE_DATE_WINDOW_DAYS: Record<string, number> = {
+  "last-month": 30,
+  "last-3-months": 91,
+  "last-6-months": 182,
+};
+
+/** The fixed date-filter entries, in display order; the year entries follow them. */
+export const ROUTE_DATE_FILTERS: ReadonlyArray<{ value: RouteDateFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "last-month", label: "Last month" },
+  { value: "last-3-months", label: "Last 3 months" },
+  { value: "last-6-months", label: "Last 6 months" },
+];
+
+/**
+ * The date-filter choices: the four fixed windows plus one entry per local year a route was last
+ * edited in, and the current year — newest year first.  `currentYear` is passed in, so the
+ * derivation stays pure (no clock read inside this module).
+ */
+export function routeDateFilterOptions(
+  routes: ReadonlyArray<Pick<RouteSummary, "updated_epoch_secs">>,
+  currentYear: number,
+): ReadonlyArray<{ value: RouteDateFilter; label: string }> {
+  const years = new Set<number>([currentYear]);
+  for (const route of routes) {
+    if (!Number.isFinite(route.updated_epoch_secs) || route.updated_epoch_secs <= 0) continue;
+    const year = new Date(route.updated_epoch_secs * 1000).getFullYear();
+    if (Number.isFinite(year)) years.add(year);
+  }
+  return [
+    ...ROUTE_DATE_FILTERS,
+    ...[...years]
+      .sort((a, b) => b - a)
+      .map((year) => ({ value: `year:${year}` as RouteDateFilter, label: String(year) })),
+  ];
+}
+
+/** True when a route's last-edit stamp falls inside the chosen window or calendar year. */
+export function routeMatchesDateFilter(
+  updatedEpochSecs: number,
+  filter: RouteDateFilter,
+  nowEpochSecs: number,
+): boolean {
+  if (filter === "all") return true;
+  if (filter.startsWith("year:")) {
+    const year = Number(filter.slice("year:".length));
+    if (!Number.isFinite(year) || !Number.isFinite(updatedEpochSecs) || updatedEpochSecs <= 0) {
+      return false;
+    }
+    return new Date(updatedEpochSecs * 1000).getFullYear() === year;
+  }
+  const days = ROUTE_DATE_WINDOW_DAYS[filter];
+  if (days === undefined) return true;
+  return updatedEpochSecs >= nowEpochSecs - days * 86_400;
+}
+
+/** The Routes tab's ordering vocabulary. */
+export type RouteSort = "date-newest" | "date-oldest" | "name-az";
+
+/** The sort choices, in display order. */
+export const ROUTE_SORTS: ReadonlyArray<{ value: RouteSort; label: string }> = [
+  { value: "date-newest", label: "Date (newest)" },
+  { value: "date-oldest", label: "Date (oldest)" },
+  { value: "name-az", label: "Name (A–Z)" },
+];
+
+/**
+ * The list in the chosen order (a copy — the caller's array is never mutated).  Name ordering is a
+ * plain case-insensitive code-unit comparison: `localeCompare` is banned in this pure module, and
+ * the route id is the deterministic tie-break in every ordering.
+ */
+export function sortRouteSummaries<
+  T extends Pick<RouteSummary, "id" | "name" | "updated_epoch_secs">,
+>(routes: ReadonlyArray<T>, sort: RouteSort): T[] {
+  const ordered = [...routes];
+  if (sort === "name-az") {
+    ordered.sort((a, b) => {
+      const left = a.name.toLowerCase();
+      const right = b.name.toLowerCase();
+      if (left < right) return -1;
+      if (left > right) return 1;
+      return a.id - b.id;
+    });
+    return ordered;
+  }
+  if (sort === "date-oldest") {
+    ordered.sort((a, b) => a.updated_epoch_secs - b.updated_epoch_secs || a.id - b.id);
+    return ordered;
+  }
+  ordered.sort((a, b) => b.updated_epoch_secs - a.updated_epoch_secs || b.id - a.id);
+  return ordered;
+}
+
+/* ---- Route build defaults: what a new route starts from and a dropped waypoint inherits ------- */
+
+/**
+ * The operator's route-build defaults — the values a new route is created with and every waypoint
+ * dropped or inserted in Route-Build mode inherits.  `speedKn` is the route's `planned_speed_kn`
+ * AND each new waypoint's `leg_speed_kn`; the two clearances and the turn radius are per-waypoint
+ * columns (`route_waypoints.xtd_port_nm`, `xtd_stbd_nm`, `turn_radius_nm`); `wpSymbol` is the
+ * route's `default_wp_symbol` and the new waypoint's own `symbol`.  (Named `RouteBuildDefaults` so
+ * it never collides with `RouteDefaults` — the readiness-gate shape above.)
+ */
+export interface RouteBuildDefaults {
+  readonly speedKn: number;
+  readonly xtdPortNm: number;
+  readonly xtdStbdNm: number;
+  readonly turnRadiusNm: number;
+  readonly wpSymbol: string;
+}
+
+/** The built-in defaults: 10 kn, 0.5 nm XTD each side, 0.1 nm turn radius, `wp_circle`. */
+export const DEFAULT_ROUTE_BUILD_DEFAULTS: RouteBuildDefaults = {
+  speedKn: 10,
+  xtdPortNm: 0.5,
+  xtdStbdNm: 0.5,
+  turnRadiusNm: 0.1,
+  wpSymbol: "wp_circle",
+};
+
+/** The editable text of the defaults form (a dialog owns strings, never numbers). */
+export interface RouteBuildDefaultsText {
+  speedKn: string;
+  xtdPortNm: string;
+  xtdStbdNm: string;
+  turnRadiusNm: string;
+  wpSymbol: string;
+}
+
+/** The form text for a stored defaults record. */
+export function routeBuildDefaultsText(defaults: RouteBuildDefaults): RouteBuildDefaultsText {
+  return {
+    speedKn: String(defaults.speedKn),
+    xtdPortNm: String(defaults.xtdPortNm),
+    xtdStbdNm: String(defaults.xtdStbdNm),
+    turnRadiusNm: String(defaults.turnRadiusNm),
+    wpSymbol: defaults.wpSymbol,
+  };
+}
+
+/** True when `symbol` names a waypoint glyph in the vocabulary. */
+function isWaypointSymbol(symbol: string): symbol is WaypointSymbol {
+  return (WAYPOINT_SYMBOLS as ReadonlyArray<string>).includes(symbol);
+}
+
+/**
+ * Parses the defaults form.  Every number is required and bounded (speed over 0 and at most
+ * 60 kn; the two XTDs and the turn radius 0..1000 nm) and the symbol must be one of
+ * `WAYPOINT_SYMBOLS`; the first refusal names the field.
+ */
+export function parseRouteBuildDefaults(text: RouteBuildDefaultsText): {
+  value: RouteBuildDefaults | null;
+  failure: string | null;
+} {
+  const numeric = (raw: string): number => {
+    const trimmed = raw.trim();
+    if (trimmed === "") return Number.NaN;
+    return Number.parseFloat(trimmed);
+  };
+  const speedKn = numeric(text.speedKn);
+  if (!Number.isFinite(speedKn) || speedKn <= 0 || speedKn > ROUTE_MAX_SPEED_KN) {
+    return {
+      value: null,
+      failure: `the default speed must be over 0 and at most ${ROUTE_MAX_SPEED_KN} kn`,
+    };
+  }
+  const xtdPortNm = numeric(text.xtdPortNm);
+  const xtdStbdNm = numeric(text.xtdStbdNm);
+  const turnRadiusNm = numeric(text.turnRadiusNm);
+  for (const [label, value] of [
+    ["XTD port", xtdPortNm],
+    ["XTD starboard", xtdStbdNm],
+    ["turn radius", turnRadiusNm],
+  ] as const) {
+    if (!Number.isFinite(value) || value < 0 || value > ROUTE_MAX_CLEARANCE_NM) {
+      return { value: null, failure: `the default ${label} must be 0..${ROUTE_MAX_CLEARANCE_NM} nm` };
+    }
+  }
+  if (!isWaypointSymbol(text.wpSymbol)) {
+    return { value: null, failure: "pick one of the listed waypoint symbols" };
+  }
+  return {
+    value: { speedKn, xtdPortNm, xtdStbdNm, turnRadiusNm, wpSymbol: text.wpSymbol },
+    failure: null,
+  };
+}
+
+/**
+ * The waypoint a new fix creates under the operator's defaults: `blankWaypoint` with the defaults
+ * stamped on — the leg's governing speed, both cross-track limits, the turn radius and the glyph.
+ */
+export function waypointFromBuildDefaults(
+  lat: number,
+  lon: number,
+  name: string,
+  defaults: RouteBuildDefaults,
+): RouteWaypointInput {
+  return {
+    ...blankWaypoint(lat, lon, name),
+    leg_speed_kn: defaults.speedKn,
+    turn_radius_nm: defaults.turnRadiusNm,
+    xtd_port_nm: defaults.xtdPortNm,
+    xtd_stbd_nm: defaults.xtdStbdNm,
+    symbol: defaults.wpSymbol,
   };
 }
 

@@ -577,7 +577,9 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--surface-card);
+  /* The drawer / menu canvas — a distinctly lighter surface than `--surface-card`, so the cards
+     inside it (`.route-tile`, `.waypoint-card`, `.ui-card` — all `#dee2e1`) visibly pop. */
+  background: var(--surface-drawer);
   border-left: 1px solid var(--border);
   visibility: hidden;
   transition:
@@ -799,6 +801,12 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-1);
+}
+
+/* The Routes & Voyages strip carries exactly three tabs, so it stays on ONE row — the base grid
+   is two columns, which would orphan `Voyages` on a second line. */
+.setup-drawer__tabs--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 /* The tab is a `Button` (Rule 7) wearing the drawer's submenu-tab face: the compound selector
@@ -1162,11 +1170,11 @@
 }
 
 .chart-hud__value--lat {
-  inline-size: 9ch;
+  inline-size: 11ch;
 }
 
 .chart-hud__value--lon {
-  inline-size: 10ch;
+  inline-size: 12ch;
 }
 
 .chart-hud__value--zoom {
@@ -1950,43 +1958,338 @@
   white-space: nowrap;
 }
 
-/* ---- Route Details waypoint card (`WaypointCard.tsx`): two compact input rows plus the leg
-   readout.  Layout only. ---- */
-.route-card {
+/* ---- Read-only waypoint card (`WaypointCard.tsx`, the Route Details mockup): the `WPT NN` pan
+   badge beside the name, a two-column Lat/Lon · Speed/Time band and the Cse/Dist footer.
+   Layout only — the badge is a primary `Button`, every figure is tabular. ---- */
+.waypoint-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-2);
-  background: var(--surface-sunken);
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-card);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
 }
 
-.route-card__row {
+/* The focused waypoint card (a click on the card or its `WPT NN` pan badge): the same heavy 2 px
+   accent rim the selected route tile carries; unfocused cards keep the default thin border. */
+.waypoint-card[data-focused="true"] {
+  border-width: 2px;
+  border-color: var(--accent);
+}
+
+.waypoint-card__top {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
 
-.route-card__seq {
+/* The `WPT NN` badge: the primary `Button` reshaped into a two-line square (the compound
+   selector outranks `.ui-btn--primary`'s own padding and alignment). */
+.ui-btn.waypoint-card__seq {
   flex: none;
-  width: 5ch;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  min-inline-size: 4.5ch;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  line-height: 1.1;
 }
 
-.route-card__speed {
-  flex: none;
-  width: 7ch;
+.waypoint-card__seq-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.04em;
 }
 
-.route-card__leg {
+.waypoint-card__seq-number {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.waypoint-card__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.waypoint-card__facts,
+.waypoint-card__bottom {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.waypoint-card__col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.waypoint-card__col--end {
+  text-align: right;
+}
+
+/* Every card fact is a fixed-figure readout: tabular digits in a truncating slot, in the primary
+   ink at medium weight so it stays crisp on the warm tan card — `Cse` / `Dist` step up to bold. */
+.waypoint-card__value {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.waypoint-card__bottom {
+  align-items: baseline;
+}
+
+.waypoint-card__course {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.waypoint-card__bottom > .waypoint-card__value {
+  text-align: right;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text);
+}
+
+/* The Route Defaults form (`RouteDefaultsFields.tsx`): two bounded pairs plus the symbol picker. */
+.route-defaults {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.route-defaults__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  align-items: start;
+}
+
+/* ---- The outer rounded section frame of the Routes / Route Details tabs: the card that WRAPS
+   the entity cards (`.route-tile` rows / `.waypoint-card`s).  It sits a shade lighter — on
+   `--surface-field` — than both the `--surface-card` entity cards it holds and the
+   `--surface-drawer` canvas behind it, so the two levels never blend.  The title card is NOT a
+   frame — it stays on --surface-card.  Layout only: one token, no raw colour. ---- */
+.ui-card.route-frame {
+  background: var(--surface-field);
+}
+
+/* ---- Route Details title card: `Route: <name>` wrapping beside a large hamburger, with a
+   compact vertical stat block.  Layout only. ---- */
+.route-title {
+  cursor: pointer;
+}
+
+.route-title__heading {
+  display: block;
+  overflow-wrap: anywhere;
+  line-height: var(--leading-body);
+}
+
+.route-title__label {
+  color: var(--text-dim);
+  font-weight: var(--weight-bold);
+}
+
+/* The hamburger: a borderless ghost icon (no filled box) tucked into the top-right corner — the
+   ghost `Button` supplies the subtle raised hover plate and the hit target, the glyph is the
+   largest type token so it reads at a glance without competing with the route name. */
+.route-title__menu .ui-btn {
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  padding: 0;
+  color: var(--text);
+  line-height: 1;
+}
+
+.route-title__menu-glyph {
+  font-size: var(--text-hero);
+  line-height: 1;
+}
+
+.route-title__stats {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--text-sm);
+}
+
+.route-title__stat {
+  display: flex;
+  gap: var(--space-1);
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.route-title__stat-label {
+  color: var(--text-dim);
+  font-weight: var(--weight-medium);
+}
+
+.route-title__stat-value {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
 /* A route / voyage row opens its property sheet on double-click. */
 .route-row {
   cursor: pointer;
+}
+
+/* ---- Route list tile (`RouteCard.tsx`): name, a two-column fact band and the link-style action
+   row.  Layout only — colour, radii and type come from the tokens. ---- */
+
+/* The date filter and the sort control sit side by side above the list (two equal columns), set
+   off from the Hide templates card above by more than the stack's own tight gap. */
+.route-toolbar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  align-items: start;
+  margin-block-start: var(--space-3);
+}
+
+.route-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2);
+  background: var(--surface-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+/* The active route is the one Route Details edits and the chart draws: an accent rim, nothing more. */
+.route-tile[data-active="true"] {
+  border-color: var(--accent);
+  /* The selected route stands out unmistakably: a heavy 2 px accent rim (the same weight the
+     focused waypoint card carries). */
+  border-width: 2px;
+}
+
+.route-tile__top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The name is the tile's title control: a ghost `Button` stripped of its shell so it reads as the
+   bold, truncating heading the card needs (the compound selector outranks `.ui-btn--ghost`). */
+.ui-btn.route-tile__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-btn.route-tile__name:hover:not([aria-disabled="true"]),
+.ui-btn.route-tile__name[aria-current="page"] {
+  background: transparent;
+  color: var(--accent-bright);
+}
+
+/* The template marker: a compact, high-contrast `T` chip in the tile's top-right corner.  It
+   wears the measured orange pair — white copy on `--segment-active-bg` is 4.56:1, and the chip
+   against the tile's `--surface-sunken` well is 4.11:1 (dark) / 4.06:1 (light), both above 3:1.
+   It is a marker, not a control: no hover state, `cursor: help` for the `title`. */
+.route-tile__badge {
+  flex: none;
+  min-inline-size: 1.6ch;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--segment-active-bg);
+  color: var(--segment-active-fg);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  line-height: 1.5;
+  text-align: center;
+  text-decoration: none;
+  cursor: help;
+}
+
+.route-tile__facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.route-tile__fact {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.route-tile__fact--end {
+  text-align: right;
+}
+
+/* Every card fact is a fixed-figure readout: tabular digits in a slot that truncates. */
+.route-tile__value {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.route-tile__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* The action row reads as links, not buttons: a ghost `Button` with no plate and underlined copy
+   on hover; a disabled action keeps its tooltip and never lights up. */
+.ui-btn.route-tile__action {
+  padding: 0 var(--space-1);
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent-bright);
+  font-size: var(--text-xs);
+  text-decoration: none;
+}
+
+.ui-btn.route-tile__action:hover:not([aria-disabled="true"]) {
+  background: transparent;
+  text-decoration: underline;
 }
 

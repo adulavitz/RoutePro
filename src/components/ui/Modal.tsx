@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "./Button";
 import { cx } from "./cx";
 
@@ -38,9 +46,54 @@ import { cx } from "./cx";
  * The focus handoff belongs to OPENING the dialog, never to re-rendering it: a
  * parent that passes a fresh `onClose` closure on every render must not have
  * focus stolen out of a field the operator is typing in.
+ *
+ * `draggable` turns the header bar into a drag handle, so a sheet that covers the thing the
+ * operator is consulting (the Waypoint Properties sheet over the chart) can be slid aside.  The
+ * offset is written as two CSS custom properties on the panel — never an inline `style` — the
+ * panel is clamped inside the viewport, the offset resets when the dialog opens and is re-clamped
+ * if the window resizes, and a pointer capture keeps the drag alive outside the header while
+ * `preventDefault` + `user-select: none` keep the header text from being selected.
  */
 
 export type ModalSize = "sm" | "md" | "lg";
+
+/** How close to the viewport edge a dragged dialog may come, in CSS pixels. */
+const MODAL_DRAG_MARGIN_PX = 8;
+
+/** The panel's geometry with the drag offset removed — what the clamp works against. */
+interface ModalDragGeometry {
+  readonly baseLeft: number;
+  readonly baseTop: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+interface ModalDrag extends ModalDragGeometry {
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+  readonly originX: number;
+  readonly originY: number;
+}
+
+/** Keeps a dragged panel inside the viewport, with the margin above. */
+function clampModalOffset(
+  geometry: ModalDragGeometry,
+  x: number,
+  y: number,
+): { x: number; y: number } {
+  const minX = Math.min(0, MODAL_DRAG_MARGIN_PX - geometry.baseLeft);
+  const maxX = Math.max(
+    minX,
+    window.innerWidth - MODAL_DRAG_MARGIN_PX - (geometry.baseLeft + geometry.width),
+  );
+  const minY = Math.min(0, MODAL_DRAG_MARGIN_PX - geometry.baseTop);
+  const maxY = Math.max(
+    minY,
+    window.innerHeight - MODAL_DRAG_MARGIN_PX - (geometry.baseTop + geometry.height),
+  );
+  return { x: Math.min(Math.max(x, minX), maxX), y: Math.min(Math.max(y, minY), maxY) };
+}
 
 export interface ModalProps {
   open: boolean;
@@ -58,6 +111,8 @@ export interface ModalProps {
    */
   inert?: boolean;
   closeLabel?: string;
+  /** Lets the operator drag the dialog aside by its header bar (clamped to the viewport). */
+  draggable?: boolean;
 }
 
 export function Modal({
@@ -70,9 +125,109 @@ export function Modal({
   dismissible = true,
   inert = false,
   closeLabel = "Close dialog",
+  draggable = false,
 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+
+  /* ---- draggable header (opt-in) ------------------------------------------------------------ */
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const offsetRef = useRef({ x: 0, y: 0 });
+  const dragRef = useRef<ModalDrag | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const applyOffset = useCallback((next: { x: number; y: number }) => {
+    offsetRef.current = next;
+    setDragOffset(next);
+  }, []);
+
+  // A dialog that opens (or re-opens) always lands centred: a previous drag never carries over.
+  useEffect(() => {
+    if (!open) return;
+    dragRef.current = null;
+    setDragging(false);
+    applyOffset({ x: 0, y: 0 });
+  }, [open, applyOffset]);
+
+  // The offset is published as two custom properties (never an inline `style`); the sheet's
+  // `.ui-modal--draggable` rule translates the panel by them.
+  useEffect(() => {
+    const panel = dialogRef.current;
+    if (!panel) return;
+    panel.style.setProperty("--ui-modal-drag-x", `${dragOffset.x}px`);
+    panel.style.setProperty("--ui-modal-drag-y", `${dragOffset.y}px`);
+  }, [dragOffset, open]);
+
+  // A window resize can leave a dragged dialog hanging off-screen: clamp the offset back inside.
+  useEffect(() => {
+    if (!open || !draggable) return undefined;
+    function handleResize(): void {
+      const panel = dialogRef.current;
+      if (!panel) return;
+      const rect = panel.getBoundingClientRect();
+      const current = offsetRef.current;
+      applyOffset(
+        clampModalOffset(
+          {
+            baseLeft: rect.left - current.x,
+            baseTop: rect.top - current.y,
+            width: rect.width,
+            height: rect.height,
+          },
+          current.x,
+          current.y,
+        ),
+      );
+    }
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [open, draggable, applyOffset]);
+
+  function onHeaderPointerDown(event: ReactPointerEvent<HTMLElement>): void {
+    if (!draggable || event.button !== 0) return;
+    const panel = dialogRef.current;
+    if (!panel) return;
+    // The close button is a control, not a handle: a press on it stays a click.
+    if ((event.target as HTMLElement).closest("button")) return;
+    const rect = panel.getBoundingClientRect();
+    const current = offsetRef.current;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: current.x,
+      originY: current.y,
+      baseLeft: rect.left - current.x,
+      baseTop: rect.top - current.y,
+      width: rect.width,
+      height: rect.height,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    // Stops the header text from being selected as the press turns into a drag.
+    event.preventDefault();
+    setDragging(true);
+  }
+
+  function onHeaderPointerMove(event: ReactPointerEvent<HTMLElement>): void {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    applyOffset(
+      clampModalOffset(
+        drag,
+        drag.originX + (event.clientX - drag.startX),
+        drag.originY + (event.clientY - drag.startY),
+      ),
+    );
+  }
+
+  function endHeaderDrag(event: ReactPointerEvent<HTMLElement>): void {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    setDragging(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
 
   /**
    * The close handler, read through a ref so the effect below never depends on its identity.
@@ -144,9 +299,16 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={cx("ui-modal", `ui-modal--${size}`)}
+        className={cx("ui-modal", `ui-modal--${size}`, draggable && "ui-modal--draggable")}
+        data-dragging={dragging ? "true" : undefined}
       >
-        <header className="ui-modal__header">
+        <header
+          className="ui-modal__header"
+          onPointerDown={draggable ? onHeaderPointerDown : undefined}
+          onPointerMove={draggable ? onHeaderPointerMove : undefined}
+          onPointerUp={draggable ? endHeaderDrag : undefined}
+          onPointerCancel={draggable ? endHeaderDrag : undefined}
+        >
           <div className="ui-modal__heading">
             <h2 className="ui-section-title" id={titleId}>
               {title}

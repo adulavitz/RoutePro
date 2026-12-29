@@ -45,7 +45,9 @@ import {
   chartStatusTelemetry,
   coverageNotice,
   formatLatitude,
+  formatLatitudeDdm,
   formatLongitude,
+  formatLongitudeDdm,
   formatNauticalMiles,
   formatScale,
   formatSoundingDepth,
@@ -175,10 +177,10 @@ if (TELEMETRY_PLACEHOLDER !== PLACEHOLDER) {
 const LAT_SAMPLES = [-90, -33.2908, -0.0001, 0, 5.1, 32.99999, 33.2908, 89.99999, 90];
 for (const value of LAT_SAMPLES) {
   const text = formatLatitude(value);
-  if (!/^\d{2}°\d{2}\.\d′[NS]$/.test(text)) {
-    fail(`formatLatitude(${value}) → "${text}" is not ` + "`DD°MM.M′N|S`");
+  if (!/^\d{2}°\d{2}\.\d{3}′[NS]$/.test(text)) {
+    fail(`formatLatitude(${value}) → "${text}" is not ` + "`DD°MM.MMM′N|S` (0.001′)");
   }
-  if (text.length !== 9) fail(`formatLatitude(${value}) → "${text}" is ${text.length} chars, not 9`);
+  if (text.length !== 11) fail(`formatLatitude(${value}) → "${text}" is ${text.length} chars, not 11`);
   if (text.slice(-1) !== (value < 0 ? "S" : "N")) {
     fail(`formatLatitude(${value}) → "${text}" has the wrong hemisphere`);
   }
@@ -186,21 +188,22 @@ for (const value of LAT_SAMPLES) {
 const LON_SAMPLES = [-180, -118.2704, -0.0001, 0, 5.1, 33.2908, 179.99999, 180];
 for (const value of LON_SAMPLES) {
   const text = formatLongitude(value);
-  if (!/^\d{3}°\d{2}\.\d′[EW]$/.test(text)) {
-    fail(`formatLongitude(${value}) → "${text}" is not ` + "`DDD°MM.M′E|W`");
+  if (!/^\d{3}°\d{2}\.\d{3}′[EW]$/.test(text)) {
+    fail(`formatLongitude(${value}) → "${text}" is not ` + "`DDD°MM.MMM′E|W` (0.001′)");
   }
-  if (text.length !== 10) {
-    fail(`formatLongitude(${value}) → "${text}" is ${text.length} chars, not 10`);
+  if (text.length !== 12) {
+    fail(`formatLongitude(${value}) → "${text}" is ${text.length} chars, not 12`);
   }
   if (text.slice(-1) !== (value < 0 ? "W" : "E")) {
     fail(`formatLongitude(${value}) → "${text}" has the wrong hemisphere`);
   }
 }
-if (formatLatitude(32.99999) !== "33°00.0′N") {
-  fail(`formatLatitude(32.99999) → "${formatLatitude(32.99999)}" must carry to 33°00.0′N`);
+// 0.001′ rounding carries into the next degree at 59.9995′.
+if (formatLatitude(32.9999999) !== "33°00.000′N") {
+  fail(`formatLatitude(32.9999999) → "${formatLatitude(32.9999999)}" must carry to 33°00.000′N`);
 }
-if (formatLongitude(179.99999) !== "180°00.0′E") {
-  fail(`formatLongitude(179.99999) → "${formatLongitude(179.99999)}" must carry to 180°00.0′E`);
+if (formatLongitude(179.9999999) !== "180°00.000′E") {
+  fail(`formatLongitude(179.9999999) → "${formatLongitude(179.9999999)}" must carry to 180°00.000′E`);
 }
 for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 90.1, -90.1]) {
   if (formatLatitude(bad) !== PLACEHOLDER) fail(`formatLatitude(${bad}) must answer the placeholder`);
@@ -208,6 +211,47 @@ for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINIT
 for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 180.1, -180.1]) {
   if (formatLongitude(bad) !== PLACEHOLDER) {
     fail(`formatLongitude(${bad}) must answer the placeholder`);
+  }
+}
+// The route card's compact DDM — the mockup's `29-07.600'N` / `090-13.010'W`, same 0.001′ rounding.
+for (const value of LAT_SAMPLES) {
+  const text = formatLatitudeDdm(value);
+  if (!/^\d{2}-\d{2}\.\d{3}'[NS]$/.test(text)) {
+    fail(`formatLatitudeDdm(${value}) → "${text}" is not ` + "`DD-MM.MMM'N|S`");
+  }
+  if (text.length !== 11) {
+    fail(`formatLatitudeDdm(${value}) → "${text}" is ${text.length} chars, not 11`);
+  }
+  if (text.slice(-1) !== (value < 0 ? "S" : "N")) {
+    fail(`formatLatitudeDdm(${value}) → "${text}" has the wrong hemisphere`);
+  }
+}
+for (const value of LON_SAMPLES) {
+  const text = formatLongitudeDdm(value);
+  if (!/^\d{3}-\d{2}\.\d{3}'[EW]$/.test(text)) {
+    fail(`formatLongitudeDdm(${value}) → "${text}" is not ` + "`DDD-MM.MMM'E|W`");
+  }
+  if (text.length !== 12) {
+    fail(`formatLongitudeDdm(${value}) → "${text}" is ${text.length} chars, not 12`);
+  }
+}
+if (formatLatitudeDdm(29 + 7.6 / 60) !== "29-07.600'N") {
+  fail(`formatLatitudeDdm(29°07.600') → "${formatLatitudeDdm(29 + 7.6 / 60)}" must be 29-07.600'N`);
+}
+if (formatLongitudeDdm(-(90 + 13.01 / 60)) !== "090-13.010'W") {
+  fail(
+    `formatLongitudeDdm(090°13.010'W) → "${formatLongitudeDdm(-(90 + 13.01 / 60))}" must be 090-13.010'W`,
+  );
+}
+if (formatLatitudeDdm(32.9999999) !== "33-00.000'N") {
+  fail(`formatLatitudeDdm(32.9999999) must carry to 33-00.000'N`);
+}
+for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 90.1]) {
+  if (formatLatitudeDdm(bad) !== PLACEHOLDER) fail(`formatLatitudeDdm(${bad}) must answer the placeholder`);
+}
+for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 180.1]) {
+  if (formatLongitudeDdm(bad) !== PLACEHOLDER) {
+    fail(`formatLongitudeDdm(${bad}) must answer the placeholder`);
   }
 }
 
@@ -727,6 +771,123 @@ for (const selector of [".setup-drawer__subtabs", SETUP_SUBTAB_SELECTED]) {
 if (/\[data-theme[^\]]*\]\s*\.ui-btn\.setup-drawer__subtab/.test(css)) {
   fail("the child sub-page tab must not branch on [data-theme] — the light theme remaps the same tokens");
 }
+/* The Routes & Voyages strip carries exactly three tabs, so it stays on ONE row: the base grid is
+   two columns and the `--three` modifier widens it to three (no orphaned `Voyages` on line two). */
+expectDecl(".setup-drawer__tabs", "grid-template-columns: repeat(2, minmax(0, 1fr));");
+expectDecl(".setup-drawer__tabs--three", "grid-template-columns: repeat(3, minmax(0, 1fr));");
+/* The route card (`RouteCard.tsx`): the name truncates instead of pushing the action row, and the
+   facts are fixed-figure readouts (tabular digits in a truncating slot — Rule 7 §7). */
+expectDecl(".ui-btn.route-tile__name", "text-overflow: ellipsis;");
+expectDecl(".ui-btn.route-tile__name", "overflow: hidden;");
+expectDecl(".route-tile__value", "font-variant-numeric: tabular-nums;");
+expectDecl(".route-tile__facts", "grid-template-columns: repeat(2, minmax(0, 1fr));");
+expectDecl(".route-toolbar", "grid-template-columns: repeat(2, minmax(0, 1fr));");
+/* The templates toolbar sits clear of the Hide-templates card (a --space-3 margin on top of the
+   stack's tight gap) and the action row carries no divider line. */
+expectDecl(".route-toolbar", "margin-block-start: var(--space-3);");
+const routeActionsBody = ruleBody(".route-tile__actions");
+if (routeActionsBody !== null && /border-top/.test(routeActionsBody)) {
+  fail(".route-tile__actions must not carry a top divider — the tile's gap separates the action row");
+}
+/* The template marker: the measured orange `--segment-active-*` pair only — white copy on the
+   fill ≥ 4.5:1 (the segmented-button block above), the `T` chip on the tile's sunken well ≥ 3:1,
+   never a raw colour literal and never dimmed (it carries a `title`). */
+expectDecl(".route-tile__badge", "background: var(--segment-active-bg);");
+expectDecl(".route-tile__badge", "color: var(--segment-active-fg);");
+const routeBadgeBody = ruleBody(".route-tile__badge");
+if (routeBadgeBody === null) {
+  fail("App.css is missing the .route-tile__badge rule (the template T marker)");
+} else {
+  if (/(#[0-9a-f]{3,8}\b|rgba?\()/i.test(routeBadgeBody)) {
+    fail(".route-tile__badge must read the --segment-active-* tokens only — no raw colour literal");
+  }
+  if (/opacity|filter:/.test(routeBadgeBody)) {
+    fail(".route-tile__badge carries a title tooltip and must stay opaque (no opacity/filter)");
+  }
+}
+for (const selector of [":root", "[data-theme=light]"]) {
+  const themeBlock = themeBlocks.get(selector);
+  if (!themeBlock) continue;
+  const badgeFill = themeBlock.get("--segment-active-bg");
+  const badgeWell = themeBlock.get("--surface-sunken");
+  if (!badgeFill || !badgeWell || !/^#[0-9a-f]{6}$/i.test(badgeFill)) continue;
+  const badgeSeparation = contrastRatio(badgeFill, badgeWell);
+  if (badgeSeparation < 3) {
+    fail(
+      `${selector}: the T template badge (--segment-active-bg) on --surface-sunken is ${badgeSeparation.toFixed(2)}:1 — must clear 3:1`,
+    );
+  }
+}
+/* The draggable dialog (`Modal` `draggable`): the offset is two custom properties translating the
+   panel (never an inline `style`), the header is the grab handle and nothing is text-selectable
+   while a drag is in flight. */
+for (const [selector, declaration] of [
+  [
+    ".ui-modal--draggable",
+    "transform: translate(var(--ui-modal-drag-x, 0px), var(--ui-modal-drag-y, 0px));",
+  ],
+  [".ui-modal--draggable .ui-modal__header", "cursor: grab;"],
+  [".ui-modal--draggable .ui-modal__header", "touch-action: none;"],
+  ['.ui-modal--draggable[data-dragging="true"]', "user-select: none;"],
+  ['.ui-modal--draggable[data-dragging="true"] .ui-modal__header', "cursor: grabbing;"],
+]) {
+  const body = uiRuleBody(selector);
+  if (body === null) {
+    fail(`ui.css is missing the draggable-modal rule ${selector}`);
+  } else if (!body.includes(declaration)) {
+    fail(`${selector} must declare ${declaration}`);
+  }
+}
+/* The read-only waypoint card: every figure is a fixed-figure readout (tabular digits in a
+   truncating slot) and the badge is the primary `Button` (accent fill + accent ink). */
+expectDecl(".waypoint-card__value", "font-variant-numeric: tabular-nums;");
+expectDecl(".waypoint-card__bottom", "grid-template-columns: repeat(2, minmax(0, 1fr));");
+expectDecl(".ui-btn.waypoint-card__seq", "flex-direction: column;");
+const waypointCardBody = ruleBody(".waypoint-card");
+if (waypointCardBody !== null && /(#[0-9a-f]{3,8}\b|rgba?\()/i.test(waypointCardBody)) {
+  fail(".waypoint-card must read tokens only — no raw colour literal");
+}
+/* Card typography contrast: the non-bold facts sit in the primary ink at medium weight on the
+   warm tan card, while `Cse` / `Dist` stay bold (700) and lead the eye. */
+expectDecl(".waypoint-card__value", "color: var(--text);");
+expectDecl(".waypoint-card__value", "font-weight: var(--weight-medium);");
+expectDecl(".waypoint-card__bottom > .waypoint-card__value", "font-weight: var(--weight-bold);");
+expectDecl(".waypoint-card__course", "font-weight: var(--weight-bold);");
+/* The Route Details title card: `Route:` wraps, the hamburger is a borderless ghost icon (no
+   filled box) at a real hit target, and the stat block is vertical with medium-weight values in
+   the primary ink. */
+expectDecl(".route-title__heading", "overflow-wrap: anywhere;");
+expectDecl(".route-title__menu .ui-btn", "min-inline-size: 32px;");
+expectDecl(".route-title__menu .ui-btn", "min-block-size: 32px;");
+expectDecl(".route-title__menu-glyph", "font-size: var(--text-hero);");
+expectDecl(".route-title__stats", "flex-direction: column;");
+expectDecl(".route-title__stat-value", "color: var(--text);");
+expectDecl(".route-title__stat-value", "font-weight: var(--weight-medium);");
+/* Card surfaces are `--surface-card` everywhere (Route Details cards and the Routes-tab tile) and
+   text fields sit on their own lighter `--surface-field`, so an input never blends into a card. */
+expectDecl(".waypoint-card", "background: var(--surface-card);");
+expectDecl(".route-tile", "background: var(--surface-card);");
+/* The active / focused 2 px accent rims: the selected route tile and the focused waypoint card. */
+expectDecl('.route-tile[data-active="true"]', "border-width: 2px;");
+expectDecl('.route-tile[data-active="true"]', "border-color: var(--accent);");
+expectDecl('.waypoint-card[data-focused="true"]', "border-width: 2px;");
+expectDecl('.waypoint-card[data-focused="true"]', "border-color: var(--accent);");
+/* The drawer / menu canvas is its own lighter surface so the #dee2e1 cards pop against it. */
+expectDecl(".context-drawer", "background: var(--surface-drawer);");
+/* The outer section frame (the `.ui-card` wrapping the Routes list / the Waypoints list) is lighter
+   than the `#dee2e1` entity cards it holds, so the frame and its cards never blend. */
+expectDecl(".ui-card.route-frame", "background: var(--surface-field);");
+for (const [selector, declaration] of [
+  [".ui-card", "background: var(--surface-card);"],
+  [".ui-input", "background: var(--surface-field);"],
+]) {
+  const body = uiRuleBody(selector);
+  if (body === null) fail(`ui.css is missing the ${selector} rule`);
+  else if (!body.includes(declaration)) fail(`${selector} must declare ${declaration}`);
+}
+if (!css.includes(".waypoint-card {")) {
+  fail("App.css is missing the .waypoint-card rules (the Route Details read-only waypoint card)");
+}
 for (const selector of [":root", "[data-theme=light]"]) {
   const themeBlock = themeBlocks.get(selector);
   if (!themeBlock) continue;
@@ -1095,6 +1256,9 @@ for (const slot of ["lat", "lon", "zoom", "scale"]) {
     fail(`.chart-hud__value--${slot} must reserve a fixed ch slot`);
   }
 }
+// The lat / lon slots track the 0.001′ DDM: `33°17.417′N` is 11 characters, `118°16.200′W` 12.
+expectDecl(".chart-hud__value--lat", "inline-size: 11ch;");
+expectDecl(".chart-hud__value--lon", "inline-size: 12ch;");
 expectDecl(".chart-hud__divider", "background: var(--chart-rim);");
 expectDecl(".chart-scale", "pointer-events: none;");
 expectDecl(".chart-scale", "inset-block-end: var(--space-3);");
@@ -1557,8 +1721,8 @@ for (const label of ["Routes", "Route Details", "Voyages"]) {
 }
 for (const needle of [
   'state.routesTab === "routes"',
-  "<SetupRoutesSection />",
-  "<SetupRouteDetailsSection />",
+  "<SetupRoutesSection",
+  "<SetupRouteDetailsSection",
   "<SetupVoyagesSection",
   "handleRoutesTabKeys",
   "routesTabButtonId",
@@ -1567,6 +1731,15 @@ for (const needle of [
   if (!setupDrawer.includes(needle)) {
     fail(`SetupDrawer.tsx must route the Routes & Voyages tabs to their sections (${needle})`);
   }
+}
+if (!setupDrawer.includes('className="setup-drawer__tabs setup-drawer__tabs--three"')) {
+  fail("SetupDrawer.tsx must mount the Routes & Voyages tab strip with the three-column modifier");
+}
+if (
+  !setupDrawer.includes("<SetupRoutesSection") ||
+  !setupDrawer.includes("onOpenRouteDetails")
+) {
+  fail("SetupDrawer.tsx must hand SetupRoutesSection the onOpenRouteDetails tab switch (card Edit)");
 }
 for (const needle of [
   'if (state.tab === "depths") {',
@@ -1585,7 +1758,7 @@ for (const needle of [
 for (const needle of [
   '} else if (activeModule.id === "charts") {',
   '} else if (activeModule.id === "routes-voyages") {',
-  "<SetupRoutesSection />",
+  "<SetupRoutesSection",
   '} else if (activeModule.id === "hydro-met") {',
   "body = <SetupTidesCurrentsSection {...tides} />;",
   '} else if (activeModule.id === "vessel-resources") {',

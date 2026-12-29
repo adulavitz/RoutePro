@@ -368,6 +368,8 @@ export interface SetupDrawerProps {
   chart: SetupChartArchive;
   /** The workspace shortcuts (Settings / Documentation / …) the retired header carried. */
   workspace: SetupWorkspaceActions;
+  /** Eases the chart onto a fix (the Route Details waypoint card's `WPT NN` badge). */
+  onFocusWaypoint: (latitude: number, longitude: number) => void;
 }
 
 export function SetupDrawer({
@@ -381,6 +383,7 @@ export function SetupDrawer({
   tides,
   chart,
   workspace,
+  onFocusWaypoint,
 }: SetupDrawerProps) {
   const [state, dispatch] = useReducer(setupReducer, INITIAL_SETUP_STATE);
   const dragRef = useRef<{ pointerId: number; startX: number; dragged: boolean } | null>(null);
@@ -673,9 +676,11 @@ export function SetupDrawer({
   } else if (activeModule.id === "routes-voyages") {
     const routesTabBody: ReactNode =
       state.routesTab === "routes" ? (
-        <SetupRoutesSection />
+        <SetupRoutesSection
+          onOpenRouteDetails={() => dispatch({ type: "SET_ROUTES_TAB", id: "route-details" })}
+        />
       ) : state.routesTab === "route-details" ? (
-        <SetupRouteDetailsSection />
+        <SetupRouteDetailsSection onFocusWaypoint={onFocusWaypoint} />
       ) : (
         <SetupVoyagesSection
           onOpenRoutes={() => dispatch({ type: "SET_ROUTES_TAB", id: "routes" })}
@@ -684,7 +689,7 @@ export function SetupDrawer({
     body = (
       <div className="ui-stack">
         <div
-          className="setup-drawer__tabs"
+          className="setup-drawer__tabs setup-drawer__tabs--three"
           role="tablist"
           aria-label="Routes & Voyages tabs"
           onKeyDown={handleRoutesTabKeys}

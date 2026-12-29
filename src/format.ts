@@ -99,6 +99,21 @@ export function formatEpochDate(epochSecs: number | null): string {
 }
 
 /**
+ * `27 December 2026` — the long local date the route cards print under "Last edited".  The
+ * day-month-year order is fixed (`en-GB`) so the card reads the same on every machine.
+ */
+export function formatEpochDateLong(epochSecs: number): string {
+  if (!epochSecs) return "—";
+  const date = new Date(epochSecs * 1000);
+  if (Number.isNaN(date.getTime())) return "—";
+  try {
+    return date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  } catch {
+    return "—";
+  }
+}
+
+/**
  * A `<input type="date">` value (`YYYY-MM-DD`) as i64 epoch seconds at UTC midnight, or `null`.
  *
  * The inverse of `formatEpochDate`, and the ONLY place a date string becomes a timestamp: Rule 3

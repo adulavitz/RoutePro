@@ -2,9 +2,10 @@
  * voyageOverlay.ts — the MapLibre adapter for the `routepro-voyage` source.
  *
  * The planned route is **task chrome**, outside the chart display plan: one namespaced GeoJSON
- * source (`VOYAGE_SOURCE_ID`) and three token-only layers (a haloed route line and a waypoint
- * disc), painted from the scheme palette the measurement overlay uses — no raw colour, no new
- * token.  `readAppliedDisplay` ignores the source through `isToolOverlaySourceId` (which covers
+ * source (`VOYAGE_SOURCE_ID`) and four token-only layers (a haloed route line, a waypoint disc
+ * and the waypoint label — `Wpt 02 - Bollinger QR` on a light-yellow pill), painted from the
+ * scheme palette the measurement overlay uses — no raw colour.  `readAppliedDisplay` ignores the
+ * source through `isToolOverlaySourceId` (which covers
  * `routepro-voyage` since V011/M1), so it can never look like display drift.
  *
  * The layer install probes `map.getStyle()`, NOT `map.isStyleLoaded()`: MapLibre reports the
@@ -23,19 +24,28 @@ import type {
 import { haloFor, type ChartPalette } from "./chartPalette";
 import { describeThrowable, logDebug, logWarn } from "./logging";
 import { VOYAGE_SOURCE_ID, voyageFeatureCollection } from "./voyage";
+import type { VoyageCalcMethod } from "./types";
 
 /** The voyage layers, bottom → top (the gate pins this list). */
 export const VOYAGE_LAYER_IDS = [
   "voyage-line-casing",
   "voyage-line",
+  "voyage-leg-label",
   "voyage-vertex",
+  "voyage-label",
 ] as const;
 
 export interface VoyageOverlayOptions {
   map: MapLibreMap;
   getPalette: () => ChartPalette;
   /** The draft waypoints in order (index IS the order — the feature builder takes seq_order). */
-  getWaypoints: () => ReadonlyArray<{ readonly lat: number; readonly lon: number }>;
+  getWaypoints: () => ReadonlyArray<{
+    readonly lat: number;
+    readonly lon: number;
+    readonly name?: string;
+  }>;
+  /** The active route's calculation method — the geometry the leg labels are measured in. */
+  getCalcMethod: () => VoyageCalcMethod;
 }
 
 export interface VoyageOverlay {
@@ -62,9 +72,10 @@ export function voyageLayers(palette: ChartPalette): LayerSpecification[] {
       source: VOYAGE_SOURCE_ID,
       filter: ["==", ["get", "kind"], "route"],
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": halo, "line-width": 6, "line-opacity": 0.85 },
+      paint: { "line-color": halo, "line-width": 8.5, "line-opacity": 0.85 },
     },
     {
+      // The active route is drawn boldly so it reads over the chart's own routeing and features.
       id: "voyage-line",
       type: "line",
       source: VOYAGE_SOURCE_ID,
@@ -72,9 +83,33 @@ export function voyageLayers(palette: ChartPalette): LayerSpecification[] {
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": palette.text,
-        "line-width": 2.2,
+        "line-width": 4.4,
         "line-opacity": 0.95,
         "line-dasharray": [3, 2],
+      },
+    },
+    {
+      // `Cse: 220` over `Dist: 2.323 nm` along each leg: placed on the line, rotated with it
+      // (`text-rotation-alignment: map`), chart ink with the matching halo so it stays legible over
+      // bathymetry and channels.
+      id: "voyage-leg-label",
+      type: "symbol",
+      source: VOYAGE_SOURCE_ID,
+      filter: ["==", ["get", "kind"], "leg"],
+      layout: {
+        "symbol-placement": "line",
+        "symbol-spacing": 320,
+        "text-field": ["get", "label"],
+        "text-size": 11,
+        "text-rotation-alignment": "map",
+        "text-pitch-alignment": "map",
+        "text-allow-overlap": true,
+        "text-ignore-placement": true,
+      },
+      paint: {
+        "text-color": palette.text,
+        "text-halo-color": halo,
+        "text-halo-width": 1.6,
       },
     },
     {
@@ -89,12 +124,34 @@ export function voyageLayers(palette: ChartPalette): LayerSpecification[] {
         "circle-stroke-width": 2,
       },
     },
+    {
+      // `Wpt 02 - Bollinger QR`: the feature's own `label` (built by `waypointLabel`), dark ink on
+      // a thick light-yellow halo — the label's pill — so it stands clear of navaids and chart
+      // text in every scheme.  Chrome roles, never dimmed (see CHROME_ROLES in chartPalette.ts).
+      id: "voyage-label",
+      type: "symbol",
+      source: VOYAGE_SOURCE_ID,
+      filter: ["==", ["get", "kind"], "waypoint"],
+      layout: {
+        "text-field": ["get", "label"],
+        "text-size": 11,
+        "text-anchor": "bottom",
+        "text-offset": [0, -0.9],
+        "text-allow-overlap": true,
+        "text-ignore-placement": true,
+      },
+      paint: {
+        "text-color": palette.wptLabelInk,
+        "text-halo-color": palette.wptLabel,
+        "text-halo-width": 2.6,
+      },
+    },
   ];
 }
 
 /** The voyage overlay controller: one instance per live map (created beside the map). */
 export function createVoyageOverlay(options: VoyageOverlayOptions): VoyageOverlay {
-  const { map, getPalette, getWaypoints } = options;
+  const { map, getPalette, getWaypoints, getCalcMethod } = options;
   /** True once a style.load has fired; addSource/addLayer are legal from then on. */
   let styleReady = false;
   /** Set when an install/data push was deferred so idle can retry it. */
@@ -151,11 +208,15 @@ export function createVoyageOverlay(options: VoyageOverlayOptions): VoyageOverla
       seq_order: index,
       lat: waypoint.lat,
       lon: waypoint.lon,
+      name: waypoint.name ?? "",
     }));
     dataPending = false;
     void source
       .setData(
-        voyageFeatureCollection(waypoints) as unknown as Parameters<GeoJSONSource["setData"]>[0],
+        voyageFeatureCollection(
+          waypoints,
+          getCalcMethod(),
+        ) as unknown as Parameters<GeoJSONSource["setData"]>[0],
       )
       .catch((err: unknown) => {
         logWarn(`[voyage] could not update the route overlay: ${describeThrowable(err)}`);

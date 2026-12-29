@@ -30,37 +30,72 @@ const SCALE_DPI = 96;
 const METRES_PER_INCH = 0.0254;
 
 /**
- * Degrees + decimal minutes + hemisphere in a fixed width — `33°17.4′N` (9) / `118°16.2′W` (10).
+ * Degrees + decimal minutes + hemisphere — `33°17.417′N` (11) / `118°16.200′W` (12), minutes to one
+ * thousandth of a minute (0.001′ ≈ 1.9 m).
  *
- * Rounding works on total tenths-of-minutes so a value like 32.9999 carries into the next degree
- * (`33°00.0′N`) instead of emitting an impossible `32°60.0′`.
+ * Rounding works on total thousandths-of-minutes so a value like 32.99999 carries into the next
+ * degree (`33°00.000′N`) instead of emitting an impossible `32°60.000′`.
  */
-function formatAngle(value: number, limit: number, positive: string, negative: string): string {
-  if (!Number.isFinite(value) || value < -limit || value > limit) return TELEMETRY_PLACEHOLDER;
-  const hemisphere = value < 0 ? negative : positive;
-  let tenths = Math.round(Math.abs(value) * 60 * 10);
-  const degrees = Math.floor(tenths / 600);
-  tenths -= degrees * 600;
-  const degreeDigits = limit > 90 ? 3 : 2;
-  const minutes = (tenths / 10).toFixed(1).padStart(4, "0");
-  return `${String(degrees).padStart(degreeDigits, "0")}°${minutes}′${hemisphere}`;
+interface DdmParts {
+  readonly degrees: number;
+  readonly minutes: string;
+  readonly hemisphere: string;
 }
 
-/** Cursor latitude → `DD°MM.M′N|S` (9 characters) or the placeholder. */
+function ddmParts(
+  value: number,
+  limit: number,
+  positive: string,
+  negative: string,
+): DdmParts | null {
+  if (!Number.isFinite(value) || value < -limit || value > limit) return null;
+  const hemisphere = value < 0 ? negative : positive;
+  let thousandths = Math.round(Math.abs(value) * 60 * 1000);
+  const degrees = Math.floor(thousandths / 60_000);
+  thousandths -= degrees * 60_000;
+  return { degrees, minutes: (thousandths / 1000).toFixed(3).padStart(6, "0"), hemisphere };
+}
+
+function formatAngle(value: number, limit: number, positive: string, negative: string): string {
+  const parts = ddmParts(value, limit, positive, negative);
+  if (!parts) return TELEMETRY_PLACEHOLDER;
+  const degreeDigits = limit > 90 ? 3 : 2;
+  return `${String(parts.degrees).padStart(degreeDigits, "0")}°${parts.minutes}′${parts.hemisphere}`;
+}
+
+/** Cursor latitude → `DD°MM.MMM′N|S` (11 characters) or the placeholder. */
 export function formatLatitude(degrees: number): string {
   return formatAngle(degrees, 90, "N", "S");
 }
 
-/** Cursor longitude → `DDD°MM.M′E|W` (10 characters) or the placeholder. */
+/** Cursor longitude → `DDD°MM.MMM′E|W` (12 characters) or the placeholder. */
 export function formatLongitude(degrees: number): string {
   return formatAngle(degrees, 180, "E", "W");
 }
 
 /**
- * The inverse of `formatAngle` for a typed coordinate: degrees + decimal minutes + hemisphere
- * (`33°17.4′N`, `33 17.4 N`, `33 17.4`), or plain signed decimal degrees (`-33.2917`).  A minute
- * value of 60 or more, a wrong-axis hemisphere, an out-of-range value or any other text answers
- * `NaN` — the caller refuses it rather than guessing a position.
+ * The route card's compact DDM — `29-07.600'N` (11 characters): the mockup's own notation
+ * (degrees, hyphen, minutes to one thousandth, apostrophe, hemisphere), with the same rounding
+ * `formatAngle` uses, so the two forms always round to the same fix.
+ */
+export function formatLatitudeDdm(degrees: number): string {
+  const parts = ddmParts(degrees, 90, "N", "S");
+  if (!parts) return TELEMETRY_PLACEHOLDER;
+  return `${String(parts.degrees).padStart(2, "0")}-${parts.minutes}'${parts.hemisphere}`;
+}
+
+/** The compact longitude — `090-13.010'W` (12 characters) — or the placeholder. */
+export function formatLongitudeDdm(degrees: number): string {
+  const parts = ddmParts(degrees, 180, "E", "W");
+  if (!parts) return TELEMETRY_PLACEHOLDER;
+  return `${String(parts.degrees).padStart(3, "0")}-${parts.minutes}'${parts.hemisphere}`;
+}
+
+/**
+ * The inverse of the DDM formatters for a typed coordinate: degrees + decimal minutes + hemisphere
+ * (`33-17.417'N`, `33°17.417′N`, `33 17.417 N`, `33 17.417`), or plain signed decimal degrees
+ * (`-33.2917`).  A minute value of 60 or more, a wrong-axis hemisphere, an out-of-range value or
+ * any other text answers `NaN` — the caller refuses it rather than guessing a position.
  */
 function parseAngle(text: string, limit: number, positive: string, negative: string): number {
   const raw = text.trim();
@@ -69,7 +104,7 @@ function parseAngle(text: string, limit: number, positive: string, negative: str
     const value = Number.parseFloat(raw);
     return Number.isFinite(value) && Math.abs(value) <= limit ? value : Number.NaN;
   }
-  const match = /^(\d{1,3})\s*[°º]?\s*(\d{1,2}(?:\.\d+)?)\s*['′]?\s*([A-Za-z])?$/.exec(raw);
+  const match = /^(\d{1,3})\s*[-°º]?\s*(\d{1,2}(?:\.\d+)?)\s*['′]?\s*([A-Za-z])?$/.exec(raw);
   if (!match) return Number.NaN;
   const degrees = Number.parseInt(match[1], 10);
   const minutes = Number.parseFloat(match[2]);
