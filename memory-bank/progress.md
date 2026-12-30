@@ -4095,3 +4095,116 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
       `git diff --check` 0.  `Cargo.toml` untouched/unstaged.
 - [ ] **Owed:** live `npm run tauri:dev` pass (menu entries, route fit, panel dismissal) and
       `npm run tauri build`; the three reserved actions are still not built.
+
+### Route Report & print preview — Phase 2 (2026-12-29)
+- [x] `src/routeReport.ts` (pure, in `check:display`'s sweep): `buildRouteReport` →
+      title/subtitle/meta/rows/totals/route notes/overview; variants `summary` (Portrait:
+      `Wpt No & Name | Lat/Lon | Cse/Dist | Spd/Leg Time`) and `detailed` (Landscape: + `XTD P /
+      XTD S | Turn Radius / Symbol | Accum Dist | BRM notes`); `Accum Dist` from `routeLegs`'
+      `cumulativeNm`; `formatRouteClearance` added to `src/route.ts` for XTD / turn radius.
+- [x] `routeOverviewGeometry` (pure): equirectangular fit into 640×360, north up, centred,
+      deterministic path; single/coincident fixes centred; invalid coordinates skipped.
+- [x] `RouteReportOverview.tsx` (`<svg role="img">`, `chartSnapshotUrl` seam, "not for
+      navigation" caption) and `RouteReportModal.tsx` (segmented variant selector, `Include Chart
+      Overview` toggle, the sheet as preview, `Print` → `window.print()`).
+- [x] Print sheet in `App.css`: `report-*` layout on the new `--print-*` tokens (declared once in
+      `:root`, docs mirror updated), two named `@page` sheets selected by `data-orientation`,
+      `break-inside: avoid` rows, tabular figures, reserved voyage-notes slot, `@media print` block.
+- [x] Menu: **Print Route Report** is a real action (opens the modal); **Export** / **Route Check**
+      remain placeholders (two, not three).
+- [x] Gate pins: `check:voyage` **941** (report rows, variants, accum dist, BRM cell, overview
+      geometry, modal + overview component wiring); `check:telemetry` (print tokens, contrast
+      floors, `@page`, `page:` mapping, print block, token-only); `check:display` purity sweep;
+      `check:menu` **757** (three new `.tsx` files in the banned-API walk).
+- [x] Gates: `cargo check --all-targets` 0 warnings, `cargo test --lib` **297**, `tsc` 0,
+      `npm run build` 0, `check:telemetry` OK, `check:view` 436, `check:tokens` **220/4**,
+      `check:settings` 7, `check:palette` / `check:catalog` / `check:symbols` OK, `git diff --check`
+      0.  `Cargo.toml` untouched/unstaged.
+- [ ] **Owed:** live `npm run tauri:dev` print pass (the `@media print` chain and the `@page`
+      sheets are unverified on paper) and `npm run tauri build`; no chart snapshot capture; the
+      voyage-notes slot is reserved only; Export / Route Check still placeholders.
+
+### Blank WebView2 print fixed — body-level portal clone (2026-12-29)
+- [x] Fault: `window.print()` printed a blank page in WebView2 (the sheet sat inside the modal's
+      fixed, scrolling panel and the print block used `body * { visibility: hidden }`).
+- [x] `RouteReportSheet.tsx` extracted as the one document component; `RouteReportModal` renders it
+      in the dialog (preview unchanged) **and** through `createPortal(…, document.body)` inside
+      `.report-print-portal` while open (hidden on screen).
+- [x] `App.css` print block rewritten: `html, body { height: auto; overflow: visible; }`,
+      `#root { display: none; }`, `.report-print-portal { display: block; position: static;
+      overflow: visible; }`; `@page report-portrait` / `report-landscape`, `break-before: page` and
+      `break-inside: avoid` kept; `body *` visibility trick and `.report-print-host` removed.
+- [x] Pins: `check:telemetry` (portal `display: none`, `#root` hide, portal show, no
+      `visibility: hidden` in the print block) and `check:voyage` **948** (sheet pins moved to
+      `RouteReportSheet.tsx`, `createPortal` / `report-print-portal` / `document.body` on the modal,
+      no second inline `report-sheet`).
+- [x] Gates: `tsc` 0, `npm run build` 0, `check:menu` **759**, `check:telemetry` OK,
+      `check:tokens` **220/4**, `git diff --check` 0.  `Cargo.toml` untouched/unstaged.
+- [ ] **Owed:** live `npm run tauri:dev` print pass (nothing was printed in this session) and
+      `npm run tauri build`.
+
+### Route Report polish pass (2026-12-29)
+- [x] Header: `"N waypoints · …"` subtitle dropped; vessel identity line (`useVessel` →
+      `vesselHeadline` → `model.vessel`), nothing printed when unset; `model.generated` is the
+      footer stamp; meta grid's duplicate `Generated` row removed.
+- [x] Running title: waypoint table `<thead>` opens with a title row (`scope="colgroup"`,
+      `colSpan`) repeated per printed page; column widths moved to `<colgroup><col>`.
+- [x] `@page` portrait `14mm 12mm 18mm` / landscape `12mm 10mm 16mm` + `@bottom-right`
+      `"Page " counter(page) " of " counter(pages)` margin box; "Headers and footers" helper note in
+      the modal.
+- [x] Footer: `<hr.report-foot__rule>` + `.report-foot__bar` — stamp left, `Generated by
+      <APP_INFO.displayName> ver. <APP_INFO.version>` centred, page indicator right.
+- [x] Degrees: `formatRouteCourseDegrees` (`168° T`); positions via `formatLatitude` /
+      `formatLongitude` (`29°07.600′N`).  **Accum Dist** added to Summary, right-aligned with
+      `tabular-nums` in both variants.
+- [x] Toggles row split into two equal halves (`Include Chart Overview` + `Alternate row shading`,
+      both default on) with `--print-zebra` zebra shading and `print-color-adjust: exact`.
+- [x] Overview guard: SVG `max-block-size: 84mm`, notes slot `72px` → the overview page fits one
+      sheet in both orientations.
+- [x] Gate pins: `check:voyage` **970**, `check:telemetry` (zebra token + contrast, 84 mm cap,
+      72 px slot, `col[data-col]` widths, accum alignment, running title, footer bar, `@page`
+      margins + `@bottom-right`, `print-color-adjust`); `check:menu` **759** unchanged.
+- [x] Gates: `tsc` 0, `npm run build` 0, `check:tokens` **221/4**, `check:display` 394,
+      `check:view` 436, `check:settings` 7, `check:palette` / `check:catalog` / `check:symbols` OK,
+      `git diff --check` 0.  `Cargo.toml` untouched/unstaged.
+- [ ] **Owed:** live `npm run tauri:dev` print pass (running-title repetition, one-sheet overview
+      fit, zebra tint) and `npm run tauri build`.
+
+### `VesselProvider` lifted to the app root (Route Report crash, 2026-12-29)
+- [x] Fault: `useVessel must be called inside <VesselProvider>` on opening Print Route Report — the
+      provider was mounted only around the `vessel-resources` module body in `SetupDrawer`.
+- [x] `<VesselProvider>` now mounts once in `src/App.tsx` (inside `VrmEblProvider`, around
+      `RouteProvider` / `VoyageProvider`); the drawer wrapper + import removed.
+- [x] `useVessel` throw message → `src/App.tsx`; `vessel.tsx` / `SetupDrawer` / `SetupVesselSection`
+      comments updated to the root mount.
+- [x] `check:telemetry` pins: drawer must NOT mount `<VesselProvider>`; `App.tsx` must import and
+      wrap it beside the other providers.
+- [x] Gates: `tsc` 0, `npm run build` 0, `check:voyage` **970**, `check:menu` **759**,
+      `check:telemetry` OK, `check:tokens` **221/4**, `git diff --check` 0.  `Cargo.toml`
+      untouched/unstaged.
+- [ ] **Owed:** live `npm run tauri:dev` pass and `npm run tauri build`.
+
+### Noted for later (not touched in the vessel-provider fix)
+- [ ] **`read_chart_glyphs` asks for `Open Sans Regular,Arial Unicode MS Regular`** —
+      `src/voyageOverlay.ts` layers `voyage-leg-label` / `voyage-label` set no `text-font`, so
+      MapLibre requests its default stack while `src-tauri/src/chart_glyphs.rs` serves
+      `Noto Sans Regular` only (`CHART_FONT_STACK`), which logs a glyph failure and leaves the
+      label without glyphs.  Follow-up: add `"text-font": [CHART_FONT_STACK]` to both layouts
+      (every text layer in `chartStyle.ts` / `chartMltStyle.ts` already pins it).
+
+### Product renamed to RoutePro + Phase 2 code-review fixes (2026-12-29)
+- [x] `src-tauri/tauri.conf.json`: `productName` → `RoutePro`, main window `title` → `RoutePro`;
+      `index.html` `<title>` → `RoutePro` (print-dialog header/footer).  `APP_INFO.displayName` is
+      now `RoutePro` → report footer `Generated by RoutePro ver. 0.1.0`.
+- [x] Kept: identifier `com.adula.tauri-master-template`, log stem `tauri-master-template.log`,
+      `package.json` npm name, template-level docs.  `src-tauri/Cargo.toml` untouched (Tauri v2
+      uses cargo's binary unless `mainBinaryName` is set).
+- [x] `diagnostics.md`: "named after the product" → "the application's log stem".
+- [x] Review fixes: compound running-title selector (specificity) + compound pin;
+      `-webkit-print-color-adjust: exact` beside the unprefixed property (both pinned); dead
+      `routeReport.ts` exports dropped; module header doc corrected; overview caption conditional.
+- [x] Gates: `cargo check --all-targets` 0 warnings, `cargo test --lib` **297**, `tsc` 0,
+      `npm run build` 0, `check:voyage` **970**, `check:menu` **759**, `check:telemetry` OK,
+      `check:tokens` **221/4**, `check:display` 394, `check:view` 436, `check:settings` 7,
+      `check:palette` / `check:catalog` / `check:symbols` OK, `git diff --check` 0.
+- [ ] **Owed:** `npm run tauri:dev` and `npm run tauri build`.

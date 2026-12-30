@@ -225,6 +225,17 @@
      Day, Dusk and Night alike. */
   --chart-wpt-label: #ffe98a;
   --chart-wpt-label-ink: #14110a;
+  /* --- Print (the Route Report sheet) ----------------------------------- */
+  /* Paper and ink are absolute, not themed: a report prints black on white in Day, Dusk and Night
+     alike, so these four are declared once here and never remapped in the light block.  The sheet
+     reads them on screen too, so the print preview is the paper (WYSIWYG). */
+  --print-paper: #ffffff;
+  --print-ink: #000000;
+  --print-ink-dim: #3f3f3f;
+  --print-rule: #8c8c8c;
+  /* Zebra shading for alternate table rows ("Alternate row shading"): a tint light enough to keep
+     the black figures at full contrast and to cost little toner. */
+  --print-zebra: #f0f0f0;
 }
 
 

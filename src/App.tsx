@@ -20,6 +20,7 @@ import { applyTheme, loadTheme } from "./theme";
 import { VrmEblProvider } from "./vrmEblProvider";
 import { RouteProvider } from "./routeProvider";
 import { VoyageProvider } from "./voyageProvider";
+import { VesselProvider } from "./vessel";
 import { DEFAULT_SETTINGS, type AppSettings, type DepthUnit, type DistanceUnit, type SpeedUnit, type Theme, type UnitPlaceholderSettings } from "./types";
 
 /** Event Rust broadcasts after a successful save (see src-tauri/src/lib.rs). */
@@ -471,6 +472,10 @@ function Dashboard() {
   return (
     <ErrorBoundary label="Dashboard">
       <VrmEblProvider maxCount={settings.vrm_ebl_max_count}>
+        {/* The vessel record is read once here, at the root, so every surface can name the vessel —
+            the Route Report header reads it through `useVessel()`, which only resolves inside this
+            provider. */}
+        <VesselProvider>
         <RouteProvider>
         {/* RouteProvider must stay OUTER: VoyageProvider calls useRoute() to sync the active route
             to the selected voyage through the dirty-draft guard. */}
@@ -538,6 +543,7 @@ function Dashboard() {
         </AppContextMenu>
         </VoyageProvider>
         </RouteProvider>
+        </VesselProvider>
       </VrmEblProvider>
     </ErrorBoundary>
   );

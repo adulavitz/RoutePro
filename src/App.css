@@ -2293,3 +2293,447 @@
   text-decoration: underline;
 }
 
+/* ---- Route Report print preview (`RouteReportModal`) — the sheet and its paper chrome.  Layout
+   only: every colour is a `--print-*` token (paper and ink are absolute, never themed), so the
+   preview IS the paper in any UI theme, and `tabular-nums` keeps the column figures steady from
+   page to page. ---- */
+/* The printed document's mount: `RouteReportModal` portals the same sheet to the end of `<body>`
+   while the dialog is open, so the print path is a plain document outside `#root`.  On screen it
+   is not rendered at all — the dialog holds the WYSIWYG preview — and `@media print` below swaps
+   the two. */
+.report-print-portal {
+  display: none;
+}
+
+.report-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* The two toggles share one row in equal halves; the framed list supplies the surface and the
+   hairline moves to the seam between them. */
+.report-controls__row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.report-controls__row > .ui-toggle-row + .ui-toggle-row {
+  border-top: 0;
+  border-inline-start: 1px solid var(--border-subtle);
+}
+
+.report-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-5);
+  color: var(--print-ink);
+  background: var(--print-paper);
+  border: 1px solid var(--print-rule);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+}
+
+.report-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.report-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.report-head__title {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+}
+
+.report-head__vessel {
+  margin: 0;
+  color: var(--print-ink-dim);
+}
+
+.report-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding-block-start: var(--space-2);
+  border-top: 1px solid var(--print-rule);
+}
+
+.report-meta__row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.report-meta__label {
+  color: var(--print-ink-dim);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.report-meta__value {
+  margin: 0;
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The overview page: the fitted vector track (a captured chart image, when one exists, sits
+   behind it) and the reserved voyage-notes slot below it. */
+.report-overview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.report-overview__svg {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  /* Caps the fitted track so the overview page (hero + overview + notes) always fits ONE sheet in
+     both orientations: a full-width 16:9 box would be ~156 mm tall on A4 landscape. */
+  max-block-size: 84mm;
+  aspect-ratio: 16 / 9;
+  background: var(--print-paper);
+  border: 1px solid var(--print-rule);
+}
+
+.report-overview__frame {
+  fill: none;
+  stroke: var(--print-rule);
+  stroke-width: 1;
+}
+
+.report-overview__track {
+  fill: none;
+  stroke: var(--print-ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.report-overview__point circle {
+  fill: var(--print-paper);
+  stroke: var(--print-ink);
+  stroke-width: 2;
+}
+
+.report-overview__label {
+  fill: var(--print-ink);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+.report-overview__caption,
+.report-overview__empty {
+  margin: 0;
+  color: var(--print-ink-dim);
+  font-size: var(--text-xs);
+}
+
+/* The reserved slot is a fixed block, so wiring the voyage notes later cannot re-paginate the
+   waypoint table. */
+.report-notes-slot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-block-size: 72px;
+  padding: var(--space-3);
+  border: 1px dashed var(--print-rule);
+  border-radius: var(--radius-sm);
+}
+
+.report-notes-slot__title {
+  margin: 0;
+  color: var(--print-ink-dim);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.report-notes-slot__hint {
+  margin: 0;
+  color: var(--print-ink-dim);
+  font-size: var(--text-xs);
+}
+
+/* The waypoint table: fixed layout so the two variants keep their columns, one heavy rule under
+   the header, figures in tabular numerals. */
+.report-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-table th,
+.report-table td {
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+  vertical-align: top;
+  border-bottom: 1px solid var(--print-rule);
+}
+
+.report-table th {
+  border-bottom: 2px solid var(--print-ink);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+/* Column widths come from the `<colgroup>` — `table-layout: fixed` reads the FIRST row, and that
+   row is the running title (one spanning cell), so the widths must be declared on `<col>`. */
+.report-table--summary col[data-col="waypoint"] {
+  width: 20%;
+}
+
+.report-table--summary col[data-col="position"] {
+  width: 24%;
+}
+
+.report-table--summary col[data-col="course"] {
+  width: 22%;
+}
+
+.report-table--summary col[data-col="speed"] {
+  width: 22%;
+}
+
+.report-table--summary col[data-col="accum"] {
+  width: 12%;
+}
+
+.report-table--detailed col[data-col="waypoint"] {
+  width: 14%;
+}
+
+.report-table--detailed col[data-col="position"] {
+  width: 14%;
+}
+
+.report-table--detailed col[data-col="course"] {
+  width: 13%;
+}
+
+.report-table--detailed col[data-col="speed"] {
+  width: 13%;
+}
+
+.report-table--detailed col[data-col="xtd"] {
+  width: 12%;
+}
+
+.report-table--detailed col[data-col="turn"] {
+  width: 14%;
+}
+
+.report-table--detailed col[data-col="accum"] {
+  width: 11%;
+}
+
+.report-table--detailed col[data-col="notes"] {
+  width: 9%;
+}
+
+/* Accumulated distance reads down the right edge: right-aligned, three decimals, tabular figures. */
+.report-table th[data-col="accum"],
+.report-table td[data-col="accum"] {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The running title row (repeated by the print engine on every page) — sentence case, light rule
+   (the column header row below already closes with the heavy one).  The compound selector is
+   required: `.report-table th` (0,1,1) outranks a bare `.report-table__running-title` (0,1,0), so
+   the row would otherwise print uppercase in the small header size with the 2 px ink rule. */
+.report-table th.report-table__running-title {
+  border-bottom: 1px solid var(--print-rule);
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+  letter-spacing: normal;
+  text-align: start;
+  text-transform: none;
+}
+
+/* "Alternate row shading": a tint on the even rows — subtle enough to keep the black figures at
+   full contrast (see `--print-zebra`). */
+.report-sheet[data-alt-rows="true"] .report-row:nth-child(even) {
+  background: var(--print-zebra);
+}
+
+.report-row {
+  break-inside: avoid;
+}
+
+.report-cell__seq {
+  display: block;
+  font-weight: var(--weight-bold);
+}
+
+.report-cell__name,
+.report-cell__lines {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.report-cell__line {
+  display: block;
+  white-space: nowrap;
+}
+
+.report-row__empty {
+  color: var(--print-ink-dim);
+  text-align: center;
+}
+
+.report-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-top: 2px solid var(--print-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.report-foot__totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: baseline;
+  font-weight: var(--weight-semibold);
+}
+
+.report-foot__fact {
+  white-space: nowrap;
+}
+
+.report-foot__notes {
+  margin: 0;
+  color: var(--print-ink-dim);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+/* The rule above the footer bar. */
+.report-foot__rule {
+  inline-size: 100%;
+  block-size: 0;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--print-rule);
+}
+
+/* Left: the date/time stamp · centre: the generated-by line (`APP_INFO` product + version).  The
+   right slot is the page indicator, which the `@page` margin boxes print where supported. */
+.report-foot__bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: var(--space-2);
+  align-items: baseline;
+  color: var(--print-ink-dim);
+  font-size: var(--text-xs);
+}
+
+.report-foot__stamp {
+  text-align: start;
+  white-space: nowrap;
+}
+
+.report-foot__generated {
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* ---- The two printed sheets (CSS Paged Media): `data-orientation` on the sheet picks the named
+   page, so Summary prints portrait and Detailed prints landscape from the same markup.  Margins
+   are tuned for the sheet: a 14/12 mm frame and an 18 mm foot (the `@bottom-right` page indicator
+   lives in that margin — engines that do not implement `@page` margin boxes simply drop it). ---- */
+@page report-portrait {
+  size: A4 portrait;
+  margin: 14mm 12mm 18mm;
+
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    color: var(--print-ink-dim);
+    font-size: 8pt;
+  }
+}
+
+@page report-landscape {
+  size: A4 landscape;
+  margin: 12mm 10mm 16mm;
+
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    color: var(--print-ink-dim);
+    font-size: 8pt;
+  }
+}
+
+.report-sheet[data-orientation="portrait"] {
+  page: report-portrait;
+}
+
+.report-sheet[data-orientation="landscape"] {
+  page: report-landscape;
+}
+
+/* ---- Print: the document is the body-level `.report-print-portal` clone and nothing else.
+   WebView2 printed a blank page for the in-dialog copy — a fixed, scrolling modal panel is not a
+   printable document — so the app (`#root`, which holds the whole UI and the dialog) is hidden
+   outright and the portal is displayed as a plain static block in normal flow.  The overview page
+   starts its own sheet; a waypoint row never splits across a page. ---- */
+@media print {
+  html,
+  body {
+    height: auto;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    background: var(--print-paper);
+  }
+
+  #root {
+    display: none;
+  }
+
+  .report-print-portal {
+    display: block;
+    position: static;
+    overflow: visible;
+  }
+
+  .report-print-portal .report-sheet {
+    gap: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    /* The zebra shading and the paper ground are backgrounds: print them as painted.  The
+       prefixed twin stays for WebView2 builds whose Chromium predates the unprefixed property. */
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .report-page + .report-page {
+    break-before: page;
+  }
+
+  .report-overview,
+  .report-notes-slot,
+  .report-head,
+  .report-foot {
+    break-inside: avoid;
+  }
+}

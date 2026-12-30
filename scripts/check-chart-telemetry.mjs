@@ -902,6 +902,130 @@ for (const selector of [":root", "[data-theme=light]"]) {
   }
 }
 
+/* The Route Report print sheet (V017): paper and ink are absolute print tokens declared ONCE in
+   `:root` (never remapped in the light block — a report prints black on white in every theme), the
+   two named `@page` sheets are selected by `data-orientation`, the table figures are tabular, a
+   waypoint row never splits across a page, and the print block hides everything but the sheet. */
+const printRoot = themeBlocks.get(":root");
+const printLight = themeBlocks.get("[data-theme=light]");
+for (const token of [
+  "--print-paper",
+  "--print-ink",
+  "--print-ink-dim",
+  "--print-rule",
+  "--print-zebra",
+]) {
+  if (!printRoot?.has(token)) fail(`theme.css :root must declare the print token ${token}`);
+  if (printLight?.has(token)) {
+    fail(`theme.css [data-theme=light] must not remap ${token} — paper and ink are absolute`);
+  }
+}
+if (printRoot) {
+  const paper = printRoot.get("--print-paper") ?? "";
+  const inkRatio = contrastRatio(printRoot.get("--print-ink") ?? "", paper);
+  if (inkRatio < 15) {
+    fail(`the print ink on paper is ${inkRatio.toFixed(2)}:1 — the report sheet prints crisp black on white`);
+  }
+  const dimRatio = contrastRatio(printRoot.get("--print-ink-dim") ?? "", paper);
+  if (dimRatio < 7) {
+    fail(`the dim print ink on paper is ${dimRatio.toFixed(2)}:1 — the secondary print tier must stay readable`);
+  }
+  const zebraRatio = contrastRatio(printRoot.get("--print-ink") ?? "", printRoot.get("--print-zebra") ?? "");
+  if (zebraRatio < 15) {
+    fail(`the print ink on the zebra shading is ${zebraRatio.toFixed(2)}:1 — the shaded rows stay crisp`);
+  }
+}
+expectDecl(".report-sheet", "background: var(--print-paper);");
+expectDecl(".report-sheet", "color: var(--print-ink);");
+expectDecl(".report-table", "table-layout: fixed;");
+expectDecl(".report-table", "font-variant-numeric: tabular-nums;");
+expectDecl(".report-row", "break-inside: avoid;");
+/* The overview page is sized to fit ONE sheet in both orientations (a full-width 16:9 box would be
+   ~156 mm tall on A4 landscape and push the first waypoint rows onto page 2). */
+expectDecl(".report-overview__svg", "max-block-size: 84mm;");
+expectDecl(".report-notes-slot", "min-block-size: 72px;");
+/* Column widths live on the `<colgroup>`: `table-layout: fixed` reads the first row, which is the
+   running title (one spanning cell). */
+expectDecl('.report-table--summary col[data-col="waypoint"]', "width: 20%;");
+expectDecl('.report-table--summary col[data-col="accum"]', "width: 12%;");
+expectDecl('.report-table td[data-col="accum"]', "text-align: end;");
+/* The compound selector is load-bearing: `.report-table th` (0,1,1) outranks a bare class
+   (0,1,0), so the running title must be pinned WITH its element or the row prints as an uppercase
+   column header with the 2 px rule. */
+expectDecl(".report-table th.report-table__running-title", "text-transform: none;");
+expectDecl(
+  '.report-sheet[data-alt-rows="true"] .report-row:nth-child(even)',
+  "background: var(--print-zebra);",
+);
+expectDecl(".report-head__vessel", "color: var(--print-ink-dim);");
+expectDecl(".report-foot__rule", "border-top: 1px solid var(--print-rule);");
+expectDecl(".report-foot__bar", "grid-template-columns: 1fr auto 1fr;");
+expectDecl("@page report-portrait", "size: A4 portrait;");
+expectDecl("@page report-portrait", "margin: 14mm 12mm 18mm;");
+expectDecl("@page report-landscape", "size: A4 landscape;");
+expectDecl("@page report-landscape", "margin: 12mm 10mm 16mm;");
+for (const needle of ["@bottom-right", "counter(page)", "counter(pages)"]) {
+  if (!css.includes(needle)) {
+    fail(`App.css: the @page margin boxes must carry the page indicator (missing ${needle})`);
+  }
+}
+expectDecl('.report-sheet[data-orientation="portrait"]', "page: report-portrait;");
+expectDecl('.report-sheet[data-orientation="landscape"]', "page: report-landscape;");
+for (const selector of [
+  ".report-sheet",
+  '.report-sheet[data-orientation="portrait"]',
+  ".report-table",
+  ".report-table th",
+  ".report-foot",
+  ".report-foot__bar",
+  ".report-foot__rule",
+  ".report-head__vessel",
+  ".report-table th.report-table__running-title",
+  ".report-overview__svg",
+  ".report-overview__track",
+  ".report-notes-slot",
+  '.report-table--summary col[data-col="waypoint"]',
+  '.report-sheet[data-alt-rows="true"] .report-row:nth-child(even)',
+]) {
+  const body = ruleBody(selector);
+  if (body === null) fail(`App.css is missing the ${selector} rule`);
+  else if (/(#[0-9a-f]{3,8}\b|rgba?\()/i.test(body)) {
+    fail(`${selector} must read the --print-* tokens only — no raw colour literal (Rule 7)`);
+  }
+}
+for (const needle of [
+  "@media print",
+  ".report-page + .report-page",
+  "break-before: page;",
+  ".report-print-portal",
+  "print-color-adjust: exact;",
+  "-webkit-print-color-adjust: exact;",
+]) {
+  if (!css.includes(needle)) fail(`App.css must carry the report print block (missing ${needle})`);
+}
+/* The print path is the body-level portal clone, not the dialog: on screen the portal is not
+   rendered, and under `@media print` the app (`#root`) is hidden with `display` — WebView2 printed
+   a blank page for the old `body * { visibility: hidden }` trick over a fixed modal panel. */
+expectDecl(".report-print-portal", "display: none;");
+const printCss = css.slice(css.indexOf("@media print"));
+for (const needle of [
+  "#root {",
+  "display: none;",
+  ".report-print-portal {",
+  "display: block;",
+  "position: static;",
+  "overflow: visible;",
+]) {
+  if (!printCss.includes(needle)) {
+    fail(`App.css: the print block must print the portal clone only (missing ${needle})`);
+  }
+}
+if (/visibility:\s*hidden;/.test(printCss)) {
+  fail(
+    "App.css: the print block must hide the app with display (WebView2 printed blank for the visibility trick)",
+  );
+}
+
 /* Segmented multi-choice buttons (Rule 7 §8): the selected segment is a high-contrast ORANGE tile
    with white copy — deliberately neither `--accent` (toggle switches / primary buttons) nor the
    teal `--tab-active-bg` (the submenu tab).  The gate measures the two pairs the standard promises
@@ -2263,8 +2387,10 @@ for (const [field, value] of [
 
 // The Vessel & Resources module is a two-view strip (`Vessel` | `Units`, the same tab pattern as
 // the Charts tabs) and the `Vessel` view is `SetupVesselSection` — the vessel record (SQLite
-// V003 + V010), edited through the `VesselProvider` the drawer mounts around the module.  The view
-// opens on three sub-pages (Identity & Compliance, Dimensions & Clearance, Propulsion &
+// V003 + V010).  `VesselProvider` is mounted once at the application root (`App.tsx`, beside
+// `RouteProvider` / `VoyageProvider`) so every surface — the vessel editor and the Route Report
+// header — resolves `useVessel()`; the drawer no longer wraps the module in its own provider.  The
+// view opens on three sub-pages (Identity & Compliance, Dimensions & Clearance, Propulsion &
 // Hydrostatics) selected by a top row of navigation buttons wearing the same teal
 // `--tab-active-bg` / `--tab-active-fg` `setup-drawer__tab` face as the Charts tabs, with every
 // field a 1/3–2/3 `.setup-drawer__field` row.
@@ -2275,7 +2401,6 @@ for (const needle of [
   "handleResourceKeys",
   "resourceButtonId",
   "RESOURCE_PANEL_ID",
-  "<VesselProvider>",
   "<SetupVesselSection />",
   '{state.resourceTab === "units" ? (',
 ]) {
@@ -2283,6 +2408,22 @@ for (const needle of [
     fail(
       `SetupDrawer.tsx must provide the Vessel & Resources view strip (Vessel | Units) and mount SetupVesselSection (${needle})`,
     );
+  }
+}
+if (setupDrawer.includes("<VesselProvider>")) {
+  fail(
+    "SetupDrawer.tsx must not mount its own VesselProvider — it is mounted once at the application root (App.tsx), where the Route Report header's useVessel() resolves",
+  );
+}
+for (const needle of [
+  'import { VesselProvider } from "./vessel";',
+  "<VesselProvider>",
+  "</VesselProvider>",
+  "<RouteProvider>",
+  "<VoyageProvider>",
+]) {
+  if (!read(APP_TSX).includes(needle)) {
+    fail(`App.tsx must mount the VesselProvider beside RouteProvider / VoyageProvider (${needle})`);
   }
 }
 if (!setupDrawer.includes("RESOURCE_TABS.length") || setupDrawer.includes('id: "vessel"')) {
@@ -3830,6 +3971,9 @@ console.log(
     "actions-first Catalog & Overlays with chart properties behind the info disclosure; " +
     "compact toggle rows (info popovers, no inline descriptions); " +
     "global tooltip rule (tooltip surfaces never dimmed — token plate/ink, opacity: 1, filter: none; disabled dimming scoped to the control label; disabled reasons keep aria-disabled + title); " +
+    "route report print sheet (--print-* tokens in :root only incl. zebra, named @page portrait/landscape " +
+    "with @bottom-right page indicator, break-inside: avoid rows, tabular figures, right-aligned Accum Dist, " +
+    "84 mm overview cap + 72 px notes slot, print hides all but the portal clone); " +
     '"Ready." / mode / Theme readouts retired.',
 );
 

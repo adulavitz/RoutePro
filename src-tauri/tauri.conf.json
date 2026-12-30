@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "tauri-master-template",
+  "productName": "RoutePro",
   "version": "0.1.0",
   "identifier": "com.adula.tauri-master-template",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Tauri Master Template",
+        "title": "RoutePro",
         "width": 900,
         "height": 700,
         "minWidth": 720,

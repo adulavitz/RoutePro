@@ -175,6 +175,12 @@
      scheme-independent. */
   --chart-wpt-label: #ffe98a;
   --chart-wpt-label-ink: #14110a;
+  /* Print (the Route Report sheet): paper and ink are absolute, declared once and never remapped. */
+  --print-paper: #ffffff;
+  --print-ink: #000000;
+  --print-ink-dim: #3f3f3f;
+  --print-rule: #8c8c8c;
+  --print-zebra: #f0f0f0;
 }
 
 /* ============================================================================

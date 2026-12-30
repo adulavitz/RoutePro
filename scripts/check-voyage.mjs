@@ -77,6 +77,8 @@ import {
   WAYPOINT_SYMBOLS,
   blankWaypoint,
   formatRouteCourseCard,
+  formatRouteClearance,
+  formatRouteCourseDegrees,
   formatRouteDistanceCard,
   formatRouteDistanceShort,
   formatRouteLegTime,
@@ -101,7 +103,15 @@ import {
   waypointsEqual,
   validateRouteDraft,
 } from "../src/route.ts";
-import { formatEpochDateLong } from "../src/format.ts";
+import { formatEpochDateLong, formatFullEpochSecs } from "../src/format.ts";
+import {
+  ROUTE_OVERVIEW_HEIGHT,
+  ROUTE_OVERVIEW_WIDTH,
+  ROUTE_REPORT_VARIANTS,
+  buildRouteReport,
+  routeOverviewGeometry,
+  routeReportSpec,
+} from "../src/routeReport.ts";
 import { VRM_EBL_SOURCE_ID, isToolOverlaySourceId } from "../src/vrmEbl.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -2156,8 +2166,8 @@ for (const needle of [
   );
 }
 check(
-  (routeDetailsTs.match(/reason: "Not built yet/g) ?? []).length === 3,
-  "the three reserved menu entries (Print Route Report, Export, Route Check) each state they are not built yet",
+  (routeDetailsTs.match(/reason: "Not built yet/g) ?? []).length === 2,
+  "the two still-reserved menu entries (Export, Route Check) each state they are not built yet",
 );
 check(
   routeDetailsTs.includes('aria-disabled="true"'),
@@ -2185,6 +2195,252 @@ for (const needle of [
   );
 }
 
+/* ------------------------------------------- 11 — Route Report & print preview (V017) -- */
+
+// The clearance formatter the detailed sheet's XTD / turn-radius cells read.
+check(formatRouteClearance(0.5) === "0.50 NM", "formatRouteClearance prints two decimals in nm");
+check(
+  formatRouteClearance(null) === "\u2014" &&
+    formatRouteClearance(-1) === "\u2014" &&
+    formatRouteClearance(Number.NaN) === "\u2014",
+  "formatRouteClearance answers the placeholder for an unstated or impossible clearance",
+);
+
+const reportRoute = { ...gateRoute, id: 9, name: "Passage", notes: "Keep clear of the bank" };
+const reportWaypoints = [
+  blankWaypoint(29 + 7.6 / 60, -(90 + 13.01 / 60), "Start"),
+  {
+    ...blankWaypoint(30, -90, "Mid"),
+    leg_speed_kn: 8,
+    xtd_port_nm: 0.5,
+    xtd_stbd_nm: 0.75,
+    turn_radius_nm: 0.1,
+    stop_kind: "pilot",
+    hold_hours: 12,
+    notes: "Report to VTS",
+    symbol: "wp_diamond",
+  },
+  blankWaypoint(31, -89.5, "End"),
+];
+const summaryReport = buildRouteReport({
+  route: reportRoute,
+  waypoints: reportWaypoints,
+  variant: "summary",
+  generatedEpochSecs: 1_800_000_000,
+});
+const detailedReport = buildRouteReport({
+  route: reportRoute,
+  waypoints: reportWaypoints,
+  variant: "detailed",
+  vessel: "MV Example \u00b7 1234567",
+  generatedEpochSecs: 1_800_000_000,
+});
+check(
+  formatRouteCourseDegrees(167.6) === "168\u00b0 T" &&
+    formatRouteCourseDegrees(0) === "000\u00b0 T" &&
+    formatRouteCourseDegrees(null) === "\u2014",
+  "formatRouteCourseDegrees prints the whole-degree course with its degree sign, else the placeholder",
+);
+check(
+  summaryReport.orientation === "portrait" &&
+    summaryReport.columns.map((column) => column.label).join("|") ===
+      "Wpt No & Name|Lat/Lon|Cse/Dist|Spd/Leg Time|Accum Dist",
+  "the summary report is portrait: the four waypoint pairs plus the right-hand Accum Dist",
+);
+check(
+  detailedReport.orientation === "landscape" &&
+    detailedReport.columns.map((column) => column.label).join("|") ===
+      "Wpt No & Name|Lat/Lon|Cse/Dist|Spd/Leg Time|XTD P / XTD S|Turn Radius / Symbol|Accum Dist|BRM notes",
+  "the detailed report is landscape — the four pairs plus XTD, turn radius / symbol, accum dist and the BRM notes",
+);
+check(
+  ROUTE_REPORT_VARIANTS.map((entry) => entry.label).join(" / ") ===
+    "Summary (Portrait) / Detailed (Landscape)",
+  "the variant table prints the two labels the print preview offers",
+);
+check(
+  routeReportSpec("detailed").orientation === "landscape" &&
+    routeReportSpec("summary").columns.length === 5,
+  "routeReportSpec answers the variant's own orientation and columns",
+);
+check(
+  summaryReport.rows.length === 3 &&
+    summaryReport.rows[0].seqLabel === "01" &&
+    summaryReport.rows[2].seqLabel === "03",
+  "one printed row per waypoint, numbered 01..",
+);
+check(
+  summaryReport.rows[0].latitude === "29\u00b007.600\u2032N" &&
+    summaryReport.rows[0].longitude === "090\u00b013.010\u2032W",
+  "the position cell prints the degree-signed DDM (\u00b0 and \u2032), not the compact hyphen form",
+);
+check(
+  /^\d{3}\u00b0 T$/.test(summaryReport.rows[1].course) &&
+    summaryReport.rows[1].course.endsWith("\u00b0 T"),
+  "the course cell carries the degree sign (\u00b0 T)",
+);
+check(
+  summaryReport.rows[0].course === "\u2014" &&
+    summaryReport.rows[0].distance === "\u2014" &&
+    summaryReport.rows[0].speed === "\u2014" &&
+    summaryReport.rows[0].legTime === "\u2014" &&
+    summaryReport.rows[0].accumDistance === "\u2014",
+  "the first waypoint has no incoming leg, so its leg cells print the placeholder",
+);
+check(summaryReport.rows[1].speed === "8.0 Kts", "a leg speed override prints on the row it governs");
+check(
+  detailedReport.rows[1].xtdPort === "0.50 NM" &&
+    detailedReport.rows[1].xtdStbd === "0.75 NM" &&
+    detailedReport.rows[1].turnRadius === "0.10 NM",
+  "the detailed row prints the XTD pair and the turn radius to two decimals",
+);
+check(
+  detailedReport.rows[1].symbol === "\u25c6 wp_diamond" &&
+    detailedReport.rows[0].symbol === "\u25cf wp_circle",
+  "the symbol cell prints the waypoint's own symbol, else the route default",
+);
+check(
+  detailedReport.rows[1].brmNotes === "Pilot \u00b7 hold 12 h \u00b7 Report to VTS" &&
+    detailedReport.rows[0].brmNotes === "\u2014",
+  "the BRM cell joins stop, hold and notes — and prints the placeholder when nothing is recorded",
+);
+check(
+  detailedReport.rows[2].accumDistance === detailedReport.totals.distance &&
+    summaryReport.rows[2].accumDistance === summaryReport.totals.distance,
+  "the last row's accum dist is the route's total distance (routeLegs' own cumulative sum, never a second sum)",
+);
+check(
+  detailedReport.title === "Route Report \u2014 Passage" &&
+    detailedReport.vessel === "MV Example \u00b7 1234567" &&
+    summaryReport.vessel === "",
+  "the header names the route and shows the vessel identity line — nothing invented when unset",
+);
+check(
+  detailedReport.meta.some((field) => field.label === "Total Dist") &&
+    !detailedReport.meta.some((field) => field.label === "Generated") &&
+    detailedReport.generated === formatFullEpochSecs(1_800_000_000) &&
+    detailedReport.routeNotes === "Keep clear of the bank",
+  "the route facts stay in the meta grid; the date/time stamp lives on the footer model",
+);
+
+// The overview geometry: deterministic vector maths, no chart capture needed.
+const overview = routeOverviewGeometry(reportWaypoints);
+check(
+  overview.points.length === 3 && overview.track.startsWith("M ") && overview.track.includes(" L "),
+  "the overview plots one point per waypoint and joins them with a path",
+);
+check(
+  overview.points.every(
+    (point) =>
+      point.x >= 0 &&
+      point.x <= ROUTE_OVERVIEW_WIDTH &&
+      point.y >= 0 &&
+      point.y <= ROUTE_OVERVIEW_HEIGHT,
+  ),
+  "every plotted point stays inside the overview box",
+);
+check(
+  JSON.stringify(overview) === JSON.stringify(routeOverviewGeometry(reportWaypoints)),
+  "the overview geometry is deterministic for the same waypoints",
+);
+const emptyOverview = routeOverviewGeometry([]);
+check(
+  emptyOverview.points.length === 0 && emptyOverview.track === "" && emptyOverview.bounds === null,
+  "an empty route has no geometry (the overview prints its honest empty line)",
+);
+const singleOverview = routeOverviewGeometry([blankWaypoint(30, -90, "Only")]);
+check(
+  singleOverview.points.length === 1 &&
+    singleOverview.track === "" &&
+    singleOverview.points[0].x === ROUTE_OVERVIEW_WIDTH / 2 &&
+    singleOverview.points[0].y === ROUTE_OVERVIEW_HEIGHT / 2,
+  "a single fix lands dead centre with no track",
+);
+const northUp = routeOverviewGeometry([blankWaypoint(30, -90, "S"), blankWaypoint(31, -90, "N")]);
+check(northUp.points[1].y < northUp.points[0].y, "north is up: the northern waypoint plots higher");
+const eastRight = routeOverviewGeometry([blankWaypoint(30, -90, "W"), blankWaypoint(30, -89, "E")]);
+check(eastRight.points[1].x > eastRight.points[0].x, "east is right: the eastern waypoint plots further right");
+
+// The print preview modal and the two document components.
+const reportModalTs = read("src/components/RouteReportModal.tsx");
+for (const needle of [
+  "useRoute()",
+  "useVessel()",
+  "vesselHeadline(vessel.vessel)",
+  "buildRouteReport(",
+  "RouteReportSheet",
+  "createPortal",
+  "report-print-portal",
+  "document.body",
+  "RadioGroup",
+  'variant="segment"',
+  "Report variant",
+  "Include Chart Overview",
+  "Alternate row shading",
+  "alternateRows",
+  "report-controls__row",
+  "Headers and",
+  "window.print()",
+]) {
+  check(reportModalTs.includes(needle), `RouteReportModal.tsx must provide ${needle}`);
+}
+check(
+  !reportModalTs.includes('className="report-sheet"'),
+  "the modal renders the shared RouteReportSheet — no second inline copy of the sheet",
+);
+check(
+  !reportModalTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(reportModalTs),
+  "RouteReportModal performs no data access of its own",
+);
+const reportSheetTs = read("src/components/RouteReportSheet.tsx");
+for (const needle of [
+  "RouteReportOverview",
+  "data-orientation={model.orientation}",
+  "data-alt-rows={alternateRows ? \"true\" : undefined}",
+  "report-head__vessel",
+  "model.vessel",
+  "<colgroup>",
+  "report-table__running-title",
+  "scope=\"colgroup\"",
+  "colSpan={model.columns.length}",
+  "report-notes-slot",
+  "report-table report-table--",
+  "cellContent(",
+  "report-foot__rule",
+  "report-foot__bar",
+  "report-foot__stamp",
+  "report-foot__generated",
+  "APP_INFO.displayName",
+  "APP_INFO.version",
+  "{model.generated}",
+]) {
+  check(reportSheetTs.includes(needle), `RouteReportSheet.tsx must provide ${needle}`);
+}
+check(
+  !reportSheetTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(reportSheetTs),
+  "RouteReportSheet performs no data access of its own",
+);
+const reportOverviewTs = read("src/components/RouteReportOverview.tsx");
+for (const needle of [
+  "<svg",
+  'role="img"',
+  "routeOverviewGeometry",
+  "chartSnapshotUrl",
+  "report-overview__track",
+  "report-overview__caption",
+  "not for",
+]) {
+  check(reportOverviewTs.includes(needle), `RouteReportOverview.tsx must provide ${needle}`);
+}
+check(
+  routeDetailsTs.includes("<RouteReportModal") && routeDetailsTs.includes("setReportOpen(true)"),
+  "Route Details opens the print preview from the menu's Print Route Report",
+);
+check(
+  !routeDetailsTs.includes('label: "Print Route Report"'),
+  "Print Route Report is a real menu action now — it must not stay in the reserved placeholder list",
+);
+
 if (problems.length > 0) {
   console.error("Voyage gate FAILED:");
   for (const problem of problems) console.error(`  • ${problem}`);
@@ -2195,8 +2451,8 @@ console.log(
   `Voyage gate OK — ${checks} checks: leg maths agree with chartMeasure, no NaN crosses the ` +
     `boundary, validation + V011–V016 schema + command registrations pinned, the shared fingerprint ` +
     `golden vector holds on both sides (v1 legacy + v2 stop seam), reverse-route / stale-scan / ` +
-    `DDM-coordinate behaviour pinned, Route-Build gestures wired, routepro-voyage excluded from ` +
-    `the display plan.`,
+    `DDM-coordinate behaviour pinned, Route-Build gestures wired, Route Report rows / overview ` +
+    `geometry and the print preview pinned, routepro-voyage excluded from the display plan.`,
 );
 
 

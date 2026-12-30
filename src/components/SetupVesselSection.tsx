@@ -54,10 +54,11 @@ import { Button, Input, Textarea, Toast } from "./ui";
  * in place.  Because the draft outlives the view, there is a way to abandon it: **Discard** drops
  * it back to the stored record without saving anything.
  *
- * **Data access.**  The record, the draft and the save arrive through `useVessel()`; `SetupDrawer`
- * mounts the `VesselProvider` around this module (the same way `SettingsWindow` wraps its vessel
- * route), so this section issues no IPC itself and performs no file or database access
- * (Rules 1/2/11).  Leaving the whole `Vessel & Resources` module still unmounts the provider.
+ * **Data access.**  The record, the draft and the save arrive through `useVessel()`; the
+ * `VesselProvider` is mounted at the dashboard root (`src/App.tsx`, beside `RouteProvider` and
+ * `VoyageProvider`, so the Route Report header names the same vessel), and this section issues no
+ * IPC itself and performs no file or database access (Rules 1/2/11).  Leaving the
+ * `Vessel & Resources` module keeps the draft — the provider outlives the module.
  */
 
 /** The pages of the Vessel view, in tab order. */

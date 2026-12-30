@@ -9,7 +9,6 @@ import {
 
 import { withScheme, type ChartDisplay, type ColorScheme } from "../chartPalette";
 import type { ChartPreset } from "../chartPreset";
-import { VesselProvider } from "../vessel";
 import { ContextDrawer, type DrawerWidth } from "./ContextDrawer";
 import { SetupChartFeaturesSection } from "./SetupChartFeaturesSection";
 import { SetupChartsSection, type SetupChartArchive } from "./SetupChartsSection";
@@ -78,7 +77,9 @@ import { Button } from "./ui";
  *   • `Vessel & Resources` — a two-view strip (`Vessel` | `Units`, the same tab pattern): `Vessel`
  *     is `SetupVesselSection`, the vessel record (SQLite V003 + V010) organised into three
  *     sub-pages — Identity & Compliance, Dimensions & Clearance, Propulsion & Hydrostatics — edited
- *     through the `VesselProvider` mounted around this module; `Units` is `SetupUnitsSection`, the
+ *     through `useVessel()` — the `VesselProvider` is mounted once at the application root
+ *     (`src/App.tsx`), so the Route Report header can name the same vessel; `Units` is
+ *     `SetupUnitsSection`, the
  *     single place units are set (the four active chart units first, then the eleven
  *     saved-for-future-readouts preferences).
  *   • `Help & Support` — `SetupWorkspaceSection`: Settings, Vessel settings, Support, About and the
@@ -740,52 +741,48 @@ export function SetupDrawer({
     body = <SetupTidesCurrentsSection {...tides} />;
   } else if (activeModule.id === "vessel-resources") {
     body = (
-      // The provider wraps the whole module so a save here updates every other surface showing
-      // the vessel (`vessel:changed`), and the record is read when the module opens.
-      <VesselProvider>
-        <div className="ui-stack">
-          <div
-            className="setup-drawer__tabs"
-            role="tablist"
-            aria-label="Vessel & Resources views"
-            onKeyDown={handleResourceKeys}
-          >
-            {RESOURCE_TABS.map((entry) => {
-              const selected = state.resourceTab === entry.id;
-              return (
-                <Button
-                  key={entry.id}
-                  id={resourceButtonId(entry.id)}
-                  role="tab"
-                  variant="ghost"
-                  size="sm"
-                  block
-                  aria-selected={selected}
-                  aria-controls={RESOURCE_PANEL_ID}
-                  tabIndex={selected ? 0 : -1}
-                  className="setup-drawer__tab"
-                  data-setup-resource={entry.id}
-                  onClick={() => dispatch({ type: "SET_RESOURCE_TAB", id: entry.id })}
-                >
-                  {entry.label}
-                </Button>
-              );
-            })}
-          </div>
-          <div
-            id={RESOURCE_PANEL_ID}
-            className="setup-drawer__panel"
-            role="tabpanel"
-            aria-labelledby={resourceButtonId(state.resourceTab)}
-          >
-            {state.resourceTab === "units" ? (
-              <SetupUnitsSection {...units} />
-            ) : (
-              <SetupVesselSection />
-            )}
-          </div>
+      <div className="ui-stack">
+        <div
+          className="setup-drawer__tabs"
+          role="tablist"
+          aria-label="Vessel & Resources views"
+          onKeyDown={handleResourceKeys}
+        >
+          {RESOURCE_TABS.map((entry) => {
+            const selected = state.resourceTab === entry.id;
+            return (
+              <Button
+                key={entry.id}
+                id={resourceButtonId(entry.id)}
+                role="tab"
+                variant="ghost"
+                size="sm"
+                block
+                aria-selected={selected}
+                aria-controls={RESOURCE_PANEL_ID}
+                tabIndex={selected ? 0 : -1}
+                className="setup-drawer__tab"
+                data-setup-resource={entry.id}
+                onClick={() => dispatch({ type: "SET_RESOURCE_TAB", id: entry.id })}
+              >
+                {entry.label}
+              </Button>
+            );
+          })}
         </div>
-      </VesselProvider>
+        <div
+          id={RESOURCE_PANEL_ID}
+          className="setup-drawer__panel"
+          role="tabpanel"
+          aria-labelledby={resourceButtonId(state.resourceTab)}
+        >
+          {state.resourceTab === "units" ? (
+            <SetupUnitsSection {...units} />
+          ) : (
+            <SetupVesselSection />
+          )}
+        </div>
+      </div>
     );
   } else if (activeModule.id === "help-support") {
     body = <SetupWorkspaceSection {...workspace} />;

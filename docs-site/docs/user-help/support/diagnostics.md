@@ -18,7 +18,7 @@ screen is still recoverable.
 | macOS | `~/Library/Logs/<bundle identifier>` |
 | Linux | `~/.local/share/<bundle identifier>/logs` |
 
-The file is named after the product (for example `tauri-master-template.log`). When
+The file name is the application's log stem (for example `tauri-master-template.log`). When
 it grows past its size limit it rotates and **one** previous file is kept, so a
 crash that landed early in the previous session is still on disk.
 

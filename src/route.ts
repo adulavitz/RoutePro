@@ -368,11 +368,26 @@ export function formatRouteDistanceCard(distanceNm: number | null): string {
   return `${distanceNm.toFixed(3)} NM`;
 }
 
+/** `0.50 NM` — an XTD / turn-radius clearance to two decimals, or the placeholder when unstated. */
+export function formatRouteClearance(distanceNm: number | null): string {
+  if (distanceNm === null || !Number.isFinite(distanceNm) || distanceNm < 0) {
+    return TELEMETRY_PLACEHOLDER;
+  }
+  return `${distanceNm.toFixed(2)} NM`;
+}
+
 /** `051 T` — the waypoint card's whole-degree true course (`000 T` .. `359 T`), or the placeholder. */
 export function formatRouteCourseCard(courseDeg: number | null): string {
   if (courseDeg === null || !Number.isFinite(courseDeg)) return TELEMETRY_PLACEHOLDER;
   const whole = ((Math.round(courseDeg) % 360) + 360) % 360;
   return `${String(whole).padStart(3, "0")} T`;
+}
+
+/** `168° T` — the report's whole-degree true course WITH the degree sign, or the placeholder. */
+export function formatRouteCourseDegrees(courseDeg: number | null): string {
+  if (courseDeg === null || !Number.isFinite(courseDeg)) return TELEMETRY_PLACEHOLDER;
+  const whole = ((Math.round(courseDeg) % 360) + 360) % 360;
+  return `${String(whole).padStart(3, "0")}° T`;
 }
 
 /** `0 h 37 m` — the waypoint card's elapsed time: hours always printed, minutes to two places. */

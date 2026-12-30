@@ -8,8 +8,11 @@
  *
  * Two things it adds on top of the two IPC calls:
  *
- *  • **One load per subtree.** `VesselProvider` reads the record once on mount and re-reads when it
- *    is told to, so a consumer that only displays never issues a call of its own.
+ *  • **One load per window root.** `VesselProvider` reads the record once on mount and re-reads
+ *    when it is told to, so a consumer that only displays — the Route Report header, the Settings
+ *    vessel pane — never issues a call of its own.  Each webview mounts one at its own root:
+ *    `src/App.tsx` for the dashboard (beside `RouteProvider` / `VoyageProvider`) and
+ *    `src/SettingsWindow.tsx` for the Settings window.
  *  • **A save anywhere reaches everywhere.** `save_vessel_info` broadcasts `vessel:changed` from
  *    Rust and the provider folds that payload in, so a splash in one window cannot keep showing a
  *    vessel name another window has just changed.
@@ -239,7 +242,7 @@ export function useVessel(): VesselContextValue {
   const value = useContext(VesselContext);
   if (!value) {
     throw new Error(
-      "useVessel must be called inside <VesselProvider> (see src/components/SetupDrawer.tsx).",
+      "useVessel must be called inside <VesselProvider> (mounted at each window's root: src/App.tsx, src/SettingsWindow.tsx).",
     );
   }
   return value;

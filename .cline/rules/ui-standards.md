@@ -27,6 +27,11 @@ when it looks right.
   `chart-catalog__installed` scan cue — bold accent text for an installed chart, a plain-text fact,
   not a `Badge`) and
   `chart-conversion__*` (the ENC conversion dialog's rolling monospace log well),
+  `report-*` (the Route Report print preview: the sheet, its pages, the waypoint table, the fitted
+  track overview, the reserved voyage-notes slot and the `.report-print-portal` body-level print
+  clone — paper and ink are the `--print-*` tokens, declared once in `:root`, never remapped; the
+  `@page` named sheets and the `@media print` block that hides `#root` and shows the portal live in
+  the same section of `App.css`),
   and — for the opt-in surfaces in §4d —
   `app-shell__*`, `nav-rail__*`, `context-drawer__*` (incl. the `--left` / `--overlay` / width
   variants), `context-grip*`, `setup-drawer__*`, `avatar__*`). Those classes
