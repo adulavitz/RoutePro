@@ -26,12 +26,16 @@ mod db;
 mod diagnostics;
 mod docs_window;
 mod file_ops;
+mod google_earth;
 mod local_host;
 mod pdf_classify;
 mod qr;
 mod report;
 mod report_api;
 mod route;
+mod route_export;
+mod route_export_gpx;
+mod route_export_kml;
 mod settings;
 mod settings_window;
 mod units;
@@ -367,6 +371,22 @@ pub fn run() {
             // shared-route fork), and the measured open/archived voyage count a route is used by.
             route::route_create_with_waypoints,
             route::route_voyage_usage,
+            // Route export (src/route_export.rs): the CSV the route export dialog writes.  The
+            // cells, the quoting, the byte-order mark and the file itself are all composed and
+            // written by Rust; the operator picks the destination in the native save dialog.
+            route_export::export_route_csv,
+            // The GPX 1.1 export (src/route_export_gpx.rs): `<wpt>` placemarks plus one ordered
+            // `<rte>`, on the same save-dialog / suggested-name / writer plumbing the CSV uses.
+            route_export_gpx::export_route_gpx,
+            // The KML 2.2 export (src/route_export_kml.rs): a Waypoints folder of pins plus a Route
+            // folder with the tessellated track — the export dialog offers to open it in Google
+            // Earth when that is installed, and never launches it on its own.
+            route_export_kml::export_route_kml,
+            // Google Earth seam for the `.kml` export (Phase 3c): a probe of the standard install
+            // locations and an opt-in launch that hands a validated placemark document over as one
+            // process argument.  Nothing launches on its own.
+            google_earth::detect_google_earth,
+            google_earth::open_in_google_earth,
             // Voyages (src/voyage.rs, V013): the operational BRM dossier created from a route —
             // it references the route (route-fingerprint notice when the route changes) and, on
             // close, bakes a hardcopy audit PDF into the data root and archives the row.

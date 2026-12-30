@@ -182,9 +182,14 @@ function stopKindLabel(kind: string): string {
 
 /**
  * The waypoint's BRM line: the stop (`Pilot`, `Anchorage` …), the hold when one is recorded, then
- * the waypoint's own notes — joined with ` · `, or the placeholder when nothing is recorded.
+ * the waypoint's own notes — joined with ` · `, and `""` when nothing is recorded.
+ *
+ * Exported because the GPX and KML exports ask the same question and need the empty answer: the
+ * printed sheet prints the placeholder where this is `""`, while a `<cmt>` element (GPX) or a
+ * balloon line (KML) is omitted rather than written empty — one BRM line, one implementation
+ * (`src/routeExport.ts`).
  */
-function waypointBrmNotes(waypoint: RouteWaypointInput): string {
+export function waypointBrmLine(waypoint: RouteWaypointInput): string {
   const parts: string[] = [];
   const stop = stopKindLabel(waypoint.stop_kind);
   if (stop !== "") parts.push(stop);
@@ -193,7 +198,12 @@ function waypointBrmNotes(waypoint: RouteWaypointInput): string {
   }
   const notes = waypoint.notes.trim();
   if (notes !== "") parts.push(notes);
-  return parts.length > 0 ? parts.join(" \u00b7 ") : TELEMETRY_PLACEHOLDER;
+  return parts.join(" \u00b7 ");
+}
+
+/** The BRM line as the printed sheet shows it — the placeholder when nothing is recorded. */
+function waypointBrmNotes(waypoint: RouteWaypointInput): string {
+  return waypointBrmLine(waypoint) || TELEMETRY_PLACEHOLDER;
 }
 
 /** `<glyph> <id>` for the waypoint's own symbol, else the route default. */

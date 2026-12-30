@@ -21,8 +21,8 @@ import { Popover } from "./ui";
  * this panel inside the drawer — both are component-sheet rules, no token was added.
  *
  * Every consumer is a drawer section (`SetupChartFeaturesSection`, `SetupTextSymbolsSection`,
- * `SetupTidesCurrentsSection`, `SetupUnitsSection`); it holds no state of its own and performs no
- * data access (Rules 1/2/11).
+ * `SetupTidesCurrentsSection`, `SetupUnitsSection`) or the route export dialog
+ * (`RouteExportModal`); it holds no state of its own and performs no data access (Rules 1/2/11).
  */
 
 export interface SetupInfoPopoverProps {

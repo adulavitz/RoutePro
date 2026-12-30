@@ -5875,3 +5875,151 @@
   untouched and unstaged.
 - **Not run (owed):** `npm run tauri:dev` (print pass + the rename on screen) and
   `npm run tauri build` (bundle artefact names now carry `RoutePro`).
+
+## [2026-12-29] Route Export — Phase 3a (shared export modal + Rust CSV writer + Google Earth seam)
+
+- **Decision:** One shared export dialog (`src/components/RouteExportModal.tsx`) opens from the
+  Route Details `☰` menu's **Export (.gpx, .kml, .csv)**, and the CSV is **sequenced, escaped and
+  written in Rust** (`src-tauri/src/route_export.rs` → `export_route_csv`), never in the webview.
+- **Rationale:** Rule 1 — the webview hands over a typed spec, never CSV text or a path. The
+  native save dialog is the dialog plugin's *Rust* API (`blocking_save_file`, on a blocking task),
+  so no `dialog:*` permission joins the capability.
+- **Decision:** the spec keeps the **display strings** the print model already formats
+  (`buildRouteReport`, one formatter for the sheet and the spreadsheet) **plus the raw numbers**;
+  **Rust formats the numeric columns** at fixed decimals (`lat_deg` / `lon_deg` 6, distances 3 —
+  the same 3 `cumulativeNm` sums into and the card prints — course / speed / minutes 1, clearance
+  2).
+- **Rationale:** a spreadsheet formula needs a bare number, and one place must decide its shape.
+  A missing leg value prints an **empty cell** (never a fabricated `0`), and a measured zero still
+  prints `0.000`.
+- **Decision:** CSV-injection guard — a **text** cell beginning `=`, `+`, `-`, `@`, tab or CR gets a
+  leading apostrophe. The guard is applied to text cells only, so a negative longitude stays a
+  number.
+- **Rationale:** a waypoint name is data, never a command; applying the guard to numeric cells
+  would break every western longitude.
+- **Decision:** UTF-8 BOM is an option, **default on**; the save dialog's suggested name is
+  sanitised in Rust (`suggested_file_name`: safe characters, `.csv`, reserved device names
+  prefixed), and a chosen name with no extension gets `.csv`.
+- **Decision:** GPX and KML are listed in the picker as **disabled** options whose label carries
+  `— soon` and whose `ⓘ` note names the later phase (KML's note promises the optional "Open in
+  Google Earth" prompt).
+- **Decision:** the Google Earth seam (`src-tauri/src/google_earth.rs`) is a **probe** plus an
+  **opt-in launch**: `detect_google_earth` checks `%ProgramFiles%` / `%ProgramFiles(x86)%`
+  `\Google\Google Earth Pro\client\googleearth.exe` and then `PATH` on Windows, `google-earth-pro`
+  / `google-earth` on `PATH` on Linux; `open_in_google_earth` validates the document (absolute, a
+  real file, `.kml` / `.kmz`) and spawns `Command::new(executable).arg(document)` — no shell, no
+  interpolation. Nothing launches on its own; the door (`src/routeExportApi.ts` →
+  `detectGoogleEarth` / `openInGoogleEarth`) is exported and unmounted until Phase 3c.
+- **Verification:** `cargo check --all-targets` 0 warnings; `cargo test --lib` **314** passed / 0
+  failed / 2 ignored (was 297 — 12 CSV tests + 5 Google Earth tests); `npx tsc --noEmit` 0;
+  `npm run build` exit 0; `check:voyage` **1047**; `check:menu` 765; `check:telemetry` OK;
+  `check:tokens` **221/4**; `check:display` 394 (`src/routeExport.ts` joined the pure-file sweep);
+  `check:view` 436; `check:settings` 7; `check:palette` / `check:catalog` / `check:symbols` OK;
+  `git diff --check` 0. The built bundle carries `export_route_csv`, `Export Route`,
+  `Formula-ready numeric columns` and `UTF-8 BOM`; `detect_google_earth` /
+  `open_in_google_earth` are **absent** (tree-shaken — nothing mounts them this phase).
+  `src-tauri/Cargo.toml` untouched and unstaged.
+- **Not run (owed):** `npm run tauri:dev` (the dialog, the native save dialog, the written CSV in
+  Excel) and `npm run tauri build`. Route Check is the one reserved menu entry left.
+
+## [2026-12-29] Route Export — Phase 3b (`.gpx` on the shared export flow)
+
+- **Decision:** the GPX writer is a **sibling module** (`src-tauri/src/route_export_gpx.rs`) and the
+  plumbing stays in `route_export.rs`: the save dialog (`save_export_path`), the suggested file name
+  (`suggested_file_name(route_name, extension)`), the extension rule (`ensure_extension`) and the
+  writer (`write_export_at`) are shared, so a second format cannot grow a second dialog or a second
+  naming rule; `numeric_field` / `DECIMALS_COORD` are `pub(crate)` so GPX prints `lat` / `lon` with
+  the same 6 decimals the CSV numeric columns use.
+- **Decision:** a waypoint is written **twice on purpose** — a `<wpt>` placemark and an `<rtept>`
+  inside one `<rte>`, both in the route's own order. The route name names `<metadata>` and `<rte>`,
+  the BRM line is the `<cmt>`, and `creator` is the build identity from `APP_INFO` (never a typed
+  string in Rust).
+- **Decision:** the document is **composed before the save dialog opens**, and composition can
+  refuse: an empty `creator` (GPX 1.1 requires the attribute) and a coordinate that is not a place
+  (`waypoint 2 has no usable latitude (read 91)`) both answer before the operator is asked for a
+  file name.
+- **Decision:** **an empty value is omitted, never written empty** — no `<name></name>`, no empty
+  `<cmt>` — and text is escaped on node text *and* attributes with the C0 control characters XML 1.0
+  cannot carry dropped (tab / LF / CR stay).
+- **Decision:** **no `<sym>`.** The waypoint symbol ids (`wp_circle` …) are RoutePro's vocabulary;
+  mapping them onto GPX's free-text symbol names is a decision nobody has made, and a guessed name
+  would be a fabricated fact in a file a GPS unit reads.
+- **Decision:** the front end reuses `waypointBrmLine` (newly exported from `routeReport.ts`) for
+  the `<cmt>` — the printed BRM cell and the GPX comment are one implementation; the printed sheet
+  keeps its `—` placeholder, the GPX writer omits the element.
+- **Verification:** `cargo check --all-targets` 0 warnings; `cargo test --lib` **323** passed / 0
+  failed / 2 ignored (was 314 — 9 GPX tests); `npx tsc --noEmit` 0; `npm run build` exit 0;
+  `check:voyage` **1079**; `check:menu` 765; `check:telemetry` OK; `check:display` 394;
+  `check:view` 436; `check:tokens` **221/4**; `check:settings` 7; `check:palette` /
+  `check:catalog` / `check:symbols` OK; `git diff --check` 0.  The built bundle carries
+  `export_route_gpx`, `GPX (.gpx)` and `Export GPX`.  `src-tauri/Cargo.toml` untouched and unstaged.
+- **Not run (owed):** `npm run tauri:dev` (pick GPX, the save dialog, the resulting file) and
+  `npm run tauri build`; KML (3c) and its Google Earth prompt.
+
+## [2026-12-29] Route Export — Phase 3c (`.kml` + the opt-in Google Earth prompt)
+
+- **Decision:** KML is a third sibling writer (`src-tauri/src/route_export_kml.rs`) on the shared
+  plumbing (`save_export_path`, `suggested_file_name(name, "kml")`, `write_export_at`), and the two
+  XML helpers moved into `route_export.rs` as `pub(crate)` — `xml_text` (one escaper) and
+  `coordinate` (one 6-decimal, range-checked, waypoint-naming rule) — so GPX and KML cannot drift
+  apart. `numeric_field` / `DECIMALS_COORD` went back to private: both XML writers go through
+  `coordinate`.
+- **Decision:** the document is KML 2.2 with **two `<Folder>`s** — `Waypoints` (a `<Placemark>` +
+  `<Point>` per waypoint) and `Route` (one `<Placemark>` with a tessellated `<LineString>`), the
+  Route folder only when there are **≥ 2 waypoints** (a track needs two points).
+- **Decision:** **`lon,lat`**, built once as a `(lon, lat)` tuple in `compose_kml`; **no altitude**
+  (KML's optional third value would be an invented 0 — a waypoint records no height).
+- **Decision:** the balloon is **plain text, one `Label: value` line per fact the caller supplies**
+  (Position, Course, Distance, Speed, BRM) — a fact the record does not carry prints **no line**,
+  never `Distance: —`; the spec's facts are `Option<String>`, not a placeholder sentinel.
+- **Decision:** after a successful KML export the dialog calls `detectGoogleEarth()` and shows an
+  **Open in Google Earth** button only when an installation was found; the click calls
+  `openInGoogleEarth(outcome.path)`. **Nothing auto-launches** — the gate pins the one
+  `await openInGoogleEarth(` call inside `onOpenInGoogleEarth`.
+- **Verification:** `cargo check --all-targets` 0 warnings; `cargo test --lib` **332** passed / 0
+  failed / 2 ignored (was 323 — 9 KML tests); `npx tsc --noEmit` 0; `npm run build` exit 0;
+  `check:voyage` **1120**; `check:menu` 765; `check:telemetry` OK; `check:display` 394;
+  `check:view` 436; `check:tokens` **221/4**; `check:settings` 7; `check:palette` /
+  `check:catalog` / `check:symbols` OK; `git diff --check` 0.  The built bundle carries
+  `export_route_kml`, `KML (.kml)`, `Export KML`, `Open in Google Earth`, `detect_google_earth`
+  and `open_in_google_earth` (the seam is mounted now).  `src-tauri/Cargo.toml` untouched and
+  unstaged.
+- **Not run (owed):** `npm run tauri:dev` (export KML; the Google Earth offer with and without an
+  installation; the launched window) and `npm run tauri build`.  Route Check is the one reserved
+  `☰` menu entry left.
+
+## [2026-12-29] Route Export — Phase 3 review fixes (Alibaba Open Code Review)
+
+- **Decision (duplication):** `routeExport.ts` repeated the leg-plan construction
+  (`routeLegs(route, waypoints.map((row, index) => ({ ...row, seq_order: index })))`) and the
+  "leg INTO waypoint N" lookup in all three builders — extracted `exportRouteLegs` and `incomingLeg`
+  so the sequence stamping and the first-waypoint rule exist once.
+- **Decision (UX honesty):** the dialog's refusal toast always read "Export failed"; a Google Earth
+  launch refusal is not an export failure, so `failure` is now `{ title, reason }` —
+  "Export failed" for a write refusal and "Google Earth could not be opened" for a launch refusal.
+  The success toast says `waypoint(s)` for every format (it said `row(s)`, CSV language, on a KML
+  outcome).
+- **Decision (Rule 8):** `google_earth::validate_document` refused "not a file" and "not a .kml or
+  .kmz document" without a log record; both refusals now `log::warn!` before they are returned.
+- **Decision (visibility):** `suggested_file_name` was declared `pub` while its doc said
+  `pub(crate)` — now `pub(crate)`, matching every other shared helper in the module; the gate pin
+  follows it.
+- **Decision (docs):** stale statements corrected rather than left to mislead the next reader —
+  `route_export.rs` header (GPX only → GPX + KML, escaper and coordinate rule named),
+  `RouteExportOutcome` ("written CSV" → "written file"), KML `route_name` ("`<LineString>` name" →
+  route `<Placemark>` name), `types.ts` mirror (CSV/GPX → CSV/GPX/KML), `waypointBrmLine` (GPX →
+  GPX and KML), the modal's "only CSV is enabled" comment, `RouteExportFormatOption`'s "soon"
+  suffix wording and the drawer's export-modal comment.
+- **Reviewed, no change:** CSV/GPX/KML escaping and coordinate range checks (one `xml_text`, one
+  `coordinate`, refusal before the save dialog in both XML writers, CSV infallible by design);
+  `google_earth` launch path (`Command::new(exe).arg(doc)`, no shell, probe-only until the
+  operator clicks); cancel path (a `null` outcome with no failure reports nothing); the triplicated
+  `Scratch` test harness (the house pattern — `file_ops.rs`, `report_api.rs`, `db.rs` each carry
+  one).
+- **Verification:** `cargo check --all-targets` 0 warnings; `cargo test --lib` **332** passed / 0
+  failed / 2 ignored; `npx tsc --noEmit` 0; `npm run build` exit 0; `check:voyage` **1123**;
+  `check:menu` 765; `check:telemetry` OK; `check:display` 394; `check:view` 436;
+  `check:tokens` **221/4**; `check:settings` 7; `check:palette` / `check:catalog` /
+  `check:symbols` OK; `git diff --check` 0.  `src-tauri/Cargo.toml` untouched and unstaged.
+- **Not run (owed):** `npm run tauri:dev` and `npm run tauri build` — the export dialog, the native
+  save dialogs and the Google Earth launch remain unverified on screen.

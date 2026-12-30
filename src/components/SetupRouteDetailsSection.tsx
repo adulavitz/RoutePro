@@ -13,9 +13,9 @@
  * **The `☰` route menu.**  Route Defaults… first, then the route's own actions — Edit Route (arms
  * Route-Build through the Routes tab's guard path), Route Properties…, Fit Route on Chart (the
  * `onFitRoute` bridge to `ChartView.fitRouteBounds`), Reverse Route, Duplicate / Save Copy, Create
- * Voyage from Route (the Voyages tab's own readiness gate) and Print Route Report (the print
- * preview modal) — then a hairline and the two entries still reserved: Export (.gpx, .kml, .csv)
- * and Route Check.
+ * Voyage from Route (the Voyages tab's own readiness gate), Print Route Report (the print preview
+ * modal) and Export (.gpx, .kml, .csv) (the shared export dialog) — then a hairline and the one
+ * entry still reserved: Route Check.
  */
 import { useEffect, useMemo, useState } from "react";
 
@@ -38,6 +38,7 @@ import type { RouteDraft, VoyageDraft } from "../types";
 import { useRoute } from "../routeProvider";
 import { useVoyage } from "../voyageProvider";
 import { RouteDefaultsModal } from "./RouteDefaultsModal";
+import { RouteExportModal } from "./RouteExportModal";
 import { RoutePropertiesModal } from "./RoutePropertiesModal";
 import { RouteReportModal } from "./RouteReportModal";
 import { WaypointCard } from "./WaypointCard";
@@ -54,14 +55,10 @@ function reversedRouteName(name: string): string {
 const MENU_ITEM = { variant: "ghost", size: "sm", align: "start", block: true } as const;
 
 /**
- * The two menu entries this phase still only reserves.  Naming them settles the menu structure;
- * each says plainly that the action is not built yet and what it will do once it is.
+ * The one menu entry this phase still only reserves.  Naming it settles the menu structure; it
+ * says plainly that the action is not built yet and what it will do once it is.
  */
 const PLACEHOLDER_ITEMS: ReadonlyArray<{ label: string; reason: string }> = [
-  {
-    label: "Export (.gpx, .kml, .csv)",
-    reason: "Not built yet — exporting the route to a GPX / KML / CSV file is a later phase",
-  },
   { label: "Route Check", reason: "Not built yet — the route check is a later phase" },
 ];
 
@@ -94,6 +91,8 @@ export function SetupRouteDetailsSection({
   const [routePropsOpen, setRoutePropsOpen] = useState(false);
   /** The Route Report print preview (the menu's Print Route Report). */
   const [reportOpen, setReportOpen] = useState(false);
+  /** The shared export dialog (the menu's Export (.gpx, .kml, .csv)). */
+  const [exportOpen, setExportOpen] = useState(false);
   /** The hamburger menu — held here so choosing an entry dismisses the panel itself. */
   const [menuOpen, setMenuOpen] = useState(false);
   /** The focused waypoint card index (a click on the card or its pan badge), or `null`. */
@@ -384,6 +383,16 @@ export function SetupRouteDetailsSection({
                       >
                         Print Route Report
                       </Button>
+                      <Button
+                        {...MENU_ITEM}
+                        title="Export the route — CSV, GPX or KML"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setExportOpen(true);
+                        }}
+                      >
+                        Export (.gpx, .kml, .csv)
+                      </Button>
                       <div className="setup-drawer__divider" role="separator" />
                       <p className="ui-hint">Not built yet</p>
                       {PLACEHOLDER_ITEMS.map((item) => (
@@ -552,6 +561,9 @@ export function SetupRouteDetailsSection({
 
       {/* The Route Report print preview: the sheet the Print button puts on paper. */}
       <RouteReportModal open={reportOpen} onClose={() => setReportOpen(false)} />
+
+      {/* The shared export dialog: the spec a Rust export writer serialises, and the save dialog. */}
+      <RouteExportModal open={exportOpen} onClose={() => setExportOpen(false)} />
     </div>
   );
 }

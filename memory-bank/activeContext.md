@@ -1,6 +1,144 @@
 # Active Context
 
-## Latest — Product renamed to RoutePro + Phase 2 review (2026-12-29)
+## Latest — Route Export Phase 3c: `.kml` export + opt-in "Open in Google Earth" (2026-12-29)
+- **New sibling module** `src-tauri/src/route_export_kml.rs`: `export_route_kml` composes a **KML 2.2**
+  document (before the save dialog, so an unusable spec refuses without asking for a file name) and
+  writes it through the shared plumbing. One `<Document>` named after the route, **two `<Folder>`s**:
+  `Waypoints` (a `<Placemark>` + `<Point>` per waypoint, `<name>` and a plain-text `<description>`
+  balloon) and `Route` (one `<Placemark>` with a `<LineString><tessellate>1</tessellate>` track) —
+  emitted only when the route has **≥ 2 waypoints** (a track needs two points). **KML coordinates
+  are `lon,lat`**: the pair is built once as `(lon, lat)` in `compose_kml`, and no altitude is
+  written (a waypoint records none). The balloon prints `Label: value` lines — Position, Course,
+  Distance, Speed, BRM — and a fact the record does not carry prints **no line at all** (the first
+  waypoint has no incoming leg). **9 unit tests** (document shape + namespace + folder order,
+  `lon,lat`, escaping + control chars, no-leg balloon, full balloon, <2 waypoints = no track,
+  omitted empty names, coordinate refusal, written bytes).
+- **Shared XML helpers moved into `route_export.rs`** (`pub(crate) fn xml_text` and
+  `pub(crate) fn coordinate`) so GPX and KML share one escaper and one 6-decimal / range-checked
+  coordinate rule; `numeric_field` / `DECIMALS_COORD` are private again (both XML writers go through
+  `coordinate`). `route_export_gpx.rs` imports them.
+- **Front end**: `KML (.kml)` **enabled** — all three formats now ship (no disabled option left);
+  `RouteKmlWaypoint` / `RouteKmlExportSpec` / `buildRouteKmlExport({route, waypoints,
+  generatedEpochSecs})` in `src/routeExport.ts` (balloon facts from `buildRouteReport` + the leg's
+  own presence, BRM from `waypointBrmLine`, `null` where absent); `exportRouteKml` in
+  `src/routeExportApi.ts`; `RouteExportModal` is three-format aware (Export KML button, KML
+  description, and after a successful KML export it calls `detectGoogleEarth()` and — only when an
+  installation is found — shows an **Open in Google Earth** button beside the saved confirmation,
+  calling `openInGoogleEarth(outcome.path)` on click; **never auto-launches** — the gate pins the
+  single `await openInGoogleEarth(` call inside `onOpenInGoogleEarth`). `☰` menu tooltip now reads
+  "Export the route — CSV, GPX or KML".
+- **Pins:** `check:voyage` +41 (**1120**) — all three formats enabled, labels, KML note (folders +
+  Google Earth), KML spec (facts, nulls, BRM, DDM position), modal + door + Rust needles, the
+  `(lon, lat)` tuple pin, `mod route_export_kml` + registration, shared `xml_text` / `coordinate`.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **332** (was 323) ·
+  `tsc` 0 · `npm run build` 0 · `check:voyage` **1120** · `check:menu` 765 · `check:telemetry` OK ·
+  `check:display` 394 · `check:view` 436 · `check:tokens` 221/4 · `check:settings` 7 ·
+  `check:palette` / `check:catalog` / `check:symbols` OK · `git diff --check` 0.
+  `src-tauri/Cargo.toml` untouched and unstaged.  Bundle carries `export_route_kml`, `KML (.kml)`,
+  `Export KML`, `Open in Google Earth`, `detect_google_earth`, `open_in_google_earth`.
+- **Owed:** live `npm run tauri:dev` pass (export KML → the Google Earth offer with and without an
+  installation → the launched window) and `npm run tauri build`.  Route Check is the one reserved
+  `☰` menu entry left.
+- **Alibaba Open Code Review (Phase 3), fixes applied:** (1) `routeExport.ts` duplicated the leg-plan
+  construction and the "leg INTO waypoint N" lookup three times across CSV/GPX/KML — extracted
+  `exportRouteLegs` + `incomingLeg`; (2) `RouteExportModal`'s failure toast was titled "Export
+  failed" even for a Google Earth launch refusal — `failure` is now `{ title, reason }` ("Export
+  failed" vs "Google Earth could not be opened"); (3) the success toast said `row(s)` for every
+  format — now `waypoint(s)`, matching the hint and *waypoint records*; (4) `google_earth::
+  validate_document` refused a non-file / wrong extension without a log record (Rule 8) — both
+  refusals now `log::warn!`; (5) `suggested_file_name` was `pub` while its doc claimed `pub(crate)`
+  — now `pub(crate)` (gate pin updated); (6) stale docs corrected: `route_export.rs` header (named
+  only GPX), `RouteExportOutcome` (said "written CSV"), KML `route_name` (said `<LineString>`
+  name), `types.ts` outcome mirror (CSV/GPX only), `waypointBrmLine` (GPX only),
+  `RouteExportModal`'s "only CSV is enabled" comment, `RouteExportFormatOption`'s "soon"-suffix
+  doc, the drawer's export-modal comment.  Gates re-run after the fixes: `cargo check
+  --all-targets` 0 warnings · `cargo test --lib` **332** · `tsc` 0 · `npm run build` 0 ·
+  `check:voyage` **1123** · `check:menu` 765 · `check:telemetry` / `check:display` 394 /
+  `check:view` 436 / `check:tokens` 221/4 / `check:settings` 7 / `check:palette` /
+  `check:catalog` / `check:symbols` OK · `git diff --check` 0.
+
+## Previous — Route Export Phase 3b: `.gpx` export on the shared export flow (2026-12-29)
+- **New sibling module** `src-tauri/src/route_export_gpx.rs`: `export_route_gpx` composes a GPX 1.1
+  document (**before** the save dialog, so an unusable spec refuses without asking for a file name)
+  and writes it through the shared plumbing.  Every waypoint is a `<wpt>` placemark **and** an
+  ordered `<rtept>` inside one `<rte>`; `<name>` for the waypoint, `<cmt>` for the BRM line,
+  `<metadata><name>` + `<rte><name>` for the route; `creator` from `APP_INFO`
+  (`RoutePro 0.1.0`).  `xml_text` escapes `& < > " '` on node text **and** attributes and drops the
+  C0 control characters XML 1.0 cannot carry; an empty value is **omitted** (no `<name></name>`,
+  no empty `<cmt>`); a non-finite / out-of-range coordinate refuses, naming the waypoint
+  (`waypoint 2 has no usable latitude (read 91)`); an empty `creator` refuses.  No `<sym>` — the
+  symbol vocabulary is RoutePro's own and a GPX symbol name would be invented.  **9 unit tests**
+  (document shape + namespace, escaping, control chars, omitted empties, wpt/rtept order, BRM
+  `<cmt>`, coordinate refusal, creator refusal, written file).
+- **`route_export.rs` plumbing generalised** (one dialog, one name rule, one writer for every
+  format): `save_export_path(app, title, filter, extension, suggested)` (the `blocking_save_file`
+  flow + `ensure_extension`), `write_export_at(target, bytes, rows, format)`,
+  `suggested_file_name(route_name, extension)` and `ensure_extension(path, extension)`;
+  `numeric_field` + `DECIMALS_COORD` are `pub(crate)` so GPX prints `lat`/`lon` with the same
+  6-decimal rule.  `export_route_csv` now reads as suggested name → `save_export_path` →
+  `write_csv_at`.
+- **Front end**: `ROUTE_EXPORT_FORMATS` has **GPX (.gpx) enabled** (KML stays `— soon` and
+  disabled with its Google Earth note); `RouteGpxWaypoint` / `RouteGpxExportSpec` /
+  `buildRouteGpxExport({route, waypoints, creator})` in `src/routeExport.ts` — the comment is
+  `waypointBrmLine` (newly exported from `src/routeReport.ts`, the print sheet's own BRM line minus
+  its placeholder, one implementation); `exportRouteGpx` in `src/routeExportApi.ts` on the same
+  guarded door and the same `RouteExportOutcome`; `RouteExportModal` is format-aware — GPX hides
+  the CSV option list behind a one-line description, the primary button reads **Export GPX**, the
+  hint says `N waypoint(s)`; the `☰` menu tooltip now reads "CSV or GPX; KML is coming".
+- **Pins:** `check:voyage` +32 (**1079**) — enabled formats 2, GPX label + `<wpt>`/`<rte>` note,
+  GPX spec/BRM-line parity, modal + door + Rust needles, `mod route_export_gpx` + command
+  registration, `route_export.rs` shared-plumbing needles.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **323** (was 314) ·
+  `tsc` 0 · `npm run build` 0 · `check:voyage` **1079** · `check:menu` 765 · `check:telemetry` OK ·
+  `check:display` 394 · `check:view` 436 · `check:tokens` 221/4 · `check:settings` 7 ·
+  `check:palette` / `check:catalog` / `check:symbols` OK · `git diff --check` 0.
+  `src-tauri/Cargo.toml` untouched and unstaged.  Bundle carries `export_route_gpx`,
+  `GPX (.gpx)`, `Export GPX`, `KML (.kml)`.
+- **Owed:** live `npm run tauri:dev` pass (pick GPX, the save dialog, the file opened in a GPS
+  unit / Google Earth) and `npm run tauri build`; KML (3c) and its Google Earth prompt.
+
+## Previous — Route Export Phase 3a: shared export modal + Rust CSV + Google Earth seam (2026-12-29)
+- **Shared export dialog** `src/components/RouteExportModal.tsx`, opened from the Route Details `☰`
+  menu's **Export (.gpx, .kml, .csv)** (out of the reserved list; **Route Check** is the one
+  placeholder left).  `Modal size="md"` + segmented `RadioGroup` **format** picker (CSV enabled;
+  GPX / KML rendered disabled with `— soon` labels, `ⓘ` note promises KML's optional "Open in
+  Google Earth" prompt), and a `ToggleList` of CSV options: **Scope** (`Toggle`, state slot =
+  Summary (Spreadsheet) / Detailed (Corridor & BRM)), **Formula-ready numeric columns** (default
+  on), **UTF-8 BOM** (default on).  The Export button is `aria-disabled` + `title` while there is no
+  route / no waypoints / a write in flight; success prints the path + row/byte count, a refusal is
+  a danger `Toast`, a cancelled dialog reports nothing.
+- **Pure model** `src/routeExport.ts` (added to `check:display`'s pure sweep): `ROUTE_EXPORT_FORMATS`
+  ∩ `ROUTE_EXPORT_SCOPES`, `routeExportScopeLabel`, `RouteCsvExportRow` / `RouteCsvExportSpec`
+  (snake_case mirrors of `RouteExportRow` / `RouteExportSpec`), `buildRouteCsvExport({route,
+  waypoints, scope, formulaNumeric, utf8Bom, generatedEpochSecs})` — display strings come from
+  `buildRouteReport` (one formatter for sheet and spreadsheet), numbers from `routeLegs`
+  (`accum_dist_nm` = `cumulativeNm`, `leg_minutes` = `elapsedHours * 60`), blank name → empty cell.
+- **Guarded door** `src/routeExportApi.ts`: `exportRouteCsv`, `detectGoogleEarth`,
+  `openInGoogleEarth` (Phase 3c seam, unmounted) — all through `safeInvokeDetailed`.
+- **Rust** `src-tauri/src/route_export.rs`: `export_route_csv` (native save dialog via the plugin's
+  Rust API on a blocking task, `Ok(None)` = cancelled), RFC-4180 `csv_field`, per-cell `guard_text`
+  CSV-injection guard (text cells only — a negative longitude stays a number), `numeric_field`
+  (fixed decimals; `None`/NaN → empty, never a fabricated 0), `columns` / `row_cells` (Summary 9,
+  Detailed 14; +7 numeric, +3 clearance in Detailed), `csv_bytes` (optional `UTF8_BOM`),
+  `suggested_file_name` (sanitised, reserved device names prefixed), `ensure_csv_extension`,
+  12 unit tests.  `RouteExportOutcome { path, bytes, rows }` mirrored in `src/types.ts`.
+- **Rust** `src-tauri/src/google_earth.rs`: pure `probe_google_earth` + per-platform probe
+  (Windows `ProgramFiles` / `ProgramFiles(x86)` → `Google\Google Earth Pro\client\googleearth.exe`,
+  then `PATH`; Linux `google-earth-pro` / `google-earth` on `PATH`; other platforms honestly empty),
+  `detect_google_earth`, `open_in_google_earth` (`validate_document`: absolute, real file, `.kml` /
+  `.kmz`; `Command::new(exe).arg(doc)` — no shell, no interpolation), 5 unit tests.  Both commands
+  registered in `lib.rs`; `Cargo.toml` untouched/unstaged.
+- **Pins:** `check:voyage` +77 (placeholders 2 → 1; export formats/scopes/spec, modal + door +
+  Rust needles, `RouteExportOutcome` mirror), `check:display` pureFiles += `src/routeExport.ts`.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **314** (was 297) ·
+  `tsc` 0 · `npm run build` 0 · `check:voyage` **1047** · `check:menu` 765 · `check:telemetry` OK ·
+  `check:tokens` 221/4 · `check:display` 394 · `check:view` 436 · `check:settings` 7 ·
+  `check:palette` / `check:catalog` / `check:symbols` OK · `git diff --check` 0.
+- **Owed:** live `npm run tauri:dev` pass (the dialog, the native save dialog, the CSV opened in
+  Excel with the BOM) and `npm run tauri build`; GPX / KML writers and the Google Earth prompt are
+  Phase 3b / 3c.
+
+## Previous — Product renamed to RoutePro + Phase 2 review (2026-12-29)
 - **Rename:** `tauri.conf.json` `productName` → `RoutePro`, main window `title` → `RoutePro`;
   `index.html` `<title>` → `RoutePro`.  `APP_INFO.displayName` (window title first) is now
   `RoutePro`, so the report footer prints `Generated by RoutePro ver. 0.1.0`.

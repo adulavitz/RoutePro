@@ -712,6 +712,24 @@ export interface ReportOutcome {
   orientation: string;
 }
 
+/* ------------------------------------------------------------ route export -- */
+
+/**
+ * `RouteExportOutcome` — the answer to one route export, CSV, GPX or KML (`src-tauri/src/route_export.rs`,
+ * `route_export_gpx.rs`, `route_export_kml.rs`).
+ *
+ * A path and two measurements, never the cell or element data: Rust composed and wrote the file,
+ * and the view only reports where it landed (Rules 1/2/11).  Every format answers the same shape.
+ */
+export interface RouteExportOutcome {
+  /** Absolute path of the written file. */
+  path: string;
+  /** Bytes on disk, including the byte-order mark when one was written. */
+  bytes: number;
+  /** Waypoint records written (a CSV header row is not one). */
+  rows: number;
+}
+
 /* ------------------------------------------------------------------ charts -- */
 /* Mirrors of `src-tauri/src/chart.rs` and `src-tauri/src/chart_store.rs`, snake_case field for
    field (Rule 11).  The archive is named by `archive_id` — never by a path: Rust resolves the file,

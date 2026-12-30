@@ -111,7 +111,16 @@ import {
   buildRouteReport,
   routeOverviewGeometry,
   routeReportSpec,
+  waypointBrmLine,
 } from "../src/routeReport.ts";
+import {
+  ROUTE_EXPORT_FORMATS,
+  ROUTE_EXPORT_SCOPES,
+  buildRouteCsvExport,
+  buildRouteGpxExport,
+  buildRouteKmlExport,
+  routeExportScopeLabel,
+} from "../src/routeExport.ts";
 import { VRM_EBL_SOURCE_ID, isToolOverlaySourceId } from "../src/vrmEbl.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -2166,8 +2175,8 @@ for (const needle of [
   );
 }
 check(
-  (routeDetailsTs.match(/reason: "Not built yet/g) ?? []).length === 2,
-  "the two still-reserved menu entries (Export, Route Check) each state they are not built yet",
+  (routeDetailsTs.match(/reason: "Not built yet/g) ?? []).length === 1,
+  "the one still-reserved menu entry (Route Check) states it is not built yet",
 );
 check(
   routeDetailsTs.includes('aria-disabled="true"'),
@@ -2441,6 +2450,429 @@ check(
   "Print Route Report is a real menu action now — it must not stay in the reserved placeholder list",
 );
 
+/* ------------------------------------------------------- 12 — Route Export (Phase 3a) -- */
+
+// The format picker: CSV, GPX and KML are all offered (Phase 3c completes the set).
+check(
+  ROUTE_EXPORT_FORMATS.map((format) => format.id).join("|") === "csv|gpx|kml" &&
+    ROUTE_EXPORT_FORMATS.every((format) => format.enabled),
+  "CSV, GPX and KML are all offered — no format is left disabled",
+);
+check(
+  ROUTE_EXPORT_FORMATS.map((format) => format.label).join(" | ") ===
+    "CSV (.csv) | GPX (.gpx) | KML (.kml)",
+  "the format labels the picker prints",
+);
+check(
+  ROUTE_EXPORT_FORMATS.find((format) => format.id === "gpx").note.includes("<wpt>") &&
+    ROUTE_EXPORT_FORMATS.find((format) => format.id === "gpx").note.includes("<rte>"),
+  "the GPX note says what the document holds — placemarks plus an ordered route",
+);
+check(
+  ROUTE_EXPORT_FORMATS.find((format) => format.id === "kml").note.includes("Waypoints") &&
+    ROUTE_EXPORT_FORMATS.find((format) => format.id === "kml").note.includes("Route") &&
+    ROUTE_EXPORT_FORMATS.find((format) => format.id === "kml").note.includes("Google Earth"),
+  "the KML note names its two folders and the Google Earth offer",
+);
+
+// The two scopes, with the labels the option's Toggle row shows in effect.
+check(
+  ROUTE_EXPORT_SCOPES.map((entry) => entry.value).join("|") === "summary|detailed" &&
+    ROUTE_EXPORT_SCOPES[0].label === "Summary (Spreadsheet)" &&
+    ROUTE_EXPORT_SCOPES[1].label === "Detailed (Corridor & BRM)",
+  "the export scopes are Summary (Spreadsheet) and Detailed (Corridor & BRM)",
+);
+check(
+  routeExportScopeLabel("detailed") === "Detailed (Corridor & BRM)" &&
+    routeExportScopeLabel("summary") === "Summary (Spreadsheet)",
+  "routeExportScopeLabel answers the label a scope control prints in effect",
+);
+
+// The spec the Rust writer receives.
+const csvExportRoute = { ...reportRoute, name: "  Passage  " };
+const csvWaypoints = [
+  { ...reportWaypoints[0], name: "  " },
+  reportWaypoints[1],
+  reportWaypoints[2],
+];
+const csvSummary = buildRouteCsvExport({
+  route: csvExportRoute,
+  waypoints: csvWaypoints,
+  scope: "summary",
+  formulaNumeric: true,
+  utf8Bom: true,
+  generatedEpochSecs: 1_800_000_000,
+});
+const csvDetailed = buildRouteCsvExport({
+  route: csvExportRoute,
+  waypoints: csvWaypoints,
+  scope: "detailed",
+  formulaNumeric: false,
+  utf8Bom: false,
+  generatedEpochSecs: 1_800_000_000,
+});
+check(
+  csvSummary.rows.length === 3 && csvSummary.route_name === "Passage",
+  "one CSV row per waypoint, and the route name is trimmed for the save dialog",
+);
+check(
+  csvSummary.scope === "summary" &&
+    csvSummary.formula_numeric === true &&
+    csvSummary.utf8_bom === true &&
+    csvDetailed.scope === "detailed" &&
+    csvDetailed.formula_numeric === false &&
+    csvDetailed.utf8_bom === false,
+  "the scope / formula-numeric / BOM options reach the spec unchanged",
+);
+check(
+  csvSummary.rows[0].wpt_no === "01" &&
+    csvSummary.rows[2].wpt_no === "03" &&
+    csvSummary.rows[0].name === "",
+  "a blank waypoint name is an empty cell (never the print placeholder) and the numbering is 01..",
+);
+check(
+  csvSummary.rows[0].latitude === "29\u00b007.600\u2032N" &&
+    csvSummary.rows[1].course === summaryReport.rows[1].course &&
+    csvSummary.rows[1].distance === summaryReport.rows[1].distance &&
+    csvSummary.rows[1].leg_time === summaryReport.rows[1].legTime,
+  "every display string is the print model's own — one formatter for the sheet and the spreadsheet",
+);
+check(
+  csvDetailed.rows[1].xtd_port === "0.50 NM" &&
+    csvDetailed.rows[1].xtd_stbd === "0.75 NM" &&
+    csvDetailed.rows[1].turn_radius === "0.10 NM" &&
+    csvDetailed.rows[1].brm_notes === "Pilot \u00b7 hold 12 h \u00b7 Report to VTS",
+  "the Detailed scope carries the corridor facts and the BRM cell",
+);
+check(
+  csvSummary.rows[0].course_deg === null &&
+    csvSummary.rows[0].leg_dist_nm === null &&
+    csvSummary.rows[0].accum_dist_nm === null &&
+    csvSummary.rows[0].speed_kts === null &&
+    csvSummary.rows[0].leg_minutes === null,
+  "the first waypoint has no incoming leg, so its numeric leg values are null (an empty cell)",
+);
+check(
+  csvSummary.rows[1].lat_deg === reportWaypoints[1].lat &&
+    csvSummary.rows[1].lon_deg === reportWaypoints[1].lon &&
+    csvSummary.rows[1].speed_kts === 8 &&
+    csvSummary.rows[1].xtd_port_nm === 0.5 &&
+    csvSummary.rows[1].xtd_stbd_nm === 0.75 &&
+    csvSummary.rows[1].turn_radius_nm === 0.1,
+  "the numeric columns carry the record's own numbers",
+);
+check(
+  close(
+    csvSummary.rows[2].accum_dist_nm,
+    csvSummary.rows[1].accum_dist_nm + csvSummary.rows[2].leg_dist_nm,
+  ),
+  "accum_dist_nm is routeLegs' own cumulative sum, not a second sum",
+);
+check(
+  csvSummary.rows[2].accum_dist_nm.toFixed(3) ===
+    summaryReport.rows[2].accumDistance.replace(" NM", ""),
+  "the cumulative distance matches the three-decimal reading the sheet prints",
+);
+check(
+  close(csvSummary.rows[1].leg_minutes, csvSummary.rows[1].leg_dist_nm / 8 * 60),
+  "leg_minutes is the leg's elapsed hours in minutes",
+);
+
+/* ------------------------------------------------- 12b — GPX export (Phase 3b) -- */
+
+// The GPX spec: the route's name, the creator identity and one waypoint record each.
+const gpxExport = buildRouteGpxExport({
+  route: csvExportRoute,
+  waypoints: csvWaypoints,
+  creator: "  RoutePro 0.1.0  ",
+});
+check(
+  gpxExport.route_name === "Passage" && gpxExport.creator === "RoutePro 0.1.0",
+  "the GPX spec carries the trimmed route name and the creator identity",
+);
+check(
+  gpxExport.waypoints.length === 3 &&
+    gpxExport.waypoints[0].name === "" &&
+    gpxExport.waypoints[1].name === "Mid" &&
+    gpxExport.waypoints[2].name === "End",
+  "one GPX waypoint per route waypoint, in route order, with a blank name kept blank",
+);
+check(
+  gpxExport.waypoints[0].lat === reportWaypoints[0].lat &&
+    gpxExport.waypoints[0].lon === reportWaypoints[0].lon &&
+    gpxExport.waypoints[2].lat === reportWaypoints[2].lat,
+  "each GPX waypoint carries the draft's own position",
+);
+check(
+  gpxExport.waypoints[1].comment === "Pilot \u00b7 hold 12 h \u00b7 Report to VTS" &&
+    gpxExport.waypoints[0].comment === "" &&
+    gpxExport.waypoints[2].comment === "",
+  "the GPX comment is the BRM line without the print placeholder (empty when nothing is recorded)",
+);
+check(
+  gpxExport.waypoints[1].comment === waypointBrmLine(reportWaypoints[1]) &&
+    detailedReport.rows[1].brmNotes === gpxExport.waypoints[1].comment,
+  "the GPX comment and the printed BRM cell are one line — one implementation",
+);
+
+/* ------------------------------------------------- 12c — KML export (Phase 3c) -- */
+
+// The KML spec: the balloon facts, each present only when the leg carries it.
+const kmlExport = buildRouteKmlExport({
+  route: csvExportRoute,
+  waypoints: csvWaypoints,
+  generatedEpochSecs: 1_800_000_000,
+});
+check(
+  kmlExport.route_name === "Passage" && kmlExport.waypoints.length === 3,
+  "the KML spec names the route and carries one waypoint each, in route order",
+);
+check(
+  kmlExport.waypoints[0].name === "" &&
+    kmlExport.waypoints[1].name === "Mid" &&
+    kmlExport.waypoints[0].lat === reportWaypoints[0].lat &&
+    kmlExport.waypoints[0].lon === reportWaypoints[0].lon,
+  "each KML waypoint carries the draft's name and its own position",
+);
+check(
+  kmlExport.waypoints[0].course === null &&
+    kmlExport.waypoints[0].distance === null &&
+    kmlExport.waypoints[0].speed === null,
+  "the first waypoint has no incoming leg — no course / distance / speed fact at all",
+);
+check(
+  kmlExport.waypoints[1].course === summaryReport.rows[1].course &&
+    kmlExport.waypoints[1].distance === summaryReport.rows[1].distance &&
+    kmlExport.waypoints[1].speed === summaryReport.rows[1].speed &&
+    kmlExport.waypoints[2].course !== null,
+  "the balloon facts are the print model's own strings (one formatter)",
+);
+check(
+  kmlExport.waypoints[1].brm === "Pilot \u00b7 hold 12 h \u00b7 Report to VTS" &&
+    kmlExport.waypoints[0].brm === null &&
+    kmlExport.waypoints[2].brm === null,
+  "the KML BRM fact is waypointBrmLine, null where nothing is recorded",
+);
+check(
+  kmlExport.waypoints[0].position ===
+    `${summaryReport.rows[0].latitude}, ${summaryReport.rows[0].longitude}` &&
+    kmlExport.waypoints[0].position.includes("29\u00b007.600\u2032N"),
+  "the KML position line is the print model's own DDM pair",
+);
+
+// The export dialog and the wiring that opens it.
+const exportModalTs = read("src/components/RouteExportModal.tsx");
+for (const needle of [
+  "useRoute()",
+  "buildRouteCsvExport(",
+  "buildRouteGpxExport(",
+  "buildRouteKmlExport(",
+  "exportRouteCsv(",
+  "exportRouteGpx(",
+  "exportRouteKml(",
+  "detectGoogleEarth(",
+  "openInGoogleEarth(",
+  "onOpenInGoogleEarth",
+  "Open in Google Earth",
+  "googleEarthPath",
+  "Export KML",
+  "GPX_CREATOR",
+  "APP_INFO",
+  "Modal",
+  "RadioGroup",
+  'variant="segment"',
+  "ToggleList",
+  "Toggle",
+  "Scope",
+  "Formula-ready numeric columns",
+  "UTF-8 BOM",
+  "aria-disabled",
+  "Route exported",
+  "Export failed",
+  "Google Earth could not be opened",
+  "waypoint(s)",
+  "Export GPX",
+  "routeExportScopeLabel(",
+  "ROUTE_EXPORT_FORMATS",
+]) {
+  check(exportModalTs.includes(needle), `RouteExportModal.tsx must provide ${needle}`);
+}
+check(
+  !exportModalTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(exportModalTs),
+  "RouteExportModal performs no data access of its own — the guarded door does the call",
+);
+check(
+  (exportModalTs.match(/await openInGoogleEarth\(/g) ?? []).length === 1 &&
+    exportModalTs.includes("async function onOpenInGoogleEarth"),
+  "the Google Earth launch happens in one place only — the operator's button handler, never on export",
+);
+check(
+  !/window\.|document\./.test(exportModalTs.replace(/document\.body/g, "")),
+  "RouteExportModal touches no DOM of its own",
+);
+check(
+  routeDetailsTs.includes("<RouteExportModal") &&
+    routeDetailsTs.includes("setExportOpen(true)") &&
+    routeDetailsTs.includes('title="Export the route'),
+  "Route Details opens the shared export dialog from the menu's Export (.gpx, .kml, .csv)",
+);
+check(
+  !routeDetailsTs.includes('label: "Export (.gpx, .kml, .csv)"'),
+  "Export is a real menu action now — it must not stay in the reserved placeholder list",
+);
+
+// The guarded door: every command name spelled once, through `safeInvokeDetailed`.
+const exportApiTs = read("src/routeExportApi.ts");
+for (const needle of [
+  "safeInvokeDetailed",
+  '"export_route_csv"',
+  '"export_route_gpx"',
+  '"export_route_kml"',
+  '"detect_google_earth"',
+  '"open_in_google_earth"',
+  "export async function exportRouteCsv",
+  "export async function exportRouteGpx",
+  "export async function exportRouteKml",
+  "export async function detectGoogleEarth",
+  "export async function openInGoogleEarth",
+  "logError",
+]) {
+  check(exportApiTs.includes(needle), `routeExportApi.ts must provide ${needle}`);
+}
+check(
+  !/\binvoke\(/.test(exportApiTs) && !exportApiTs.includes("@tauri-apps/api"),
+  "routeExportApi.ts goes through the guarded bridge only",
+);
+for (const needle of ["export interface RouteExportOutcome", "path: string;", "bytes: number;", "rows: number;"]) {
+  check(typesTs.includes(needle), `src/types.ts must mirror RouteExportOutcome (${needle})`);
+}
+
+// The Rust side: the command, the CSV contract's needles and the Google Earth seam.
+const routeExportRs = read("src-tauri/src/route_export.rs");
+for (const needle of [
+  "pub const UTF8_BOM",
+  "pub async fn export_route_csv",
+  "blocking_save_file",
+  "\"lat_deg\"",
+  "\"lon_deg\"",
+  "\"course_deg\"",
+  "\"leg_dist_nm\"",
+  "\"accum_dist_nm\"",
+  "\"speed_kts\"",
+  "\"leg_minutes\"",
+  "\"xtd_port_nm\"",
+  "\"xtd_stbd_nm\"",
+  "\"turn_radius_nm\"",
+  "fn csv_field",
+  "fn numeric_field",
+  "fn guard_text",
+  "mod tests {",
+]) {
+  check(routeExportRs.includes(needle), `route_export.rs must provide ${needle}`);
+}
+const googleEarthRs = read("src-tauri/src/google_earth.rs");
+for (const needle of [
+  "pub async fn detect_google_earth",
+  "pub async fn open_in_google_earth",
+  "ProgramFiles(x86)",
+  "google-earth-pro",
+  "google-earth",
+  "fn validate_document",
+  "Command::new(executable).arg(document)",
+  "mod tests {",
+]) {
+  check(googleEarthRs.includes(needle), `google_earth.rs must provide ${needle}`);
+}
+const routeExportGpxRs = read("src-tauri/src/route_export_gpx.rs");
+for (const needle of [
+  "pub async fn export_route_gpx",
+  "pub fn compose_gpx",
+  "use crate::route_export::{",
+  "\"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n\"",
+  "http://www.topografix.com/GPX/1/1",
+  "version=\\\"1.1\\\"",
+  "<{tag} lat=",
+  "push_waypoint(&mut xml, \"wpt\",",
+  "push_waypoint(&mut xml, \"rtept\",",
+  "<cmt>",
+  "<metadata>",
+  "suggested_file_name(&spec.route_name, \"gpx\")",
+  "save_export_path(",
+  "write_export_at(",
+  "mod tests {",
+]) {
+  check(routeExportGpxRs.includes(needle), `route_export_gpx.rs must provide ${needle}`);
+}
+check(
+  !routeExportGpxRs.includes("Command::new") && !routeExportGpxRs.includes("std::process"),
+  "the GPX writer launches nothing — it composes and writes a document",
+);
+check(
+  routeExportRs.includes("pub(crate) async fn save_export_path") &&
+    routeExportRs.includes("pub(crate) fn write_export_at") &&
+    routeExportRs.includes("pub(crate) fn suggested_file_name(route_name: &str, extension: &str)"),
+  "one save-dialog flow, one writer and one naming rule are shared by every export format",
+);
+check(
+  routeExportRs.includes("pub(crate) fn xml_text") && routeExportRs.includes("pub(crate) fn coordinate"),
+  "one XML escaper and one coordinate rule are shared by the GPX and KML writers",
+);
+const routeExportKmlRs = read("src-tauri/src/route_export_kml.rs");
+for (const needle of [
+  "pub async fn export_route_kml",
+  "pub fn compose_kml",
+  "use crate::route_export::{",
+  "fn description(",
+  "fn push_waypoint_pin(",
+  "<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n",
+  "http://www.opengis.net/kml/2.2",
+  "<Document>",
+  "<name>Waypoints</name>",
+  "<name>Route</name>",
+  "<Point>",
+  "<LineString>",
+  "<tessellate>1</tessellate>",
+  'suggested_file_name(&spec.route_name, "kml")',
+  "save_export_path(",
+  "write_export_at(",
+  "\"Position\"",
+  "\"Course\"",
+  "\"Distance\"",
+  "\"Speed\"",
+  "\"BRM\"",
+  "mod tests {",
+]) {
+  check(routeExportKmlRs.includes(needle), `route_export_kml.rs must provide ${needle}`);
+}
+check(
+  // KML writes lon,lat — the tuple is built (lon, lat) and never flipped.
+  routeExportKmlRs.includes("let lon = coordinate(waypoint.lon, false, index)?;") &&
+    routeExportKmlRs.includes("positions.push((lon, lat));") &&
+    !routeExportKmlRs.includes("positions.push((lat, lon))"),
+  "the KML writer builds its coordinate pair longitude-first",
+);
+check(
+  !routeExportKmlRs.includes("Command::new") && !routeExportKmlRs.includes("std::process"),
+  "the KML writer launches nothing — the export dialog offers the Google Earth prompt",
+);
+check(
+  libRs.includes("mod route_export_gpx;") &&
+    libRs.includes("route_export_gpx::export_route_gpx"),
+  "lib.rs must declare and register the GPX export module",
+);
+check(
+  libRs.includes("mod route_export_kml;") &&
+    libRs.includes("route_export_kml::export_route_kml"),
+  "lib.rs must declare and register the KML export module",
+);
+check(
+  !googleEarthRs.includes("sh -c") && !googleEarthRs.includes("cmd /C") && !googleEarthRs.includes(".arg(\""),
+  "the Google Earth launch interpolates nothing into a command string",
+);
+for (const needle of ["route_export::export_route_csv", "google_earth::detect_google_earth", "google_earth::open_in_google_earth"]) {
+  check(libRs.includes(needle), `lib.rs must register ${needle}`);
+}
+
 if (problems.length > 0) {
   console.error("Voyage gate FAILED:");
   for (const problem of problems) console.error(`  • ${problem}`);
@@ -2452,7 +2884,9 @@ console.log(
     `boundary, validation + V011–V016 schema + command registrations pinned, the shared fingerprint ` +
     `golden vector holds on both sides (v1 legacy + v2 stop seam), reverse-route / stale-scan / ` +
     `DDM-coordinate behaviour pinned, Route-Build gestures wired, Route Report rows / overview ` +
-    `geometry and the print preview pinned, routepro-voyage excluded from the display plan.`,
+    `geometry and the print preview pinned, route CSV/GPX/KML export, the export dialog and the ` +
+    `opt-in Google Earth prompt pinned, ` +
+    `routepro-voyage excluded from the display plan.`,
 );
 
 
