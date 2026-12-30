@@ -674,6 +674,27 @@ export function routeVoyageGate(entries: ReadonlyArray<RouteGateEntry>): RouteVo
   };
 }
 
+/**
+ * The voyage gate for ONE route — the template refusal `routeVoyageGate`'s callers applied by hand,
+ * then the readiness verdict.  Both the Voyages tab and the Route Details menu ask this one
+ * function, so the refusal the operator reads cannot become two sentences.
+ */
+export function voyageGateForRoute(
+  route: Route,
+  waypoints: ReadonlyArray<RouteWaypointInput>,
+): RouteVoyageGate {
+  if (route.is_template) {
+    return {
+      allowed: false,
+      reason: `"${route.name}" is a template route — pick a working route`,
+      readyRouteId: null,
+    };
+  }
+  return routeVoyageGate([
+    { id: route.id, name: route.name, readiness: routeReadiness(route, waypoints) },
+  ]);
+}
+
 const utf8Encoder = new TextEncoder();
 
 /** FNV-1a 32-bit over the UTF-8 bytes, lowercase hex — the mirror of `fnv1a_hex` in Rust. */

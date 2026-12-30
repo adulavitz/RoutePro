@@ -16,6 +16,11 @@ import { cx } from "./cx";
  * pointer from the trigger onto the panel keeps it open; a click in hover mode is a no-op so it
  * bubbles through to a surrounding row's own selection instead of fighting the disclosure.
  *
+ * **Controlled when asked.**  `open` + `onOpenChange` hand the state to the caller — a menu needs
+ * it, because an entry's click is inside the anchor and the outside-press listener can never
+ * dismiss the panel it chose from.  Closing the panel returns a *lost* focus to the trigger, the
+ * same place Escape puts it.
+ *
  * Rendered **in the React tree** against a relatively-positioned anchor — no `createPortal`, no
  * DOM surgery — so `#root` is never touched (Rule 4), exactly as the combobox list already
  * floats.  The trigger is a real `<button>` carrying `aria-haspopup="dialog"` /
@@ -62,6 +67,15 @@ export interface PopoverProps {
    * inside the trigger's own `<button>`.
    */
   triggerVariant?: PopoverTriggerVariant;
+  /**
+   * Controlled open state.  Omit it to let the Popover own the state (a disclosure that only the
+   * trigger, an outside press or Escape closes).  A **menu** passes it so choosing an item can
+   * dismiss the panel itself — the click is inside the anchor, so the outside-press listener
+   * cannot.
+   */
+  open?: boolean;
+  /** Reported with every next state (trigger toggle, outside press, Escape). */
+  onOpenChange?: (next: boolean) => void;
   className?: string;
 }
 
@@ -74,23 +88,36 @@ export function Popover({
   icon = false,
   triggerMode = "click",
   triggerVariant = "plain",
+  open,
+  onOpenChange,
   className,
 }: PopoverProps) {
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const controlled = open !== undefined;
+  const shown = controlled ? open : uncontrolledOpen;
+  /** The callback is read through a ref so the document listeners never capture a stale one. */
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const requestOpen = (next: boolean) => {
+    if (!controlled) setUncontrolledOpen(next);
+    onOpenChangeRef.current?.(next);
+  };
   const hover = triggerMode === "hover";
   const anchorRef = useRef<HTMLSpanElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  /** Whether the panel was open on the previous commit — the focus-return effect reads it. */
+  const wasOpenRef = useRef(false);
   const titleId = useId();
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!shown) return undefined;
 
     // Outside press closes the panel.  A press on the trigger itself is excluded so the
     // click handler (which toggles) is not fought by this one.
     function handlePointerDown(event: MouseEvent): void {
       if (anchorRef.current && !anchorRef.current.contains(event.target as Node)) {
-        setOpen(false);
+        requestOpen(false);
       }
     }
     /**
@@ -105,7 +132,7 @@ export function Popover({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        setOpen(false);
+        requestOpen(false);
         triggerRef.current?.focus();
       }
     }
@@ -120,14 +147,29 @@ export function Popover({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [open, hover]);
+  }, [shown, hover]);
+
+  /**
+   * Focus return on dismissal.  An entry that closes the panel takes the focused `<button>` with
+   * it, so the browser drops focus to `<body>` while Escape restores it to the trigger — both
+   * dismissals must end in the same place.  Only a focus that was genuinely lost is moved: an
+   * operator who pressed or tabbed elsewhere keeps what they chose, and the hover tooltips never
+   * take focus at all.
+   */
+  useEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = shown;
+    if (shown || !wasOpen || hover) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) triggerRef.current?.focus();
+  }, [shown, hover]);
 
   return (
     <span
       className={cx("ui-popover-anchor", className)}
       ref={anchorRef}
-      onMouseEnter={hover ? () => setOpen(true) : undefined}
-      onMouseLeave={hover ? () => setOpen(false) : undefined}
+      onMouseEnter={hover ? () => requestOpen(true) : undefined}
+      onMouseLeave={hover ? () => requestOpen(false) : undefined}
     >
       <button
         ref={triggerRef}
@@ -138,16 +180,16 @@ export function Popover({
             : cx("ui-btn", `ui-btn--${triggerVariant}`, "ui-btn--sm")
         }
         aria-haspopup="dialog"
-        aria-expanded={open}
+        aria-expanded={shown}
         aria-label={triggerLabel}
         title={triggerLabel}
-        onFocus={hover ? () => setOpen(true) : undefined}
-        onBlur={hover ? () => setOpen(false) : undefined}
-        onClick={hover ? undefined : () => setOpen((current) => !current)}
+        onFocus={hover ? () => requestOpen(true) : undefined}
+        onBlur={hover ? () => requestOpen(false) : undefined}
+        onClick={hover ? undefined : () => requestOpen(!shown)}
       >
         {trigger}
       </button>
-      {open ? (
+      {shown ? (
         <div
           ref={panelRef}
           role="dialog"

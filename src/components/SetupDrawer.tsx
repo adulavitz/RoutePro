@@ -370,6 +370,8 @@ export interface SetupDrawerProps {
   workspace: SetupWorkspaceActions;
   /** Eases the chart onto a fix (the Route Details waypoint card's `WPT NN` badge). */
   onFocusWaypoint: (latitude: number, longitude: number) => void;
+  /** Fits the chart around the active route's waypoints (Route Details' Fit Route on Chart). */
+  onFitRoute: () => void;
 }
 
 export function SetupDrawer({
@@ -384,6 +386,7 @@ export function SetupDrawer({
   chart,
   workspace,
   onFocusWaypoint,
+  onFitRoute,
 }: SetupDrawerProps) {
   const [state, dispatch] = useReducer(setupReducer, INITIAL_SETUP_STATE);
   const dragRef = useRef<{ pointerId: number; startX: number; dragged: boolean } | null>(null);
@@ -680,7 +683,11 @@ export function SetupDrawer({
           onOpenRouteDetails={() => dispatch({ type: "SET_ROUTES_TAB", id: "route-details" })}
         />
       ) : state.routesTab === "route-details" ? (
-        <SetupRouteDetailsSection onFocusWaypoint={onFocusWaypoint} />
+        <SetupRouteDetailsSection
+          onFocusWaypoint={onFocusWaypoint}
+          onFitRoute={onFitRoute}
+          onOpenVoyages={() => dispatch({ type: "SET_ROUTES_TAB", id: "voyages" })}
+        />
       ) : (
         <SetupVoyagesSection
           onOpenRoutes={() => dispatch({ type: "SET_ROUTES_TAB", id: "routes" })}

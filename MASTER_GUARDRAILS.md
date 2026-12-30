@@ -81,7 +81,8 @@
   `Toggle` (+ `ToggleList`, the stacked-list container), `RadioGroup`, `Checkbox` (+ its `boxed`
   tile), `Card` (+ `CardHeader` / `CardBody` / `CardFooter`), `Badge` (+ its `glow` halo), `Modal`
   (+ `inert` for stacked dialogs, `draggable` for a header-drag sheet and `sm`/`md`/`lg` sizes),
-  `Popover` (the anchored disclosure),
+  `Popover` (the anchored disclosure — optionally controlled through `open` / `onOpenChange`, which
+  is what lets a menu dismiss itself once an entry is chosen),
   `Progress` (the native `<progress>` meter), `Spinner` (the indeterminate mark), `Toast` (+
   `ToastRegion` / `useToasts`), plus the `ui-*` layout and typography primitives in `ui.css`.
   `Button` radii are `md`, `lg` and `full` (`--radius-full` — a round glyph button is an `icon`

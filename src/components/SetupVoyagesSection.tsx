@@ -16,8 +16,8 @@
 import { useMemo, useState } from "react";
 
 import { formatEpochSecs } from "../format";
-import { routeReadiness, routeVoyageGate } from "../route";
-import { isUnstartedDraft, staleVoyages } from "../voyage";
+import { routeVoyageGate, voyageGateForRoute } from "../route";
+import { blankVoyageDraft, isUnstartedDraft, staleVoyages } from "../voyage";
 import type { VoyageDraft, VoyageSummary } from "../types";
 import { useRoute } from "../routeProvider";
 import { useVoyage } from "../voyageProvider";
@@ -59,23 +59,11 @@ export function SetupVoyagesSection({ onOpenRoutes }: SetupVoyagesSectionProps) 
    * a template route is never offered as a voyage source.  With no route selected the gate is
    * asked with an empty list, so its refusal names Routes.
    */
-  const gate = useMemo(() => {
-    if (!route.detail) return routeVoyageGate([]);
-    if (route.detail.route.is_template) {
-      return {
-        allowed: false,
-        reason: `"${route.detail.route.name}" is a template route — pick a working route`,
-        readyRouteId: null,
-      };
-    }
-    return routeVoyageGate([
-      {
-        id: route.detail.route.id,
-        name: route.detail.route.name,
-        readiness: routeReadiness(route.detail.route, route.waypoints),
-      },
-    ]);
-  }, [route.detail, route.waypoints]);
+  const gate = useMemo(
+    () =>
+      route.detail ? voyageGateForRoute(route.detail.route, route.waypoints) : routeVoyageGate([]),
+    [route.detail, route.waypoints],
+  );
 
   // `Date.now` is read HERE, at the impure call site; `staleVoyages` itself is pure (check:display
   // forbids a clock inside `src/voyage.ts`).  The list is small, so the scan runs on every render
@@ -93,24 +81,9 @@ export function SetupVoyagesSection({ onOpenRoutes }: SetupVoyagesSectionProps) 
     }
     setBusy(true);
     const draft: VoyageDraft = {
-      route_id: gate.readyRouteId,
-      name,
+      ...blankVoyageDraft(gate.readyRouteId, name),
       departure_port: fromPort,
       destination_port: toPort,
-      planned_etd_epoch_secs: 0,
-      planned_eta_epoch_secs: 0,
-      departure_tz: "",
-      arrival_tz: "",
-      fore_draft_m: null,
-      aft_draft_m: null,
-      mean_draft_m: null,
-      lightest_draft_m: null,
-      notes: "",
-      squat_ukc_notes: "",
-      pilotage_notes: "",
-      weather_notes: "",
-      tides_currents_notes: "",
-      vts_contingency_notes: "",
     };
     const outcome = await voyage.create(draft);
     setBusy(false);

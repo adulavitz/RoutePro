@@ -1,6 +1,41 @@
 # Active Context
 
-## Latest — Surface hierarchy (section frame vs entity cards) + review fixes + checkpoint (2026-12-28)
+## Latest — Route Details `☰` menu, Phase 1 (2026-12-29)
+- **The `☰` route menu is settled** (`SetupRouteDetailsSection.tsx`): **Route Defaults…** first,
+  then **Edit Route** (`requestSelect(id, then)` → `startRouteBuild(id)` — the Routes tab's guard
+  path, disabled while its own Route-Build mode is armed), **Route Properties…**
+  (`RoutePropertiesModal` for the active route), **Fit Route on Chart** (the `onFitRoute` bridge
+  ChartView → SetupDrawer → Route Details; no-op under one waypoint), **Reverse Route** (the one
+  `onReverse` handler, disabled state shared with the inline button via `reverseTitle` /
+  `reverseBlocked`), **Duplicate / Save Copy** (`route.duplicate`), **Create Voyage from Route**
+  (`voyageGateForRoute` + `uniqueRouteName` naming + `blankVoyageDraft` → `voyage.create`, then
+  `onOpenVoyages` switches the drawer to Voyages), then a `setup-drawer__divider` and a **Not built
+  yet** group: **Print Route Report**, **Export (.gpx, .kml, .csv)**, **Route Check** — all
+  `aria-disabled="true"` with a per-item `title` reason.  No report / export / route-check logic.
+- **Chart bridge:** `ChartView.fitRouteBounds()` (min/max of `route.waypoints`, `map.fitBounds`
+  padding 48, `maxZoom` = active archive's, operator gesture like `focusWaypoint`) →
+  `SetupDrawer`'s new `onFitRoute` prop → Route Details.
+- **Shared helpers (Rules 12):** `voyageGateForRoute(route, waypoints)` in `src/route.ts` (the
+  template refusal + `routeVoyageGate` for one route; the Voyages tab now calls it too) and
+  `blankVoyageDraft(routeId, name)` in `src/voyage.ts` (both the Voyages tab and the menu item).
+- **`Popover` can be controlled:** new optional `open` / `onOpenChange` props (callback held in a
+  ref so the document listeners never capture a stale one) so the menu dismisses itself when an
+  entry is chosen — a click inside the anchor never triggers the outside-press close.  Closing the
+  panel returns a genuinely lost focus (`activeElement === body`) to the trigger, click mode only
+  (review fix — the hover tooltips never take focus).  Docs table rows updated
+  (`ui-standards.md` §4, `MASTER_GUARDRAILS.md` Rule 7).
+- **Review:** no dead code, no unused export, no unused harness import; `fitRouteBounds`'s ±180
+  longitude shortcut now carries a `// shortcut:` comment (fits the long way round).
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **297** · `tsc` 0 ·
+  `npm run build` 0 · `check:voyage` **897** · `check:menu` **751** · `check:telemetry` OK ·
+  `check:display` 394 · `check:view` 436 · `check:tokens` **216/4** · `check:settings` 7 ·
+  `check:palette`/`check:catalog`/`check:symbols` OK · `git diff --check` 0.  `Cargo.toml`
+  untouched/unstaged.
+- **Owed:** live `npm run tauri:dev` pass (the menu entries, the route fit, the menu dismissal)
+  and `npm run tauri build`; **Print Route Report / Export / Route Check** and the docs page for
+  Routes & Voyages are still open.
+
+## Previous — Surface hierarchy (section frame vs entity cards) + review fixes + checkpoint (2026-12-28)
 - **Frame:** `.ui-card.route-frame { background: var(--surface-field); }` on the Routes tab's Routes
   wrapper and the Route Details' **Waypoints** wrapper; entity cards (`.route-tile`,
   `.waypoint-card`) and the `Route: <name>` title card stay `--surface-card` (light `#dee2e1`).

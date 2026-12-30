@@ -1609,6 +1609,38 @@ export function ChartView({
   }
 
   /**
+   * Fits the chart around the active route's waypoints — the Route Details menu's Fit Route on
+   * Chart.  A no-op under one waypoint (there is nothing to fit); like `focusWaypoint` this is an
+   * operator gesture, so the viewport's auto-switch evaluates the move normally.  `maxZoom` is the
+   * active archive's own so a short route cannot zoom the chart past its detail limit.
+   */
+  function fitRouteBounds(): void {
+    const map = mapRef.current;
+    const points = route.waypoints;
+    if (!map || points.length < 1) return;
+    // shortcut: a plain min/max longitude, so a route that crosses ±180 fits the long way round
+    // (the whole world) instead of its short side; upgrade when a route can be planned across the
+    // antimeridian.
+    let minLon = points[0].lon;
+    let maxLon = points[0].lon;
+    let minLat = points[0].lat;
+    let maxLat = points[0].lat;
+    for (const point of points) {
+      minLon = Math.min(minLon, point.lon);
+      maxLon = Math.max(maxLon, point.lon);
+      minLat = Math.min(minLat, point.lat);
+      maxLat = Math.max(maxLat, point.lat);
+    }
+    map.fitBounds(
+      [
+        [minLon, minLat],
+        [maxLon, maxLat],
+      ],
+      { padding: 48, duration: 400, maxZoom: statusRef.current.active?.max_zoom },
+    );
+  }
+
+  /**
    * Reads the live map bounds for the catalog's "In current map view" filter.  Called only when
    * the operator ticks the box, so the filter states the bounds that were actually captured — the
    * clamp / antimeridian rule lives in the Sense stage (`chartViewState.ts`).
@@ -2080,6 +2112,7 @@ export function ChartView({
           zoomControls={zoomControls}
           onZoomControlsChange={onZoomControlsChange}
           onFocusWaypoint={focusWaypoint}
+          onFitRoute={fitRouteBounds}
         />
 
         {/* The catalog-first chart manager: a dedicated dialog opened from the Charts section,

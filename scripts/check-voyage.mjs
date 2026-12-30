@@ -65,6 +65,7 @@ import {
   voyageStaleness,
   waypointHasOverride,
   waypointInputFromRecord,
+  blankVoyageDraft,
 } from "../src/voyage.ts";
 import {
   DEFAULT_ROUTE_BUILD_DEFAULTS,
@@ -94,6 +95,7 @@ import {
   sortRouteSummaries,
   swapPassagePorts,
   uniqueRouteName,
+  voyageGateForRoute,
   waypointFromBuildDefaults,
   waypointLabel,
   waypointsEqual,
@@ -1164,9 +1166,9 @@ for (const needle of [
   "useVoyage()",
   "useRoute()",
   "routeVoyageGate(",
-  "routeReadiness(",
+  "voyageGateForRoute(",
+  "blankVoyageDraft(",
   "voyage.create(",
-  "is_template",
   "VoyagePropertiesModal",
   "aria-disabled",
 ]) {
@@ -1966,12 +1968,17 @@ for (const needle of [
   "function focusWaypoint(",
   "map.easeTo({ center: [longitude, latitude], duration: 400 })",
   "onFocusWaypoint={focusWaypoint}",
+  "function fitRouteBounds(",
+  "onFitRoute={fitRouteBounds}",
 ]) {
   check(chartViewTs.includes(needle), `ChartView.tsx must provide ${needle}`);
 }
 for (const needle of [
   "onFocusWaypoint: (latitude: number, longitude: number) => void;",
   "onFocusWaypoint={onFocusWaypoint}",
+  "onFitRoute: () => void;",
+  "onFitRoute={onFitRoute}",
+  "onOpenVoyages={() => dispatch({ type: \"SET_ROUTES_TAB\", id: \"voyages\" })}",
 ]) {
   check(drawerTs.includes(needle), `SetupDrawer.tsx must provide ${needle}`);
 }
@@ -2071,6 +2078,112 @@ check(
     legChartLabel(null, 1) === "Cse: \u2014\nDist: 1.000 nm",
   "an uncomputable course or distance prints the placeholder, never a fabricated zero",
 );
+
+/* ------------------------------------------- 10 — the Route Details route menu (Phase 1) -- */
+
+// One voyage gate for a single route: the template refusal first, then the readiness verdict.
+const gateRoute = {
+  id: 7,
+  name: "Passage",
+  default_calc_method: "mercator",
+  default_wp_symbol: "wp_circle",
+  planned_speed_kn: 12,
+  departure_tz: "",
+  is_template: false,
+  notes: "",
+};
+const gateWaypoints = [blankWaypoint(35.9, 14.5, "Start"), blankWaypoint(36.0, 14.6, "End")];
+const readyGate = voyageGateForRoute(gateRoute, gateWaypoints);
+check(
+  readyGate.allowed === true && readyGate.readyRouteId === 7 && readyGate.reason === null,
+  "voyageGateForRoute lets a ready route through with its own id",
+);
+const templateGate = voyageGateForRoute({ ...gateRoute, is_template: true }, gateWaypoints);
+check(
+  !templateGate.allowed &&
+    templateGate.reason === '"Passage" is a template route — pick a working route',
+  "voyageGateForRoute refuses a template route by name (the menu entry's disabled reason)",
+);
+const shortGate = voyageGateForRoute(gateRoute, [blankWaypoint(35.9, 14.5, "Start")]);
+check(
+  !shortGate.allowed && (shortGate.reason ?? "").includes("one more waypoint"),
+  "voyageGateForRoute carries the readiness reason an unready route owes",
+);
+
+// The blank voyage dossier both the Voyages tab and Create Voyage from Route start from.
+const blank = blankVoyageDraft(7, "Passage voyage");
+check(
+  blank.route_id === 7 &&
+    blank.name === "Passage voyage" &&
+    blank.departure_port === "" &&
+    blank.planned_etd_epoch_secs === 0 &&
+    blank.fore_draft_m === null &&
+    blank.vts_contingency_notes === "",
+  "blankVoyageDraft fills the route + name and leaves every other field at its default",
+);
+check(
+  validateVoyageDraft(blank).length === 0,
+  "a blank draft for a named route passes the form validation",
+);
+
+// The ☰ menu settles the route's actions, a hairline, then the three reserved entries.
+for (const needle of [
+  "Route Defaults…",
+  "Edit Route",
+  "Route Properties…",
+  "Fit Route on Chart",
+  "Reverse Route",
+  "Duplicate / Save Copy",
+  "Create Voyage from Route",
+  "Print Route Report",
+  "Export (.gpx, .kml, .csv)",
+  "Route Check",
+  "setup-drawer__divider",
+  "onOpenChange={setMenuOpen}",
+  "route.requestSelect(",
+  "route.startRouteBuild(",
+  "route.duplicate(",
+  "voyage.create(",
+  "voyageGateForRoute(",
+  "uniqueRouteName(",
+  "voyageGate.allowed",
+  "onFitRoute",
+  "onOpenVoyages",
+]) {
+  check(
+    routeDetailsTs.includes(needle),
+    `SetupRouteDetailsSection.tsx must provide the route menu entry / wiring ${needle}`,
+  );
+}
+check(
+  (routeDetailsTs.match(/reason: "Not built yet/g) ?? []).length === 3,
+  "the three reserved menu entries (Print Route Report, Export, Route Check) each state they are not built yet",
+);
+check(
+  routeDetailsTs.includes('aria-disabled="true"'),
+  "the reserved menu entries render disabled (aria-disabled, never the native attribute)",
+);
+check(
+  (routeDetailsTs.match(/async function onReverse\(/g) ?? []).length === 1 &&
+    (routeDetailsTs.match(/onReverse\(\)/g) ?? []).length >= 2,
+  "the menu's Reverse Route reuses the section's one reverse handler (no second implementation)",
+);
+
+// The dismissal contract the menu relies on: a controlled Popover (an entry's click is inside the
+// anchor, so only the caller can close the panel) that hands a lost focus back to its trigger.
+const popoverTs = read("src/components/ui/Popover.tsx");
+for (const needle of [
+  "open?: boolean;",
+  "onOpenChange?: (next: boolean) => void;",
+  "const shown = controlled ? open : uncontrolledOpen;",
+  "active === document.body",
+  "triggerRef.current?.focus();",
+]) {
+  check(
+    popoverTs.includes(needle),
+    `Popover.tsx must keep the controlled-dismissal + focus-return contract (${needle})`,
+  );
+}
 
 if (problems.length > 0) {
   console.error("Voyage gate FAILED:");

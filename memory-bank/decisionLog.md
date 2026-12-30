@@ -5592,3 +5592,55 @@
   `git diff --check` 0.  `src-tauri/Cargo.toml` untouched and unstaged.
 - **Not run (owed):** live `npm run tauri:dev` pass (drawer canvas vs card separation, the 2 px
   active rims, the Route template toggle layout) and `npm run tauri build`.
+
+## [2026-12-29] Route Details `☰` menu — Phase 1 (route actions + reserved entries)
+
+- **Decision (menu structure):** the Route Details title card's `☰` menu now carries the route's
+  actions in one panel — **Route Defaults…** first (unchanged), **Edit Route**, **Route
+  Properties…**, **Fit Route on Chart**, **Reverse Route**, **Duplicate / Save Copy**, **Create
+  Voyage from Route** — then a `setup-drawer__divider` and a **Not built yet** group naming
+  **Print Route Report**, **Export (.gpx, .kml, .csv)** and **Route Check**.  The three reserved
+  entries are `Button`s with `aria-disabled="true"` and a per-entry `title` reason (never native
+  `disabled`, which swallows the tooltip); no report / export / route-check logic exists yet, by
+  design.  Each entry keeps one shared prop set (`MENU_ITEM`) so the panel reads as one control.
+- **Decision (Edit Route):** it reuses the Routes tab card's guard path — `route.requestSelect(id,
+  () => route.startRouteBuild(id))` — rather than calling `startRouteBuild` directly, so a dirty
+  draft still asks first.  It is disabled while `routeBuildMode` is already armed on the route.
+- **Decision (Fit Route on Chart):** `ChartView.fitRouteBounds()` computes the min/max of the
+  draft `route.waypoints` and calls `map.fitBounds` (padding 48, `maxZoom` = the active archive's so
+  a short route cannot zoom past its detail limit); it is a no-op under one waypoint.  Like
+  `focusWaypoint` it is an operator gesture (no `programmaticMoveRef`), so the viewport's
+  auto-switch evaluates the move normally.  Threaded as `onFitRoute`: ChartView → `SetupDrawer` →
+  `SetupRouteDetailsSection`.
+- **Decision (Create Voyage from Route):** the item asks the SAME gate the Voyages tab prints —
+  a new pure `voyageGateForRoute(route, waypoints)` in `src/route.ts` (template refusal first, then
+  `routeVoyageGate` over the readiness verdict) that `SetupVoyagesSection` now also calls, so the
+  disabled `title` and the tab's refusal sentence cannot drift.  A template route is therefore
+  disabled with the sentence `"<name>" is a template route — pick a working route`.  The voyage is
+  created through `blankVoyageDraft(routeId, name)` (new pure helper in `src/voyage.ts`, shared with
+  the Voyages tab's New-voyage form) named after the route and disambiguated with the existing
+  `uniqueRouteName` helper; after `voyage.create` succeeds the drawer switches to the Voyages tab
+  (`onOpenVoyages` from `SetupDrawer`).
+- **Decision (dismissal):** `Popover` gained optional `open` / `onOpenChange` (controlled form —
+  the callback is read through a ref so the document listeners never capture a stale one).  A menu
+  entry's click is inside the anchor, so the outside-press listener could never close the panel;
+  Route Details now holds `menuOpen` and closes it in every entry's handler.  Backward compatible:
+  an uncontrolled caller is unchanged.  Documented in `ui-standards.md` §4 and Rule 7.
+- **De-duplication (Rule 12):** the inline **Reverse route** button and the menu's **Reverse Route**
+  share `reverseTitle` / `reverseBlocked`, so disabling a dirty draft prints one sentence.
+- **Review fixes (self-review of the 13 paths):** (1) **focus return on dismissal** — closing the
+  panel from an entry unmounted the focused `<button>`, dropping focus to `<body>` while Escape put
+  it back on the trigger; `Popover` now returns a genuinely lost focus (`activeElement === body`) to
+  the trigger in click mode only (hover tooltips never take focus, and a focus the operator already
+  moved elsewhere is left alone).  (2) **antimeridian named, not hidden** — `fitRouteBounds`'s
+  min/max longitude fits the long way round for a route crossing ±180, now carried as a
+  `// shortcut:` comment with its upgrade condition.  Nothing else found: no dead code (both new
+  pure helpers are consumed twice each), no unused export, no unused harness import.
+- **Verification:** `cargo check --all-targets` 0 warnings; `cargo test --lib` **297** passed / 0
+  failed / 2 ignored; `npx tsc --noEmit` 0; `npm run build` exit 0; `check:voyage` **897**;
+  `check:menu` **751**; `check:telemetry` OK; `check:display` 394; `check:view` 436;
+  `check:tokens` **216/4**; `check:settings` 7; `check:palette` / `check:catalog` / `check:symbols`
+  OK; `git diff --check` 0.  `src-tauri/Cargo.toml` untouched and unstaged.
+- **Not run (owed):** live `npm run tauri:dev` pass (the menu entries, the route fit, the panel
+  dismissal) and `npm run tauri build`; Report / Export / Route Check logic and the Routes &
+  Voyages help page remain open.

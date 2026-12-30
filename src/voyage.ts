@@ -204,6 +204,35 @@ export function validateVoyageDraft(draft: VoyageDraft): string[] {
   return errors;
 }
 
+/**
+ * The blank voyage dossier a New-voyage form starts from: the route it plans and the name the
+ * operator gave it, every other field at its documented default (`0` / empty / `null`).  One
+ * builder, so the Voyages tab and the Route Details menu's Create Voyage from Route cannot
+ * disagree about what "blank" means.
+ */
+export function blankVoyageDraft(routeId: number, name: string): VoyageDraft {
+  return {
+    route_id: routeId,
+    name,
+    departure_port: "",
+    destination_port: "",
+    planned_etd_epoch_secs: 0,
+    planned_eta_epoch_secs: 0,
+    departure_tz: "",
+    arrival_tz: "",
+    fore_draft_m: null,
+    aft_draft_m: null,
+    mean_draft_m: null,
+    lightest_draft_m: null,
+    notes: "",
+    squat_ukc_notes: "",
+    pilotage_notes: "",
+    weather_notes: "",
+    tides_currents_notes: "",
+    vts_contingency_notes: "",
+  };
+}
+
 /* --------------------------------------------------- stale-voyage scan (V014) -- */
 
 /**

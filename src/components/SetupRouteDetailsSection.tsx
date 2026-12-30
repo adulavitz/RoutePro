@@ -1,15 +1,20 @@
 /**
  * SetupRouteDetailsSection.tsx — the `Routes & Voyages` drawer's **Route Details** tab (V013–V016).
  *
- * The active route's build surface: a **Route:** title card (the `☰` hamburger menu with
- * **Route Defaults…**, a compact Total Dist / Total Time / Waypoints stat block, and a
- * double-click that opens the route properties sheet) above one read-only `WaypointCard` per
- * waypoint.  Every waypoint edit happens in the Waypoint Properties sheet (double-click a card,
- * or the chart), and the card's `WPT NN` badge eases the chart onto that waypoint.  Every
- * waypoint write persists through `RouteProvider.commitWaypoint` / `commitWaypoints`, and a route
- * 2+ open voyages reference raises the shared-route prompt instead of writing silently.  Composes
- * the approved primitives only; all data access lives in `RouteProvider` / `src/routeApi.ts`
- * (Rules 1/2/11).
+ * The active route's build surface: a **Route:** title card (the `☰` hamburger menu, a compact
+ * Total Dist / Total Time / Waypoints stat block, and a double-click that opens the route
+ * properties sheet) above one read-only `WaypointCard` per waypoint.  Every waypoint edit happens
+ * in the Waypoint Properties sheet (double-click a card, or the chart), and the card's `WPT NN`
+ * badge eases the chart onto that waypoint.  Every waypoint write persists through
+ * `RouteProvider.commitWaypoint` / `commitWaypoints`, and a route 2+ open voyages reference raises
+ * the shared-route prompt instead of writing silently.  Composes the approved primitives only; all
+ * data access lives in `RouteProvider` / `src/routeApi.ts` (Rules 1/2/11).
+ *
+ * **The `☰` route menu.**  Route Defaults… first, then the route's own actions — Edit Route (arms
+ * Route-Build through the Routes tab's guard path), Route Properties…, Fit Route on Chart (the
+ * `onFitRoute` bridge to `ChartView.fitRouteBounds`), Reverse Route, Duplicate / Save Copy and
+ * Create Voyage from Route (the Voyages tab's own readiness gate) — then a hairline and the three
+ * entries this phase only reserves: Print Route Report, Export (.gpx, .kml, .csv) and Route Check.
  */
 import { useEffect, useMemo, useState } from "react";
 
@@ -21,11 +26,16 @@ import {
   reverseRouteWaypoints,
   routeLegs,
   routeReadiness,
+  routeVoyageGate,
+  uniqueRouteName,
   validateRouteWaypoints,
+  voyageGateForRoute,
 } from "../route";
 import { createRouteWithWaypoints } from "../routeApi";
-import type { RouteDraft } from "../types";
+import { blankVoyageDraft } from "../voyage";
+import type { RouteDraft, VoyageDraft } from "../types";
 import { useRoute } from "../routeProvider";
+import { useVoyage } from "../voyageProvider";
 import { RouteDefaultsModal } from "./RouteDefaultsModal";
 import { RoutePropertiesModal } from "./RoutePropertiesModal";
 import { WaypointCard } from "./WaypointCard";
@@ -38,13 +48,41 @@ function reversedRouteName(name: string): string {
   return `${[...name].slice(0, Math.max(0, room)).join("").trimEnd()}${suffix}`;
 }
 
+/** The hamburger menu's item face — one prop set, so every entry reads the same in the panel. */
+const MENU_ITEM = { variant: "ghost", size: "sm", align: "start", block: true } as const;
+
+/**
+ * The three menu entries this phase only reserves.  Naming them settles the menu structure; each
+ * says plainly that the action is not built yet and what it will do once it is.
+ */
+const PLACEHOLDER_ITEMS: ReadonlyArray<{ label: string; reason: string }> = [
+  {
+    label: "Print Route Report",
+    reason: "Not built yet — the printable route report is a later phase",
+  },
+  {
+    label: "Export (.gpx, .kml, .csv)",
+    reason: "Not built yet — exporting the route to a GPX / KML / CSV file is a later phase",
+  },
+  { label: "Route Check", reason: "Not built yet — the route check is a later phase" },
+];
+
 export interface SetupRouteDetailsSectionProps {
   /** Eases the chart onto a fix — the waypoint card's `WPT NN` badge. */
   onFocusWaypoint?: (latitude: number, longitude: number) => void;
+  /** Fits the chart around the active route's waypoints — the menu's Fit Route on Chart. */
+  onFitRoute?: () => void;
+  /** Switches the drawer to the Voyages tab — where Create Voyage from Route lands. */
+  onOpenVoyages?: () => void;
 }
 
-export function SetupRouteDetailsSection({ onFocusWaypoint }: SetupRouteDetailsSectionProps) {
+export function SetupRouteDetailsSection({
+  onFocusWaypoint,
+  onFitRoute,
+  onOpenVoyages,
+}: SetupRouteDetailsSectionProps) {
   const route = useRoute();
+  const voyage = useVoyage();
   const { detail, loadingDetail, waypoints, dirty, activeRouteId } = route;
 
   const [newLat, setNewLat] = useState("");
@@ -54,8 +92,10 @@ export function SetupRouteDetailsSection({ onFocusWaypoint }: SetupRouteDetailsS
   const [busy, setBusy] = useState(false);
   /** The Route Defaults sheet (opened from the route title card's hamburger menu). */
   const [defaultsOpen, setDefaultsOpen] = useState(false);
-  /** The route properties sheet (a double-click on the title card). */
+  /** The route properties sheet (the menu's Route Properties…, or a title-card double-click). */
   const [routePropsOpen, setRoutePropsOpen] = useState(false);
+  /** The hamburger menu — held here so choosing an entry dismisses the panel itself. */
+  const [menuOpen, setMenuOpen] = useState(false);
   /** The focused waypoint card index (a click on the card or its pan badge), or `null`. */
   const [focusedWaypoint, setFocusedWaypoint] = useState<number | null>(null);
   // A different route (or a deselection) has no focused waypoint; an index past the list is stale.
@@ -76,9 +116,21 @@ export function SetupRouteDetailsSection({ onFocusWaypoint }: SetupRouteDetailsS
     [detail, waypoints],
   );
   const validation = useMemo(() => validateRouteWaypoints(waypoints), [waypoints]);
+  /** The voyage-creation gate for this route — the same answer the Voyages tab prints. */
+  const voyageGate = useMemo(
+    () => (detail ? voyageGateForRoute(detail.route, waypoints) : routeVoyageGate([])),
+    [detail, waypoints],
+  );
   /** The focused card only while the index still names a waypoint in the draft. */
   const focusedIndex =
     focusedWaypoint !== null && focusedWaypoint < waypoints.length ? focusedWaypoint : null;
+  /** Why Reverse Route cannot run — the menu entry and the inline button print the same sentence. */
+  const reverseTitle = dirty
+    ? "Save or discard your waypoint changes first"
+    : waypoints.length < 2
+      ? "A route needs at least two waypoints to reverse"
+      : "Create a reversed copy of this route (never an in-place flip)";
+  const reverseBlocked = dirty || busy || waypoints.length < 2;
 
   function onAddWaypoint() {
     setAddFailure(null);
@@ -137,6 +189,52 @@ export function SetupRouteDetailsSection({ onFocusWaypoint }: SetupRouteDetailsS
     await route.select(outcome.value.id);
   }
 
+  /**
+   * Edit Route — arms Route-Build on the active route the way the Routes tab's card Edit does:
+   * the guarded `requestSelect` with `startRouteBuild` as its continuation, so a dirty draft still
+   * asks before the workflow is armed.
+   */
+  function onEditRoute() {
+    if (!detail) return;
+    const id = detail.route.id;
+    route.requestSelect(id, () => route.startRouteBuild(id));
+  }
+
+  /** Duplicate / Save Copy — the provider's Duplicate, the same write the Routes tab makes. */
+  async function onDuplicate() {
+    if (!detail || busy) return;
+    setSaveFailure(null);
+    setBusy(true);
+    const outcome = await route.duplicate(detail.route.id);
+    setBusy(false);
+    if (!outcome.value) setSaveFailure(outcome.failure ?? "the route could not be duplicated");
+  }
+
+  /**
+   * Create Voyage from Route — a draft voyage on the active route, behind the gate the Voyages tab
+   * prints its refusals from (`voyageGateForRoute`: a template route is never a voyage source).
+   * The voyage is named after the route, numbered when a voyage already wears that name.
+   */
+  async function onCreateVoyage() {
+    if (!detail || busy || !voyageGate.allowed || voyageGate.readyRouteId === null) return;
+    setSaveFailure(null);
+    setBusy(true);
+    const draft: VoyageDraft = blankVoyageDraft(
+      voyageGate.readyRouteId,
+      uniqueRouteName(
+        detail.route.name,
+        voyage.voyages.map((summary) => summary.name),
+      ),
+    );
+    const outcome = await voyage.create(draft);
+    setBusy(false);
+    if (!outcome.value) {
+      setSaveFailure(outcome.failure ?? "the voyage could not be created");
+      return;
+    }
+    onOpenVoyages?.();
+  }
+
   if (activeRouteId === null) {
     return <p className="ui-hint">Select a route in Routes, or create one, to edit its waypoints.</p>;
   }
@@ -176,6 +274,8 @@ export function SetupRouteDetailsSection({ onFocusWaypoint }: SetupRouteDetailsS
                     className="route-title__menu"
                     triggerLabel="Route menu"
                     triggerVariant="ghost"
+                    open={menuOpen}
+                    onOpenChange={setMenuOpen}
                     trigger={
                       <span className="route-title__menu-glyph" aria-hidden="true">
                         ☰
@@ -184,15 +284,108 @@ export function SetupRouteDetailsSection({ onFocusWaypoint }: SetupRouteDetailsS
                   >
                     <div className="ui-stack ui-stack--tight">
                       <Button
-                        variant="ghost"
-                        size="sm"
-                        align="start"
-                        block
+                        {...MENU_ITEM}
                         title="View or edit the defaults a new route and a dropped waypoint use"
-                        onClick={() => setDefaultsOpen(true)}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setDefaultsOpen(true);
+                        }}
                       >
                         Route Defaults…
                       </Button>
+                      <Button
+                        {...MENU_ITEM}
+                        aria-disabled={route.routeBuildMode ? "true" : undefined}
+                        title={
+                          route.routeBuildMode
+                            ? "Route-Builder is already armed on this route"
+                            : "Arm Route-Builder on this route — click the chart to add waypoints"
+                        }
+                        onClick={() => {
+                          setMenuOpen(false);
+                          if (!route.routeBuildMode) onEditRoute();
+                        }}
+                      >
+                        Edit Route
+                      </Button>
+                      <Button
+                        {...MENU_ITEM}
+                        title="The name, defaults and template flag of this route"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setRoutePropsOpen(true);
+                        }}
+                      >
+                        Route Properties…
+                      </Button>
+                      <Button
+                        {...MENU_ITEM}
+                        aria-disabled={waypoints.length < 1 ? "true" : undefined}
+                        title={
+                          waypoints.length < 1
+                            ? "This route has no waypoints to fit"
+                            : "Zoom the chart to show every waypoint of this route"
+                        }
+                        onClick={() => {
+                          setMenuOpen(false);
+                          if (waypoints.length >= 1) onFitRoute?.();
+                        }}
+                      >
+                        Fit Route on Chart
+                      </Button>
+                      <Button
+                        {...MENU_ITEM}
+                        aria-disabled={reverseBlocked ? "true" : undefined}
+                        title={reverseTitle}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          if (!reverseBlocked) void onReverse();
+                        }}
+                      >
+                        Reverse Route
+                      </Button>
+                      <Button
+                        {...MENU_ITEM}
+                        aria-disabled={busy ? "true" : undefined}
+                        title={
+                          busy ? "Still working" : "Save a copy of this route, waypoints and all"
+                        }
+                        onClick={() => {
+                          setMenuOpen(false);
+                          if (!busy) void onDuplicate();
+                        }}
+                      >
+                        Duplicate / Save Copy
+                      </Button>
+                      <Button
+                        {...MENU_ITEM}
+                        aria-disabled={busy || !voyageGate.allowed ? "true" : undefined}
+                        title={
+                          busy
+                            ? "Still working"
+                            : voyageGate.allowed
+                              ? "Create a voyage dossier on this route"
+                              : (voyageGate.reason ?? "no route is ready")
+                        }
+                        onClick={() => {
+                          setMenuOpen(false);
+                          if (!busy && voyageGate.allowed) void onCreateVoyage();
+                        }}
+                      >
+                        Create Voyage from Route
+                      </Button>
+                      <div className="setup-drawer__divider" role="separator" />
+                      <p className="ui-hint">Not built yet</p>
+                      {PLACEHOLDER_ITEMS.map((item) => (
+                        <Button
+                          key={item.label}
+                          {...MENU_ITEM}
+                          aria-disabled="true"
+                          title={item.reason}
+                        >
+                          {item.label}
+                        </Button>
+                      ))}
                     </div>
                   </Popover>
                 }
@@ -316,16 +509,10 @@ export function SetupRouteDetailsSection({ onFocusWaypoint }: SetupRouteDetailsS
                   <Button
                     variant="ghost"
                     size="sm"
-                    aria-disabled={dirty || busy || waypoints.length < 2 ? "true" : undefined}
-                    title={
-                      dirty
-                        ? "Save or discard your waypoint changes first"
-                        : waypoints.length < 2
-                          ? "A route needs at least two waypoints to reverse"
-                          : "Create a reversed copy of this route (never an in-place flip)"
-                    }
+                    aria-disabled={reverseBlocked ? "true" : undefined}
+                    title={reverseTitle}
                     onClick={() => {
-                      if (!dirty && !busy && waypoints.length >= 2) void onReverse();
+                      if (!reverseBlocked) void onReverse();
                     }}
                   >
                     Reverse route

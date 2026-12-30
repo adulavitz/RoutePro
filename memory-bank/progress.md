@@ -4065,3 +4065,33 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
       on the properties sheet and the `T` marker on a route card are undocumented in the embedded
       documentation.  Needs a Routes help page (or a section on the existing voyage docs) with the
       template workflow, the DDM 0.001′ readout and the Route Defaults sheet.
+
+### Route Details `☰` menu — Phase 1 (2026-12-29)
+- [x] Menu entries (`SetupRouteDetailsSection.tsx`): **Route Defaults…** (kept first) → **Edit
+      Route** (guarded `requestSelect` → `startRouteBuild`, disabled while already armed) → **Route
+      Properties…** → **Fit Route on Chart** (`onFitRoute`) → **Reverse Route** (the one `onReverse`
+      handler) → **Duplicate / Save Copy** (`route.duplicate`) → **Create Voyage from Route**
+      (`voyageGateForRoute` + `uniqueRouteName` + `blankVoyageDraft` → `voyage.create`, then
+      `onOpenVoyages`); a `setup-drawer__divider` and a **Not built yet** group for **Print Route
+      Report**, **Export (.gpx, .kml, .csv)**, **Route Check** (`aria-disabled="true"` + per-entry
+      `title`; no logic yet, by design).
+- [x] `ChartView.fitRouteBounds()` → `SetupDrawer.onFitRoute` → Route Details (draft waypoint
+      min/max, `map.fitBounds` padding 48, active archive `maxZoom`, no-op under one waypoint).
+- [x] Pure helpers: `voyageGateForRoute` (`src/route.ts`, also used by `SetupVoyagesSection`) and
+      `blankVoyageDraft` (`src/voyage.ts`, also used by the New-voyage form).
+- [x] `Popover` gained controlled `open` / `onOpenChange`; the menu closes itself on every entry.
+      `ui-standards.md` §4 and `MASTER_GUARDRAILS.md` Rule 7 rows updated.
+- [x] Gate pins: `check:voyage` **897** (menu labels, placeholder count, `aria-disabled`, one
+      `onReverse` definition, `fitRouteBounds` / `onFitRoute` / `onOpenVoyages` wiring, the
+      controlled-`Popover` dismissal + focus-return contract, `voyageGateForRoute` +
+      `blankVoyageDraft` unit checks); `check:menu` **751** unchanged.
+- [x] Review fixes: `Popover` returns a lost focus (`activeElement === body`) to its trigger when a
+      menu entry closes the panel (click mode only; unchanged Escape path); `fitRouteBounds`'s
+      ±180 longitude shortcut carries a `// shortcut:` comment.  No dead code / unused export /
+      unused harness import found.
+- [x] Gates: `cargo check --all-targets` 0 warnings, `cargo test --lib` **297**, `tsc` 0,
+      `npm run build` 0, `check:telemetry` OK, `check:display` 394, `check:view` 436, `check:tokens`
+      **216/4**, `check:settings` 7, `check:palette` / `check:catalog` / `check:symbols` OK,
+      `git diff --check` 0.  `Cargo.toml` untouched/unstaged.
+- [ ] **Owed:** live `npm run tauri:dev` pass (menu entries, route fit, panel dismissal) and
+      `npm run tauri build`; the three reserved actions are still not built.
