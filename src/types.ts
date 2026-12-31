@@ -1255,6 +1255,114 @@ export interface SpecialtyIngestOutcome {
   activated: boolean;
 }
 
+/* -------------------------------------------------------------- route check -- */
+/* Mirrors of `src-tauri/src/route_check.rs`, `route_check_rules.rs` and `route_check_chart.rs`,
+   snake_case field for field (Rule 11).  The rules, the SQLite snapshot and the acknowledgement
+   join live in Rust; nothing here evaluates a rule or touches a statement. */
 
+/** The severity vocabulary — mirrors the literals `route_check_rules.rs` / `route_check_chart.rs` emit. */
+export type RouteCheckSeverity = "critical" | "warning" | "info";
 
+/** What a finding is about — the route, a waypoint (`wp:<i>`) or a leg (`leg:<k>`). */
+export type RouteCheckScope = "route" | "waypoint" | "leg";
 
+/** What a scan checked — `geometry` (4a only) or `geometry+chart` (4a + the Phase 4b chart screen). */
+export type RouteCheckPhase = "geometry" | "geometry+chart";
+
+/**
+ * One measured value beside a finding.  A label ending `_m` carries a bare metre number as text —
+ * `formatCheckMetric` in `src/routeCheck.ts` converts it to the operator's depth unit; every other
+ * label is already display text (4a: nm, kn, °).
+ */
+export interface RouteCheckMetric {
+  label: string;
+  value: string;
+}
+
+/** One finding — the mirror of `RouteCheckFinding`. */
+export interface RouteCheckFinding {
+  /** `v1:<rule_set_version>:<code>:<subject>` — stable across rescans while the finding exists. */
+  key: string;
+  code: string;
+  severity: RouteCheckSeverity;
+  scope: RouteCheckScope;
+  /** 0-based seq index of the waypoint / leg subject (the leg's FROM waypoint); `null` for route. */
+  subject_index: number | null;
+  /** The focus point for click-to-focus; `null` when the finding has no usable position. */
+  latitude: number | null;
+  longitude: number | null;
+  title: string;
+  detail: string;
+  measured: RouteCheckMetric[];
+  acknowledged: boolean;
+  ack_note: string;
+  ack_epoch_secs: number;
+}
+
+/** The criteria one scan evaluated — the mirror of `RouteCheckCriteria`. */
+export interface RouteCheckCriteria {
+  /** The vessel record's deep draft; `null` = not recorded (never a fabricated zero). */
+  draft_m: number | null;
+  min_ukc_m: number;
+  safety_contour_m: number;
+  default_xtd_nm: number;
+  calc_method: string;
+  rule_set_version: number;
+}
+
+/** The counts the panel prints — the mirror of `RouteCheckCounts`. */
+export interface RouteCheckCounts {
+  total: number;
+  critical: number;
+  warning: number;
+  info: number;
+  acknowledged: number;
+  unresolved: number;
+  cleared_acks: number;
+}
+
+/** One route's latest scan result with the acknowledgements joined — `RouteCheckScanView`. */
+export interface RouteCheckScanView {
+  route_id: number;
+  scanned_epoch_secs: number;
+  phase: RouteCheckPhase;
+  /** The chart archive the stored chart screen read (`""` when none, or 4a only). */
+  archive_id: string;
+  /** True when a stored chart screen no longer matches the route, criteria or active archive. */
+  chart_scan_stale: boolean;
+  /** The fingerprint of everything the stored chart screen depended on (`""` when none). */
+  chart_scan_fingerprint: string;
+  criteria: RouteCheckCriteria;
+  findings: RouteCheckFinding[];
+  counts: RouteCheckCounts;
+  notes: string[];
+}
+
+/**
+ * The six per-category check toggles — the mirror of `RouteCheckCategories` (V019).  A disabled
+ * category's rules are skipped, its chart layers are never read, the scan notes say
+ * "Not checked: …" and the enabled mask is part of the chart fingerprint (toggling a category makes
+ * a stored chart screen stale).
+ */
+export interface RouteCheckCategories {
+  geometry: boolean;
+  speeds: boolean;
+  xtd: boolean;
+  depths: boolean;
+  hazards: boolean;
+  restrictions: boolean;
+}
+
+/** The check's settings singleton — `RouteCheckSettings`. */
+export interface RouteCheckSettings {
+  min_ukc_m: number;
+  default_xtd_nm: number;
+  categories: RouteCheckCategories;
+  updated_epoch_secs: number;
+}
+
+/** Everything one route-check command answers — `RouteCheckState`. */
+export interface RouteCheckState {
+  scan: RouteCheckScanView | null;
+  settings: RouteCheckSettings;
+}

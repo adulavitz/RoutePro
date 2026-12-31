@@ -149,6 +149,21 @@ const MIGRATIONS: &[Migration] = &[
         name: "V016__waypoint_symbol_and_brm_notes.sql",
         sql: include_str!("../migrations/V016__waypoint_symbol_and_brm_notes.sql"),
     },
+    Migration {
+        version: 17,
+        name: "V017__route_check.sql",
+        sql: include_str!("../migrations/V017__route_check.sql"),
+    },
+    Migration {
+        version: 18,
+        name: "V018__route_check_chart_stale.sql",
+        sql: include_str!("../migrations/V018__route_check_chart_stale.sql"),
+    },
+    Migration {
+        version: 19,
+        name: "V019__route_check_categories.sql",
+        sql: include_str!("../migrations/V019__route_check_categories.sql"),
+    },
 ];
 
 /// The shared database handle, managed by Tauri as `Arc<Db>`.
@@ -583,6 +598,18 @@ mod tests {
             table_exists(&conn, "route_waypoints"),
             "the V013 route waypoints table is missing"
         );
+        assert!(
+            table_exists(&conn, "route_check_settings"),
+            "the V017 route-check settings table is missing"
+        );
+        assert!(
+            table_exists(&conn, "route_check_scans"),
+            "the V017 route-check scan snapshot table is missing"
+        );
+        assert!(
+            table_exists(&conn, "route_check_acks"),
+            "the V017 route-check acks table is missing"
+        );
 
         let ledger: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| row.get(0))
@@ -972,6 +999,227 @@ mod tests {
             )
         );
     }
+
+    #[test]
+    fn v017_adds_the_route_check_tables_to_a_v016_database() {
+        let conn = test_connection();
+        for migration in &MIGRATIONS[..16] {
+            conn.execute_batch(migration.sql).expect("v016 step");
+        }
+        conn.pragma_update(None, "user_version", 16_i64)
+            .expect("version");
+        conn.execute_batch("INSERT INTO routes (id, name) VALUES (1, 'Legacy route');")
+            .expect("seed v016 route");
+
+        conn.execute_batch(MIGRATIONS[16].sql).expect("v017 applies");
+
+        // The settings singleton is seeded with the typed defaults the schema CHECKs describe.
+        let (ukc, xtd, rows): (f64, f64, i64) = conn
+            .query_row(
+                "SELECT (SELECT min_ukc_m FROM route_check_settings WHERE id = 1),
+                        (SELECT default_xtd_nm FROM route_check_settings WHERE id = 1),
+                        (SELECT COUNT(*) FROM route_check_settings)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("the seeded settings row");
+        assert_eq!(ukc, 0.6);
+        assert_eq!(xtd, 0.5);
+        assert_eq!(rows, 1, "the settings singleton must be exactly one row");
+        assert!(
+            conn.execute("INSERT INTO route_check_settings (id) VALUES (2)", [])
+                .is_err(),
+            "CHECK (id = 1) must refuse a second settings row"
+        );
+        assert!(
+            conn.execute(
+                "UPDATE route_check_settings SET min_ukc_m = 51 WHERE id = 1",
+                []
+            )
+            .is_err(),
+            "the UKC band CHECK must refuse an out-of-range value"
+        );
+
+        // A scan row and an ack keyed by finding may be stored for the existing route; deleting
+        // the route cascades both (Rule 11: no orphaned derived rows).
+        conn.execute_batch(
+            "INSERT INTO route_check_scans
+                 (route_id, scanned_epoch_secs, phase, rule_set_version, min_ukc_m,
+                  safety_contour_m, default_xtd_nm, calc_method)
+             VALUES (1, 1800000000, 'geometry', 1, 0.6, 10, 0.5, 'mercator');
+             INSERT INTO route_check_acks (route_id, finding_key, note)
+             VALUES (1, 'v1:1:speed-unset:leg:0', 'known');",
+        )
+        .expect("seed scan + ack");
+        assert!(
+            conn.execute(
+                "INSERT INTO route_check_acks (route_id, finding_key, note)
+                 VALUES (1, 'v1:1:other:route', ?1)",
+                params!["x".repeat(501)]
+            )
+            .is_err(),
+            "the ack note bound must be enforced by the schema"
+        );
+        conn.execute("DELETE FROM routes WHERE id = 1", [])
+            .expect("delete the route");
+        let (scans, acks): (i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM route_check_scans), (SELECT COUNT(*) FROM route_check_acks)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("counts");
+        assert_eq!(
+            (scans, acks),
+            (0, 0),
+            "deleting a route must cascade its route-check scan and acks"
+        );
+    }
+
+    #[test]
+    fn v018_adds_chart_stale_to_a_v017_database() {
+        // A database that already applied V017 (Phase 4a) carries user_version 17 and no
+        // `chart_stale` column — the runner must upgrade it in place through the real
+        // `apply_migrations` path (the defect: selecting chart_stale on it failed with
+        // "no such column").
+        let mut conn = test_connection();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").expect("pragma");
+        for migration in &MIGRATIONS[..17] {
+            conn.execute_batch(migration.sql).expect("v017 step");
+        }
+        conn.pragma_update(None, "user_version", 17_i64)
+            .expect("version");
+        conn.execute_batch(
+            "INSERT INTO routes (id, name) VALUES (1, 'Legacy route');
+             INSERT INTO route_check_scans
+                 (route_id, scanned_epoch_secs, phase, rule_set_version, min_ukc_m,
+                  safety_contour_m, default_xtd_nm, calc_method, chart_fingerprint)
+             VALUES (1, 1800000000, 'geometry+chart', 1, 0.6, 10, 0.5, 'great_circle',
+                     'v1|route|arch||0.6|10|0.5');",
+        )
+        .expect("seed v017 rows");
+        let missing = conn
+            .query_row("SELECT chart_stale FROM route_check_scans", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .expect_err("a V017 database has no chart_stale column until V018 applies");
+        assert!(
+            missing.to_string().contains("no such column: chart_stale"),
+            "unexpected error: {missing}"
+        );
+
+        apply_migrations(&mut conn).expect("v018 applies");
+
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("user_version");
+        assert_eq!(version, MIGRATIONS.len() as i64);
+        // The pre-existing snapshot keeps its data and reads chart_stale = 0 (NOT NULL, never
+        // NULL): a snapshot from before V018 has no stale chart screen to report.
+        let (phase, stale): (String, i64) = conn
+            .query_row(
+                "SELECT phase, chart_stale FROM route_check_scans WHERE route_id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("the scan row survived the migration");
+        assert_eq!(phase, "geometry+chart");
+        assert_eq!(stale, 0);
+        let (column_type, not_null, default_value): (String, i64, Option<String>) = conn
+            .query_row(
+                "SELECT type, \"notnull\", dflt_value FROM pragma_table_info('route_check_scans')
+                  WHERE name = 'chart_stale'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("the chart_stale column exists");
+        assert_eq!(column_type, "INTEGER");
+        assert_eq!(not_null, 1, "chart_stale is NOT NULL");
+        assert_eq!(default_value.as_deref(), Some("0"), "chart_stale defaults to 0");
+        // The flag is writable, and a fresh full migration applies V018 exactly once.
+        conn.execute(
+            "UPDATE route_check_scans SET chart_stale = 1 WHERE route_id = 1",
+            [],
+        )
+        .expect("the staleness flag is writable");
+        let stored: i64 = conn
+            .query_row(
+                "SELECT chart_stale FROM route_check_scans WHERE route_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read back");
+        assert_eq!(stored, 1);
+    }
+
+    #[test]
+    fn v019_adds_the_category_toggles_to_a_v018_database() {
+        // A database that stopped at V018 (Phase 4b) carries the settings row without the six
+        // category columns; the runner must add them with every category enabled.
+        let mut conn = test_connection();
+        for migration in &MIGRATIONS[..18] {
+            conn.execute_batch(migration.sql).expect("v018 step");
+        }
+        conn.pragma_update(None, "user_version", 18_i64)
+            .expect("version");
+        conn.execute_batch(
+            "UPDATE route_check_settings SET min_ukc_m = 1.25, default_xtd_nm = 0.8 WHERE id = 1;",
+        )
+        .expect("seed v018 settings");
+        let missing = conn
+            .query_row(
+                "SELECT check_geometry FROM route_check_settings WHERE id = 1",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .expect_err("a V018 database has no category toggles until V019 applies");
+        assert!(
+            missing.to_string().contains("no such column: check_geometry"),
+            "unexpected error: {missing}"
+        );
+
+        apply_migrations(&mut conn).expect("v019 applies");
+
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("user_version");
+        assert_eq!(version, MIGRATIONS.len() as i64);
+        // The existing settings survive and every category starts enabled (1), never 0 or NULL.
+        let toggles: (f64, f64, i64, i64, i64, i64, i64, i64) = conn
+            .query_row(
+                "SELECT min_ukc_m, default_xtd_nm, check_geometry, check_speeds, check_xtd,
+                        check_depths, check_hazards, check_restrictions
+                   FROM route_check_settings WHERE id = 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                    ))
+                },
+            )
+            .expect("the settings row survived the migration");
+        assert_eq!((toggles.0, toggles.1), (1.25, 0.8));
+        assert_eq!(
+            (toggles.2, toggles.3, toggles.4, toggles.5, toggles.6, toggles.7),
+            (1, 1, 1, 1, 1, 1)
+        );
+        // The toggles are writable, and the schema CHECK refuses a non-boolean value.
+        conn.execute("UPDATE route_check_settings SET check_depths = 0 WHERE id = 1", [])
+            .expect("toggle a category off");
+        assert!(
+            conn.execute("UPDATE route_check_settings SET check_depths = 2 WHERE id = 1", [])
+                .is_err(),
+            "the CHECK (check_... IN (0, 1)) must refuse a non-boolean value"
+        );
+    }
+
 
     #[test]
     fn migrations_are_idempotent() {

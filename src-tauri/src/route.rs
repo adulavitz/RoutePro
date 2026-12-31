@@ -502,19 +502,19 @@ const EARTH_MEAN_RADIUS_M: f64 = 6_371_008.8;
 const METRES_PER_NAUTICAL_MILE: f64 = 1852.0;
 
 /// True when `lat` / `lon` name a point on the sphere (mirrors `validCoordinate` in `route.ts`).
-fn valid_coordinate(lat: f64, lon: f64) -> bool {
+pub(crate) fn valid_coordinate(lat: f64, lon: f64) -> bool {
     lat.is_finite()
         && lon.is_finite()
         && (-90.0..=90.0).contains(&lat)
         && (-180.0..=180.0).contains(&lon)
 }
 
-fn to_radians(degrees: f64) -> f64 {
+pub(crate) fn to_radians(degrees: f64) -> f64 {
     degrees * std::f64::consts::PI / 180.0
 }
 
 /// Great-circle distance in nautical miles (haversine; mirrors `haversineMetres`).
-fn great_circle_nm(from: (f64, f64), to: (f64, f64)) -> Option<f64> {
+pub(crate) fn great_circle_nm(from: (f64, f64), to: (f64, f64)) -> Option<f64> {
     let phi1 = to_radians(from.0);
     let phi2 = to_radians(to.0);
     let delta_phi = to_radians(to.0 - from.0);
@@ -528,7 +528,7 @@ fn great_circle_nm(from: (f64, f64), to: (f64, f64)) -> Option<f64> {
 
 /// Rhumb-line (Mercator) distance in nautical miles — one constant course, the straight line the
 /// chart's projection draws (mirrors `rhumbLineLeg` in `route.ts`).
-fn rhumb_line_nm(from: (f64, f64), to: (f64, f64)) -> Option<f64> {
+pub(crate) fn rhumb_line_nm(from: (f64, f64), to: (f64, f64)) -> Option<f64> {
     let phi1 = to_radians(from.0);
     let phi2 = to_radians(to.0);
     let delta_phi = phi2 - phi1;
@@ -553,6 +553,46 @@ fn rhumb_line_nm(from: (f64, f64), to: (f64, f64)) -> Option<f64> {
     let metres = EARTH_MEAN_RADIUS_M * (delta_phi * delta_phi + q * q * delta_lambda * delta_lambda).sqrt();
     let nm = metres / METRES_PER_NAUTICAL_MILE;
     nm.is_finite().then_some(nm)
+}
+
+/// The initial true course of one leg in the route's own geometry, in `[0, 360)` — the mirror of
+/// `routeLegs`'s course (`greatCircleLeg` / `rhumbLineLeg` in `src/route.ts`).  `None` for a
+/// coincident pair or an off-sphere fix, never NaN.
+pub(crate) fn leg_course_deg(method: &str, from: (f64, f64), to: (f64, f64)) -> Option<f64> {
+    if !valid_coordinate(from.0, from.1) || !valid_coordinate(to.0, to.1) {
+        return None;
+    }
+    let phi1 = to_radians(from.0);
+    let phi2 = to_radians(to.0);
+    let course = if method == "mercator" {
+        let mut delta_lambda = to_radians(to.1 - from.1);
+        if delta_lambda > std::f64::consts::PI {
+            delta_lambda -= 2.0 * std::f64::consts::PI;
+        }
+        if delta_lambda < -std::f64::consts::PI {
+            delta_lambda += 2.0 * std::f64::consts::PI;
+        }
+        if (phi2 - phi1) == 0.0 && delta_lambda == 0.0 {
+            return None;
+        }
+        let delta_psi = ((std::f64::consts::PI / 4.0 + phi2 / 2.0).tan()
+            / (std::f64::consts::PI / 4.0 + phi1 / 2.0).tan())
+        .ln();
+        delta_lambda.atan2(delta_psi).to_degrees()
+    } else {
+        let delta_lambda = to_radians(to.1 - from.1);
+        let y = delta_lambda.sin() * phi2.cos();
+        let x = phi1.cos() * phi2.sin() - phi1.sin() * phi2.cos() * delta_lambda.cos();
+        if x == 0.0 && y == 0.0 {
+            return None;
+        }
+        y.atan2(x).to_degrees()
+    };
+    if !course.is_finite() {
+        return None;
+    }
+    let wrapped = ((course % 360.0) + 360.0) % 360.0;
+    Some(if wrapped == 0.0 { 0.0 } else { wrapped })
 }
 
 /// The total leg distance of an ordered waypoint list, in `default_calc_method`'s geometry:

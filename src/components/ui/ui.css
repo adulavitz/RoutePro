@@ -480,6 +480,13 @@
 }
 
 .ui-toggle__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  min-width: 0;
+  column-gap: var(--space-1);
+  row-gap: 2px;
+  overflow-wrap: anywhere;
   font-size: var(--text-md);
   color: var(--text);
 }
@@ -488,9 +495,13 @@
    is off and takes the accent text role (the switch's own "on" colour, readable on a dark
    surface) while it is on: one fact, coloured by the control that owns it, existing tokens only. */
 .ui-toggle__state {
-  margin-inline-start: var(--space-1);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: 0;
   color: var(--text-faint);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   transition: color var(--transition-fast);
 }
 

@@ -1,0 +1,11 @@
+-- V018__route_check_chart_stale.sql — Phase 4b: the chart screen's staleness flag on the scan snapshot.
+--
+-- Phase 4a's V017 is frozen — every database that ran it applied it byte-for-byte — so the
+-- `chart_stale` column the Phase 4b chart screen needs arrives here as one additive migration.
+-- `0` means the stored chart screen is current (or a 4a-only snapshot is stored); `1` means a stored
+-- chart screen was dropped by a 4a rescan because its chart fingerprint changed, and the operator is
+-- asked to run the chart scan again.  Existing scan rows take the default 0: a 4a-only snapshot has
+-- no chart screen to be stale.
+--
+-- Nothing in V001–V017 is edited (Rule 11); `db::configure()` still owns `PRAGMA foreign_keys`.
+ALTER TABLE route_check_scans ADD COLUMN chart_stale INTEGER NOT NULL DEFAULT 0;

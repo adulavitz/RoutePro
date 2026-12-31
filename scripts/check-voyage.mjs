@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import {
   METRES_PER_NAUTICAL_MILE,
   TELEMETRY_PLACEHOLDER,
+  formatSoundingDepth,
   parseLatitudeDdm,
   parseLongitudeDdm,
 } from "../src/chartTelemetry.ts";
@@ -90,6 +91,7 @@ import {
   routeBuildDefaultsText,
   routeDateFilterOptions,
   routeFingerprint,
+  routeLegs,
   routeMatchesDateFilter,
   routeReadiness,
   routeSetupIssues,
@@ -98,6 +100,7 @@ import {
   swapPassagePorts,
   uniqueRouteName,
   voyageGateForRoute,
+  waypointCopyingPrevious,
   waypointFromBuildDefaults,
   waypointLabel,
   waypointsEqual,
@@ -121,6 +124,26 @@ import {
   buildRouteKmlExport,
   routeExportScopeLabel,
 } from "../src/routeExport.ts";
+import {
+  DEFAULT_ROUTE_CHECK_CATEGORIES,
+  ROUTE_CHECK_CATEGORY_OPTIONS,
+  ROUTE_CHECK_CODE_LABEL,
+  ROUTE_CHECK_METRIC_LABEL,
+  ROUTE_CHECK_SEVERITIES,
+  ROUTE_CHECK_SEVERITY_LABEL,
+  compareFindings,
+  describeCheckCounts,
+  findingBadgeVariant,
+  findingSubjectLabel,
+  formatCheckMetric,
+  formatScanStamp,
+  isNotCheckedNote,
+  notCheckedNoteBody,
+  routeCheckCodeLabel,
+  routeCheckStatus,
+  routeCheckStatusLine,
+  visibleFindings,
+} from "../src/routeCheck.ts";
 import { VRM_EBL_SOURCE_ID, isToolOverlaySourceId } from "../src/vrmEbl.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -937,15 +960,21 @@ check(
     drawerTs.includes('{ id: "routes", label: "Routes" }') &&
     drawerTs.includes('{ id: "route-details", label: "Route Details" }') &&
     drawerTs.includes('{ id: "voyages", label: "Voyages" }') &&
+    drawerTs.includes('{ id: "route-check", label: "Check" }') &&
     drawerTs.includes('id: "routes-voyages"') &&
     drawerTs.includes('label: "Routes & Voyages"'),
-  "SetupDrawer must carry the Routes & Voyages module with its three tabs",
+  "SetupDrawer must carry the Routes & Voyages module with its four tabs (Routes / Route Details / Voyages / Check)",
 );
 check(
   !drawerTs.includes('"voyage-details"') && !drawerTs.includes("SetupVoyageDetailsSection"),
   "the Voyage Details tab is retired — the Voyage properties sheet owns the dossier",
 );
-for (const section of ["SetupRoutesSection", "SetupRouteDetailsSection", "SetupVoyagesSection"]) {
+for (const section of [
+  "SetupRoutesSection",
+  "SetupRouteDetailsSection",
+  "SetupRouteCheckSection",
+  "SetupVoyagesSection",
+]) {
   // `SetupVoyagesSection` takes the `onOpenRoutes` callback (the gated form's way into Routes), so
   // it mounts with props rather than self-closing.
   const mounted = drawerTs.includes(`<${section}`);
@@ -1958,16 +1987,17 @@ check(
 for (const needle of [
   "routeDefaults: RouteBuildDefaults",
   "setRouteDefaults: (next: RouteBuildDefaults) => void;",
-  "waypointFromBuildDefaults(",
+  "waypointCopyingPrevious(",
   "DEFAULT_ROUTE_BUILD_DEFAULTS",
-  "routeDefaultsRef.current)",
+  "routeDefaultsRef.current",
 ]) {
   check(routeProviderTs.includes(needle), `routeProvider.tsx must provide ${needle}`);
 }
 check(
-  routeProviderTs.includes("waypointFromBuildDefaults(lat, lon, `Waypoint ${current.length + 1}`") &&
-    routeProviderTs.includes("waypointFromBuildDefaults(lat, lon, `Waypoint ${at + 1}`"),
-  "addWaypoint / insertWaypoint must stamp the operator's defaults on the new waypoint",
+  routeProviderTs.includes("`Waypoint ${current.length + 1}`") &&
+    routeProviderTs.includes("`Waypoint ${at + 1}`") &&
+    routeProviderTs.includes("copyPreviousValuesRef.current && current.length > 0"),
+  "addWaypoint / insertWaypoint must stamp the operator's defaults on the new waypoint (or the previous waypoint's values when Copy previous values is on)",
 );
 for (const needle of [
   "RouteDefaultsFields",
@@ -2145,7 +2175,7 @@ check(
   "a blank draft for a named route passes the form validation",
 );
 
-// The ☰ menu settles the route's actions, a hairline, then the three reserved entries.
+// The ☰ menu settles the route's actions, a hairline, then the Route Check entry.
 for (const needle of [
   "Route Defaults…",
   "Edit Route",
@@ -2157,6 +2187,7 @@ for (const needle of [
   "Print Route Report",
   "Export (.gpx, .kml, .csv)",
   "Route Check",
+  "onOpenRouteCheck",
   "setup-drawer__divider",
   "onOpenChange={setMenuOpen}",
   "route.requestSelect(",
@@ -2175,12 +2206,18 @@ for (const needle of [
   );
 }
 check(
-  (routeDetailsTs.match(/reason: "Not built yet/g) ?? []).length === 1,
-  "the one still-reserved menu entry (Route Check) states it is not built yet",
+  !routeDetailsTs.includes("Not built yet") && !routeDetailsTs.includes("PLACEHOLDER_ITEMS"),
+  "Route Check is a real menu action now — no reserved placeholder may remain in the menu",
 );
 check(
-  routeDetailsTs.includes('aria-disabled="true"'),
-  "the reserved menu entries render disabled (aria-disabled, never the native attribute)",
+  routeDetailsTs.includes("onOpenRouteCheck?.()") &&
+    routeDetailsTs.includes('title="Check the route'),
+  "the Route Check menu entry switches the drawer to the Check tab through onOpenRouteCheck",
+);
+check(
+  !routeDetailsTs.includes('aria-disabled="true"') &&
+    routeDetailsTs.includes('aria-disabled={reverseBlocked ? "true" : undefined}'),
+  "the menu's disabled entries use the aria-disabled expression (never a static attribute)",
 );
 check(
   (routeDetailsTs.match(/async function onReverse\(/g) ?? []).length === 1 &&
@@ -2873,6 +2910,1026 @@ for (const needle of ["route_export::export_route_csv", "google_earth::detect_go
   check(libRs.includes(needle), `lib.rs must register ${needle}`);
 }
 
+/* ------------------------------------------- 13 — Route Check, Phase 4a (V017) -- */
+
+// The pure presentation helpers: the severity vocabulary, the deterministic order, the two list
+// filters, the verdict and the measured counts.
+check(
+  ROUTE_CHECK_SEVERITIES.join(",") === "critical,warning,info" &&
+    ROUTE_CHECK_SEVERITY_LABEL.critical === "Critical" &&
+    ROUTE_CHECK_SEVERITY_LABEL.warning === "Warning" &&
+    ROUTE_CHECK_SEVERITY_LABEL.info === "Info",
+  "the Route Check severity vocabulary is critical / warning / info",
+);
+check(
+  findingBadgeVariant("critical") === "danger" &&
+    findingBadgeVariant("warning") === "warning" &&
+    findingBadgeVariant("info") === null,
+  "critical/warning wear a Badge variant; info stays plain text (Rule 7 §7)",
+);
+const rcFinding = (patch = {}) => ({
+  key: "v1:1:speed-unset:leg:0",
+  code: "speed-unset",
+  severity: "warning",
+  scope: "leg",
+  subject_index: 0,
+  latitude: 1,
+  longitude: 0,
+  title: "Leg 1 has no speed",
+  detail: "Neither the leg speed override nor the route planned speed is usable.",
+  measured: [],
+  acknowledged: false,
+  ack_note: "",
+  ack_epoch_secs: 0,
+  ...patch,
+});
+check(
+  findingSubjectLabel(rcFinding({ scope: "route", subject_index: null })) === "Route" &&
+    findingSubjectLabel(rcFinding({ scope: "waypoint", subject_index: 1 })) === "WP 02" &&
+    findingSubjectLabel(rcFinding({ scope: "leg", subject_index: 0 })) === "Leg 01",
+  "findingSubjectLabel names the route, WP 02 or Leg 01 (1-based)",
+);
+const rcList = [
+  rcFinding({
+    key: "v1:1:template-route:route",
+    code: "template-route",
+    severity: "info",
+    scope: "route",
+    subject_index: null,
+  }),
+  rcFinding({
+    key: "v1:1:turn-sharp:wp:1",
+    code: "turn-sharp",
+    severity: "warning",
+    scope: "waypoint",
+    subject_index: 1,
+  }),
+  rcFinding({
+    key: "v1:1:leg-zero-length:leg:0",
+    code: "leg-zero-length",
+    severity: "critical",
+    scope: "leg",
+    subject_index: 0,
+  }),
+  rcFinding({
+    key: "v1:1:speed-unset:leg:0",
+    code: "speed-unset",
+    severity: "warning",
+    scope: "leg",
+    subject_index: 0,
+    acknowledged: true,
+    ack_note: "known",
+    ack_epoch_secs: 1_800_000_000,
+  }),
+];
+check(
+  [...rcList]
+    .sort(compareFindings)
+    .map((finding) => finding.code)
+    .join("|") === "leg-zero-length|turn-sharp|speed-unset|template-route",
+  "compareFindings orders severity → scope → subject → key (the order Rust emits)",
+);
+check(
+  visibleFindings(rcList, { hideAcknowledged: false, showInfo: false })
+    .map((finding) => finding.code)
+    .join("|") === "leg-zero-length|turn-sharp|speed-unset",
+  "the default filter hides info advisories and keeps acknowledged rows listed",
+);
+check(
+  visibleFindings(rcList, { hideAcknowledged: true, showInfo: false })
+    .map((finding) => finding.code)
+    .join("|") === "leg-zero-length|turn-sharp",
+  "Hide acknowledged drops the acknowledged row from the list",
+);
+check(
+  visibleFindings(rcList, { hideAcknowledged: false, showInfo: true }).length === 4 &&
+    visibleFindings(rcList, { hideAcknowledged: true, showInfo: true }).length === 3,
+  "Show info admits the advisories, and the two filters compose",
+);
+check(
+  rcList.length === 4 &&
+    visibleFindings(rcList, { hideAcknowledged: false, showInfo: true }) !== rcList,
+  "visibleFindings returns a copy in the deterministic order, never the input array",
+);
+const rcScan = (findings, patch = {}) => ({
+  route_id: 1,
+  scanned_epoch_secs: 1_800_000_000,
+  phase: "geometry",
+  archive_id: "",
+  chart_scan_stale: false,
+  chart_scan_fingerprint: "",
+  criteria: {
+    draft_m: null,
+    min_ukc_m: 0.6,
+    safety_contour_m: 10,
+    default_xtd_nm: 0.5,
+    calc_method: "great_circle",
+    rule_set_version: 1,
+  },
+  findings,
+  counts: {
+    total: findings.length,
+    critical: 0,
+    warning: findings.length,
+    info: 0,
+    acknowledged: 0,
+    unresolved: findings.length,
+    cleared_acks: 0,
+  },
+  notes: [],
+  ...patch,
+});
+check(routeCheckStatus(null) === "not-run", "no scan is not-run");
+check(
+  routeCheckStatus(rcScan([rcFinding()])) === "needs-review" &&
+    routeCheckStatus(rcScan([rcFinding({ acknowledged: true })])) === "reviewed",
+  "a critical/warning is reviewed only once every one is acknowledged",
+);
+check(
+  routeCheckStatus(rcScan([rcFinding({ severity: "info" })])) === "reviewed",
+  "an unacknowledged info advisory does not block reviewed",
+);
+check(
+  routeCheckStatusLine(null).startsWith("Not run") &&
+    routeCheckStatusLine(rcScan([rcFinding()])).startsWith("Needs review — 1 unacknowledged") &&
+    routeCheckStatusLine(rcScan([])).startsWith("Reviewed"),
+  "the status line names the state in plain words",
+);
+check(
+  describeCheckCounts({
+    total: 0,
+    critical: 0,
+    warning: 0,
+    info: 0,
+    acknowledged: 0,
+    unresolved: 0,
+    cleared_acks: 0,
+  }) === "No findings." &&
+    describeCheckCounts({
+      total: 4,
+      critical: 1,
+      warning: 2,
+      info: 1,
+      acknowledged: 1,
+      unresolved: 3,
+      cleared_acks: 0,
+    }) === "4 findings \u00b7 1 critical \u00b7 2 warnings \u00b7 1 info \u00b7 1 acknowledged",
+  "describeCheckCounts prints the measured totals",
+);
+check(
+  formatScanStamp(0) === "\u2014" &&
+    formatScanStamp(Number.NaN) === "\u2014" &&
+    formatScanStamp(1_800_000_000) === formatFullEpochSecs(1_800_000_000),
+  "formatScanStamp reuses the shared epoch formatter and the placeholder for a missing stamp",
+);
+
+// The parity vector: `routeLegs` (TS) and the Rust rule engine assert the same numbers over the
+// same three fixes — one geometry model on both sides of the bridge.
+const parityPlan = routeLegs(
+  { planned_speed_kn: 12, default_calc_method: "great_circle" },
+  [
+    { seq_order: 0, lat: 35.9, lon: 14.5, leg_speed_kn: null },
+    { seq_order: 1, lat: 36.0, lon: 14.6, leg_speed_kn: null },
+    { seq_order: 2, lat: 36.1, lon: 14.7, leg_speed_kn: null },
+  ],
+);
+check(
+  close(parityPlan.legs[0].distanceNm, 7.7248116139655325) &&
+    close(parityPlan.legs[0].courseDeg, 38.961852057096053) &&
+    close(parityPlan.legs[1].distanceNm, 7.7209375754942142) &&
+    close(parityPlan.legs[1].courseDeg, 38.926255171087348),
+  "routeLegs pins the parity vector the Rust route_check_rules test asserts over the same fixes",
+);
+const turnParityPlan = routeLegs(
+  { planned_speed_kn: null, default_calc_method: "great_circle" },
+  [
+    { seq_order: 0, lat: 0, lon: 0, leg_speed_kn: null },
+    { seq_order: 1, lat: 1, lon: 0, leg_speed_kn: null },
+    { seq_order: 2, lat: 0, lon: -1, leg_speed_kn: null },
+  ],
+);
+check(
+  close(turnParityPlan.legs[0].courseDeg, 0) &&
+    close(turnParityPlan.legs[1].courseDeg, 225.00436354465515) &&
+    Math.abs(turnParityPlan.legs[1].courseDeg - turnParityPlan.legs[0].courseDeg) > 120,
+  "the turn fixture crosses the cardinal wrap — the angle the Rust turn-sharp test uses",
+);
+
+// V017 — the route-check schema (settings singleton, snapshot, acks) and its registration.
+const schemaV017 = read("src-tauri/migrations/V017__route_check.sql");
+for (const needle of [
+  "CREATE TABLE route_check_settings",
+  "INTEGER PRIMARY KEY CHECK (id = 1)",
+  "CHECK (min_ukc_m >= 0 AND min_ukc_m <= 50)",
+  "CHECK (default_xtd_nm >= 0 AND default_xtd_nm <= 100)",
+  "INSERT INTO route_check_settings (id) VALUES (1)",
+  "CREATE TABLE route_check_scans",
+  "route_id            INTEGER PRIMARY KEY REFERENCES routes(id) ON DELETE CASCADE",
+  "CHECK (phase IN ('geometry', 'geometry+chart'))",
+  "CREATE TABLE route_check_acks",
+  "route_id            INTEGER NOT NULL REFERENCES routes(id) ON DELETE CASCADE",
+  "PRIMARY KEY (route_id, finding_key)",
+  "CHECK (length(note) <= 500)",
+]) {
+  check(schemaV017.includes(needle), `V017 must carry: ${needle}`);
+}
+check(
+  dbRs.includes('name: "V017__route_check.sql"') && dbRs.includes("version: 17"),
+  "db.rs must register V017",
+);
+check(
+  dbRs.includes("fn v017_adds_the_route_check_tables_to_a_v016_database"),
+  "db.rs must carry the V017 forward-migration test",
+);
+
+// The pure rule engine: deterministic keys, the severity vocabulary and every Phase 4a rule code.
+const rulesRs = read("src-tauri/src/route_check_rules.rs");
+for (const needle of [
+  "pub(crate) const RULE_SET_VERSION: i64 = 1;",
+  "pub(crate) fn finding_key(code: &str, subject: &str) -> String",
+  'format!("v1:{RULE_SET_VERSION}:{code}:{subject}")',
+  "pub(crate) fn evaluate_geometry(input: &RouteCheckInput<'_>) -> Vec<RouteCheckFinding>",
+  "pub(crate) fn turn_delta_deg(in_course: f64, out_course: f64) -> f64",
+  "pub struct RouteCheckFinding",
+  "pub struct RouteCheckMetric",
+  "pub(crate) struct RouteCheckInput",
+  "mod tests {",
+]) {
+  check(rulesRs.includes(needle), `route_check_rules.rs must provide ${needle}`);
+}
+for (const code of [
+  "route-too-short",
+  "invalid-fix",
+  "leg-uncomputable",
+  "leg-zero-length",
+  "duplicate-waypoint",
+  "speed-unset",
+  "speed-invalid",
+  "xtd-unset",
+  "xtd-defaulted-side",
+  "corridor-zero",
+  "corridor-wider-than-leg",
+  "turn-sharp",
+  "turn-radius-unset",
+  "turn-tight",
+  "leg-extreme-long",
+  "template-route",
+  "hold-without-stop",
+]) {
+  check(rulesRs.includes(`"${code}"`), `route_check_rules.rs must emit the ${code} rule`);
+}
+
+// `route.rs` exposes the one leg-geometry implementation the rules reuse (Rule 12).
+const routeRsExports = read("src-tauri/src/route.rs");
+for (const needle of [
+  "pub(crate) fn great_circle_nm(from: (f64, f64), to: (f64, f64)) -> Option<f64>",
+  "pub(crate) fn rhumb_line_nm(from: (f64, f64), to: (f64, f64)) -> Option<f64>",
+  "pub(crate) fn total_distance_nm(method: &str, points: &[(f64, f64)]) -> Option<f64>",
+  "pub(crate) fn leg_course_deg(method: &str, from: (f64, f64), to: (f64, f64)) -> Option<f64>",
+]) {
+  check(routeRsExports.includes(needle), `route.rs must expose ${needle}`);
+}
+
+// The persistence + IPC module: the six commands, the one-transaction snapshot + ack prune, the
+// key-checked acknowledgement refusal and the recorded criteria.
+const routeCheckRs = read("src-tauri/src/route_check.rs");
+for (const needle of [
+  "pub struct RouteCheckCriteria",
+  "pub struct RouteCheckCounts",
+  "pub struct RouteCheckScanView",
+  "pub struct RouteCheckSettings",
+  "pub struct RouteCheckState",
+  "pub(crate) fn load_route_check(",
+  "pub(crate) fn run_route_check(",
+  "pub(crate) fn acknowledge_finding(",
+  "pub(crate) fn unacknowledge_finding(",
+  "pub(crate) fn load_settings(",
+  "pub(crate) fn save_settings(",
+  "fn write_scan_tx(conn: &mut Connection, scan: &RouteCheckScanView) -> Result<i64, String>",
+  "TransactionBehavior::Immediate",
+  "DELETE FROM route_check_acks WHERE route_id = ?1 AND finding_key NOT IN",
+  "ON CONFLICT(route_id, finding_key) DO UPDATE SET",
+  "the route-check transaction could not begin",
+  "the acknowledgement note is {characters} characters; the limit is {MAX_ACK_NOTE_CHARS}",
+  "is not in the current route-check result",
+  "has no route-check result yet — run the check first",
+  "the route-check settings row is missing",
+  "mod tests {",
+]) {
+  check(routeCheckRs.includes(needle), `route_check.rs must provide ${needle}`);
+}
+for (const command of [
+  "route_check_get",
+  "route_check_run",
+  "route_check_run_chart",
+  "route_check_ack",
+  "route_check_unack",
+  "route_check_get_settings",
+  "route_check_save_settings",
+]) {
+  check(
+    libRs.includes(`route_check::${command}`),
+    `lib.rs must register route_check::${command}`,
+  );
+  check(
+    routeCheckRs.includes(`pub async fn ${command}`),
+    `route_check.rs must define ${command}`,
+  );
+}
+check(
+  libRs.includes("mod route_check;") && libRs.includes("mod route_check_rules;"),
+  "lib.rs must declare the route-check modules",
+);
+const routeCheckCode = routeCheckRs.split("#[cfg(test)]")[0];
+const rulesCode = rulesRs.split("#[cfg(test)]")[0];
+check(
+  !routeCheckCode.includes("let _ =") &&
+    !rulesCode.includes("let _ =") &&
+    !routeCheckCode.includes("if let Ok(") &&
+    !rulesCode.includes("if let Ok("),
+  "the route-check production code never swallows a failing Result (Rule 8)",
+);
+check(
+  routeCheckRs.includes("PHASE_4A_NOTE") &&
+    routeCheckRs.includes("Geometry and voyage-parameter check only") &&
+    routeCheckRs.includes('phase: "geometry".to_string()'),
+  "every Phase 4a scan carries the honest scope note and the geometry phase",
+);
+
+// The record mirrors (Rule 11): every field the Rust structs declare has its TS twin.
+for (const field of [
+  "subject_index",
+  "latitude",
+  "longitude",
+  "measured",
+  "acknowledged",
+  "ack_note",
+  "ack_epoch_secs",
+  "min_ukc_m",
+  "safety_contour_m",
+  "default_xtd_nm",
+  "calc_method",
+  "rule_set_version",
+  "cleared_acks",
+  "unresolved",
+]) {
+  check(
+    (routeCheckRs.includes(field) || rulesRs.includes(field)) && typesTs.includes(field),
+    `route_check.rs / route_check_rules.rs and src/types.ts must both carry the field ${field}`,
+  );
+}
+for (const needle of [
+  "export type RouteCheckSeverity = \"critical\" | \"warning\" | \"info\"",
+  "export interface RouteCheckFinding",
+  "export interface RouteCheckCriteria",
+  "export interface RouteCheckCounts",
+  "export interface RouteCheckScanView",
+  "export interface RouteCheckSettings",
+  "export interface RouteCheckState",
+  "measured: RouteCheckMetric[];",
+  "acknowledged: boolean;",
+]) {
+  check(typesTs.includes(needle), `src/types.ts must mirror ${needle}`);
+}
+
+// The guarded door: every command spelled once, through `safeInvokeDetailed`, never a raw invoke.
+const routeCheckApiTs = read("src/routeCheckApi.ts");
+for (const needle of [
+  "safeInvokeDetailed",
+  '"route_check_get"',
+  '"route_check_run"',
+  '"route_check_ack"',
+  '"route_check_unack"',
+  '"route_check_get_settings"',
+  '"route_check_save_settings"',
+  "export async function loadRouteCheck",
+  "export async function runRouteCheck",
+  "export async function acknowledgeRouteCheckFinding",
+  "export async function unacknowledgeRouteCheckFinding",
+  "export async function loadRouteCheckSettings",
+  "export async function saveRouteCheckSettings",
+  "logError",
+  "logInfo",
+]) {
+  check(routeCheckApiTs.includes(needle), `routeCheckApi.ts must provide ${needle}`);
+}
+check(
+  !routeCheckApiTs.includes("@tauri-apps/api") && !/\binvoke\(/.test(routeCheckApiTs),
+  "routeCheckApi.ts goes through the guarded bridge only (no raw invoke)",
+);
+
+// The drawer panel: auto-rescan on the revision, the inline Acknowledge disclosure, click-to-focus
+// through onFocusWaypoint and the two filters.
+const routeCheckSection = read("src/components/SetupRouteCheckSection.tsx");
+for (const needle of [
+  "useRoute()",
+  "useVessel()",
+  "routeRevision",
+  "safetyContourM",
+  "runRouteCheck(",
+  "acknowledgeRouteCheckFinding(",
+  "unacknowledgeRouteCheckFinding(",
+  "saveRouteCheckSettings(",
+  "aria-expanded={ackOpen}",
+  "Hide acknowledged",
+  "Show info",
+  "Show on chart",
+  "onFocusWaypoint",
+  "Route Check",
+  "Acknowledge finding",
+  "Un-acknowledge",
+  "visibleFindings(",
+  "routeCheckStatusLine(",
+  "describeCheckCounts(",
+  "SetupInfoPopover",
+  "ToggleList",
+  "Badge",
+  "Spinner",
+  "Toast",
+]) {
+  check(routeCheckSection.includes(needle), `SetupRouteCheckSection.tsx must provide ${needle}`);
+}
+check(
+  !routeCheckSection.includes("@tauri-apps/api") && !/\binvoke\(/.test(routeCheckSection),
+  "SetupRouteCheckSection performs no data access of its own — the guarded door does the call",
+);
+check(
+  !/<Toggle[\s\S]*?description=/.test(routeCheckSection),
+  "SetupRouteCheckSection must carry toggle explanations in the info popover, not an inline description",
+);
+check(
+  drawerTs.includes("onOpenRouteCheck={() => dispatch({ type: \"SET_ROUTES_TAB\", id: \"route-check\" })}") &&
+    drawerTs.includes("<SetupRouteCheckSection") &&
+    drawerTs.includes("safetyContourM={stylePreset.contours.safety}") &&
+    drawerTs.includes('className="setup-drawer__tabs setup-drawer__tabs--four"'),
+  "SetupDrawer must mount the Check tab with the safety contour and the four-column strip",
+);
+
+/* ------------------------------------------- 14 — Route Check, Phase 4b (chart screen) -- */
+
+// The pure presentation additions: the 4a + 4b code labels, the unit-aware depth formatting and
+// the honest "no finding raised by the chart data read" status line.
+const chartCodes = [
+  "chart-no-archive",
+  "chart-format-unsupported",
+  "chart-no-soundings",
+  "chart-datum-unrecorded",
+  "vessel-draft-unset",
+  "leg-outside-chart",
+  "corridor-over-land",
+  "depth-below-keel",
+  "safety-contour-breach",
+  "obstruction-in-corridor",
+  "wreck-in-corridor",
+  "restricted-area-in-corridor",
+  "utility-in-corridor",
+  "scan-truncated",
+];
+const geometryCodes = [
+  "route-too-short",
+  "template-route",
+  "invalid-fix",
+  "duplicate-waypoint",
+  "hold-without-stop",
+  "speed-invalid",
+  "speed-unset",
+  "leg-zero-length",
+  "leg-uncomputable",
+  "xtd-unset",
+  "xtd-defaulted-side",
+  "corridor-zero",
+  "corridor-wider-than-leg",
+  "leg-extreme-long",
+  "turn-sharp",
+  "turn-radius-unset",
+  "turn-tight",
+];
+for (const code of [...geometryCodes, ...chartCodes]) {
+  check(
+    typeof ROUTE_CHECK_CODE_LABEL[code] === "string" && ROUTE_CHECK_CODE_LABEL[code].length > 0,
+    `ROUTE_CHECK_CODE_LABEL must label ${code}`,
+  );
+}
+check(
+  Object.keys(ROUTE_CHECK_CODE_LABEL).length === 31 &&
+    routeCheckCodeLabel("depth-below-keel") === "Depth below keel" &&
+    routeCheckCodeLabel("not-a-code") === "not-a-code",
+  "the code-label vocabulary carries the 17 geometry + 14 chart codes and falls back to the code",
+);
+const feetDisplay = { unit: "ft", round: false };
+const chartDepth = formatCheckMetric({ label: "depth_m", value: "6.0" }, feetDisplay);
+const roundedDepth = formatCheckMetric({ label: "depth_m", value: "6.0" }, { unit: "m", round: true });
+const textMetric = formatCheckMetric({ label: "source", value: "sounding" }, feetDisplay);
+const blankMetric = formatCheckMetric({ label: "depth_m", value: "" }, feetDisplay);
+const rawClassMetric = formatCheckMetric({ label: "feature_class", value: "1" }, feetDisplay);
+const namedClassMetric = formatCheckMetric(
+  { label: "feature_class", value: "OBSTRN (CATOBS 5)" },
+  feetDisplay,
+);
+check(
+  chartDepth.label === "Depth" &&
+    chartDepth.value === formatSoundingDepth(6.0, feetDisplay) &&
+    chartDepth.value === "19.7 ft" &&
+    roundedDepth.value === "6 m" &&
+    textMetric.label === "Source" &&
+    textMetric.value === "sounding" &&
+    blankMetric.value === "" &&
+    rawClassMetric.label === "Class" &&
+    rawClassMetric.value === "S-57 code 1" &&
+    namedClassMetric.value === "OBSTRN (CATOBS 5)",
+  "formatCheckMetric converts a *_m reading through the shared sounding formatter and passes the rest through",
+);
+check(
+  ROUTE_CHECK_METRIC_LABEL.depth_m === "Depth" &&
+    ROUTE_CHECK_METRIC_LABEL.required_depth_m === "Required depth" &&
+    ROUTE_CHECK_METRIC_LABEL.val_sou_m === "Depth over feature" &&
+    ROUTE_CHECK_METRIC_LABEL.source === "Source",
+  "the 4b metric labels are the panel's printed words",
+);
+const chartScanEmpty = rcScan([], {
+  phase: "geometry+chart",
+  archive_id: "arch0001",
+  chart_scan_fingerprint: "v1|route|arch0001||0.6|10|0.5",
+});
+check(
+  routeCheckStatusLine(chartScanEmpty).includes("no finding raised by the chart data read") &&
+    routeCheckStatusLine(rcScan([])).includes("no findings from the stored route"),
+  "a clean chart scan reads 'no finding raised by the chart data read' — never clear or safe",
+);
+
+// The dependency-free MVT decoder (`mvt.rs`): two-pass keys/values, command geometry, hard caps.
+const mvtRs = read("src-tauri/src/mvt.rs");
+const mvtCode = mvtRs.split("\n#[cfg(test)]\nmod tests")[0];
+for (const needle of [
+  "pub(crate) fn decode_tile(bytes: &[u8]) -> Result<MvtTile, String>",
+  "fn decode_layer(bytes: &[u8]) -> Result<MvtLayer, String>",
+  "fn decode_feature(bytes: &[u8], keys: &[String], values: &[MvtValue]) -> Result<MvtFeature, String>",
+  "fn decode_geometry(geometry_type: u64, commands: &[u32]) -> Result<MvtGeometry, String>",
+  "fn decode_value(bytes: &[u8]) -> Result<MvtValue, String>",
+  "fn zigzag(value: i64) -> i64",
+  "pub(crate) const MAX_LAYERS: usize = 64;",
+  "pub(crate) const MAX_FEATURES_PER_LAYER: usize = 20_000;",
+  "pub(crate) const MAX_TABLE_ENTRIES: usize = 65_536;",
+  "pub(crate) const MAX_GEOMETRY_POINTS: usize = 50_000;",
+  "pub(crate) const MAX_STRING_BYTES: usize = 4_096;",
+  "pub enum MvtGeometry",
+  "Polygons(Vec<Vec<(i32, i32)>>)",
+  "pub fn as_f64(&self) -> Option<f64>",
+  "fn next_geometry_point(",
+]) {
+  check(mvtRs.includes(needle), `mvt.rs must provide ${needle}`);
+}
+check(
+  mvtCode.includes("let mut feature_blobs: Vec<&[u8]> = Vec::new();") &&
+    mvtCode.includes("for blob in feature_blobs {") &&
+    mvtCode.includes("the wire order puts `features` before the"),
+  "mvt.rs decodes features in a second pass, after the keys/values tables are collected",
+);
+for (const test of [
+  "fn features_precede_keys_and_values_in_the_wire_order_and_still_decode",
+  "fn polygon_rings_preserve_close_path_semantics_and_holes",
+  "fn linestrings_keep_their_parts_and_a_multipoint_keeps_every_point",
+  "fn hard_caps_malformed_buffers_and_unknown_fields_refuse_with_a_reason",
+  "fn out_of_range_tags_are_skipped_and_a_short_ring_is_dropped",
+]) {
+  check(mvtRs.includes(test), `mvt.rs must carry the test ${test}`);
+}
+check(
+  !mvtCode.includes("let _ =") && !mvtCode.includes("if let Ok(") && !mvtCode.includes(".unwrap()"),
+  "the MVT decoder production code never swallows a failure and never unwraps",
+);
+const cargoToml = read("src-tauri/Cargo.toml");
+check(
+  !cargoToml.includes("prost") && !cargoToml.includes("protobuf") && !cargoToml.includes("mvt"),
+  "the MVT decoder adds no dependency (Cargo.toml carries no protobuf/MVT crate)",
+);
+
+// The corridor tile & hazard scanner (`route_check_chart.rs`): one snapshot, a local leg plane,
+// per-leg aggregate depth findings, per-feature hazard keys, the MLT refusal and the budgets.
+const chartRs = read("src-tauri/src/route_check_chart.rs");
+const chartCode = chartRs.split("#[cfg(test)]")[0];
+for (const needle of [
+  "pub(crate) const MAX_SCAN_TILES: usize = 256;",
+  "pub(crate) const MAX_SCAN_NM: f64 = 250.0;",
+  "pub(crate) const MAX_SCREENED_LEGS: usize = 150;",
+  "pub(crate) const MAX_FEATURES_PER_TILE: usize = 5_000;",
+  "pub(crate) const MAX_CHART_FINDINGS: usize = 60;",
+  "pub(crate) const CHART_CODES: [&str; 14]",
+  "pub(crate) fn is_chart_code(code: &str) -> bool",
+  "pub(crate) trait TileSource: Send + Sync",
+  "pub(crate) struct ArchiveTiles(pub(crate) Arc<ChartArchive>)",
+  "pub(crate) fn scan_chart(",
+  "fn evaluate_tile(",
+  "fn emit_leg_findings(",
+  "fn evaluate_depth_hazard(",
+  "fn evaluate_area_hazard(",
+  "fn geometry_hits_corridor(",
+  "fn clip_segment_to_corridor(",
+  "fn segment_disk_point(",
+  "fn point_in_rings(",
+  "fn corridor_bounds(",
+  "fn corridor_tiles(",
+  "fn scan_zoom(",
+  "fn mlt_scan_zoom(",
+  "fn feature_roles(",
+  "const MLT_RESTRICTED_CLASSES",
+  "const MLT_UTILITY_CLASSES",
+  "fn vertex_hit(",
+]) {
+  check(chartRs.includes(needle), `route_check_chart.rs must provide ${needle}`);
+}
+for (const code of chartCodes) {
+  check(chartRs.includes(`"${code}"`), `route_check_chart.rs must emit the ${code} rule`);
+}
+for (const needle of [
+  'format!("leg:{leg}@{archive_id}")',
+  'format!("leg:{leg}@{archive_id}:{layer}:{:.5},{:.5}", hit.0, hit.1)',
+  'format!("archive:{archive_id}")',
+  'format!("scan:{archive_id}")',
+  "the chart data outside what was read was not screened",
+  "pre-baked MLT archive",
+  "not a clearance",
+  "Chart scan was truncated",
+]) {
+  check(chartRs.includes(needle), `route_check_chart.rs must carry ${needle}`);
+}
+for (const test of [
+  "fn soundings_in_the_corridor_raise_depth_below_keel_by_severity",
+  "fn a_sounding_beside_the_corridor_is_not_this_legs_finding",
+  "fn a_shallow_depth_area_sets_the_controlling_depth_and_breaches_the_safety_contour",
+  "fn a_contour_line_crossing_the_corridor_is_found_and_compared_with_the_safety_contour",
+  "fn land_obstructions_wrecks_restricted_areas_and_utilities_raise_their_own_findings",
+  "fn an_mlt_format_failure_and_a_missing_archive_are_refused_honestly",
+  "fn mlt_soundings_and_class_roles_feed_the_same_checks",
+  "fn a_missing_draft_soundings_layer_and_datum_are_named_not_assumed",
+  "fn legs_outside_coverage_and_the_scan_budget_are_reported",
+  "fn the_turn_disk_widens_the_corridor_at_an_interior_waypoint",
+  "fn the_corridor_plane_wraps_the_antimeridian_and_the_helpers_clip_edges",
+  "fn the_scan_zoom_is_the_highest_declared_scanned_layer_clamped_to_the_archive",
+]) {
+  check(chartRs.includes(test), `route_check_chart.rs must carry the test ${test}`);
+}
+check(
+  !chartCode.includes("let _ =") &&
+    !chartCode.includes("if let Ok(") &&
+    !chartCode.includes(".unwrap()"),
+  "the chart scanner production code never swallows a failure and never unwraps",
+);
+check(
+  !chartCode.includes("installed_tile(") &&
+    !chartCode.includes("routed_tile(") &&
+    !chartCode.includes("SELECT") &&
+    !chartCode.includes("rusqlite"),
+  "the chart scanner keeps its own scope: one snapshot, no tile route, no SQL (Rules 1/11)",
+);
+
+// The shared chart feature contract and the MLT decoder: no new dependency, strict caps, no
+// production unwrap, explicit unsupported-encoding gaps and the MLT layer/class vocabulary.
+const chartFeatureRs = read("src-tauri/src/chart_feature.rs");
+for (const needle of [
+  "pub(crate) struct ChartFeature",
+  "pub(crate) struct DecodedTile",
+  "pub(crate) enum ChartFormat",
+  "pub(crate) enum DecodeGapKind",
+  "pub(crate) fn fingerprint_token",
+  "MLT_DECODER_VERSION",
+]) {
+  check(chartFeatureRs.includes(needle), `chart_feature.rs must provide ${needle}`);
+}
+const mltRs = read("src-tauri/src/mlt.rs");
+const mltCode = mltRs.split("#[cfg(test)]")[0];
+for (const needle of [
+  "pub(crate) fn decode_tile(",
+  "MAX_MLT_BLOCKS: usize = 64",
+  "MAX_MLT_FEATURES: usize = 20_000",
+  "MAX_MLT_GEOMETRY_POINTS: usize = 50_000",
+  "MAX_MLT_STRING_BYTES: usize = 4_096",
+  "DICT_FSST",
+  "FASTPFOR_BLOCK_SIZE",
+  "fn read_stream_meta(",
+  "fn decode_fastpfor(",
+  "fn convert_geometry_vector(",
+  "fn decode_layer(",
+]) {
+  check(mltRs.includes(needle), `mlt.rs must provide ${needle}`);
+}
+check(
+  !mltCode.includes("let _ =") &&
+    !mltCode.includes("if let Ok(") &&
+    !mltCode.includes(".unwrap()"),
+  "the MLT decoder production code never swallows a failure and never unwraps",
+);
+for (const test of [
+  "fn a_synthetic_point_layer_decodes_class_strings_and_depths",
+  "fn an_empty_tile_and_an_unsupported_block_are_handled_honestly",
+]) {
+  check(mltRs.includes(test), `mlt.rs must carry the test ${test}`);
+}
+
+// The persistence + staleness wiring (`route_check.rs`): the fingerprint, the kept/dropped 4b
+// finding set, the spawn_blocking chart command and the stale flag.
+for (const needle of [
+  "pub(crate) fn chart_fingerprint(",
+  "pub(crate) fn run_chart_check(",
+  "fn active_archive_id(store: &ChartStore) -> String",
+  "fn active_chart_format(store: &ChartStore) -> String",
+  "fn current_chart_fingerprint(",
+  "pub archive_id: String",
+  "pub chart_scan_stale: bool",
+  "pub chart_scan_fingerprint: String",
+  '"v{}|{}|{}|{}|{}|{}|{}|{}|{}"',
+  "is_chart_code(&finding.code)",
+  "CHART_SCOPE_NOTE",
+  "not a clearance",
+  'phase: "geometry+chart".to_string()',
+  "spawn_blocking",
+  "chart_stale",
+  "chart_scan_stale: stale",
+  "chart_scan_stale: false",
+]) {
+  check(routeCheckRs.includes(needle), `route_check.rs must provide ${needle}`);
+}
+for (const test of [
+  "fn a_chart_scan_persists_its_fingerprint_and_survives_a_matching_rescan",
+  "fn a_route_edit_drops_the_chart_findings_and_their_acks_and_flags_the_scan_stale",
+  "fn an_archive_swap_marks_a_stored_chart_screen_stale_and_its_keys_unacknowledgeable",
+  "fn the_chart_fingerprint_covers_route_criteria_and_archive",
+  "fn a_chart_scan_with_no_active_archive_records_the_no_archive_finding",
+]) {
+  check(routeCheckRs.includes(test), `route_check.rs must carry the test ${test}`);
+}
+check(
+  !routeCheckCode.includes("installed_tile(") && !routeCheckCode.includes("routed_tile("),
+  "route_check.rs reads the archive through the store snapshot, never a tile route",
+);
+const schemaV018 = read("src-tauri/migrations/V018__route_check_chart_stale.sql");
+check(
+  !schemaV017.includes("chart_stale") &&
+    schemaV018.includes(
+      "ALTER TABLE route_check_scans ADD COLUMN chart_stale INTEGER NOT NULL DEFAULT 0;",
+    ),
+  "V017 stays frozen (no chart_stale) and V018 adds the column with one ALTER TABLE",
+);
+check(
+  dbRs.includes('name: "V018__route_check_chart_stale.sql"') &&
+    dbRs.includes("version: 18") &&
+    dbRs.includes("fn v018_adds_chart_stale_to_a_v017_database"),
+  "db.rs must register V018 and carry its V017-to-V018 forward-migration test",
+);
+check(
+  libRs.includes("mod mvt;") && libRs.includes("mod route_check_chart;"),
+  "lib.rs must declare the mvt and route_check_chart modules",
+);
+
+// The TS surface of 4b: the record mirrors, the guarded door, the section and the drawer wiring.
+for (const needle of [
+  "archive_id: string;",
+  "chart_scan_stale: boolean;",
+  "chart_scan_fingerprint: string;",
+  'export type RouteCheckPhase = "geometry" | "geometry+chart";',
+]) {
+  check(typesTs.includes(needle), `src/types.ts must mirror ${needle}`);
+}
+check(
+  routeCheckApiTs.includes('"route_check_run_chart"') &&
+    routeCheckApiTs.includes("export async function runRouteCheckChart"),
+  "routeCheckApi.ts must expose the guarded chart scan",
+);
+const routeCheckPureTs = read("src/routeCheck.ts");
+for (const needle of [
+  "export const ROUTE_CHECK_CODE_LABEL",
+  "export function routeCheckCodeLabel",
+  "export const ROUTE_CHECK_METRIC_LABEL",
+  "export function formatCheckMetric",
+  "formatSoundingDepth",
+  "no finding raised by the chart data read",
+]) {
+  check(routeCheckPureTs.includes(needle), `routeCheck.ts must provide ${needle}`);
+}
+for (const needle of [
+  "Run Chart Scan",
+  "runRouteCheckChart(",
+  "chart_scan_stale",
+  "Chart scan out of date",
+  "formatCheckMetric(",
+  "routeCheckCodeLabel(",
+  "No finding raised by the chart data read",
+  "sounding",
+]) {
+  check(routeCheckSection.includes(needle), `SetupRouteCheckSection.tsx must provide ${needle}`);
+}
+check(
+  drawerTs.includes("sounding={{ unit: units.depth, round: units.roundSoundings }}"),
+  "SetupDrawer must hand the Check tab the operator's depth unit and rounding",
+);
+
+/* ------------------------------------------- 15 — Check categories (V019) & RRB Copy previous values -- */
+
+// The six check categories: the Rust type/mask/labels and the TS option table name the same six
+// categories in the same fixed order.
+const rulesCategoriesSrc = read("src-tauri/src/route_check_rules.rs");
+for (const needle of [
+  "pub struct RouteCheckCategories",
+  "pub(crate) const CATEGORY_LABELS: [(&str, &str); 6]",
+  "pub(crate) fn mask(&self) -> String",
+  "pub(crate) fn any_chart(&self) -> bool",
+  "pub(crate) fn disabled_labels(&self) -> Vec<&'static str>",
+  "pub(crate) enum CheckCategory",
+  "pub(crate) fn code_category(code: &str) -> Option<CheckCategory>",
+  "pub(crate) fn code_enabled(categories: &RouteCheckCategories, code: &str) -> bool",
+  "drafts.retain(|draft| code_enabled(&input.categories, draft.code));",
+  "pub categories: RouteCheckCategories,",
+  "fn disabled_categories_skip_their_rules_and_keep_the_rest",
+  "fn category_toggles_cover_every_rule_code",
+]) {
+  check(rulesCategoriesSrc.includes(needle), `route_check_rules.rs must provide ${needle}`);
+}
+const rustCategoryPairs = [
+  ...rulesCategoriesSrc.matchAll(
+    /\("(geometry|speeds|xtd|depths|hazards|restrictions)", "([^"]+)"\)/g,
+  ),
+].map((match) => `${match[1]}=${match[2]}`);
+check(
+  rustCategoryPairs.length === 6 &&
+    ROUTE_CHECK_CATEGORY_OPTIONS.length === 6 &&
+    ROUTE_CHECK_CATEGORY_OPTIONS.map((option) => `${option.key}=${option.label}`).join("|") ===
+      rustCategoryPairs.join("|"),
+  "the six check categories name the same keys and labels in route_check_rules.rs and routeCheck.ts",
+);
+check(
+  Object.values(DEFAULT_ROUTE_CHECK_CATEGORIES).every((value) => value === true) &&
+    Object.keys(DEFAULT_ROUTE_CHECK_CATEGORIES).length === 6,
+  "the default category record is all-enabled (six flags)",
+);
+check(
+  isNotCheckedNote("Not checked: Speeds — switched off in the Route Check category toggles.") &&
+    !isNotCheckedNote('Chart "X" (mvt) — 1 tile(s) read, 1 leg(s) screened.') &&
+    notCheckedNoteBody("Not checked: Speeds — switched off in the Route Check category toggles.") ===
+      "Speeds — switched off in the Route Check category toggles." &&
+    notCheckedNoteBody("plain note") === "plain note",
+  "the Not-checked note helpers split the note body from its prefix and leave other notes alone",
+);
+
+// The chart scanner skips a disabled category's layers, legs and findings; the persistence layer
+// records the note and carries the mask in the fingerprint.
+for (const needle of [
+  "fn layer_category(name: &str) -> Option<CheckCategory>",
+  "fn layer_enabled(name: &str, categories: &RouteCheckCategories) -> bool",
+  "category_enabled(&input.categories, role.category())",
+  "let any_chart = input.categories.any_chart();",
+  "scan_zoom(info, &input.categories)",
+  "findings.retain(|finding| code_enabled(&input.categories, &finding.code));",
+  "if count >= 2 && any_chart {",
+  "fn disabled_chart_categories_skip_layers_and_findings",
+]) {
+  check(chartRs.includes(needle), `route_check_chart.rs must provide ${needle}`);
+}
+for (const needle of [
+  "fn unchecked_note(categories: &RouteCheckCategories) -> Option<String>",
+  '"Not checked: {} — switched off in the Route Check category toggles."',
+  "categories: settings.categories,",
+  "&settings.categories,",
+  "categories.mask()",
+  "fn disabled_categories_are_recorded_in_the_notes_and_invalidate_a_stored_chart_scan",
+]) {
+  check(routeCheckRs.includes(needle), `route_check.rs must provide ${needle}`);
+}
+const schemaV019 = read("src-tauri/migrations/V019__route_check_categories.sql");
+for (const column of [
+  "check_geometry",
+  "check_speeds",
+  "check_xtd",
+  "check_depths",
+  "check_hazards",
+  "check_restrictions",
+]) {
+  check(
+    schemaV019.includes(
+      `ALTER TABLE route_check_settings ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 1 CHECK (${column} IN (0, 1));`,
+    ),
+    `V019 must add ${column} with a NOT NULL DEFAULT 1 boolean CHECK`,
+  );
+  check(
+    !schemaV017.includes(column) && !schemaV018.includes(column),
+    `V017/V018 stay frozen (no ${column})`,
+  );
+}
+check(
+  dbRs.includes('name: "V019__route_check_categories.sql"') &&
+    dbRs.includes("version: 19") &&
+    dbRs.includes("fn v019_adds_the_category_toggles_to_a_v018_database"),
+  "db.rs must register V019 and carry its V018-to-V019 forward-migration test",
+);
+
+// The TS surface: the mirror, the guarded save and the section toggles + "Not checked" notices.
+for (const needle of [
+  "export interface RouteCheckCategories",
+  "categories: RouteCheckCategories;",
+]) {
+  check(typesTs.includes(needle), `src/types.ts must mirror ${needle}`);
+}
+for (const needle of [
+  "export const ROUTE_CHECK_CATEGORY_OPTIONS",
+  "export const DEFAULT_ROUTE_CHECK_CATEGORIES",
+  "export function isNotCheckedNote",
+  "export function notCheckedNoteBody",
+]) {
+  check(routeCheckPureTs.includes(needle), `routeCheck.ts must provide ${needle}`);
+}
+check(
+  routeCheckApiTs.includes("categories: RouteCheckCategories,") &&
+    routeCheckApiTs.includes("categories,"),
+  "routeCheckApi.ts must send the six category flags with the settings save",
+);
+for (const needle of [
+  "ROUTE_CHECK_CATEGORY_OPTIONS.map",
+  "toggleCategory(",
+  "categoriesInEffect",
+  "notCheckedNotes",
+  "notCheckedNoteBody(",
+  "isNotCheckedNote",
+  "Check categories",
+  'title="Not checked"',
+]) {
+  check(routeCheckSection.includes(needle), `SetupRouteCheckSection.tsx must provide ${needle}`);
+}
+
+// RRB "Copy previous values": the pure carry-forward helper (on / off / first-waypoint), the
+// provider state and the Route Details toggle.
+const previousShift = {
+  speedKn: 12.5,
+  xtdPortNm: 0.7,
+  xtdStbdNm: 0.8,
+  turnRadiusNm: 0.2,
+  wpSymbol: "wp_triangle",
+};
+const previousRow = {
+  leg_speed_kn: 8,
+  turn_radius_nm: 0.4,
+  xtd_port_nm: 1.1,
+  xtd_stbd_nm: 1.2,
+};
+const copiedRow = waypointCopyingPrevious(30, 40, "Waypoint 2", previousShift, previousRow);
+check(
+  copiedRow.name === "Waypoint 2" &&
+    copiedRow.lat === 30 &&
+    copiedRow.lon === 40 &&
+    copiedRow.leg_speed_kn === 8 &&
+    copiedRow.turn_radius_nm === 0.4 &&
+    copiedRow.xtd_port_nm === 1.1 &&
+    copiedRow.xtd_stbd_nm === 1.2 &&
+    copiedRow.symbol === "wp_triangle",
+  "with Copy previous values on, a new waypoint copies the previous leg fields and keeps the build defaults for the rest",
+);
+const copiedNulls = waypointCopyingPrevious(30, 40, "Waypoint 2", previousShift, {
+  leg_speed_kn: null,
+  turn_radius_nm: null,
+  xtd_port_nm: null,
+  xtd_stbd_nm: null,
+});
+check(
+  copiedNulls.leg_speed_kn === null &&
+    copiedNulls.turn_radius_nm === null &&
+    copiedNulls.xtd_port_nm === null &&
+    copiedNulls.xtd_stbd_nm === null &&
+    copiedNulls.symbol === "wp_triangle",
+  "a null previous field stays null (the leg inherits the route default) — never a fabricated value",
+);
+const firstRow = waypointCopyingPrevious(30, 40, "Waypoint 1", previousShift, null);
+check(
+  firstRow.leg_speed_kn === 12.5 &&
+    firstRow.xtd_port_nm === 0.7 &&
+    firstRow.xtd_stbd_nm === 0.8 &&
+    firstRow.turn_radius_nm === 0.2 &&
+    JSON.stringify(firstRow) ===
+      JSON.stringify(waypointFromBuildDefaults(30, 40, "Waypoint 1", previousShift)),
+  "the first waypoint (no previous) and the Copy-previous-values-off case are exactly waypointFromBuildDefaults",
+);
+for (const needle of [
+  "copyPreviousValues: boolean;",
+  "setCopyPreviousValues: (next: boolean) => void;",
+  "const [copyPreviousValues, setCopyPreviousValuesState] = useState(false);",
+  "const copyPreviousValuesRef = useRef(false);",
+  "waypointCopyingPrevious(",
+  "copyPreviousValuesRef.current && current.length > 0",
+]) {
+  check(routeProviderTs.includes(needle), `routeProvider.tsx must provide ${needle}`);
+}
+const routeDetailsCopyTs = read("src/components/SetupRouteDetailsSection.tsx");
+for (const needle of [
+  "Copy previous values",
+  "New waypoint values",
+  "route.copyPreviousValues",
+  "route.setCopyPreviousValues",
+  "SetupInfoPopover",
+]) {
+  check(routeDetailsCopyTs.includes(needle), `SetupRouteDetailsSection.tsx must provide ${needle}`);
+}
+check(
+  !/<Toggle[\s\S]*?description=/.test(routeDetailsCopyTs),
+  "SetupRouteDetailsSection.tsx must carry the Copy previous values explanation in the info popover, not an inline description",
+);
+
 if (problems.length > 0) {
   console.error("Voyage gate FAILED:");
   for (const problem of problems) console.error(`  • ${problem}`);
@@ -2885,7 +3942,9 @@ console.log(
     `golden vector holds on both sides (v1 legacy + v2 stop seam), reverse-route / stale-scan / ` +
     `DDM-coordinate behaviour pinned, Route-Build gestures wired, Route Report rows / overview ` +
     `geometry and the print preview pinned, route CSV/GPX/KML export, the export dialog and the ` +
-    `opt-in Google Earth prompt pinned, ` +
+    `opt-in Google Earth prompt pinned, the Route Check 4b chart screen (MVT decoder, corridor ` +
+    `scanner, chart fingerprint staleness) pinned, the Route Check category toggles (V019, "Not ` +
+    `checked" notes, mask in the fingerprint) and the RRB Copy previous values switch pinned, ` +
     `routepro-voyage excluded from the display plan.`,
 );
 

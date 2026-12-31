@@ -14,8 +14,9 @@
  * Route-Build through the Routes tab's guard path), Route Properties…, Fit Route on Chart (the
  * `onFitRoute` bridge to `ChartView.fitRouteBounds`), Reverse Route, Duplicate / Save Copy, Create
  * Voyage from Route (the Voyages tab's own readiness gate), Print Route Report (the print preview
- * modal) and Export (.gpx, .kml, .csv) (the shared export dialog) — then a hairline and the one
- * entry still reserved: Route Check.
+ * modal) and Export (.gpx, .kml, .csv) (the shared export dialog) — then a hairline and the
+ * **Route Check** entry, which switches the drawer to the Check tab (`onOpenRouteCheck`).  No
+ * reserved placeholder is left in the menu.
  */
 import { useEffect, useMemo, useState } from "react";
 
@@ -41,8 +42,20 @@ import { RouteDefaultsModal } from "./RouteDefaultsModal";
 import { RouteExportModal } from "./RouteExportModal";
 import { RoutePropertiesModal } from "./RoutePropertiesModal";
 import { RouteReportModal } from "./RouteReportModal";
+import { SetupInfoPopover } from "./SetupInfoPopover";
 import { WaypointCard } from "./WaypointCard";
-import { Button, Card, CardBody, CardHeader, Input, Popover, Spinner, Toast } from "./ui";
+import {
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  Input,
+  Popover,
+  Spinner,
+  Toast,
+  Toggle,
+  ToggleList,
+} from "./ui";
 
 /** The name a Reverse Route duplicate takes, trimmed to the field cap. */
 function reversedRouteName(name: string): string {
@@ -54,14 +67,6 @@ function reversedRouteName(name: string): string {
 /** The hamburger menu's item face — one prop set, so every entry reads the same in the panel. */
 const MENU_ITEM = { variant: "ghost", size: "sm", align: "start", block: true } as const;
 
-/**
- * The one menu entry this phase still only reserves.  Naming it settles the menu structure; it
- * says plainly that the action is not built yet and what it will do once it is.
- */
-const PLACEHOLDER_ITEMS: ReadonlyArray<{ label: string; reason: string }> = [
-  { label: "Route Check", reason: "Not built yet — the route check is a later phase" },
-];
-
 export interface SetupRouteDetailsSectionProps {
   /** Eases the chart onto a fix — the waypoint card's `WPT NN` badge. */
   onFocusWaypoint?: (latitude: number, longitude: number) => void;
@@ -69,12 +74,15 @@ export interface SetupRouteDetailsSectionProps {
   onFitRoute?: () => void;
   /** Switches the drawer to the Voyages tab — where Create Voyage from Route lands. */
   onOpenVoyages?: () => void;
+  /** Switches the drawer to the Check tab — the menu's Route Check entry. */
+  onOpenRouteCheck?: () => void;
 }
 
 export function SetupRouteDetailsSection({
   onFocusWaypoint,
   onFitRoute,
   onOpenVoyages,
+  onOpenRouteCheck,
 }: SetupRouteDetailsSectionProps) {
   const route = useRoute();
   const voyage = useVoyage();
@@ -394,17 +402,16 @@ export function SetupRouteDetailsSection({
                         Export (.gpx, .kml, .csv)
                       </Button>
                       <div className="setup-drawer__divider" role="separator" />
-                      <p className="ui-hint">Not built yet</p>
-                      {PLACEHOLDER_ITEMS.map((item) => (
-                        <Button
-                          key={item.label}
-                          {...MENU_ITEM}
-                          aria-disabled="true"
-                          title={item.reason}
-                        >
-                          {item.label}
-                        </Button>
-                      ))}
+                      <Button
+                        {...MENU_ITEM}
+                        title="Check the route's legs, turns, corridors and speeds"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenRouteCheck?.();
+                        }}
+                      >
+                        Route Check
+                      </Button>
                     </div>
                   </Popover>
                 }
@@ -463,6 +470,25 @@ export function SetupRouteDetailsSection({
                     />
                   ))
                 )}
+
+                <ToggleList label="New waypoint values">
+                  <Toggle
+                    title="Copy previous values"
+                    state={
+                      route.copyPreviousValues
+                        ? "Previous waypoint's speed, radius and XTD"
+                        : "Route defaults"
+                    }
+                    info={
+                      <SetupInfoPopover
+                        title="Copy previous values"
+                        detail="On: each waypoint added in Route-Builder mode copies the previous waypoint's leg speed, turn radius and both XTD limits — the first waypoint still takes the route defaults. Off: every new waypoint takes the route defaults (Route Defaults…)."
+                      />
+                    }
+                    checked={route.copyPreviousValues}
+                    onChange={route.setCopyPreviousValues}
+                  />
+                </ToggleList>
 
                 <div className="ui-cluster">
                   <Input

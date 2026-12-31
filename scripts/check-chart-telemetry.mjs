@@ -771,10 +771,10 @@ for (const selector of [".setup-drawer__subtabs", SETUP_SUBTAB_SELECTED]) {
 if (/\[data-theme[^\]]*\]\s*\.ui-btn\.setup-drawer__subtab/.test(css)) {
   fail("the child sub-page tab must not branch on [data-theme] — the light theme remaps the same tokens");
 }
-/* The Routes & Voyages strip carries exactly three tabs, so it stays on ONE row: the base grid is
-   two columns and the `--three` modifier widens it to three (no orphaned `Voyages` on line two). */
+/* The Routes & Voyages strip carries four tabs (Routes / Route Details / Voyages / Check), so it
+   stays on ONE row: the base grid is two columns and the `--four` modifier widens it to four. */
 expectDecl(".setup-drawer__tabs", "grid-template-columns: repeat(2, minmax(0, 1fr));");
-expectDecl(".setup-drawer__tabs--three", "grid-template-columns: repeat(3, minmax(0, 1fr));");
+expectDecl(".setup-drawer__tabs--four", "grid-template-columns: repeat(4, minmax(0, 1fr));");
 /* The route card (`RouteCard.tsx`): the name truncates instead of pushing the action row, and the
    facts are fixed-figure readouts (tabular digits in a truncating slot — Rule 7 §7). */
 expectDecl(".ui-btn.route-tile__name", "text-overflow: ellipsis;");
@@ -1823,22 +1823,22 @@ for (const label of ["Display", "Depths & Bathymetry", "Features & Symbols", "Ca
     fail(`SetupDrawer.tsx must name the "${label}" Charts tab`);
   }
 }
-// The Routes & Voyages module: the same tab cap applied to the route-first workflow (three tabs —
-// the Voyage Details tab retired into the Voyage properties sheet, V016).
+// The Routes & Voyages module: the same tab cap applied to the route-first workflow (four tabs —
+// Routes / Route Details / Voyages / Check, the Phase 4a Route Check).
 const routesTabsStart = setupDrawer.indexOf("const ROUTES_TABS");
 const routesTabsEnd = routesTabsStart === -1 ? -1 : setupDrawer.indexOf("];", routesTabsStart);
 const routesTabsBlock =
   routesTabsStart === -1 || routesTabsEnd === -1 ? "" : setupDrawer.slice(routesTabsStart, routesTabsEnd);
 const routesTabIds = [...routesTabsBlock.matchAll(/id: "([a-z-]+)"/g)].map((match) => match[1]);
-if (routesTabIds.join(",") !== "routes,route-details,voyages") {
+if (routesTabIds.join(",") !== "routes,route-details,voyages,route-check") {
   fail(
-    `SetupDrawer.tsx ROUTES_TABS must be routes, route-details, voyages (found ${routesTabIds.join(",") || "none"})`,
+    `SetupDrawer.tsx ROUTES_TABS must be routes, route-details, voyages, route-check (found ${routesTabIds.join(",") || "none"})`,
   );
 }
 if (routesTabIds.length > 5) {
   fail("SetupDrawer.tsx must cap a top-level drawer at 4–5 simulated tabs (Routes & Voyages)");
 }
-for (const label of ["Routes", "Route Details", "Voyages"]) {
+for (const label of ["Routes", "Route Details", "Voyages", "Check"]) {
   if (!routesTabsBlock.includes(`label: "${label}"`)) {
     fail(`SetupDrawer.tsx must name the "${label}" Routes & Voyages tab`);
   }
@@ -1848,6 +1848,8 @@ for (const needle of [
   "<SetupRoutesSection",
   "<SetupRouteDetailsSection",
   "<SetupVoyagesSection",
+  'state.routesTab === "route-check"',
+  "<SetupRouteCheckSection",
   "handleRoutesTabKeys",
   "routesTabButtonId",
   'dispatch({ type: "SET_ROUTES_TAB", id: entry.id })',
@@ -1856,8 +1858,8 @@ for (const needle of [
     fail(`SetupDrawer.tsx must route the Routes & Voyages tabs to their sections (${needle})`);
   }
 }
-if (!setupDrawer.includes('className="setup-drawer__tabs setup-drawer__tabs--three"')) {
-  fail("SetupDrawer.tsx must mount the Routes & Voyages tab strip with the three-column modifier");
+if (!setupDrawer.includes('className="setup-drawer__tabs setup-drawer__tabs--four"')) {
+  fail("SetupDrawer.tsx must mount the Routes & Voyages tab strip with the four-column modifier");
 }
 if (
   !setupDrawer.includes("<SetupRoutesSection") ||
@@ -3960,7 +3962,7 @@ console.log(
     "status strip chart telemetry (Chart | Datum | z | Soundings unit — flags as Badges, stats as plain text + dividers); " +
     `sounding readouts (${formatSoundingDepth(12.3, METRES_ROUNDED)} / ${formatSoundingDepth(12.3, FEET_ROUNDED)}); ` +
     'retired header (app__topbar) gone; persisted display + derived UI theme; ' +
-    "SetupDrawer rail = 5 modules (Charts, Routes & Voyages, Hydro & Met, Vessel & Resources, Help & Support), Charts = 4 tabs (Display, Depths & Bathymetry, Features & Symbols, Catalog & Overlays), Routes & Voyages = 3 tabs (Routes, Route Details, Voyages); " +
+    "SetupDrawer rail = 5 modules (Charts, Routes & Voyages, Hydro & Met, Vessel & Resources, Help & Support), Charts = 4 tabs (Display, Depths & Bathymetry, Features & Symbols, Catalog & Overlays), Routes & Voyages = 4 tabs (Routes, Route Details, Voyages, Check); " +
     "submenu tabs: teal active tile (--tab-active-bg/--tab-active-fg/--tab-border in both themes, white-on-teal 4.75:1, tile 3:1 on its card, unselected rim 3:1, hover raised); " +
     "segmented buttons: equal-width tiles, no radio circles, --tab-border rim + raised hover, orange selected state (--segment-active-bg/--segment-active-fg in both themes, white-on-orange 4.56:1, tile 3.21:1, never --accent or the tab teal); " +
     "theme selector preview buttons below the four-tab strip (hairline + light padding; Day quiet light face #dbe4ee / --tab-border rim / bold green ink, Dusk dark slate / blue rim / bold white ink, Night dark charcoal / charcoal rim ≥3:1 edge / bold white ink; rest = crisp 1px rim, hover = halo ring + glow (--scheme-<tone>-halo/glow, ≥3:1 on the card and on the dark faces), selected = active fill + ink frame (border + inset ring), never a rim-colour ring; special case: Dusk / Night flip the app theme, so their settled frame only shows inside their own theme, and Day mode rests the unselected Dusk / Night tiles on --surface-card in --text-dim ink with only their dark-blue / charcoal rim and a matching halo); " +

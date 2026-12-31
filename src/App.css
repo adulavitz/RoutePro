@@ -803,10 +803,10 @@
   gap: var(--space-1);
 }
 
-/* The Routes & Voyages strip carries exactly three tabs, so it stays on ONE row — the base grid
-   is two columns, which would orphan `Voyages` on a second line. */
-.setup-drawer__tabs--three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+/* The Routes & Voyages strip carries four tabs (Routes / Route Details / Voyages / Check), so it
+   stays on ONE row — the base grid is two columns, which would wrap the strip onto two lines. */
+.setup-drawer__tabs--four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 /* The tab is a `Button` (Rule 7) wearing the drawer's submenu-tab face: the compound selector

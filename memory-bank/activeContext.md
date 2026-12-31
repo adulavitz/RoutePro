@@ -1,6 +1,195 @@
 # Active Context
 
-## Latest — Route Export Phase 3c: `.kml` export + opt-in "Open in Google Earth" (2026-12-29)
+## Latest — Route Check Phase 4 polish & review (2026-12-30)
+- **Toggle wrap:** `src/components/ui/ui.css` makes `.ui-toggle__title` a wrapping flex row and lets
+  `.ui-toggle__state` wrap (`overflow-wrap: anywhere`, no `nowrap`), fixing the 320 px
+  `Hide acknowledged` / `Show info` clipping without a view-local override.
+- **MLT class labels:** `ChartFeature::text_entry` returns `(key, value)`; numeric S-57 codes are
+  formatted as `OBSTRN (CATOBS 5)` (never a fabricated S-57 name) while non-numeric labels stay
+  unchanged; legacy stored bare numbers render `S-57 code 1` in `formatCheckMetric`.
+- **Stale-state guards:** route switch clears previous findings/acks; chart-busy has its own
+  sequence guard; settings saves rescan the route in view; ack/unack ignore results after a route
+  switch.
+- **Review:** all 27 Phase 4 files inspected for SQL/transaction safety (V017–V019, `write_scan_tx`),
+  error context, production guardrails and stale state; no high/medium backend findings remained.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **387** · `tsc` 0 ·
+  `npm run build` 0 · `git diff --check` 0 · all ten `check:*` scripts OK (`check:voyage` 1548).
+  `Cargo.toml` and `capabilities/default.json` untouched and unstaged.
+- **Owed:** live `npm run tauri:dev` MLT chart scan and `npm run tauri build`.
+
+## Previous — Route Check Phase 4b: Rust MLT decoder + shared chart-feature contract (2026-12-30)
+- **Shared contract:** new `src-tauri/src/chart_feature.rs` — `ChartFeature` (`source_layer`, `class`,
+  merged top-level/`s57` properties, `ChartGeometry`), `ChartValue`, `ChartLayer`, `DecodedTile`,
+  `DecodeGap`/`DecodeGapKind`, `ChartFormat` (`mvt` / `mlt-d1`). `ChartFeature::new` parses the MLT
+  `s57` JSON string once, top-level fields win, missing/non-finite is `None` (never a zero). MVT keeps
+  its wire types; `mvt::decode_chart_tile` adapts them into the shared contract.
+- **MLT decoder:** new `src-tauri/src/mlt.rs` (pure Rust, no new dependency) — block framing, embedded
+  layer metadata, columnar feature streams, varint/FastPFOR physical decoding, delta/componentwise
+  delta/RLE/Morton logical decoding, dictionary/plain strings, flat + Morton geometry, const geometry
+  and const property vectors. Measured corpus probe (331 installed MLT archives): FlatGeometryVector /
+  ConstGeometryVector only, string dictionary/plain, int32/float/double; no FSST and no GPU/tessellated
+  geometry. FSST/GPU remain explicit `DecodeGap` refusals. Hard caps aligned with `mvt.rs` (64 blocks,
+  20 000 features, 50 000 geometry points, 4 096-byte strings, 16 MiB tile), checked arithmetic/no
+  production unwraps, a layer failure isolates as a gap, a zero-length block cannot loop.
+- **Scanner:** `route_check_chart.rs` now evaluates `DecodedTile`/`ChartFeature` through a role resolver
+  (`feature_roles`) — MVT by layer, MLT by `class` + geometry kind. Depth roles: `soundings`/`depth`,
+  `areas`/`DEPARE`/`drval1`, `lines`/`DEPCNT`/`valdco`. Land only polygon `LNDARE` (point anchors
+  ignored). Obstruction/wreck roles from `OBSTRN`/`UWTROC`/`WRECKS` across layers with `VALSOU` from
+  `s57`; restricted family `RESARE`/`CTNARE`/`DMPGRD`/`CTSARE`/`MIPARE`; utility
+  `PIPSOL`/`PIPARE`/`CBLSUB`/`CBLOHD`/`CBLARE`. Per-role category gating; MLT scan zoom uses the
+  usage-band floor (style fallback 11), not header `min_zoom = 0`.
+- **Fingerprint:** 9-part `v<rule>|<route_fp>|<archive>|<draft>|<ukc>|<safety>|<xtd>|<mask>|<format>`;
+  token `mvt` or `mlt-d1`; `active_chart_format` and `ChartScanOutcome.chart_format` plumb it through
+  `load_route_check`/`run_route_check`/ack/unack. No `RULE_SET_VERSION` bump; pre-change 8-part rows
+  go stale naturally.
+- **Honesty:** `chart-format-unsupported` is unconditional only for unknown `tile_type`; an MLT archive
+  gets it only when no tile decoded and the decoder returned a format-level refusal. Partial decode
+  gaps become `scan-truncated`; notes add the MLT band/generalisation caveat and decoder generation.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **387** (was 383; +4: 3 MLT
+  decoder, 1 MLT scanner, plus the reworked MLT format test) · `npx tsc --noEmit` 0 · `npm run build` 0 ·
+  `check:voyage` **1548** · `check:tokens` **221/4** · `check:settings` 7 · `check:palette` /
+  `check:catalog` / `check:symbols` / `check:telemetry` / `check:view` / `check:display` / `check:menu`
+  OK · `git diff --check` clean. `src-tauri/Cargo.toml` and `src-tauri/capabilities/default.json`
+  untouched and unstaged.
+- **Owed:** live `npm run tauri:dev` chart scan against a real installed MLT archive and
+  `npm run tauri build`; FSST/GPU decode remains an explicit gap until a future corpus requires it.
+
+## Previous — Route Check category toggles (V019) & RRB "Copy previous values" (2026-12-30)
+- **Categories (Rust):** `RouteCheckCategories` (six bools: `geometry`, `speeds`, `xtd`, `depths`,
+  `hazards`, `restrictions`) in `route_check_rules.rs` with `mask()` (`"111111"` order), `any_chart()`,
+  `disabled_labels()` and `CATEGORY_LABELS`; `CheckCategory` + `code_category()` (24 category-owned codes,
+  7 always-on scope codes: `chart-no-archive`, `chart-format-unsupported`, `chart-no-soundings`,
+  `chart-datum-unrecorded`, `vessel-draft-unset`, `leg-outside-chart`, `scan-truncated`) +
+  `code_enabled()`; `RouteCheckInput.categories`; `evaluate_geometry` ends with one
+  `drafts.retain(|d| code_enabled(&categories, d.code))` gate.  2 new rules tests.
+- **Chart scanner:** `ChartScanInput.categories`; `layer_category()` / `layer_enabled()` gate every MVT
+  layer (soundg/depare/depcnt → Depths; lndare/obstrn/uwtroc/wrecks → Hazards; resare/pipare/pipsol →
+  Restrictions); `scan_zoom(info, categories)` ignores disabled layers; with no chart category on, legs
+  are not built, no tile is read and only the always-on scope findings are reported; `emit_leg_findings`
+  gates depth/land by category; final `findings.retain(code_enabled)` safety net.  1 new test + scan_zoom
+  extended.
+- **Persistence (V019):** `V019__route_check_categories.sql` adds `check_geometry … check_restrictions`
+  (INTEGER NOT NULL DEFAULT 1, CHECK IN (0,1)) to `route_check_settings`; `db.rs` registry entry +
+  `v019_adds_the_category_toggles_to_a_v018_database`; `RouteCheckSettings.categories` (read/save/command
+  `route_check_save_settings(minUkcM, defaultXtdNm, categories)`).
+- **"Not checked" notes + fingerprint:** `unchecked_note()` composes
+  `"Not checked: <labels> — switched off in the Route Check category toggles."` and every scan (4a-only,
+  kept, or chart) records it in `notes`; `chart_fingerprint` gained the 8th part `categories.mask()`
+  (`v<rule_set>|<route_fp>|<archive_id>|<draft>|<ukc>|<safety>|<xtd>|<mask>`), and
+  `current_chart_fingerprint` (now `Result`) reads the current settings so toggling a category makes a
+  stored chart screen stale at once.  1 new persistence test (notes + fingerprint invalidation + ack
+  refusal + stale drop).
+- **Front end (categories):** `types.ts` `RouteCheckCategories` + `RouteCheckSettings.categories`;
+  `routeCheck.ts` `ROUTE_CHECK_CATEGORY_OPTIONS` (labels identical to Rust `CATEGORY_LABELS`),
+  `DEFAULT_ROUTE_CHECK_CATEGORIES`, `isNotCheckedNote` / `notCheckedNoteBody`;
+  `routeCheckApi.ts` `saveRouteCheckSettings(minUkcM, defaultXtdNm, categories)`;
+  `SetupRouteCheckSection.tsx` **Check categories** card (6 `Toggle` rows with `ⓘ` popovers, save + rescan
+  per toggle), and each `Not checked:` note rendered as its own warning `Toast` (title **Not checked**),
+  excluded from the plain notes list.
+- **RRB "Copy previous values":** `route.ts` `waypointCopyingPrevious(lat, lon, name, defaults, previous)`
+  copies `leg_speed_kn`, `turn_radius_nm`, `xtd_port_nm`, `xtd_stbd_nm` from the previous waypoint (nulls
+  stay null; `null` previous = `waypointFromBuildDefaults`); `routeProvider.tsx` session state
+  `copyPreviousValues` / `setCopyPreviousValues` (off on launch) used by `addWaypoint` (last row) and
+  `insertWaypoint` (row inserted after); `SetupRouteDetailsSection.tsx` Waypoints card
+  `ToggleList` **New waypoint values** → **Copy previous values** toggle (`ⓘ` explanation).
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **383** (+5) · `tsc` 0 · `npm run
+  build` 0 · `check:voyage` **1522** (was 1450; §15 pins the categories, V019, the note helpers, the RRB
+  helper on/off/first-waypoint and the UI wiring) · `check:telemetry` OK · `check:display` 394 ·
+  `check:view` 436 · `check:tokens` **221/4** · `check:menu` 771 · `check:settings` 7 · `check:palette` /
+  `check:catalog` / `check:symbols` OK · `git diff --check` 0.  `src-tauri/Cargo.toml` and
+  `capabilities/default.json` untouched and unstaged.
+- **Owed:** live `npm run tauri:dev` pass (category toggles + Not checked toasts + stale after a toggle;
+  Copy previous values on/off in Route-Builder) and `npm run tauri build`.
+
+## Previous — Route Check, Phase 4b: chart-backed depth / sounding & hazard screening (2026-12-30)
+- **Dependency-free MVT decoder** `src-tauri/src/mvt.rs` (no new crate; `Cargo.toml` untouched): base-128
+  varints, zigzag deltas, protobuf tag/wire skip, `keys`/`values` collected BEFORE the buffered `features`
+  are decoded (the wire-order trap, `mistakes.md` §19), geometry MoveTo/LineTo/ClosePath with rings + parts
+  preserved (ClosePath adds no coordinate; a < 3-point ring reads Empty), numeric + numeric-string attributes
+  (`MvtFeature::numeric(&["DEPTH"])` etc.), hard caps (`MAX_LAYERS` 64, `MAX_FEATURES_PER_LAYER` 20 000,
+  `MAX_TABLE_ENTRIES` 65 536, `MAX_GEOMETRY_POINTS` 50 000, `MAX_STRING_BYTES` 4 096) — every refusal names
+  its reason. 6 unit tests on hand-built wire bytes.
+- **Corridor scanner** `src-tauri/src/route_check_chart.rs` (pure over a `TileSource`; production
+  `ArchiveTiles` wraps ONE `ChartStore::snapshot()` — no `installed_tile` / `routed_tile`, no SQL): per-leg
+  `LegPlane` (equirectangular nm around FROM; corridor = `along ∈ [0,length] × xte ∈ [−stbd,+port]`,
+  port-positive; turn disk at `(length,0)` for the leg INTO an interior waypoint; antimeridian wrap +
+  two longitude ranges), Liang–Barsky edge clip, centreline samples for polygon containment, even-odd rings.
+  Per-tile evaluation at `scan_zoom` (highest declared scanned-layer `min_zoom`, clamped). Findings: 14 codes
+  (`chart-no-archive`, `chart-format-unsupported`, `chart-no-soundings`, `chart-datum-unrecorded`,
+  `vessel-draft-unset`, `leg-outside-chart`, `corridor-over-land`, `depth-below-keel` critical < draft /
+  warning < draft+UKC, `safety-contour-breach` DEPCNT `VALDCO ≤ safety+0.05` or DEPARE `DRVAL1 < safety−0.05`,
+  `obstruction-in-corridor` / `wreck-in-corridor` (VALSOU absent → critical, < draft → critical, < required
+  → warning, ≥ required not raised), `restricted-area-in-corridor`, `utility-in-corridor`, `scan-truncated`);
+  per-leg aggregate keys `leg:<k>@<archive_id>`, per-feature keys `leg:<k>@<archive_id>:<layer>:<lat5>,<lon5>`,
+  archive/scan keys `archive:<id>` / `scan:<id>` / `archive:none`. Budgets: 256 tiles, 250 nm, 150 legs,
+  5 000 features/tile, 60 findings. MLT → `chart-format-unsupported` + zero depth findings; notes carry chart
+  title/tile type/datum or "not recorded by the archive". 11 unit tests.
+- **Persistence / staleness / IPC** `route_check.rs` + **V018** `chart_stale` (see the correction entry:
+  the column arrived as a forward `ALTER TABLE` in `V018__route_check_chart_stale.sql`, V017 restored to its
+  frozen Phase 4a form): `chart_fingerprint` = `v<rule_set>|<route_fingerprint>|<archive_id>|<draft>|<min_ukc>|<safety>|<xtd>`;
+  `route_check_run` (4a) KEEPS stored 4b findings iff the fingerprint still matches (phase stays
+  `geometry+chart`, acks survive), otherwise drops them, prunes their acks in the same transaction and sets
+  `chart_scan_stale`; `load_route_check` also hides a mismatched chart screen virtually and refuses ack of
+  its keys; new **7th command** `route_check_run_chart` (`spawn_blocking`, reads `store.snapshot()`), phase
+  `geometry+chart`, notes start with the "no finding is not a clearance" scope note. View gains `archive_id`,
+  `chart_scan_stale`, `chart_scan_fingerprint`. 5 new tests (fixture PMTiles archive through a real
+  `ChartStore`: scan → ack → matching rescan keeps; route edit drops + prunes + stale → re-run fresh; archive
+  swap hides + refuses ack; fingerprint coverage; no-archive scan).
+- **Front end:** `types.ts` mirrors (+3 fields), `routeCheck.ts` (`ROUTE_CHECK_CODE_LABEL` 17+14 codes,
+  `routeCheckCodeLabel`, `ROUTE_CHECK_METRIC_LABEL`, `formatCheckMetric` via `formatSoundingDepth` — unit-aware
+  depth formatting; reviewed-empty chart text "no finding raised by the chart data read; that is not a
+  clearance"), `routeCheckApi.ts` (`runRouteCheckChart` → `route_check_run_chart`), `SetupRouteCheckSection`
+  (`Run Chart Scan` + `Spinner` + `aria-disabled`/`title` reasons, `Chart scan out of date` warning `Toast`,
+  code label per row, unit-aware measured values, `sounding` prop), `SetupDrawer` passes
+  `sounding={{ unit: units.depth, round: units.roundSoundings }}`.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **378** (was 355; +23 — 6 mvt, 11
+  scanner, 5 persistence/staleness, 1 V018 forward migration) · `tsc` 0 · `npm run build` 0 · `check:voyage`
+  **1450** (was 1288; §14 pins the decoder, scanner, staleness, V018, mirror fields, API, section + drawer
+  wiring and 31 code labels) ·
+  `check:telemetry` OK · `check:display` 394 · `check:view` 436 · `check:tokens` **221/4** · `check:menu` 771 ·
+  `check:settings` 7 · `check:palette` / `check:catalog` / `check:symbols` OK · `git diff --check` 0.
+  `src-tauri/Cargo.toml` and `capabilities/default.json` untouched and unstaged.
+- **Owed:** live `npm run tauri:dev` pass (Run Chart Scan on a real converted archive, stale notice after a
+  waypoint edit, depth metrics in ft, ack of a chart finding) and `npm run tauri build`.  MLT depth decoding
+  stays an explicit gap (`chart-format-unsupported`).
+
+## Previous — Route Check, Phase 4a: geometry & voyage-parameter check (V017) (2026-12-30)
+- **Schema V017** `src-tauri/migrations/V017__route_check.sql` + `db.rs` registry entry + forward test
+  `v017_adds_the_route_check_tables_to_a_v016_database`: `route_check_settings` (singleton `CHECK (id = 1)`,
+  `min_ukc_m` default 0.6, `default_xtd_nm` default 0.5, range CHECKs), `route_check_scans` (one snapshot
+  row per route, `phase` `geometry|geometry+chart`, criteria columns + `findings_json`/`notes_json`),
+  `route_check_acks` (`PK (route_id, finding_key)`, note ≤ 500).  Cascade on route delete.
+- **Rust engine** `route_check_rules.rs` (pure): 17 rule codes (`route-too-short`, `invalid-fix`,
+  `leg-uncomputable`, `leg-zero-length`, `duplicate-waypoint`, `speed-unset`, `speed-invalid`, `xtd-unset`,
+  `xtd-defaulted-side`, `corridor-zero`, `corridor-wider-than-leg`, `turn-sharp`, `turn-radius-unset`,
+  `turn-tight`, `leg-extreme-long`, `template-route`, `hold-without-stop`), severity `critical|warning|info`,
+  deterministic keys `v1:1:<code>:<subject>` (`route` | `wp:<i>` | `leg:<k>`), leg fields read from the **target**
+  waypoint, `turn_delta_deg` north-wrap, tangent fit `R·tan(Δ/2)`.  `route.rs` now exports
+  `great_circle_nm` / `rhumb_line_nm` / `total_distance_nm` / `leg_course_deg` (`pub(crate)`) — one leg geometry
+  reused; parity vector pinned on both sides.
+- **Rust persistence + IPC** `route_check.rs`: `load_route_check`, `run_route_check` (replaces the snapshot
+  AND prunes stale acks in one `BEGIN IMMEDIATE`; records criteria from the vessel `deep_draft_m`, settings and
+  the S-52 safety contour; honest `phase: "geometry"` + scope note), `acknowledge_finding` (key must exist in the
+  current scan, note trimmed ≤ 500), `unacknowledge_finding`, `load_settings`, `save_settings`.  **Six** commands
+  registered in `lib.rs` — the 7th (`route_check_run_chart`) belongs to Slice 4b and is deliberately not stubbed.
+- **Front end:** `src/types.ts` mirrors (RouteCheckFinding/Metric/Criteria/Counts/ScanView/Settings/State),
+  `src/routeCheck.ts` (pure helpers, added to `check:display` pureFiles), `src/routeCheckApi.ts` (guarded door,
+  6 calls), `src/components/SetupRouteCheckSection.tsx` (heading **Route Check**, auto-rescan on
+  `activeRouteId` / `routeRevision` / `safetyContourM` / vessel stamp, inline `aria-expanded` Acknowledge
+  disclosure, `Hide acknowledged` / `Show info` default off, `Show on chart` → `onFocusWaypoint`,
+  `Un-acknowledge`, criteria Inputs + `ⓘ` popovers).  `SetupDrawer`: 4th tab **`Check`** (`ROUTES_TABS` →
+  `route-check`, `.setup-drawer__tabs--four`); `SetupRouteDetailsSection`: ☰ **Route Check** is a live item
+  (`onOpenRouteCheck`), `PLACEHOLDER_ITEMS` gone.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **355** (was 332; +23 — 13 rules, 8
+  persistence, 1 V017, 1 route helper parity) · `tsc` 0 · `npm run build` 0 · `check:voyage` **1288** (was 1123)
+  · `check:telemetry` OK · `check:display` 394 · `check:view` 436 · `check:tokens` **221/4** · `check:menu` 765 ·
+  `check:settings` 7 · `check:palette` / `check:catalog` / `check:symbols` OK · `git diff --check` 0.
+  `src-tauri/Cargo.toml` untouched and unstaged.
+- **Owed:** live `npm run tauri:dev` pass (Check tab auto-rescan, ack/un-ack, Show on chart, criteria save) and
+  `npm run tauri build`; **Slice 4b** (MVT chart-backed scan, `route_check_run_chart`) is next — the MLT
+  decoder gap stands as planned.
+
+## Previous — Route Export Phase 3c: `.kml` export + opt-in "Open in Google Earth" (2026-12-29)
 - **New sibling module** `src-tauri/src/route_export_kml.rs`: `export_route_kml` composes a **KML 2.2**
   document (before the save dialog, so an unusable spec refuses without asking for a file name) and
   writes it through the shared plumbing. One `<Document>` named after the route, **two `<Folder>`s**:

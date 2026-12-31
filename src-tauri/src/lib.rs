@@ -13,6 +13,7 @@ mod chart_catalog;
 mod chart_catalog_api;
 mod chart_convert;
 mod chart_download;
+mod chart_feature;
 mod chart_glyphs;
 mod chart_inventory;
 mod chart_manifest;
@@ -28,11 +29,16 @@ mod docs_window;
 mod file_ops;
 mod google_earth;
 mod local_host;
+mod mlt;
+mod mvt;
 mod pdf_classify;
 mod qr;
 mod report;
 mod report_api;
 mod route;
+mod route_check;
+mod route_check_chart;
+mod route_check_rules;
 mod route_export;
 mod route_export_gpx;
 mod route_export_kml;
@@ -371,6 +377,18 @@ pub fn run() {
             // shared-route fork), and the measured open/archived voyage count a route is used by.
             route::route_create_with_waypoints,
             route::route_voyage_usage,
+            // Route Check (src/route_check.rs, V017): Phase 4a — the geometry & voyage-parameter
+            // check — and Phase 4b — the chart-backed depth / sounding & hazard screen
+            // (`route_check_chart.rs` + `mvt.rs`).  The rules are pure; the snapshot, the acks and
+            // the settings live in SQLite, the chart screen reads the active archive's snapshot,
+            // and every command answers with the state Rust actually stored.
+            route_check::route_check_get,
+            route_check::route_check_run,
+            route_check::route_check_run_chart,
+            route_check::route_check_ack,
+            route_check::route_check_unack,
+            route_check::route_check_get_settings,
+            route_check::route_check_save_settings,
             // Route export (src/route_export.rs): the CSV the route export dialog writes.  The
             // cells, the quoting, the byte-order mark and the file itself are all composed and
             // written by Rust; the operator picks the destination in the native save dialog.

@@ -17,6 +17,7 @@ import { SetupDisplaySection } from "./SetupDisplaySection";
 import { SetupInfoPopover } from "./SetupInfoPopover";
 import { SetupRoutesSection } from "./SetupRoutesSection";
 import { RouteSwitchGuard } from "./RouteSwitchGuard";
+import { SetupRouteCheckSection } from "./SetupRouteCheckSection";
 import { SetupRouteDetailsSection } from "./SetupRouteDetailsSection";
 import { SetupVoyagesSection } from "./SetupVoyagesSection";
 import { SetupTextSymbolsSection } from "./SetupTextSymbolsSection";
@@ -84,13 +85,16 @@ import { Button } from "./ui";
  *     saved-for-future-readouts preferences).
  *   • `Help & Support` — `SetupWorkspaceSection`: Settings, Vessel settings, Support, About and the
  *     embedded Documentation window.
- *   • `Routes & Voyages` — three simulated tabs: `Routes` (`SetupRoutesSection` — the filtered
+ *   • `Routes & Voyages` — four simulated tabs: `Routes` (`SetupRoutesSection` — the filtered
  *     route list, the one-click New route that arms Route-Build mode, and double-click to the
  *     Route properties sheet), `Route Details` (`SetupRouteDetailsSection` — the summary header
  *     and the waypoint cards with the derived course / distance / elapsed figures from
- *     `src/route.ts`) and `Voyages` (`SetupVoyagesSection` — the dossier list, the stale scan, the
- *     route-first "New voyage" gate and double-click to the Voyage properties sheet), with the
- *     route drawn by `voyageOverlay.ts`.
+ *     `src/route.ts`), `Voyages` (`SetupVoyagesSection` — the dossier list, the stale scan, the
+ *     route-first "New voyage" gate and double-click to the Voyage properties sheet) and `Check`
+ *     (`SetupRouteCheckSection` — the Route Check: the Phase 4a geometry findings, the
+ *     operator-driven Phase 4b chart scan with its stale notice, the persisted finding list with
+ *     its acknowledgements and the two check criteria, recorded against the active route), with
+ *     the route drawn by `voyageOverlay.ts`.
  *
  * **Three states.**  `closed` → `rail` (`icons` | `expanded`) → `module`.  A module remembers
  * `returnRailMode`, so the top chevron (or Escape) returns to whichever rail state opened it.
@@ -200,10 +204,10 @@ const RESOURCE_TABS: ReadonlyArray<ResourceTab> = [
 ];
 
 /**
- * The `Routes & Voyages` module's three simulated tabs, in order — the Charts tab cap applied to
- * the route-first workflow (Routes → Route Details → Voyages).
+ * The `Routes & Voyages` module's four simulated tabs, in order — the Charts tab cap applied to
+ * the route-first workflow (Routes → Route Details → Voyages → Check).
  */
-export type RoutesTabId = "routes" | "route-details" | "voyages";
+export type RoutesTabId = "routes" | "route-details" | "voyages" | "route-check";
 
 interface RoutesTab {
   id: RoutesTabId;
@@ -214,6 +218,7 @@ const ROUTES_TABS: ReadonlyArray<RoutesTab> = [
   { id: "routes", label: "Routes" },
   { id: "route-details", label: "Route Details" },
   { id: "voyages", label: "Voyages" },
+  { id: "route-check", label: "Check" },
 ];
 
 /**
@@ -688,6 +693,14 @@ export function SetupDrawer({
           onFocusWaypoint={onFocusWaypoint}
           onFitRoute={onFitRoute}
           onOpenVoyages={() => dispatch({ type: "SET_ROUTES_TAB", id: "voyages" })}
+          onOpenRouteCheck={() => dispatch({ type: "SET_ROUTES_TAB", id: "route-check" })}
+        />
+      ) : state.routesTab === "route-check" ? (
+        <SetupRouteCheckSection
+          safetyContourM={stylePreset.contours.safety}
+          sounding={{ unit: units.depth, round: units.roundSoundings }}
+          onFocusWaypoint={onFocusWaypoint}
+          onFitRoute={onFitRoute}
         />
       ) : (
         <SetupVoyagesSection
@@ -697,7 +710,7 @@ export function SetupDrawer({
     body = (
       <div className="ui-stack">
         <div
-          className="setup-drawer__tabs setup-drawer__tabs--three"
+          className="setup-drawer__tabs setup-drawer__tabs--four"
           role="tablist"
           aria-label="Routes & Voyages tabs"
           onKeyDown={handleRoutesTabKeys}

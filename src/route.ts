@@ -1393,6 +1393,37 @@ export function waypointFromBuildDefaults(
   };
 }
 
+/**
+ * The waypoint a new fix creates when **Copy previous values** is ON: the previous waypoint's leg
+ * fields (`leg_speed_kn`, `turn_radius_nm`, `xtd_port_nm`, `xtd_stbd_nm`) copied verbatim, with the
+ * operator's build defaults for everything else (name, fix, glyph and the other blank columns).  A
+ * `null` in a copied field stays `null` — the leg then inherits the route default, exactly as the
+ * previous waypoint's does.  With no previous waypoint (`null` — the first waypoint of a route) this
+ * is `waypointFromBuildDefaults`.
+ */
+export function waypointCopyingPrevious(
+  lat: number,
+  lon: number,
+  name: string,
+  defaults: RouteBuildDefaults,
+  previous: Pick<
+    RouteWaypointInput,
+    "leg_speed_kn" | "turn_radius_nm" | "xtd_port_nm" | "xtd_stbd_nm"
+  > | null,
+): RouteWaypointInput {
+  const base = waypointFromBuildDefaults(lat, lon, name, defaults);
+  if (previous === null) {
+    return base;
+  }
+  return {
+    ...base,
+    leg_speed_kn: previous.leg_speed_kn,
+    turn_radius_nm: previous.turn_radius_nm,
+    xtd_port_nm: previous.xtd_port_nm,
+    xtd_stbd_nm: previous.xtd_stbd_nm,
+  };
+}
+
 
 
 

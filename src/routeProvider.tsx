@@ -60,7 +60,7 @@ import {
 import {
   DEFAULT_ROUTE_BUILD_DEFAULTS,
   validateRouteWaypoints,
-  waypointFromBuildDefaults,
+  waypointCopyingPrevious,
   waypointInputFromRecord,
   waypointsEqual,
   type RouteBuildDefaults,
@@ -163,6 +163,15 @@ export interface RouteContextValue {
   routeDefaults: RouteBuildDefaults;
   /** Replaces the route defaults (the New-route dialog and Route Defaults write it). */
   setRouteDefaults: (next: RouteBuildDefaults) => void;
+  /**
+   * "Copy previous values" for the Route-Build / add-waypoint workflow: when ON, a newly added
+   * waypoint copies the previous waypoint's `leg_speed_kn`, `turn_radius_nm`, `xtd_port_nm` and
+   * `xtd_stbd_nm` instead of the route-build defaults (the first waypoint, and the mode when OFF,
+   * take the defaults).  Session state, off on launch.
+   */
+  copyPreviousValues: boolean;
+  /** Switches "Copy previous values" on or off. */
+  setCopyPreviousValues: (next: boolean) => void;
   update: (draft: RouteDraft) => Promise<DetailedInvoke<Route | null>>;
   duplicate: (id: number) => Promise<DetailedInvoke<Route | null>>;
   remove: (id: number) => Promise<boolean>;
@@ -207,6 +216,16 @@ export function RouteProvider({ children }: { children: ReactNode }) {
   const setRouteDefaults = useCallback((next: RouteBuildDefaults) => {
     routeDefaultsRef.current = next;
     setRouteDefaultsState(next);
+  }, []);
+  /**
+   * "Copy previous values" — session state, off on launch.  The ref is the synchronous truth the
+   * add / insert callbacks read.
+   */
+  const [copyPreviousValues, setCopyPreviousValuesState] = useState(false);
+  const copyPreviousValuesRef = useRef(false);
+  const setCopyPreviousValues = useCallback((next: boolean) => {
+    copyPreviousValuesRef.current = next;
+    setCopyPreviousValuesState(next);
   }, []);
 
   /** Refs are the synchronous truth the callbacks compare and submit against. */
@@ -525,13 +544,25 @@ export function RouteProvider({ children }: { children: ReactNode }) {
   /** Closes the prompt without touching the draft (a fork replaced the route already). */
   const clearSharedSave = useCallback(() => setPendingSharedSave(null), []);
 
-  /** A waypoint at the end of the draft — named `Waypoint N`, carrying the operator's defaults. */
+  /** A waypoint at the end of the draft — named `Waypoint N`, carrying the operator's defaults or,
+   *  with "Copy previous values" on and a waypoint already there, the previous waypoint's leg
+   *  fields (speed, turn radius and both XTD sides). */
   const addWaypoint = useCallback(
     (lat: number, lon: number) => {
       const current = waypointsRef.current;
+      const previous =
+        copyPreviousValuesRef.current && current.length > 0
+          ? current[current.length - 1]
+          : null;
       const next = [
         ...current,
-        waypointFromBuildDefaults(lat, lon, `Waypoint ${current.length + 1}`, routeDefaultsRef.current),
+        waypointCopyingPrevious(
+          lat,
+          lon,
+          `Waypoint ${current.length + 1}`,
+          routeDefaultsRef.current,
+          previous,
+        ),
       ];
       void commitWaypoints(next);
     },
@@ -540,17 +571,29 @@ export function RouteProvider({ children }: { children: ReactNode }) {
 
   /**
    * Inserts at `afterIndex + 1`: the rows after it are re-sequenced by the array position (that is
-   * what `seq_order` is — `route_waypoints_replace` stamps it from position).
+   * what `seq_order` is — `route_waypoints_replace` stamps it from position).  With "Copy previous
+   * values" on, the inserted waypoint copies the row it is inserted after.
    */
   const insertWaypoint = useCallback(
     (afterIndex: number, lat: number, lon: number) => {
       const current = waypointsRef.current;
       const at = Math.min(Math.max(afterIndex + 1, 0), current.length);
+      const previousIndex = Math.min(Math.max(afterIndex, 0), current.length - 1);
+      const previous =
+        copyPreviousValuesRef.current && current.length > 0
+          ? current[previousIndex]
+          : null;
       const next = [...current];
       next.splice(
         at,
         0,
-        waypointFromBuildDefaults(lat, lon, `Waypoint ${at + 1}`, routeDefaultsRef.current),
+        waypointCopyingPrevious(
+          lat,
+          lon,
+          `Waypoint ${at + 1}`,
+          routeDefaultsRef.current,
+          previous,
+        ),
       );
       setWaypointEditor(null);
       void commitWaypoints(next);
@@ -665,6 +708,8 @@ export function RouteProvider({ children }: { children: ReactNode }) {
       createFromTemplate,
       routeDefaults,
       setRouteDefaults,
+      copyPreviousValues,
+      setCopyPreviousValues,
       update,
       duplicate,
       remove,
@@ -709,6 +754,8 @@ export function RouteProvider({ children }: { children: ReactNode }) {
       createFromTemplate,
       routeDefaults,
       setRouteDefaults,
+      copyPreviousValues,
+      setCopyPreviousValues,
       update,
       duplicate,
       remove,
