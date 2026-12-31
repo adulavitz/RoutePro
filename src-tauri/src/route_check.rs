@@ -454,14 +454,14 @@ fn compose_scan(
 /// Replaces one route's snapshot AND prunes the acknowledgements whose finding no longer exists —
 /// one `BEGIN IMMEDIATE` transaction, so the snapshot and the ack set can never disagree.  Answers
 /// the number of acknowledgements pruned.
-fn write_scan_tx(conn: &mut Connection, scan: &RouteCheckScanView) -> Result<i64, String> {
+fn write_scan_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    scan: &RouteCheckScanView,
+) -> Result<i64, String> {
     let findings_json = serde_json::to_string(&scan.findings)
         .map_err(|err| format!("the findings could not be serialised ({err})"))?;
     let notes_json =
         serde_json::to_string(&scan.notes).map_err(|err| format!("the notes could not be serialised ({err})"))?;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|err| format!("the route-check transaction could not begin ({err})"))?;
     tx.execute(
         "INSERT INTO route_check_scans (
              route_id, scanned_epoch_secs, phase, rule_set_version, archive_id, draft_m,
@@ -530,16 +530,65 @@ fn write_scan_tx(conn: &mut Connection, scan: &RouteCheckScanView) -> Result<i64
         tx.execute(&sql, rusqlite::params_from_iter(values))
             .map_err(|err| format!("the stale acknowledgements could not be cleared ({err})"))?
     };
-    tx.commit()
-        .map_err(|err| format!("the route-check transaction could not be committed ({err})"))?;
     Ok(cleared as i64)
+}
+
+/// The fingerprint the rows in `conn` WOULD produce right now for this route and archive.  Reads
+/// the CURRENT route, settings and vessel draft — never the stored snapshot's criteria — so a
+/// changed UKC / XTD / draft / category mask / rule-set version actually marks a stored chart
+/// screen stale.  The safety contour is only known when a command supplies it, so callers reading
+/// a stored screen pass that screen's stored value.
+fn recomputed_chart_fingerprint(
+    conn: &Connection,
+    route_id: i64,
+    current_archive_id: &str,
+    current_chart_format: &str,
+    safety_contour_m: f64,
+) -> Result<Option<String>, String> {
+    let route_record = route::read_route(conn, route_id)
+        .map_err(|err| format!("the route could not be read for the chart check ({err})"))?;
+    let Some(route_record) = route_record else {
+        return Ok(None);
+    };
+    let waypoints = route::read_waypoints(conn, route_id)
+        .map_err(|err| format!("the route waypoints could not be read for the chart check ({err})"))?;
+    let settings = read_settings(conn)
+        .map_err(|err| format!("the route-check settings could not be read ({err})"))?
+        .ok_or_else(|| {
+            "the route-check settings row is missing — V017 seeds it at migration".to_string()
+        })?;
+    let draft_m = vessel::read_vessel_info(conn)
+        .map_err(|err| format!("the vessel record could not be read for the chart check ({err})"))?
+        .and_then(|vessel| vessel.deep_draft_m);
+    let stored_method = route_record.default_calc_method.trim();
+    let calc_method = if stored_method.is_empty() {
+        "mercator".to_string()
+    } else {
+        stored_method.to_string()
+    };
+    let criteria = RouteCheckCriteria {
+        draft_m,
+        min_ukc_m: settings.min_ukc_m,
+        safety_contour_m,
+        default_xtd_nm: settings.default_xtd_nm,
+        calc_method,
+        rule_set_version: RULE_SET_VERSION,
+    };
+    Ok(Some(chart_fingerprint(
+        &route_record,
+        &waypoints,
+        current_archive_id,
+        current_chart_format,
+        &criteria,
+        &settings.categories,
+    )))
 }
 
 /// The fingerprint a stored chart screen WOULD have if recomputed right now from the rows in `conn`
 /// — the comparison that says whether the stored 4b findings are still current.  `Ok("")` when no
 /// chart screen is stored (a 4a-only snapshot has no chart findings to go stale).  The enabled
-/// category mask is part of the fingerprint, so toggling a category makes a stored chart screen
-/// stale at once.
+/// category mask and the current criteria are part of the fingerprint, so toggling a category or
+/// changing a criterion makes a stored chart screen stale at once.
 fn current_chart_fingerprint(
     conn: &Connection,
     route_id: i64,
@@ -550,25 +599,14 @@ fn current_chart_fingerprint(
     if stored.phase != "geometry+chart" {
         return Ok(String::new());
     }
-    let settings = read_settings(conn)
-        .map_err(|err| format!("the route-check settings could not be read ({err})"))?
-        .ok_or_else(|| {
-            "the route-check settings row is missing — V017 seeds it at migration".to_string()
-        })?;
-    match (
-        route::read_route(conn, route_id),
-        route::read_waypoints(conn, route_id),
-    ) {
-        (Ok(Some(route_record)), Ok(waypoints)) => Ok(chart_fingerprint(
-            &route_record,
-            &waypoints,
-            current_archive_id,
-            current_chart_format,
-            &stored.criteria,
-            &settings.categories,
-        )),
-        _ => Ok(String::new()),
-    }
+    Ok(recomputed_chart_fingerprint(
+        conn,
+        route_id,
+        current_archive_id,
+        current_chart_format,
+        stored.criteria.safety_contour_m,
+    )?
+    .unwrap_or_default())
 }
 
 /// The stored scan (with the acks joined) and the current settings — `scan: None` when this route
@@ -628,7 +666,7 @@ pub(crate) fn run_route_check(
     } else {
         stored_method.to_string()
     };
-    let mut geometry_findings = evaluate_geometry(&RouteCheckInput {
+    let geometry_findings = evaluate_geometry(&RouteCheckInput {
         route: &detail.route,
         waypoints: &detail.waypoints,
         default_xtd_nm: settings.default_xtd_nm,
@@ -650,57 +688,98 @@ pub(crate) fn run_route_check(
         &criteria,
         &settings.categories,
     );
-    let stored = db.with_conn("read route check", |conn| read_scan(conn, route_id))?;
-    let keep_chart = match &stored {
-        Some(scan) if scan.phase == "geometry+chart" => scan.chart_fingerprint == fingerprint,
-        _ => false,
-    };
     // A disabled category is always named in the notes — a scan never implies it was cleared.
     let mut plain_notes = vec![PHASE_4A_NOTE.to_string()];
     if let Some(note) = unchecked_note(&settings.categories) {
         plain_notes.push(note);
     }
-    let view = if keep_chart {
-        let stored = stored.expect("matched above");
-        geometry_findings.extend(
-            stored
-                .findings
-                .into_iter()
-                .filter(|finding| is_chart_code(&finding.code)),
-        );
-        sort_findings(&mut geometry_findings);
-        RouteCheckScanView {
-            route_id,
-            scanned_epoch_secs: get_current_epoch_secs(),
-            phase: "geometry+chart".to_string(),
-            archive_id: stored.archive_id,
-            chart_scan_stale: false,
-            chart_scan_fingerprint: stored.chart_fingerprint,
-            criteria,
-            counts: count_findings(&geometry_findings),
-            findings: geometry_findings,
-            notes: stored.notes,
-        }
-    } else {
-        let stale = match &stored {
-            Some(scan) if scan.phase == "geometry+chart" => true,
-            Some(scan) => scan.chart_stale,
-            None => false,
-        };
-        RouteCheckScanView {
-            route_id,
-            scanned_epoch_secs: get_current_epoch_secs(),
-            phase: "geometry".to_string(),
-            archive_id: String::new(),
-            chart_scan_stale: stale,
-            chart_scan_fingerprint: String::new(),
-            criteria,
-            counts: count_findings(&geometry_findings),
-            findings: geometry_findings,
-            notes: plain_notes,
-        }
-    };
-    let cleared = db.with_conn("write route check", |conn| write_scan_tx(conn, &view))?;
+    // Read the stored snapshot and write the replacement inside ONE `BEGIN IMMEDIATE`
+    // transaction: a chart scan that commits between a separate read and write cannot be dropped
+    // by a rescan that started before it.
+    let cleared = db.with_conn(
+        "write route check",
+        |conn| -> Result<i64, String> {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| format!("the route-check transaction could not begin ({err})"))?;
+            let current = recomputed_chart_fingerprint(
+                &tx,
+                route_id,
+                current_archive_id,
+                current_chart_format,
+                safety,
+            )?;
+            if current.as_deref() != Some(fingerprint.as_str()) {
+                return Err(
+                    "the route, the check criteria or the vessel changed while the check was running — run the check again"
+                        .to_string(),
+                );
+            }
+            let stored = read_scan(&tx, route_id)?;
+            let view = match stored {
+                Some(scan) if scan.phase == "geometry+chart" && scan.chart_fingerprint == fingerprint => {
+                    let mut findings = geometry_findings;
+                    findings.extend(
+                        scan.findings
+                            .into_iter()
+                            .filter(|finding| is_chart_code(&finding.code)),
+                    );
+                    sort_findings(&mut findings);
+                    RouteCheckScanView {
+                        route_id,
+                        scanned_epoch_secs: get_current_epoch_secs(),
+                        phase: "geometry+chart".to_string(),
+                        archive_id: scan.archive_id,
+                        chart_scan_stale: false,
+                        chart_scan_fingerprint: scan.chart_fingerprint,
+                        criteria,
+                        counts: count_findings(&findings),
+                        findings,
+                        notes: scan.notes,
+                    }
+                }
+                Some(scan) => {
+                    let stale = if scan.phase == "geometry+chart" {
+                        true
+                    } else {
+                        scan.chart_stale
+                    };
+                    let findings = geometry_findings;
+                    RouteCheckScanView {
+                        route_id,
+                        scanned_epoch_secs: get_current_epoch_secs(),
+                        phase: "geometry".to_string(),
+                        archive_id: String::new(),
+                        chart_scan_stale: stale,
+                        chart_scan_fingerprint: String::new(),
+                        criteria,
+                        counts: count_findings(&findings),
+                        findings,
+                        notes: plain_notes,
+                    }
+                }
+                None => {
+                    let findings = geometry_findings;
+                    RouteCheckScanView {
+                        route_id,
+                        scanned_epoch_secs: get_current_epoch_secs(),
+                        phase: "geometry".to_string(),
+                        archive_id: String::new(),
+                        chart_scan_stale: false,
+                        chart_scan_fingerprint: String::new(),
+                        criteria,
+                        counts: count_findings(&findings),
+                        findings,
+                        notes: plain_notes,
+                    }
+                }
+            };
+            let cleared = write_scan_in_tx(&tx, &view)?;
+            tx.commit()
+                .map_err(|err| format!("the route-check transaction could not be committed ({err})"))?;
+            Ok(cleared)
+        },
+    )?;
     let mut state = load_route_check(db, route_id, current_archive_id, current_chart_format)?;
     if let Some(scan) = state.scan.as_mut() {
         scan.counts.cleared_acks = cleared;
@@ -811,19 +890,49 @@ pub(crate) fn run_chart_check(
         outcome.tiles_read,
         outcome.legs_screened
     );
-    let view = RouteCheckScanView {
-        route_id,
-        scanned_epoch_secs: get_current_epoch_secs(),
-        phase: "geometry+chart".to_string(),
-        archive_id: outcome.archive_id,
-        chart_scan_stale: false,
-        chart_scan_fingerprint: fingerprint,
-        criteria,
-        counts: count_findings(&findings),
-        findings,
-        notes,
-    };
-    let cleared = db.with_conn("write route check", |conn| write_scan_tx(conn, &view))?;
+    let cleared = db.with_conn(
+        "write route check",
+        |conn| -> Result<i64, String> {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| format!("the route-check transaction could not begin ({err})"))?;
+            // The scan read tiles outside the DB lock.  Refuse to publish a result whose route,
+            // criteria or active chart changed while it was running: stale geometry findings must
+            // never overwrite the newer state, and a stale chart screen must not look current.
+            let current_archive_id = active_archive_id(store);
+            let current_chart_format = active_chart_format(store);
+            let current = recomputed_chart_fingerprint(
+                &tx,
+                route_id,
+                &current_archive_id,
+                &current_chart_format,
+                safety,
+            )?;
+            if current.as_deref() != Some(fingerprint.as_str()) {
+                return Err(
+                    "the route, the check criteria or the active chart changed while the chart scan was running — run the scan again"
+                        .to_string(),
+                );
+            }
+            let view = RouteCheckScanView {
+                route_id,
+                scanned_epoch_secs: get_current_epoch_secs(),
+                phase: "geometry+chart".to_string(),
+                archive_id: outcome.archive_id,
+                chart_scan_stale: false,
+                chart_scan_fingerprint: fingerprint,
+                criteria,
+                counts: count_findings(&findings),
+                findings,
+                notes,
+            };
+            let cleared = write_scan_in_tx(&tx, &view)?;
+            tx.commit().map_err(|err| {
+                format!("the route-check transaction could not be committed ({err})")
+            })?;
+            Ok(cleared)
+        },
+    )?;
     let current_archive_id = active_archive_id(store);
     let current_chart_format = active_chart_format(store);
     let mut state = load_route_check(
@@ -1609,6 +1718,68 @@ mod tests {
             refused.contains("is not in the current route-check result"),
             "{refused}"
         );
+    }
+
+    #[test]
+    fn changed_criteria_or_vessel_draft_marks_a_stored_chart_screen_stale() {
+        let scratch = Scratch::new("chart-criteria-stale");
+        let db = Arc::new(Db::open(scratch.path()).expect("open"));
+        let (store, archive_id) = store_with_chart(Arc::clone(&db), &scratch);
+        let id = seeded_route(&db, Some(12.0), None);
+        seed_draft(&db);
+
+        let scan = run_chart_check(&db, &store, id, 10.0)
+            .expect("chart scan")
+            .scan
+            .expect("a scan");
+        let key = scan
+            .findings
+            .iter()
+            .find(|f| f.code == "depth-below-keel")
+            .expect("a depth finding")
+            .key
+            .clone();
+
+        // A changed UKC criterion is part of the 9-part fingerprint: the stored screen is stale
+        // immediately, without waiting for a separate 4a rescan to notice.
+        save_settings(&db, 1.25, 0.5, RouteCheckCategories::default()).expect("save settings");
+        let view = load_route_check(&db, id, &archive_id, "mvt")
+            .expect("load")
+            .scan
+            .expect("a scan");
+        assert!(view.chart_scan_stale);
+        assert_eq!(view.phase, "geometry");
+        assert!(!view.findings.iter().any(|f| f.key == key));
+        assert!(acknowledge_finding(&db, id, &key, "", &archive_id, "mvt").is_err());
+
+        // Re-scan under the new criteria, then change the vessel draft: that too changes the
+        // current fingerprint at load time.
+        let scan = run_chart_check(&db, &store, id, 10.0)
+            .expect("chart scan")
+            .scan
+            .expect("a scan");
+        let key = scan
+            .findings
+            .iter()
+            .find(|f| f.code == "depth-below-keel")
+            .expect("a depth finding")
+            .key
+            .clone();
+        write_vessel_info(
+            &db,
+            &VesselInfo {
+                name: "MV Example".to_string(),
+                deep_draft_m: Some(7.5),
+                ..VesselInfo::default()
+            },
+        )
+        .expect("change draft");
+        let view = load_route_check(&db, id, &archive_id, "mvt")
+            .expect("load")
+            .scan
+            .expect("a scan");
+        assert!(view.chart_scan_stale);
+        assert!(!view.findings.iter().any(|f| f.key == key));
     }
 
     #[test]

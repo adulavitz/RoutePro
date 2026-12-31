@@ -4449,3 +4449,27 @@ sentence), the root `README.md` (`Nine skills ship today` + row), and one routin
       `check:telemetry`, `check:view` 436, `check:display` 394, `check:menu` 771, `check:tokens`
       221/4, `check:settings` 7, `check:palette`, `check:catalog`, `check:symbols`).
 - [ ] **Owed:** live `npm run tauri:dev` MLT chart scan and `npm run tauri build`.
+
+## What Works — Route Check Phase 4 OCR review fixes (2026-12-30)
+- [x] **Fingerprint freshness:** `route_check.rs` `recomputed_chart_fingerprint` reads current
+      route/settings/vessel draft/rule version; UKC, XTD, draft, category and rule-version changes
+      invalidate a stored chart screen at load/ack time.  DB read errors propagate.
+- [x] **Atomic persistence:** `write_scan_in_tx` + `BEGIN IMMEDIATE` in both run paths; current
+      fingerprint revalidation rejects stale concurrent publication; production
+      `.expect("matched above")` removed.
+- [x] **Antimeridian containment:** `route_check_chart.rs` `point_in_rings` unwraps each ring;
+      regression test covers a polygon crossing ±180°.
+- [x] **Decoder bounds:** MLT/MVT varint tenth-byte guard; MLT Morton shift checked conversion;
+      MLT boolean-RLE truncation refusal; short numeric columns become `MalformedLayer`; FastPFOR
+      arithmetic capped/checked; tests added for varint/RLE and short numeric columns.
+- [x] **Frontend polish:** previous failure toast cleared on rescan / route removal
+      (`SetupRouteCheckSection.tsx`).
+- [x] **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **391** passed / 0
+      failed / 2 ignored · `tsc` 0 · `npm run build` 0 · `git diff --check` 0 · all ten `check:*`
+      scripts OK (`check:voyage` **1553**, `check:telemetry`, `check:view` 436, `check:display`
+      394, `check:menu` 771, `check:tokens` 221/4, `check:settings` 7, `check:palette`,
+      `check:catalog`, `check:symbols`).
+- [x] **OCR scope:** `ocr review` LLM mode unavailable (no LLM endpoint); OCR delegate preview/rule
+      ran over 25 reviewable files; host-agent review applied the fixes above.
+- [ ] **Owed:** live `npm run tauri:dev` MLT chart scan and `npm run tauri build`; `cargo fmt --check`
+      pre-existing `voyage.rs` formatting diffs were intentionally not touched.

@@ -672,7 +672,9 @@ fn segment_disk_point(
 }
 
 /// Even-odd ray casting across a feature's rings (a hole ring or a disjoint exterior ring toggles
-/// containment) — in fix space, where `lat` is the ray axis.
+/// containment) — in fix space, where `lat` is the ray axis.  Longitudes are unwrapped around each
+/// ring's first vertex so a polygon crossing ±180° stays one contiguous ring instead of two edges
+/// on opposite sides of the map.
 fn point_in_rings(rings: &[Vec<PlaneVertex>], lat: f64, lon: f64) -> bool {
     let mut inside = false;
     for ring in rings {
@@ -680,13 +682,19 @@ fn point_in_rings(rings: &[Vec<PlaneVertex>], lat: f64, lon: f64) -> bool {
         if count < 3 {
             continue;
         }
+        let Some(reference_lon) = ring.first().map(|vertex| vertex.lon) else {
+            continue;
+        };
+        let sample_lon = relative_lon(lon, reference_lon);
         for index in 0..count {
             let a = &ring[index];
             let b = &ring[(index + 1) % count];
             if (a.lat > lat) != (b.lat > lat) {
                 let t = (lat - a.lat) / (b.lat - a.lat);
-                let crossing_lon = a.lon + t * (b.lon - a.lon);
-                if crossing_lon > lon {
+                let a_lon = relative_lon(a.lon, reference_lon);
+                let b_lon = relative_lon(b.lon, reference_lon);
+                let crossing_lon = a_lon + t * (b_lon - a_lon);
+                if crossing_lon > sample_lon {
                     inside = !inside;
                 }
             }
@@ -2853,6 +2861,22 @@ mod tests {
         let hit = segment_disk_point(-2.0, 0.6, 2.0, 0.6, 0.0, 0.0, 1.0).expect("inside the disk");
         assert!(hit.0.abs() < 1e-9 && (hit.1 - 0.6).abs() < 1e-9, "{hit:?}");
         assert!(segment_disk_point(-2.0, 1.6, 2.0, 1.6, 0.0, 0.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn point_in_rings_unwraps_a_polygon_across_the_antimeridian() {
+        let ring = vec![
+            PlaneVertex { along: 0.0, xte: 0.0, lat: 0.1, lon: 179.0 },
+            PlaneVertex { along: 0.0, xte: 0.0, lat: 0.1, lon: -179.0 },
+            PlaneVertex { along: 0.0, xte: 0.0, lat: -0.1, lon: -179.0 },
+            PlaneVertex { along: 0.0, xte: 0.0, lat: -0.1, lon: 179.0 },
+        ];
+        assert!(point_in_rings(&[ring.clone()], 0.0, 180.0));
+        assert!(point_in_rings(&[ring.clone()], 0.0, -179.95));
+        assert!(
+            !point_in_rings(&[ring], 0.0, 0.0),
+            "a wrapped strip is not the whole world"
+        );
     }
 
     #[test]

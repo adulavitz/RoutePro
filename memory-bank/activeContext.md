@@ -1,6 +1,26 @@
 # Active Context
 
-## Latest — Route Check Phase 4 polish & review (2026-12-30)
+## Latest — Route Check Phase 4 OCR review fixes (2026-12-30)
+- **Fingerprint freshness:** `route_check.rs` `recomputed_chart_fingerprint` reads current
+  route/settings/vessel draft/rule version, so UKC, XTD, draft, category and rule-version changes
+  invalidate a stored chart screen at load/ack time; DB read errors propagate.
+- **Atomic persistence:** `write_scan_in_tx` + `BEGIN IMMEDIATE` in both run paths; current
+  fingerprint revalidation rejects stale concurrent publication; production `.expect` removed.
+- **Antimeridian polygons:** `route_check_chart.rs` `point_in_rings` unwraps each ring around its
+  first vertex; regression test covers a polygon crossing ±180°.
+- **Decoder bounds:** MLT/MVT varint tenth-byte guard; MLT Morton shift checked conversion; boolean
+  RLE truncation refusal; short numeric columns become `MalformedLayer`; FastPFOR bounds checked;
+  tests added for varint/RLE and short numeric columns.
+- **Frontend:** previous failure toast clears on rescan / route removal.
+- **Review:** OCR LLM mode unavailable (no endpoint); OCR delegate preview/rule ran over 25
+  reviewable files; host-agent fixes above are in the checkpoint commit.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **391** passed / 0 failed /
+  2 ignored · `tsc` 0 · `npm run build` 0 · `git diff --check` 0 · all ten `check:*` scripts OK
+  (`check:voyage` **1553**).  `Cargo.toml` and `capabilities/default.json` untouched/unstaged.
+- **Owed:** live `npm run tauri:dev` MLT chart scan and `npm run tauri build`; OCR LLM endpoint
+  configuration remains operator-side.
+
+## Previous — Route Check Phase 4 polish & review (2026-12-30)
 - **Toggle wrap:** `src/components/ui/ui.css` makes `.ui-toggle__title` a wrapping flex row and lets
   `.ui-toggle__state` wrap (`overflow-wrap: anywhere`, no `nowrap`), fixing the 320 px
   `Hide acknowledged` / `Show info` clipping without a view-local override.

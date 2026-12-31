@@ -3205,7 +3205,7 @@ for (const needle of [
   "pub(crate) fn unacknowledge_finding(",
   "pub(crate) fn load_settings(",
   "pub(crate) fn save_settings(",
-  "fn write_scan_tx(conn: &mut Connection, scan: &RouteCheckScanView) -> Result<i64, String>",
+  "fn write_scan_in_tx(",
   "TransactionBehavior::Immediate",
   "DELETE FROM route_check_acks WHERE route_id = ?1 AND finding_key NOT IN",
   "ON CONFLICT(route_id, finding_key) DO UPDATE SET",
@@ -3565,6 +3565,7 @@ for (const test of [
   "fn legs_outside_coverage_and_the_scan_budget_are_reported",
   "fn the_turn_disk_widens_the_corridor_at_an_interior_waypoint",
   "fn the_corridor_plane_wraps_the_antimeridian_and_the_helpers_clip_edges",
+  "fn point_in_rings_unwraps_a_polygon_across_the_antimeridian",
   "fn the_scan_zoom_is_the_highest_declared_scanned_layer_clamped_to_the_archive",
 ]) {
   check(chartRs.includes(test), `route_check_chart.rs must carry the test ${test}`);
@@ -3622,6 +3623,8 @@ check(
 for (const test of [
   "fn a_synthetic_point_layer_decodes_class_strings_and_depths",
   "fn an_empty_tile_and_an_unsupported_block_are_handled_honestly",
+  "fn malformed_varints_and_truncated_boolean_rle_are_refused",
+  "fn a_short_numeric_column_is_a_gap_not_a_silent_omission",
 ]) {
   check(mltRs.includes(test), `mlt.rs must carry the test ${test}`);
 }
@@ -3634,6 +3637,7 @@ for (const needle of [
   "fn active_archive_id(store: &ChartStore) -> String",
   "fn active_chart_format(store: &ChartStore) -> String",
   "fn current_chart_fingerprint(",
+  "fn recomputed_chart_fingerprint(",
   "pub archive_id: String",
   "pub chart_scan_stale: bool",
   "pub chart_scan_fingerprint: String",
@@ -3654,6 +3658,7 @@ for (const test of [
   "fn a_route_edit_drops_the_chart_findings_and_their_acks_and_flags_the_scan_stale",
   "fn an_archive_swap_marks_a_stored_chart_screen_stale_and_its_keys_unacknowledgeable",
   "fn the_chart_fingerprint_covers_route_criteria_and_archive",
+  "fn changed_criteria_or_vessel_draft_marks_a_stored_chart_screen_stale",
   "fn a_chart_scan_with_no_active_archive_records_the_no_archive_finding",
 ]) {
   check(routeCheckRs.includes(test), `route_check.rs must carry the test ${test}`);

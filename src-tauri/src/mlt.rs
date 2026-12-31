@@ -77,8 +77,11 @@ impl<'a> Reader<'a> {
     fn read_varint(&mut self) -> Result<u64, MltError> {
         let mut value: u64 = 0;
         let mut shift: u32 = 0;
-        for _ in 0..10 {
+        for index in 0..10 {
             let byte = self.read_u8()?;
+            if index == 9 && byte > 1 {
+                return Err(MltError::malformed("an MLT varint exceeds u64"));
+            }
             value |= u64::from(byte & 0x7f) << shift;
             if byte & 0x80 == 0 {
                 return Ok(value);
@@ -196,7 +199,9 @@ fn read_stream_meta(reader: &mut Reader<'_>) -> Result<StreamMeta, MltError> {
     if llt1 == LLT_MORTON {
         meta.num_bits = u32::try_from(reader.read_varint()?)
             .map_err(|_| MltError::malformed("an MLT Morton bit count exceeds u32"))?;
-        meta.coordinate_shift = i32::try_from(reader.read_varint()? as i64)
+        let shift = i64::try_from(reader.read_varint()?)
+            .map_err(|_| MltError::malformed("an MLT Morton shift exceeds i64"))?;
+        meta.coordinate_shift = i32::try_from(shift)
             .map_err(|_| MltError::malformed("an MLT Morton shift exceeds i32"))?;
     } else if (llt1 == LLT_RLE || llt2 == LLT_RLE) && plt != PLT_NONE {
         meta.runs = reader.read_usize()?;
@@ -554,6 +559,11 @@ fn decode_boolean_rle(
             }
         }
     }
+    if offset < num_bytes {
+        return Err(MltError::malformed(
+            "an MLT boolean RLE stream ended before the declared values",
+        ));
+    }
     Ok(values)
 }
 
@@ -602,7 +612,7 @@ fn decode_fastpfor(payload: &[u8], num_values: usize) -> Result<Vec<u32>, MltErr
     if num_values == 0 {
         return Ok(Vec::new());
     }
-    if num_values > payload.len().saturating_mul(4) * 1024 {
+    if num_values > payload.len().saturating_mul(4_096) {
         return Err(MltError::cap("FastPFOR value count exceeds the payload bound"));
     }
     let mut words = Vec::with_capacity(payload.len() / 4);
@@ -658,7 +668,10 @@ fn decode_fastpfor_page(
     let packed_start = in_pos + 1;
     let packed_end = in_pos + where_meta as usize;
     let byte_size = words[packed_end] as usize;
-    let meta_ints = (byte_size + 3) / 4;
+    let meta_ints = byte_size
+        .checked_add(3)
+        .ok_or_else(|| MltError::cap("a FastPFOR byte container length overflows"))?
+        / 4;
     let byte_start = packed_end + 1;
     let bitmap_pos = byte_start.saturating_add(meta_ints);
     if bitmap_pos >= words.len() {
@@ -1319,11 +1332,21 @@ fn decode_numeric_column(
     match scalar {
         ScalarType::Float => {
             let raw = decode_float_le(payload, meta.num_values)?;
+            if present.is_none() && raw.len() < num_features {
+                return Err(MltError::malformed(
+                    "an MLT float column is shorter than the feature count",
+                ));
+            }
             let expanded = unpack_nullable(&raw, present.as_deref(), num_features, 0.0)?;
             Ok(present_options(expanded, present.as_deref(), num_features))
         }
         ScalarType::Double => {
             let raw = decode_double_le(payload, meta.num_values)?;
+            if present.is_none() && raw.len() < num_features {
+                return Err(MltError::malformed(
+                    "an MLT double column is shorter than the feature count",
+                ));
+            }
             let expanded = unpack_nullable(&raw, present.as_deref(), num_features, 0.0)?;
             Ok(present_options(expanded, present.as_deref(), num_features))
         }
@@ -1359,9 +1382,19 @@ fn decode_numeric_column(
             }
             if signed {
                 let values = decode_signed_stream(meta, payload, present.as_deref(), num_features)?;
+                if present.is_none() && values.len() < num_features {
+                    return Err(MltError::malformed(
+                        "an MLT int column is shorter than the feature count",
+                    ));
+                }
                 Ok(present_options(values.into_iter().map(|value| value as f64).collect(), present.as_deref(), num_features))
             } else {
                 let values = decode_unsigned_stream(meta, payload, present.as_deref(), num_features)?;
+                if present.is_none() && values.len() < num_features {
+                    return Err(MltError::malformed(
+                        "an MLT uint column is shorter than the feature count",
+                    ));
+                }
                 Ok(present_options(values.into_iter().map(|value| value as f64).collect(), present.as_deref(), num_features))
             }
         }
@@ -2520,6 +2553,29 @@ pub(crate) mod tests {
         assert_eq!(decoded.layers[0].name, "soundings");
         assert_eq!(decoded.gaps.len(), 1);
         assert_eq!(decoded.gaps[0].kind, DecodeGapKind::UnsupportedBlock);
+    }
+
+    #[test]
+    fn malformed_varints_and_truncated_boolean_rle_are_refused() {
+        let bytes = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02];
+        assert!(Reader::new(&bytes).read_varint().is_err());
+        assert!(decode_boolean_rle(&[], 8, 0).is_err());
+        assert!(decode_boolean_rle(&[0x00], 8, 1).is_err());
+    }
+
+    #[test]
+    fn a_short_numeric_column_is_a_gap_not_a_silent_omission() {
+        let block = point_layer(
+            "soundings",
+            &[(10, 20), (30, 40)],
+            "SOUNDG",
+            Some(&[7.5]),
+            None,
+        );
+        let decoded = decode_tile(&block).expect("tile framing stays readable");
+        assert!(decoded.layers.is_empty());
+        assert_eq!(decoded.gaps.len(), 1);
+        assert_eq!(decoded.gaps[0].kind, DecodeGapKind::MalformedLayer);
     }
 }
 

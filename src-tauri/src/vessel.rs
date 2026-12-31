@@ -383,7 +383,7 @@ fn upsert_vessel_info(conn: &Connection, record: &VesselInfo) -> rusqlite::Resul
 }
 
 /// The one read behind `get_vessel_info`, the save's read-back and the report header.
-fn read_vessel_info(conn: &Connection) -> rusqlite::Result<Option<VesselInfo>> {
+pub(crate) fn read_vessel_info(conn: &Connection) -> rusqlite::Result<Option<VesselInfo>> {
     conn.query_row(
         "SELECT name, imo_number, call_sign, flag, port_of_registry,
                 owner_operator, vessel_type, notes, mmsi,

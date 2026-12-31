@@ -159,11 +159,14 @@ impl MvtTile {
 fn read_varint(bytes: &[u8], pos: &mut usize) -> Result<u64, String> {
     let mut value: u64 = 0;
     let mut shift: u32 = 0;
-    for _ in 0..10 {
+    for index in 0..10 {
         let byte = *bytes
             .get(*pos)
             .ok_or_else(|| "a varint runs past the end of the message".to_string())?;
         *pos += 1;
+        if index == 9 && byte > 1 {
+            return Err("a varint exceeds u64".to_string());
+        }
         value |= u64::from(byte & 0x7f) << shift;
         if byte & 0x80 == 0 {
             return Ok(value);

@@ -153,6 +153,7 @@ export function SetupRouteCheckSection({
     const sequence = sequenceRef.current + 1;
     sequenceRef.current = sequence;
     setLoading(true);
+    setFailure(null);
     const outcome = await runRouteCheck(routeId, safetyContourM);
     if (sequenceRef.current !== sequence) return;
     setLoading(false);
@@ -206,6 +207,7 @@ export function SetupRouteCheckSection({
       setState(null);
       setLoading(false);
       setChartBusy(false);
+      setFailure(null);
       return;
     }
     if (lastRouteIdRef.current !== activeRouteId) {

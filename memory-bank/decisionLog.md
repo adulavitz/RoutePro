@@ -6202,3 +6202,33 @@
   `check:palette`, `check:catalog`, `check:symbols`, `check:menu`, `check:settings` OK.
   `src-tauri/Cargo.toml` and `src-tauri/capabilities/default.json` untouched and unstaged.
 - **Owed:** live `npm run tauri:dev` MLT chart scan and `npm run tauri build`.
+
+## [2026-12-30] Route Check Phase 4 OCR Review — Fingerprint Freshness, Atomic Scans & MLT Bounds
+- **Decision:** `current_chart_fingerprint` recomputes the 9-part fingerprint from the CURRENT route,
+  settings (min UKC, default XTD, category mask), vessel draft and `RULE_SET_VERSION`, not the
+  stored snapshot's criteria.  Only the safety contour still comes from the stored screen because
+  the command supplies it and SQLite does not persist the current chart preset.  UKC, XTD, draft,
+  category and rule-version changes now mark a stored chart screen stale at load/ack time; DB read
+  errors propagate with context instead of becoming an empty stale fingerprint.
+- **Decision:** route-check persistence is read-modify-write inside one `BEGIN IMMEDIATE`
+  transaction (`write_scan_in_tx`); both `run_route_check` and `run_chart_check` revalidate the
+  current fingerprint at write time and refuse to publish a result if the route, criteria, vessel
+  draft, archive or decode format changed while the operation ran.  This closes the concurrent
+  chart-scan/4a-rescan overwrite race and removes the production `.expect("matched above")`.
+- **Decision:** `point_in_rings` unwraps each ring around its first vertex and normalizes the
+  sample longitude to the same reference, so a polygon crossing ±180° is one contiguous ring and
+  cannot cause missed land/restricted/depth-area hazards on antimeridian corridors.
+- **Decision:** MLT/MVT varints reject a non-canonical tenth byte; MLT Morton coordinate shifts use
+  checked `i64`/`i32` conversion; MLT boolean RLE rejects truncated presence streams; MLT
+  non-nullable numeric columns shorter than the feature count are malformed layers; FastPFOR
+  payload/byte-container arithmetic is saturating/checked.  All failures become explicit
+  `DecodeGap`/errors rather than zero-filled or silently shortened feature data.
+- **Decision:** `SetupRouteCheckSection` clears a previous failure toast on rescan/route removal,
+  preserving the earlier sequence/route guards.
+- **Verification:** `cargo check --all-targets` 0 warnings; `cargo test --lib` **391** passed / 0
+  failed / 2 ignored; `npx tsc --noEmit` 0; `npm run build` exit 0; `git diff --check` clean; all
+  ten `check:*` scripts pass (`check:voyage` **1553**).  `src-tauri/Cargo.toml` and
+  `src-tauri/capabilities/default.json` untouched and unstaged.
+- **Not done (owed):** live `npm run tauri:dev` MLT chart scan and `npm run tauri build`;
+  Alibaba OCR LLM mode could not run because no endpoint is configured (delegate mode used);
+  `cargo fmt --check` still reports pre-existing unrelated `voyage.rs` formatting diffs.
