@@ -41,7 +41,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { createHash } from "node:crypto";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
-import { REPO_ROOT, cellExtent, cellUsageBand, findCellFile, findCellFileIn, gdalEnv, resolveGdal, run, scanClipNotices } from "./tools.mjs";
+import { REPO_ROOT, cellDatumCodes, cellExtent, cellUsageBand, findCellFile, findCellFileIn, gdalEnv, resolveGdal, run, scanClipNotices } from "./tools.mjs";
+import { patchPmtilesMetadata } from "./pmtiles-metadata.mjs";
 
 /** Layer whitelist.  Names are the S-57 object classes exactly as `ogrinfo` reports them. */
 const WHITELIST = [
@@ -346,6 +347,42 @@ function layerCounts(gdal, dataset) {
   return counts;
 }
 
+/**
+ * The sounding/vertical datum to record for an archive built from `cells`, or `null` when the
+ * archive must record none.  Each value is an S-57 **code** spelled with its attribute name
+ * (`SDAT 2`, `VDAT 24`) — never a translated name the pipeline cannot verify — and a key is written
+ * only when **every** supplied cell states the same code: cells that disagree, or a cell whose DSID
+ * carries none, leave the archive with no datum rather than one cell's datum presented as the
+ * archive's.  `datumReason` is the sentence for that refusal.
+ */
+function combinedDatum(cells) {
+  const agree = (pick) => {
+    const values = cells.map((entry) => pick(entry.datum));
+    if (values.length === 0 || values.some((value) => value === null)) return null;
+    return values.every((value) => value === values[0]) ? values[0] : null;
+  };
+  const sounding = agree((datum) => datum.sounding);
+  const vertical = agree((datum) => datum.vertical);
+  if (sounding === null && vertical === null) return null;
+  return {
+    ...(sounding === null ? {} : { sounding_datum: `SDAT ${sounding}` }),
+    ...(vertical === null ? {} : { vertical_datum: `VDAT ${vertical}` }),
+  };
+}
+
+/** Why `combinedDatum` answered `null` — printed instead of a silent omission (Rule 8). */
+function datumReason(cells) {
+  const sounding = cells.map((entry) => entry.datum.sounding);
+  if (sounding.some((value) => value === null)) {
+    return "at least one cell's DSID records no sounding datum (DSID_SDAT)";
+  }
+  const distinct = [...new Set(cells.map((entry) => entry.datum.sounding))];
+  if (distinct.length > 1) {
+    return `the cells disagree (${cells.map((entry) => `${entry.cell}: SDAT ${entry.datum.sounding}`).join(", ")})`;
+  }
+  return "the cells record no datum";
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || !args.cells?.length || !args.out) {
@@ -388,6 +425,9 @@ function main() {
       source,
       extent: cellExtent(gdal, source),
       band: cellUsageBand(gdal, source),
+      // The cell's own S-57 datum codes, for the tileset metadata (A1).  Read here so the archive's
+      // record is the cells' record — never a default, never a guess.
+      datum: cellDatumCodes(gdal, source),
     };
   });
 
@@ -517,6 +557,29 @@ function main() {
   if (tiled.status !== 0) {
     console.error(`PMTiles write failed\n${tiled.stdout}${tiled.stderr}`);
     process.exit(1);
+  }
+
+  // ---- Pass 3b: the cells' sounding datum into the tileset metadata (A1) ------------------
+  // GDAL 3.12.1's PMTiles writer (`ogrinfo --format PMTiles`, measured) offers NAME, DESCRIPTION,
+  // TYPE, MINZOOM, MAXZOOM, CONF, SIMPLIFICATION, SIMPLIFICATION_MAX_ZOOM, EXTENT, BUFFER, MAX_SIZE
+  // and MAX_FEATURES — no option for extra keys — so the datum is patched into the finished archive
+  // (`pmtiles-metadata.mjs` rewrites the metadata section and the two header offsets after it; the
+  // tiles stay byte-identical).
+  //
+  // Only a datum EVERY supplied cell states is written: an archive built from cells that disagree
+  // records none, and says so, instead of presenting one cell's datum as the archive's.
+  const datum = combinedDatum(cellMeta);
+  if (datum) {
+    const patched = patchPmtilesMetadata(outPath, datum);
+    console.log(
+      `datum: ${datum.sounding_datum ?? "none"}` +
+        `${datum.vertical_datum ? `, ${datum.vertical_datum}` : ""}` +
+        ` — ${patched ? "written into the tileset metadata" : "already recorded"}`,
+    );
+  } else {
+    console.log(
+      `datum: none written — ${datumReason(cellMeta)}`,
+    );
   }
 
   // ---- Report -----------------------------------------------------------------------------

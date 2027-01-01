@@ -529,7 +529,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 
 /// `YYYY-MM-DD HH:MM UTC`, or `not recorded` for the zero sentinel.
-fn format_utc(epoch: i64) -> String {
+pub(crate) fn format_utc(epoch: i64) -> String {
     if epoch <= 0 {
         return "not recorded".to_string();
     }

@@ -84,7 +84,8 @@ import {
   formatRouteDistanceShort,
   formatRouteLegTime,
   formatRouteSpeedCard,
-  legChartLabel,
+  legCourseLabel,
+  legDistanceLabel,
   nearestUpstreamIndex,
   parseRouteBuildDefaults,
   reverseRouteWaypoints,
@@ -106,6 +107,24 @@ import {
   waypointsEqual,
   validateRouteDraft,
 } from "../src/route.ts";
+import {
+  LEG_CALLOUT_ANCHOR_DEADBAND_PX,
+  LEG_CALLOUT_ANCHOR_SEPARATION_PX,
+  LEG_CALLOUT_COMPACT_MIN_LENGTH_PX,
+  LEG_CALLOUT_FULL_MIN_LENGTH_PX,
+  LEG_CALLOUT_FULL_MIN_ZOOM,
+  LEG_CALLOUT_MAX_FULL,
+  LEG_CALLOUT_MIN_ZOOM,
+  LEG_CALLOUT_OFFSET_EM,
+  LEG_CALLOUT_SHORT_HOP_PX,
+  LEG_CALLOUT_VIEWPORT_INSET,
+  legAnchorShiftPx,
+  legCalloutSide,
+  legCalloutSpec,
+  readableBearingDegrees,
+  selectVisibleLegCallouts,
+  visibleLegAnchor,
+} from "../src/legCallout.ts";
 import { formatEpochDateLong, formatFullEpochSecs } from "../src/format.ts";
 import {
   ROUTE_OVERVIEW_HEIGHT,
@@ -598,17 +617,36 @@ check(
 const collection = voyageFeatureCollection([wp(1, 36.0, 14.6), wp(0, 35.9, 14.5)]);
 check(collection.type === "FeatureCollection", "the builder answers a FeatureCollection");
 check(
-  collection.features.length === 4,
-  "two waypoints build one route line, two points and one leg label feature",
+  collection.features.length === 6,
+  "two waypoints build one route line, two points and three leg-callout points (arrow, course, dist)",
 );
-const legFeatures = collection.features.filter((feature) => feature.properties.kind === "leg");
-check(
-  legFeatures.length === 1 && legFeatures[0].geometry.type === "LineString",
-  "one leg feature per leg, a LineString from its FROM fix to its TO fix",
+const legCourseFeatures = collection.features.filter(
+  (feature) => feature.properties.kind === "leg-course",
+);
+const legDistanceFeatures = collection.features.filter(
+  (feature) => feature.properties.kind === "leg-distance",
 );
 check(
-  /^Cse: \d{1,3}\nDist: .+ nm$/.test(legFeatures[0].properties.label),
-  `the leg label is \`Cse: NNN\` over \`Dist: X.XXX nm\` (read "${legFeatures[0].properties.label}")`,
+  legCourseFeatures.length === 1 &&
+    legDistanceFeatures.length === 1 &&
+    legCourseFeatures[0].geometry.type === "Point" &&
+    legDistanceFeatures[0].geometry.type === "Point",
+  "one Course and one Dist point per leg, both Points on the leg's anchor",
+);
+check(
+  /^Course \d{3}\u00b0T$/.test(legCourseFeatures[0].properties.label) &&
+    /^Dist \d\.\d{3} NM$/.test(legDistanceFeatures[0].properties.label),
+  `the callout reads \`Course NNN°T\` and \`Dist X.XXX NM\` (read "${legCourseFeatures[0].properties.label}" / "${legDistanceFeatures[0].properties.label}")`,
+);
+check(
+  JSON.stringify(legCourseFeatures[0].geometry.coordinates) ===
+    JSON.stringify(legDistanceFeatures[0].geometry.coordinates),
+  "both labels and the arrow share the leg's anchor, so they straddle the same point",
+);
+check(
+  legCourseFeatures[0].properties.offset[1] === -legDistanceFeatures[0].properties.offset[1] &&
+    legCourseFeatures[0].properties.offset[1] !== 0,
+  "Course and Dist sit on opposite sides of the trackline (opposite offset signs)",
 );
 const route = collection.features.find((feature) => feature.properties.kind === "route");
 check(route !== undefined && route.geometry.type === "LineString", "the route feature is a LineString");
@@ -942,7 +980,7 @@ for (const needle of ["export function RouteProvider", "export function useRoute
 }
 
 const overlayTs = read("src/voyageOverlay.ts");
-for (const needle of ['"voyage-line-casing"', '"voyage-line"', '"voyage-leg-label"', '"voyage-vertex"', '"voyage-label"', "export const VOYAGE_LAYER_IDS", "styleReady", "map.getStyle()", 'map.on("style.load", onStyleLoad)', 'map.on("idle", onIdle)', "voyageFeatureCollection(", "setData(", "getCalcMethod", '"symbol-placement": "line"', '"text-rotation-alignment": "map"', '"line-width": 4.4']) {
+for (const needle of ['"voyage-line-casing"', '"voyage-line"', '"voyage-focus-halo"', '"voyage-leg-arrow"', '"voyage-leg-course"', '"voyage-leg-distance"', '"voyage-vertex"', '"voyage-label"', "export const VOYAGE_LAYER_IDS", "styleReady", "map.getStyle()", 'map.on("style.load", onStyleLoad)', 'map.on("idle", onIdle)', 'map.on("moveend", onViewChange)', "voyageFeatureCollection(", "setData(", "getCalcMethod", '"text-rotation-alignment": "map"', '"line-width": 4.4']) {
   check(overlayTs.includes(needle), `voyageOverlay.ts must provide ${needle}`);
 }
 const overlayCode = overlayTs
@@ -2015,7 +2053,9 @@ check(
 );
 for (const needle of [
   "function focusWaypoint(",
-  "map.easeTo({ center: [longitude, latitude], duration: 400 })",
+  "map.easeTo({ center: [longitude, latitude], zoom, duration: 400 })",
+  "const FOCUS_TARGET_ZOOM = 14;",
+  "voyageOverlayRef.current?.setFocus({ lat: latitude, lon: longitude })",
   "onFocusWaypoint={focusWaypoint}",
   "function fitRouteBounds(",
   "onFitRoute={fitRouteBounds}",
@@ -2117,15 +2157,21 @@ check(
   overlayTs.indexOf('"voyage-label"') > overlayTs.indexOf('"voyage-vertex"'),
   "the label layer sits above the waypoint disc in VOYAGE_LAYER_IDS",
 );
-// The chart leg label: `Cse: 220` over `Dist: 2.323 nm`.
+// The leg callout's two labels: `Course 191°T` (whole-degree true course) and `Dist 1.120 NM`
+// (three-decimal nautical miles) — the mockup's two-line callout, each on its own side of the line.
 check(
-  legChartLabel(220.4, 2.323) === "Cse: 220\nDist: 2.323 nm",
-  "legChartLabel prints the whole-degree true course over the three-decimal distance in nm",
+  legCourseLabel(191.4) === "Course 191\u00b0T" &&
+    legCourseLabel(179.2) === "Course 179\u00b0T" &&
+    legCourseLabel(359.7) === "Course 000\u00b0T",
+  "legCourseLabel prints `Course NNN°T` — the whole-degree true course, zero-padded",
 );
 check(
-  legChartLabel(359.7, null) === "Cse: 000\nDist: \u2014" &&
-    legChartLabel(null, 1) === "Cse: \u2014\nDist: 1.000 nm",
-  "an uncomputable course or distance prints the placeholder, never a fabricated zero",
+  legDistanceLabel(1.12) === "Dist 1.120 NM" && legDistanceLabel(0.352) === "Dist 0.352 NM",
+  "legDistanceLabel prints `Dist X.XXX NM` — three-decimal nautical miles",
+);
+check(
+  legCourseLabel(null) === "Course \u2014" && legDistanceLabel(null) === "Dist \u2014",
+  "an uncomputable course or distance prints the placeholder (no type suffix on an unknown course), never a fabricated zero",
 );
 
 /* ------------------------------------------- 10 — the Route Details route menu (Phase 1) -- */
@@ -2924,8 +2970,8 @@ check(
 check(
   findingBadgeVariant("critical") === "danger" &&
     findingBadgeVariant("warning") === "warning" &&
-    findingBadgeVariant("info") === null,
-  "critical/warning wear a Badge variant; info stays plain text (Rule 7 §7)",
+    findingBadgeVariant("info") === "info",
+  "every severity is its own Badge variant — critical danger, warning warning, info info",
 );
 const rcFinding = (patch = {}) => ({
   key: "v1:1:speed-unset:leg:0",
@@ -3054,6 +3100,24 @@ check(
     routeCheckStatusLine(rcScan([rcFinding()])).startsWith("Needs review — 1 unacknowledged") &&
     routeCheckStatusLine(rcScan([])).startsWith("Reviewed"),
   "the status line names the state in plain words",
+);
+check(
+  // The rollup never claims a review that never happened: an info-only scan has nothing to
+  // acknowledge, so it must not print the acknowledgement sentence.
+  routeCheckStatusLine(rcScan([rcFinding({ severity: "info" })])).startsWith(
+    "Reviewed — no critical or warning finding; 1 advisory note only.",
+  ) &&
+    !routeCheckStatusLine(rcScan([rcFinding({ severity: "info" })])).includes("acknowledged") &&
+    routeCheckStatusLine(rcScan([rcFinding({ acknowledged: true })])).startsWith(
+      "Reviewed — every critical and warning finding is acknowledged.",
+    ) &&
+    routeCheckStatusLine(
+      rcScan([
+        rcFinding({ acknowledged: true }),
+        rcFinding({ key: "v1:1:speed-invalid:leg:0", code: "speed-invalid", severity: "info" }),
+      ]),
+    ).startsWith("Reviewed — every critical and warning finding is acknowledged."),
+  "an info-only scan states there is no critical or warning finding — it never claims an acknowledgement; the all-acknowledged rollup needs a critical/warning finding to exist",
 );
 check(
   describeCheckCounts({
@@ -3634,14 +3698,16 @@ for (const test of [
 for (const needle of [
   "pub(crate) fn chart_fingerprint(",
   "pub(crate) fn run_chart_check(",
-  "fn active_archive_id(store: &ChartStore) -> String",
-  "fn active_chart_format(store: &ChartStore) -> String",
+  "fn active_chart_identity(store: &ChartStore) -> ChartIdentity",
+  "fn datum_token(value: &str, provenance: &str) -> String",
+  "pub(crate) struct ChartIdentity {",
+  "pub datum: String,",
   "fn current_chart_fingerprint(",
   "fn recomputed_chart_fingerprint(",
   "pub archive_id: String",
   "pub chart_scan_stale: bool",
   "pub chart_scan_fingerprint: String",
-  '"v{}|{}|{}|{}|{}|{}|{}|{}|{}"',
+  '"v{}|{}|{}|{}|{}|{}|{}|{}|{}|{}"',
   "is_chart_code(&finding.code)",
   "CHART_SCOPE_NOTE",
   "not a clearance",
@@ -3934,6 +4000,727 @@ check(
   !/<Toggle[\s\S]*?description=/.test(routeDetailsCopyTs),
   "SetupRouteDetailsSection.tsx must carry the Copy previous values explanation in the info popover, not an inline description",
 );
+
+/* ------------- 16 — live-test fixes: finding cards, leg labels, unit text, coverage ----- */
+
+// The Findings list reads as the Routes / Waypoints cards do: the section is the lighter
+// `route-frame`, and every finding is its own `Card` inside a labelled `<article>`.
+for (const needle of [
+  '<Card variant="surface" padding="md" className="route-frame">',
+  '<Card variant="surface" padding="sm">',
+  "aria-label={`${ROUTE_CHECK_SEVERITY_LABEL[finding.severity]} finding: ${finding.title}`}",
+]) {
+  check(routeCheckSection.includes(needle), `SetupRouteCheckSection.tsx must provide ${needle}`);
+}
+check(
+  !/key=\{finding\.key\}\s+className="ui-stack ui-stack--tight"/.test(routeCheckSection),
+  "a finding row is a card, not a bare stack inside the section",
+);
+
+// The charted position every finding carries, and the coverage facts a coverage finding states.
+check(
+  ROUTE_CHECK_METRIC_LABEL.charted_position === "Charted position" &&
+    ROUTE_CHECK_METRIC_LABEL.tiles_required === "Corridor tiles" &&
+    ROUTE_CHECK_METRIC_LABEL.tiles_missing === "Tiles missing",
+  "the panel labels the charted position and the corridor tile counts",
+);
+for (const needle of [
+  "fn position_text(lat: f64, lon: f64) -> String",
+  'metric("charted_position", position_text(hit.0, hit.1))',
+  'metric("charted_position", position_text(observation.lat, observation.lon))',
+  'metric("charted_position", position_text(land.0, land.1))',
+  "fn corridor_required_tiles(corridor: &CorridorBounds, zoom: u8)",
+  "let mut tiles_held: std::collections::BTreeSet<(u8, u32, u32)> =",
+  "let mut coverage_zoom: Option<u8> = None;",
+  'let corridor = corridor_bounds(&leg.plane, leg.turn_radius, 0.0);',
+  "let corridor = corridor_bounds(&leg.plane, leg.turn_radius, CORRIDOR_BBOX_PAD_DEG);",
+  'metric("tiles_required", required.len().to_string())',
+  'metric("tiles_missing", (required.len() - held).to_string())',
+  'metric("scan_zoom", zoom.to_string())',
+  "struct CoverageTally",
+  "corridor tile(s) needed",
+  "not held by the archive",
+  "Declared bounds:",
+  "chart feature(s) matched a screen role but carry no coordinates",
+]) {
+  check(chartRs.includes(needle), `route_check_chart.rs must provide ${needle}`);
+}
+check(
+  !chartRs.includes("/* -------------------------------------------------------- outside the chart -- */"),
+  "leg-outside-chart is decided after the tile read, from what the archive actually holds",
+);
+
+// The leg **callout**: three points on one anchor — the fletched arrow and its image layer, the
+// `Course` label and the `Dist` label, each leg-aligned (`text-keep-upright: false`) and lifted off
+// the trackline by a per-feature `offset`, so nothing is ever printed on top of the route line.
+for (const needle of [
+  '\"voyage-focus-halo\"',
+  '\"voyage-focus\"',
+  '\"voyage-leg-arrow\"',
+  '\"voyage-leg-course\"',
+  '\"voyage-leg-distance\"',
+  '\"text-field\": [\"get\", \"label\"]',
+  '\"text-rotate\": [\"get\", \"textRotationDeg\"]',
+  '\"icon-rotate\": [\"get\", \"arrowRotationDeg\"]',
+  '\"text-offset\": [\"array\", \"number\", 2, [\"get\", \"offset\"]]',
+  '\"icon-offset\": [\"array\", \"number\", 2, [\"get\", \"offset\"]]',
+  '\"text-keep-upright\": false',
+  '\"circle-opacity\": 0',
+  'filter: [\"==\", [\"get\", \"kind\"], \"leg-course\"]',
+  'filter: [\"==\", [\"get\", \"kind\"], \"leg-distance\"]',
+  "setFocus(point:",
+  "CHART_FONT_STACK",
+]) {
+  check(overlayTs.includes(needle), `voyageOverlay.ts must provide ${needle}`);
+}
+check(
+  !overlayTs.includes('"symbol-spacing"') && !overlayTs.includes('"text-line-height": 1.35'),
+  "the callout labels are point symbols — no line-spacing repetition and no three-line block",
+);
+check(
+  overlayTs.indexOf('"voyage-focus-halo"') < overlayTs.indexOf('"voyage-focus"') &&
+    overlayTs.indexOf('"voyage-focus"') < overlayTs.indexOf('"voyage-leg-arrow"') &&
+    overlayTs.indexOf('"voyage-leg-arrow"') < overlayTs.indexOf('"voyage-leg-course"') &&
+    overlayTs.indexOf('"voyage-leg-course"') < overlayTs.indexOf('"voyage-leg-distance"') &&
+    overlayTs.indexOf('"voyage-leg-distance"') < overlayTs.indexOf('"voyage-vertex"'),
+  "the focus rings and the leg arrow paint under the callout labels, which stay under the waypoint disc",
+);
+const legCalloutFeature = (collectionFeatures, kind) =>
+  collectionFeatures.find((feature) => feature.properties.kind === kind);
+const coursePoint = legCalloutFeature(collection.features, "leg-course");
+check(
+  coursePoint !== undefined &&
+    coursePoint.geometry.type === "Point" &&
+    Number.isFinite(coursePoint.properties.textRotationDeg) &&
+    coursePoint.properties.seqOrder === 0,
+  "the Course point carries its rotation and its seqOrder",
+);
+check(
+  (() => {
+    const wrapped = voyageFeatureCollection([wp(0, 0, 179.9), wp(1, 0, -179.9)]).features.find(
+      (feature) => feature.properties.kind === "leg-course",
+    );
+    if (wrapped === undefined) return false;
+    return Math.abs(Math.abs(wrapped.geometry.coordinates[0]) - 180) < 1e-9;
+  })(),
+  "the antimeridian callout stays on the short side of the leg (at ±180°, not at 0°)",
+);
+const arrowFeature = legCalloutFeature(collection.features, "leg-arrow");
+check(
+  arrowFeature !== undefined &&
+    arrowFeature.geometry.type === "Point" &&
+    Number.isFinite(arrowFeature.properties.bearingDegrees) &&
+    Number.isFinite(arrowFeature.properties.arrowRotationDeg) &&
+    arrowFeature.properties.seqOrder === 0,
+  "every leg carries one leg-arrow point with its bearing and its rotation",
+);
+const focused = voyageFeatureCollection([wp(0, 35.9, 14.5), wp(1, 36.0, 14.6)], "mercator", {
+  lat: 36.0,
+  lon: 14.6,
+});
+check(
+  focused.features.filter((feature) => feature.properties.kind === "focus").length === 1 &&
+    voyageFeatureCollection(
+      [wp(0, 35.9, 14.5)],
+      "mercator",
+      { lat: 91, lon: 14.6 },
+    ).features.every((feature) => feature.properties.kind !== "focus"),
+  "a focus fix becomes one focus feature, and an off-sphere one is omitted",
+);
+
+/* ------------- 17 — live-test polish pass 3: sticky seam, arrow ink, filter clarity ------ */
+
+const appCssSource = read("src/App.css");
+
+// The sticky strip's opaque ground now starts at the scrollport edge: the top margin cancels the
+// body's `--space-3` padding and the matching top padding keeps the tiles where they were.
+for (const needle of [
+  "margin-block-start: calc(-1 * var(--space-3));",
+  "padding-block-start: calc(var(--space-2) + var(--space-3));",
+  "margin-inline: calc(-1 * var(--space-3));",
+  "position: sticky;",
+]) {
+  check(
+    appCssSource.includes(needle),
+    `App.css must provide ${needle} for the sticky drawer tab strip`,
+  );
+}
+
+// The leg callout's arrow is a registered **fletched sprite** (not a text glyph, not the chevron that
+// never painted): rasterised per palette through the chart-sprite rasteriser, registered with
+// `addImage`, rotated by the leg's travel bearing and lifted into the `Course` column by its offset.
+// The callout renders **unhaloed** — no halo pass on the sprite, no `text-halo-width` plate — so it
+// reads like the chart's own lettering.
+for (const needle of [
+  "[voyage] layers installed:",
+  "[voyage] pushed ${collection.features.length} feature(s):",
+  'export const VOYAGE_LEG_ARROW_IMAGE = "voyage-leg-arrow-fletched"',
+  "export const LEG_CALLOUT_COMPACT_ICON_SIZE",
+  "export function legArrowSvg(ink: string): string",
+  '"icon-image": VOYAGE_LEG_ARROW_IMAGE',
+  '"icon-size": ["case", ["get", "compact"], LEG_CALLOUT_COMPACT_ICON_SIZE, 1]',
+  '"icon-rotate": ["get", "arrowRotationDeg"]',
+  '"icon-offset": ["array", "number", 2, ["get", "offset"]]',
+  '"text-offset": ["array", "number", 2, ["get", "offset"]]',
+  '"icon-allow-overlap": true',
+  '"icon-ignore-placement": true',
+  "VOYAGE_LEG_ARROW_SIZE[0],",
+  "map.addImage(VOYAGE_LEG_ARROW_IMAGE, image, { pixelRatio: CHART_SYMBOL_PIXEL_RATIO })",
+  "leg arrow sprite ${VOYAGE_LEG_ARROW_IMAGE} registered",
+  "routeLegViews(",
+  "selectVisibleLegCallouts({",
+  "function planCallouts(): CalloutPlan",
+  "function focusedLegIndexFor(",
+  'map.on("move", onViewChange)',
+  'map.on("zoom", onViewChange)',
+  'map.on("moveend", onViewChange)',
+  "LEG_CALLOUT_ANCHOR_DEADBAND_PX",
+  "legAnchorShiftPx(before, after, view.project)",
+  "requestAnimationFrame",
+  "; callouts: ${plan.signature || \"none\"}",
+]) {
+  check(overlayTs.includes(needle), `voyageOverlay.ts must provide ${needle}`);
+}
+check(
+  !/"voyage-leg-arrow"[\s\S]*?"text-field": ">"/.test(overlayTs),
+  "the leg arrow no longer depends on any text glyph — it is a registered image sprite",
+);
+check(
+  /"voyage-leg-arrow"[\s\S]*?"icon-image": VOYAGE_LEG_ARROW_IMAGE/.test(overlayTs),
+  "the leg arrow paints from its registered fletched sprite",
+);
+// Unhaloed callout: the Course / Dist layers carry no `text-halo-*`, and the sprite generator has
+// no halo pass (`halo` was its second argument before this pass).
+const calloutLayersSource = overlayTs.slice(
+  overlayTs.indexOf('id: "voyage-leg-course"'),
+  overlayTs.indexOf('id: "voyage-vertex"'),
+);
+check(
+  calloutLayersSource.length > 0 && !calloutLayersSource.includes("text-halo"),
+  "the Course / Dist callouts render unhaloed — no text-halo-width plate on either label",
+);
+const arrowSvgSource = overlayTs.slice(
+  overlayTs.indexOf("export function legArrowSvg"),
+  overlayTs.indexOf("export const VOYAGE_LAYER_IDS"),
+);
+check(
+  arrowSvgSource.length > 0 && !arrowSvgSource.includes("halo"),
+  "the fletched arrow sprite has no halo pass — the callout renders unhaloed on the chart",
+);
+check(
+  /legArrowSvg\(palette\.text\)/.test(overlayTs),
+  "the arrow sprite is generated from the chart ink alone (no halo colour)",
+);
+// The label rotation is the leg's axis made **readable**: leg-aligned (not clamped to horizontal)
+// with anything in (90, 270] flipped by 180° so the text never prints upside down.  The arrow keeps
+// the leg's true travel bearing — only the labels' drawing angle is flipped.
+const legLabelProperties = (lat, lon) =>
+  voyageFeatureCollection([wp(0, 0, 0), wp(1, lat, lon)]).features.find(
+    (feature) => feature.properties.kind === "leg-course",
+  )?.properties;
+const legArrowProperties = (lat, lon) =>
+  voyageFeatureCollection([wp(0, 0, 0), wp(1, lat, lon)]).features.find(
+    (feature) => feature.properties.kind === "leg-arrow",
+  )?.properties;
+check(
+  legLabelProperties(0, 1).textRotationDeg === 0 &&
+    legLabelProperties(1, 0).textRotationDeg === -90 &&
+    legLabelProperties(-1, 0).textRotationDeg === -90 &&
+    legLabelProperties(0, -1).textRotationDeg === 0 &&
+    legArrowProperties(0, 1).bearingDegrees > 89 &&
+    legArrowProperties(0, 1).bearingDegrees < 91 &&
+    legArrowProperties(0, -1).bearingDegrees > 269 &&
+    legArrowProperties(0, -1).bearingDegrees < 271,
+  "textRotationDeg is the leg axis made readable (east 0°, north −90°); the arrow keeps the true bearing",
+);
+
+/* ------------- 17b — the callout spec: side, rotations, offsets, viewport anchor -------------- */
+
+const near = (a, b, tolerance = 0.001) => Math.abs(a - b) <= tolerance;
+const calloutSpec = (bearing) => legCalloutSpec(bearing);
+
+// 191°T — the mockup's left-hand leg: leaning west of south, so the arrow and `Course 191°T` sit on
+// the left (west) and `Dist` on the right.  Arrow along travel (191 → icon-rotate 101), label
+// upright along the leg axis (readable 11 → text-rotate −79).
+const spec191 = calloutSpec(191);
+check(
+  spec191.side === "left" &&
+    near(spec191.arrowRotationDeg, 101) &&
+    near(spec191.textRotationDeg, -79),
+  `191°T: side left, arrow 101°, text −79° (got ${spec191.side}/${spec191.arrowRotationDeg}/${spec191.textRotationDeg})`,
+);
+// 179°T — the mirrored leg: leaning east of south, so the callout flips to the right (east).
+const spec179 = calloutSpec(179);
+check(
+  spec179.side === "right" &&
+    near(spec179.arrowRotationDeg, 89) &&
+    near(spec179.textRotationDeg, -91),
+  `179°T mirrors 191°T: side right, arrow 89°, text −91° (got ${spec179.side}/${spec179.arrowRotationDeg}/${spec179.textRotationDeg})`,
+);
+check(
+  spec191.courseOffset[1] < 0 &&
+    near(spec191.distanceOffset[1], -spec191.courseOffset[1]) &&
+    spec191.arrowOffset[1] > 0,
+  "a left-side callout puts Course on the negative text axis, Dist opposite, and the arrow in the Course column (opposite sign in the icon frame)",
+);
+check(
+  spec179.courseOffset[1] > 0 &&
+    near(spec179.distanceOffset[1], -spec179.courseOffset[1]) &&
+    spec179.arrowOffset[1] < 0,
+  "a right-side callout mirrors every offset sign",
+);
+// 0°T (due north) and 360° wrap; 180°T (due south) keeps the °T text true while the label reads
+// upright (text-rotate 0) and the arrow points south (icon-rotate 90).
+const spec0 = calloutSpec(0);
+check(
+  spec0.side === "right" &&
+    near(spec0.arrowRotationDeg, 270) &&
+    near(spec0.textRotationDeg, -90) &&
+    near(calloutSpec(360).arrowRotationDeg, 270),
+  `0°T: due north, side right, arrow 270°, text −90° (got ${spec0.side}/${spec0.arrowRotationDeg}/${spec0.textRotationDeg})`,
+);
+const spec180 = calloutSpec(180);
+check(
+  spec180.side === "right" &&
+    near(spec180.arrowRotationDeg, 90) &&
+    near(spec180.textRotationDeg, -90) &&
+    /^Course 180°T$/.test(
+      voyageFeatureCollection([wp(0, 0, 0), wp(1, -1, 0)]).features.find(
+        (f) => f.properties.kind === "leg-course",
+      ).properties.label,
+    ),
+  `180°T: due south — label reads upward (−90°), arrow south (90° in its east frame), text still 180°T (got ${spec180.side}/${spec180.arrowRotationDeg}/${spec180.textRotationDeg})`,
+);
+// 90°T (due east) and 270°T (due west).
+const spec90 = calloutSpec(90);
+check(
+  spec90.side === "right" && near(spec90.arrowRotationDeg, 0) && near(spec90.textRotationDeg, 0),
+  `90°T: due east, side right, arrow 0°, text 0° — the label reads eastward, upright (got ${spec90.side}/${spec90.arrowRotationDeg}/${spec90.textRotationDeg})`,
+);
+const spec270 = calloutSpec(270);
+check(
+  spec270.side === "left" && near(spec270.arrowRotationDeg, 180) && near(spec270.textRotationDeg, 0),
+  `270°T: due west, side left, arrow 180°, text 0° (readable 90 → 0) — got ${spec270.side}/${spec270.arrowRotationDeg}/${spec270.textRotationDeg}`,
+);
+// Every bearing in the circle: the text rotation is always readable.  MapLibre's rotation 0 reads
+// east, so an upright label needs text-rotate in (−180, 0] — straight up is −90, reading east is 0.
+check(
+  Array.from({ length: 360 }, (_, bearing) => calloutSpec(bearing).textRotationDeg).every(
+    (deg) => deg > -180 && deg <= 0,
+  ),
+  "every bearing's textRotationDeg stays inside (−180, 0] — a callout label never prints upside down",
+);
+check(
+  Array.from({ length: 360 }, (_, bearing) => calloutSpec(bearing).arrowRotationDeg).every(
+    (deg) => deg >= 0 && deg < 360,
+  ),
+  "every bearing's arrowRotationDeg lands in [0, 360)",
+);
+check(
+  readableBearingDegrees(191) === 11 &&
+    readableBearingDegrees(270) === 90 &&
+    legCalloutSide(191) === "left" &&
+    legCalloutSide(179) === "right",
+  "readableBearingDegrees and legCalloutSide agree with the mockup's two legs",
+);
+
+// The viewport clip: a 1000 × 800 chart with the 80 % band (inset 10 %) — the anchor is the midpoint
+// of the part of the leg that is actually inside that band.
+const identityView = {
+  width: 1000,
+  height: 800,
+  project: (lat, lon) => [lon * 10, lat * 10],
+  unproject: (x, y) => ({ lat: y / 10, lon: x / 10 }),
+};
+check(
+  LEG_CALLOUT_VIEWPORT_INSET === 0.1 && LEG_CALLOUT_ANCHOR_DEADBAND_PX === 3,
+  "the clip inset (10 % per edge → the central 80 %) and the 3 px deadband are exported constants",
+);
+const clippedLeg = visibleLegAnchor({ lat: 0, lon: 0 }, { lat: 80, lon: 100 }, identityView);
+check(
+  clippedLeg !== null && near(clippedLeg.lon, 50) && near(clippedLeg.lat, 40),
+  `a leg crossing the whole chart anchors at the centre of its clipped part (got ${JSON.stringify(clippedLeg)})`,
+);
+const halfVisible = visibleLegAnchor({ lat: 20, lon: -40 }, { lat: 20, lon: 40 }, identityView);
+check(
+  halfVisible !== null && near(halfVisible.lon, 25) && near(halfVisible.lat, 20),
+  `a leg entering the inset band anchors at the midpoint of its visible part (got ${JSON.stringify(halfVisible)})`,
+);
+check(
+  visibleLegAnchor({ lat: 20, lon: -60 }, { lat: 20, lon: -30 }, identityView) === null,
+  "a leg entirely outside the inset band answers no anchor",
+);
+check(
+  visibleLegAnchor({ lat: 91, lon: 0 }, { lat: 0, lon: 0 }, identityView) === null,
+  "an off-sphere leg answers no anchor",
+);
+check(
+  near(legAnchorShiftPx({ lat: 0, lon: 0 }, { lat: 0, lon: 0.1 }, identityView.project), 1) &&
+    legAnchorShiftPx({ lat: 0, lon: 0 }, { lat: 0, lon: 10 }, identityView.project) >
+      LEG_CALLOUT_ANCHOR_DEADBAND_PX,
+  "legAnchorShiftPx measures the drift the deadband compares against",
+);
+// An explicit anchor is what the callout hangs from; absent, it falls back to the leg midpoint.
+const anchored = voyageFeatureCollection(
+  [wp(0, 35.9, 14.5), wp(1, 36.0, 14.6)],
+  "mercator",
+  null,
+  [{ lat: 35.95, lon: 14.55 }],
+);
+check(
+  JSON.stringify(
+    anchored.features.find((f) => f.properties.kind === "leg-course").geometry.coordinates,
+  ) === JSON.stringify([14.55, 35.95]),
+  "an explicit leg anchor places the callout (the visible midpoint the overlay clips to the chart)",
+);
+check(
+  LEG_CALLOUT_OFFSET_EM === 1.1 &&
+    anchored.features.find((f) => f.properties.kind === "leg-arrow").properties.offset[1] !== 0,
+  "the callout offset is 1.1 em and the arrow carries a non-zero offset (never on the dashed line)",
+);
+
+/* ------------- 17c — visibility & focus policy: zoom bands, focus, caps, culling -------- */
+
+const CALLOUT_VIEWPORT = { width: 1200, height: 800 };
+const calloutCand = (index, x, y, lengthPx) => ({ index, anchor: [x, y], lengthPx });
+const selectCallouts = (input) =>
+  selectVisibleLegCallouts({ viewport: CALLOUT_VIEWPORT, ...input });
+
+// Zoom-out suppression: below z13 a passage overview gets no leg callouts at all.
+const spread = [
+  calloutCand(0, 200, 200, 420),
+  calloutCand(1, 620, 400, 380),
+  calloutCand(2, 980, 600, 400),
+];
+check(
+  selectCallouts({ zoom: 11, candidates: spread }).length === 0 &&
+    selectCallouts({ zoom: LEG_CALLOUT_MIN_ZOOM - 0.01, candidates: spread }).length === 0,
+  "below z13 no leg callout is drawn — the passage overview stays clean",
+);
+check(
+  selectCallouts({ zoom: Number.NaN, candidates: spread }).length === 0,
+  "a NaN zoom draws nothing (never a guessed band)",
+);
+// Mid band (z13 – z14.9): compact direction chevrons only, on legs with enough screen span.
+const midBand = selectCallouts({ zoom: 13.5, candidates: spread });
+check(
+  midBand.length === 3 && midBand.every((choice) => choice.kind === "compact"),
+  `z13.5 is the compact band — direction chevrons only (got ${JSON.stringify(midBand)})`,
+);
+check(
+  selectCallouts({ zoom: LEG_CALLOUT_FULL_MIN_ZOOM, candidates: spread }).every(
+    (choice) => choice.kind === "full",
+  ),
+  "from z14.9 the full callout is allowed (400 px legs, plenty of span)",
+);
+// Short legs: too short for an arrow at all, or short enough to be a harbour hop on a waypoint disc.
+check(
+  selectCallouts({
+    zoom: 15,
+    candidates: [calloutCand(0, 400, 400, LEG_CALLOUT_COMPACT_MIN_LENGTH_PX - 1)],
+  }).length === 0,
+  "a leg shorter than the compact minimum gets no callout — not even a chevron",
+);
+const midShort = selectCallouts({ zoom: 15, candidates: [calloutCand(0, 400, 400, 80)] });
+check(
+  midShort.length === 1 && midShort[0].kind === "compact",
+  `z15 with an 80 px leg falls back to the compact chevron (got ${JSON.stringify(midShort)})`,
+);
+check(
+  selectCallouts({
+    zoom: 15,
+    candidates: [calloutCand(0, 400, 400, LEG_CALLOUT_SHORT_HOP_PX - 1)],
+    waypoints: [[408, 404]],
+  }).length === 0,
+  "a harbour hop sitting on a waypoint disc is dropped (the disc keeps its space)",
+);
+check(
+  selectCallouts({
+    zoom: 15,
+    candidates: [calloutCand(0, 400, 400, LEG_CALLOUT_SHORT_HOP_PX - 1)],
+    waypoints: [[700, 700]],
+  }).length === 1,
+  "the same short hop is kept when no waypoint disc is in the way",
+);
+check(
+  selectCallouts({
+    zoom: 15,
+    candidates: [calloutCand(0, 400, 400, 60)],
+    waypoints: [[400, 400]],
+    focusedLegIndex: 0,
+  }).length === 1,
+  "the focused leg keeps its chevron even when a waypoint disc sits on it",
+);
+
+// Colliding anchors: two callouts closer than the separation share one patch of chart.
+const collision = selectCallouts({
+  zoom: 15,
+  candidates: [
+    calloutCand(0, 400, 400, 300),
+    calloutCand(1, 400 + LEG_CALLOUT_ANCHOR_SEPARATION_PX - 10, 400, 280),
+    calloutCand(2, 400 + LEG_CALLOUT_ANCHOR_SEPARATION_PX + 40, 400, 260),
+  ],
+});
+check(
+  collision.length === 2 &&
+    collision.map((choice) => choice.index).sort().join(",") === "0,2",
+  `colliding anchors keep the higher-priority leg only (got ${JSON.stringify(collision)})`,
+);
+// Cap: a dense route never paints more than LEG_CALLOUT_MAX_FULL full callouts.
+const dense = Array.from({ length: 8 }, (_, index) =>
+  calloutCand(index, 80 + index * 150, 200 + (index % 3) * 160, 320 - index * 12),
+);
+const capped = selectCallouts({ zoom: 15.5, candidates: dense });
+check(
+  capped.length <= 6 &&
+    capped.filter((choice) => choice.kind === "full").length === LEG_CALLOUT_MAX_FULL,
+  `a dense route is capped at ${LEG_CALLOUT_MAX_FULL} full callouts (got ${JSON.stringify(capped)})`,
+);
+// Belle Pass: a six-leg approach.  The focused leg (the last, and the shortest that still carries a
+// full callout) survives the cap and is admitted first; without a focus the leg nearest the
+// viewport centre is the one marked focused.
+const bellePass = [
+  calloutCand(0, 140, 140, 300),
+  calloutCand(1, 320, 240, 280),
+  calloutCand(2, 500, 350, 260),
+  calloutCand(3, 680, 450, 230),
+  calloutCand(4, 860, 560, 190),
+  calloutCand(5, 1040, 660, 150),
+];
+const belleFocused = selectCallouts({ zoom: 15, candidates: bellePass, focusedLegIndex: 5 });
+check(
+  belleFocused[0].index === 5 &&
+    belleFocused[0].focused &&
+    belleFocused[0].kind === "full" &&
+    belleFocused.filter((choice) => choice.kind === "full").length <= LEG_CALLOUT_MAX_FULL &&
+    belleFocused.filter((choice) => choice.focused).length === 1,
+  `Belle Pass: the focused leg (5) is admitted first and keeps its full callout inside the cap (got ${JSON.stringify(belleFocused)})`,
+);
+const belleCentred = selectCallouts({ zoom: 15, candidates: bellePass });
+const centreLeg = belleCentred.find((choice) => choice.focused);
+check(
+  centreLeg !== undefined &&
+    centreLeg.index === 3 &&
+    belleCentred.filter((choice) => choice.focused).length === 1,
+  `without a focus the leg nearest the viewport centre (3) is focused (got ${JSON.stringify(belleCentred)})`,
+);
+check(
+  selectCallouts({ zoom: 15, candidates: bellePass, focusedLegIndex: 99 }).some(
+    (choice) => choice.focused && choice.index === 3,
+  ),
+  "an out-of-view focused index falls back to the leg nearest the viewport centre",
+);
+// A leg whose anchor is off the viewport is not a candidate at all.
+check(
+  selectCallouts({ zoom: 16, candidates: [calloutCand(0, 5000, 5000, 400)] }).length === 0,
+  "a leg whose anchor is outside the viewport is not a candidate",
+);
+// The full-band minimum span is the documented 110 px.
+check(
+  LEG_CALLOUT_FULL_MIN_LENGTH_PX === 110 &&
+    selectCallouts({ zoom: 15, candidates: [calloutCand(0, 400, 400, 109)] })[0].kind === "compact",
+  "a leg one pixel short of the full-callout span falls back to the compact chevron",
+);
+
+// The builder honours the visibility policy's per-leg modes: `compact` draws the chevron alone,
+// `null` nothing at all, and an absent entry the full callout (what every other test here relies on).
+const compactLeg = voyageFeatureCollection([wp(0, 35.9, 14.5), wp(1, 36.0, 14.6)], "mercator", null, null, [
+  "compact",
+]);
+check(
+  compactLeg.features.length === 4 &&
+    compactLeg.features.filter((feature) => feature.properties.kind === "leg-arrow").length === 1 &&
+    compactLeg.features.find((feature) => feature.properties.kind === "leg-arrow").properties
+      .compact === true &&
+    compactLeg.features.every(
+      (feature) =>
+        feature.properties.kind !== "leg-course" && feature.properties.kind !== "leg-distance",
+    ),
+  "a compact leg draws the direction chevron only — no Course / Dist labels",
+);
+check(
+  voyageFeatureCollection([wp(0, 35.9, 14.5), wp(1, 36.0, 14.6)], "mercator", null, null, [null])
+    .features.length === 3,
+  "a null callout mode draws no leg mark at all (only the route line and the waypoints remain)",
+);
+
+// The findings list states what the filters hide and offers the filter that reveals it.
+for (const needle of [
+  "hidden by the filters",
+  "Show {hiddenInfo} info advisor",
+  "Show {hiddenAcknowledged} acknowledged",
+  "Showing {shownFindings.length} of {findingList.length} findings",
+  'className="route-check__action"',
+]) {
+  check(routeCheckSection.includes(needle), `SetupRouteCheckSection.tsx must provide ${needle}`);
+}
+check(
+  !routeCheckSection.includes("No finding matches the filters"),
+  "the empty state names the reason and offers a quick action instead of a bare hint",
+);
+
+/* ------------- 18 — sounding-datum capture: A1 pipeline, A2 tile, A3 inheritance, Tier B ---- */
+
+const chartRsSource = read("src-tauri/src/chart.rs");
+const chartStoreRs = read("src-tauri/src/chart_store.rs");
+const chartInventoryRs = read("src-tauri/src/chart_inventory.rs");
+const dbRsSource = read("src-tauri/src/db.rs");
+const v020 = read("src-tauri/migrations/V020__chart_archive_notes.sql");
+const convertEnc = read("scripts/chart-pipeline/convert-enc.mjs");
+const pmtilesMetadata = read("scripts/chart-pipeline/pmtiles-metadata.mjs");
+
+// A2 — the archive's own `M_SDAT` tile feature is read when the metadata states no datum, and the
+// provenance vocabulary is one set of constants both sides agree on.
+for (const needle of [
+  'pub const DATUM_FROM_ARCHIVE: &str = "archive"',
+  'pub const DATUM_FROM_TILE: &str = "tile"',
+  'pub const DATUM_INFERRED: &str = "inferred"',
+  'pub const DATUM_MANUAL: &str = "manual"',
+  'pub const DATUM_NONE: &str = "none"',
+  "pub datum_provenance: String",
+  "pub datum_conflict: bool",
+  "pub datum_notice: String",
+  "pub cscl: u32",
+  "pub(crate) fn datum_from_tile(",
+  'eq_ignore_ascii_case("M_SDAT")',
+  'text_entry(&["INFORM"])',
+  'text_entry(&["VERDAT"])',
+  "datum_from_tile(tile, &archive.info.tile_type)",
+  'coverage.get("cscl")',
+  "fn a_datum_is_read_from_the_archives_own_m_sdat_tile_feature",
+]) {
+  check(chartRsSource.includes(needle), `chart.rs must provide ${needle}`);
+}
+
+// A3 — overlap inheritance (closest band, then closest scale), the conflict flag, and the operator
+// note as the LAST tier.
+for (const needle of [
+  "fn bounds_intersect(a: &ChartBounds, b: &ChartBounds) -> bool",
+  "fn choose_inherited_datum(",
+  "fn datum_key(value: &str) -> String",
+  "const MAX_DATUM_NEIGHBOURS: usize = 4;",
+  "pub fn resolved_info(&self, info: &ChartArchiveInfo) -> ChartArchiveInfo",
+  "pub fn resolved_snapshot(&self) -> Option<ChartArchiveInfo>",
+  "let note = match chart_inventory::read_archive_note(&self.db, &resolved.archive_id)",
+  "Overlapping charts disagree: ",
+  "is inferred from {} overlapping installed chart{}",
+  "is operator-stated, not in the archive",
+  "fn the_datum_tiers_prefer_the_closest_band_then_scale_and_name_a_conflict",
+  "fn an_operator_note_is_the_last_resort_and_says_it_is_not_in_the_archive",
+]) {
+  check(chartStoreRs.includes(needle), `chart_store.rs must provide ${needle}`);
+}
+check(
+  chartStoreRs.indexOf("DATUM_INFERRED.to_string();") <
+    chartStoreRs.indexOf("DATUM_MANUAL.to_string();"),
+  "the operator note is the last tier — after `inferred`, never before it",
+);
+
+// Tier B — the V020 contract: keyed by archive id, empty by default, never pre-filled.
+for (const needle of [
+  "CREATE TABLE chart_archive_notes (",
+  "archive_id TEXT PRIMARY KEY NOT NULL",
+  "sounding_datum TEXT NOT NULL DEFAULT ''",
+  "updated_epoch_secs INTEGER NOT NULL DEFAULT (unixepoch())",
+]) {
+  check(v020.includes(needle), `V020__chart_archive_notes.sql must provide ${needle}`);
+}
+check(
+  !/MLLW|MHWS|Mean [Ll]ow/.test(v020.split("CREATE TABLE")[1] ?? ""),
+  "V020 seeds no datum — a default sounding datum would be a fabricated claim",
+);
+for (const needle of [
+  'name: "V020__chart_archive_notes.sql"',
+  "fn v020_adds_the_archive_note_contract_to_a_v019_database",
+]) {
+  check(dbRsSource.includes(needle), `db.rs must provide ${needle}`);
+}
+check(
+  chartInventoryRs.includes("pub fn read_archive_note(db: &Db, archive_id: &str)"),
+  "chart_inventory.rs must provide the V020 note read",
+);
+
+// A1 — the pipeline records the cells' S-57 datum codes into the tileset metadata, and refuses to
+// claim one when the cells disagree.
+for (const needle of [
+  "cellDatumCodes,",
+  "patchPmtilesMetadata",
+  "sounding_datum: `SDAT ${sounding}`",
+  "vertical_datum: `VDAT ${vertical}`",
+  "function combinedDatum(cells)",
+  "function datumReason(cells)",
+  "the cells disagree (",
+  "const datum = combinedDatum(cellMeta);",
+]) {
+  check(convertEnc.includes(needle), `convert-enc.mjs must provide ${needle}`);
+}
+for (const needle of [
+  "export function readPmtilesHeader(bytes)",
+  "export function patchPmtilesMetadata(path, fields)",
+  "export function selfTest(realArchive)",
+  "view.setBigUint64(32, BigInt(encoded.length), true);",
+  "view.setBigUint64(40, BigInt(header.leafOffset + delta), true);",
+  "view.setBigUint64(56, BigInt(header.tileDataOffset + delta), true);",
+]) {
+  check(pmtilesMetadata.includes(needle), `pmtiles-metadata.mjs must provide ${needle}`);
+}
+
+// The scan reads the RESOLVED datum (passed in, not read off the tile source), keeps the
+// `chart-datum-unrecorded` code honest in every tier, and names the tier in its metrics.
+const routeCheckChartRs = read("src-tauri/src/route_check_chart.rs");
+for (const needle of [
+  "pub datum: crate::chart::ArchiveDatum,",
+  "pub datum: String,",
+  "pub datum_provenance: String,",
+  '"Sounding datum is inferred from a neighbouring chart"',
+  '"Sounding datum is operator-stated, not in the archive"',
+  '"Sounding datum is inferred — overlapping charts disagree"',
+  'draft.measured.push(metric("datum_conflict"',
+  "inferred; overlapping charts disagree",
+  "{}, not stated by this cell)",
+]) {
+  check(
+    routeCheckChartRs.includes(needle),
+    `route_check_chart.rs must provide ${needle} for the datum tiers`,
+  );
+}
+
+// The front end: the datum stat tints and tooltips a datum the cell did not report, and the Route
+// Check note does the same through one shared helper.
+const datumTelemetryTs = read("src/chartTelemetry.ts");
+const routeCheckTsSource = read("src/routeCheck.ts");
+for (const needle of [
+  "export function datumLabel(archive: ChartArchiveInfo)",
+  '" (operator-stated)"',
+  '" (inferred; neighbours disagree)"',
+  '" (inferred)"',
+  "let suffix = \" (inferred)\";",
+  "M_SDAT tile feature (the archive metadata records none)",
+]) {
+  check(datumTelemetryTs.includes(needle), `chartTelemetry.ts must provide ${needle}`);
+}
+for (const needle of [
+  "export function isDatumProvenanceNote(note: string): boolean",
+  "export function datumProvenanceNoteBody(note: string): string",
+]) {
+  check(routeCheckTsSource.includes(needle), `routeCheck.ts must provide ${needle}`);
+}
+for (const needle of [
+  "isDatumProvenanceNote",
+  "datumProvenanceNoteBody",
+  'cx("ui-hint", isDatumProvenanceNote(note) && "route-check__datum-note")',
+  "title={isDatumProvenanceNote(note) ? datumProvenanceNoteBody(note) : undefined}",
+]) {
+  check(routeCheckSection.includes(needle), `SetupRouteCheckSection.tsx must provide ${needle}`);
+}
+for (const needle of [
+  ".app__statusbar__stat--alert {",
+  "background: var(--warning-soft);",
+  ".route-check__datum-note {",
+  "border-inline-start: 2px solid var(--warning);",
+]) {
+  check(appCssSource.includes(needle), `App.css must provide ${needle}`);
+}
 
 if (problems.length > 0) {
   console.error("Voyage gate FAILED:");

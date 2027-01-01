@@ -151,7 +151,9 @@
   `step` (four shades step all three contours, two step the shallow contour alone) and the
   safety-contour range, the plan key carries the preset so a change rebuilds the style
   (`reconcile`), and the sounding unit/rounding converts the chart's own sounding and contour
-  numerals (`depthLabelExpression`, `usableDepthFilter`) as well as the readouts.  The display
+  numerals (`depthLabelExpression`, `usableDepthFilter`) as well as the readouts — and the
+  `<number>m` **charted text** the cells bake in (`depthTextLabelExpression` on `mlt-text`; in
+  metres it is the raw `["get","text"]`).  The display
   category reaches the class level on the coarse MLT layers: in `display_base` the `lines` and
   `point_symbols` layers add `classHiddenFilter(MLT_BASE_HIDDEN_CLASSES)` — the measured
   pipeline / cable / routeing / area / quality classes as a hide-list (unknown or missing `class`
@@ -485,7 +487,13 @@
   for the sandbox's gate-scoped `active.json` pointer exception, which is migrated once and never
   written again) and **V005 ships `chart_catalog` / `chart_catalog_entries`** (the imported offer
   list); `rusqlite` with `bundled` is a dependency; `db::get_storage_info` is registered and
-  reports measured paths, the schema version and the row count. A fork replaces the placeholder in
+  reports measured paths, the schema version and the row count. Later migrations keep the same
+  rule — **V017–V019 ship Route Check** (the snapshot, the stale flag, the category toggles) and
+  **V020 ships `chart_archive_notes`**, the operator's sounding-datum note keyed by `archive_id`
+  (empty by default, never pre-filled — the last tier of the datum resolution in
+  `chart_store::resolved_info`: `archive` → `tile` → `inferred` → `manual` → `none`, with
+  `datum_provenance` / `datum_conflict` / `datum_notice` carried into the chart fingerprint so a new
+  neighbour or a changed note marks a stored chart screen stale). A fork replaces the placeholder in
   **V006**, never by editing V001–V005, and builds every real table to the contract below.
 - **The store.** `tauri-plugin-sql` is deliberately **not** a dependency: its JS API
   (`Database.load("sqlite:…").execute(…)`) would put SQL in the webview, which is precisely the

@@ -26,6 +26,13 @@
  */
 import { METRES_PER_NAUTICAL_MILE, TELEMETRY_PLACEHOLDER } from "./chartTelemetry.ts";
 import {
+  legCalloutSpec,
+  visibleLegAnchor,
+  type LegAnchor,
+  type LegAnchorView,
+  type LegCalloutKind,
+} from "./legCallout.ts";
+import {
   EARTH_MEAN_RADIUS_M,
   formatBearingTrue,
   formatMeasureDistance,
@@ -807,16 +814,72 @@ export interface RouteWaypointProperties {
   readonly label: string;
 }
 
-export interface RouteLegProperties {
-  readonly kind: "leg";
+/**
+ * One leg's `Course` label as a **point** feature at the leg's visible midpoint: `Course 191°T`.
+ *
+ * The callout is three points on the same anchor — the arrow, this label and the `Dist` label —
+ * straddling the trackline (`legCallout.ts` owns the angles and the offsets): the arrow and the
+ * `Course` label on one side, `Dist 1.120 NM` on the other, so nothing is ever printed on top of
+ * the dashed route line itself.
+ */
+export interface RouteLegCourseProperties {
+  readonly kind: "leg-course";
   readonly seqOrder: number;
-  /** `Cse: 220\nDist: 2.323 nm` — the chart leg label (`legChartLabel`). */
+  /** `Course 191°T` — the whole-degree true course (`legCourseLabel`). */
   readonly label: string;
+  /** `text-rotate` — the leg axis made readable (`legCalloutSpec().textRotationDeg`). */
+  readonly textRotationDeg: number;
+  /** `text-offset` in label-text ems, `[0, ±k]` — the side of the trackline this label sits on. */
+  readonly offset: readonly [number, number];
+}
+
+/** One leg's `Dist` label — the same anchor and rotation, the opposite side of the trackline. */
+export interface RouteLegDistanceProperties {
+  readonly kind: "leg-distance";
+  readonly seqOrder: number;
+  /** `Dist 1.120 NM` — three-decimal nautical miles (`legDistanceLabel`). */
+  readonly label: string;
+  readonly textRotationDeg: number;
+  readonly offset: readonly [number, number];
+}
+
+/**
+ * One leg's **fletched arrow**: a registered image sprite rotated to the leg's true travel bearing
+ * (`arrowRotationDeg`, the sprite pointing east at rest) and offset into the `Course` label's
+ * column, parallel to the trackline.
+ */
+export interface RouteLegArrowProperties {
+  readonly kind: "leg-arrow";
+  readonly seqOrder: number;
+  /** The leg's true course in degrees — what the arrow points along. */
+  readonly bearingDegrees: number;
+  /** `icon-rotate` — `bearingDegrees − 90`, the sprite's east-pointing frame. */
+  readonly arrowRotationDeg: number;
+  /** `icon-offset` in arrow-sprite ems, `[0, ±k]` — the `Course` column (when there is one). */
+  readonly offset: readonly [number, number];
+  /**
+   * True in the mid-zoom band, where the leg gets the direction chevron **only** — a smaller
+   * sprite on the trackline, with no `Course` / `Dist` labels beside it.
+   */
+  readonly compact: boolean;
+}
+
+/**
+ * The fix the operator asked the chart to show — `Show on chart` on a Route Check finding, or the
+ * waypoint card's `WPT NN` badge.  The overlay marks it with a ring, so a finding whose feature is
+ * a single `point_symbols` mark (a 0.7-size icon at the detail floor, with no name of its own) is
+ * findable once the chart has eased onto its coordinate.
+ */
+export interface RouteFocusProperties {
+  readonly kind: "focus";
 }
 
 export type RouteFeatureProperties =
   | RouteLineProperties
-  | RouteLegProperties
+  | RouteLegCourseProperties
+  | RouteLegDistanceProperties
+  | RouteLegArrowProperties
+  | RouteFocusProperties
   | RouteWaypointProperties;
 
 export interface RouteLineGeometry {
@@ -842,16 +905,32 @@ export interface RouteFeatureCollection {
 
 /**
  * One FeatureCollection for the `routepro-voyage` overlay: a single `LineString` through the
- * ordered waypoints (only with ≥ 2 drawable fixes) plus one `Point` per drawable waypoint.
+ * ordered waypoints (only with ≥ 2 drawable fixes) plus one `Point` per drawable waypoint, the
+ * per-leg **callout** points (`leg-arrow`, `leg-course`, `leg-distance` — three points on the
+ * leg's anchor, `legCallout.ts` owning the angles and offsets) and — when the caller passes one —
+ * the `focus` fix the chart was asked to show.
+ *
+ * `anchors` is the leg's **visible** midpoint per leg index (`visibleLegAnchor`, computed by the
+ * overlay from the live view).  An absent or null entry falls back to the leg's geographic
+ * midpoint, which is what keeps the builder usable without a map (and what the unit tests pin).
+ *
+ * `calloutModes` is the visibility policy's answer per leg index (`selectVisibleLegCallouts`):
+ * `"full"` draws the arrow with its `Course` and `Dist` labels, `"compact"` the direction chevron
+ * only, `null` nothing at all.  An absent entry means `"full"`, so a caller with no view (the unit
+ * tests, a report) still gets the complete callout for every leg.
  *
  * Waypoints are sorted by `seq_order`; a fix with an off-sphere coordinate cannot be drawn and is
- * omitted from both the line and the points, so MapLibre never receives an invalid position.
+ * omitted from the line, the points, the leg marks and the focus mark, so MapLibre never receives
+ * an invalid position.
  */
 export function routeFeatureCollection(
   waypoints: ReadonlyArray<
     Pick<RouteWaypoint, "seq_order" | "lat" | "lon"> & { readonly name?: string }
   >,
   calcMethod: VoyageCalcMethod = "mercator",
+  focus: { readonly lat: number; readonly lon: number } | null = null,
+  anchors: ReadonlyArray<LegAnchor | null | undefined> | null = null,
+  calloutModes: ReadonlyArray<LegCalloutKind | null | undefined> | null = null,
 ): RouteFeatureCollection {
   const drawable = [...waypoints]
     .filter((waypoint) => validCoordinate(waypoint.lat, waypoint.lon))
@@ -889,38 +968,184 @@ export function routeFeatureCollection(
       geometry: { type: "Point", coordinates: [waypoint.lon, waypoint.lat] as const },
     });
   }
-  // One LineString per leg, carrying the `Cse` / `Dist` chart label the leg layer prints along it.
+  // One **point** per callout part, all three on the leg's own anchor: the fletched arrow and the
+  // `Course` label on one side of the trackline, `Dist` on the other (`legCalloutSpec` owns the
+  // angles and the offset signs).  Points, not a line-placed label: `symbol-spacing` repeats the
+  // label along the line and MapLibre's line uprighting would flip text we meant to lie along the
+  // trackline.
   for (const leg of plan.legs) {
+    // The visibility policy's answer for this leg: `null` is "nothing at all", an absent entry is
+    // "full" (a caller with no view — the tests, a report — still gets the complete callout).
+    const requested = calloutModes ? calloutModes[leg.index] : "full";
+    const mode: LegCalloutKind | null = requested === undefined ? "full" : requested;
+    if (mode === null) continue;
+    const anchor = anchors?.[leg.index] ?? null;
+    const coordinates: readonly [number, number] = anchor
+      ? ([anchor.lon, anchor.lat] as const)
+      : legPointAt(leg.from, leg.to, LEG_LABEL_FRACTION);
+    const hasCourse = leg.courseDeg !== null && Number.isFinite(leg.courseDeg);
+    // A leg with no computable course draws both labels horizontal and puts the arrow nowhere: a
+    // callout pointing along an invented bearing would be worse than no arrow.
+    const spec = legCalloutSpec(hasCourse ? (leg.courseDeg as number) : 0);
+    if (mode === "full") {
+      features.push({
+        type: "Feature",
+        properties: {
+          kind: "leg-course",
+          seqOrder: leg.fromSeqOrder,
+          label: legCourseLabel(leg.courseDeg),
+          textRotationDeg: hasCourse ? spec.textRotationDeg : 0,
+          offset: spec.courseOffset,
+        },
+        geometry: { type: "Point", coordinates },
+      });
+      features.push({
+        type: "Feature",
+        properties: {
+          kind: "leg-distance",
+          seqOrder: leg.fromSeqOrder,
+          label: legDistanceLabel(leg.distanceNm),
+          textRotationDeg: hasCourse ? spec.textRotationDeg : 0,
+          offset: spec.distanceOffset,
+        },
+        geometry: { type: "Point", coordinates },
+      });
+    }
+    if (hasCourse) {
+      features.push({
+        type: "Feature",
+        properties: {
+          kind: "leg-arrow",
+          seqOrder: leg.fromSeqOrder,
+          bearingDegrees: leg.courseDeg as number,
+          arrowRotationDeg: spec.arrowRotationDeg,
+          // A compact chevron sits on the trackline itself — no labels beside it to share a column
+          // with, and its smaller sprite clears the line's casing on its own.
+          offset: mode === "compact" ? ([0, 0] as const) : spec.arrowOffset,
+          compact: mode === "compact",
+        },
+        geometry: { type: "Point", coordinates },
+      });
+    }
+  }
+  if (focus !== null && validCoordinate(focus.lat, focus.lon)) {
     features.push({
       type: "Feature",
-      properties: {
-        kind: "leg",
-        seqOrder: leg.fromSeqOrder,
-        label: legChartLabel(leg.courseDeg, leg.distanceNm),
-      },
-      geometry: {
-        type: "LineString",
-        coordinates: [
-          [leg.from.longitude, leg.from.latitude] as const,
-          [leg.to.longitude, leg.to.latitude] as const,
-        ],
-      },
+      properties: { kind: "focus" },
+      geometry: { type: "Point", coordinates: [focus.lon, focus.lat] as const },
     });
   }
   return { type: "FeatureCollection", features };
 }
 
+/** One leg as the live view sees it: where its callout anchors, and how long it is on screen. */
+export interface RouteLegView {
+  /** 0-based leg index (= the index of its FROM waypoint). */
+  readonly index: number;
+  /** The leg's **visible** midpoint in geographic coordinates (null when the leg is off the band). */
+  readonly anchor: LegAnchor | null;
+  /** The same anchor in screen pixels, or `null` when it has none. */
+  readonly anchorPx: readonly [number, number] | null;
+  /** The projected length of the whole leg in pixels (`selectVisibleLegCallouts`' span test). */
+  readonly lengthPx: number;
+}
+
 /**
- * The chart label for one route leg, two lines in one string: `Cse: 220` (the whole-degree true
- * course) over `Dist: 2.323 nm` (the same three-decimal distance the waypoint card prints).  An
- * uncomputable course or leg prints the shared placeholder, never a fabricated zero.
+ * Every leg of a route as the current view sees it — the visible anchor (clipped to the chart's
+ * central band), that anchor in screen pixels, and the leg's on-screen length.  This is the one
+ * projection the callout policy needs; `selectVisibleLegCallouts` does all the deciding.
  */
-export function legChartLabel(courseDeg: number | null, distanceNm: number | null): string {
-  const course =
-    courseDeg === null || !Number.isFinite(courseDeg)
-      ? TELEMETRY_PLACEHOLDER
-      : String(((Math.round(courseDeg) % 360) + 360) % 360).padStart(3, "0");
-  return `Cse: ${course}\nDist: ${formatRouteDistance(distanceNm)}`;
+export function routeLegViews(
+  waypoints: ReadonlyArray<Pick<RouteWaypoint, "seq_order" | "lat" | "lon">>,
+  calcMethod: VoyageCalcMethod = "mercator",
+  view: LegAnchorView,
+): RouteLegView[] {
+  const drawable = [...waypoints]
+    .filter((waypoint) => validCoordinate(waypoint.lat, waypoint.lon))
+    .sort((a, b) => a.seq_order - b.seq_order);
+  const plan = routeLegs(
+    { planned_speed_kn: null, default_calc_method: calcMethod },
+    drawable.map((waypoint) => ({
+      seq_order: waypoint.seq_order,
+      lat: waypoint.lat,
+      lon: waypoint.lon,
+      leg_speed_kn: null,
+    })),
+  );
+  return plan.legs.map((leg) => {
+    const from = { lat: leg.from.latitude, lon: leg.from.longitude };
+    const to = { lat: leg.to.latitude, lon: leg.to.longitude };
+    const anchor = visibleLegAnchor(from, to, view);
+    const [x0, y0] = view.project(from.lat, from.lon);
+    const [x1, y1] = view.project(to.lat, to.lon);
+    const lengthPx = Math.hypot(x1 - x0, y1 - y0);
+    return {
+      index: leg.index,
+      anchor,
+      anchorPx: anchor === null ? null : view.project(anchor.lat, anchor.lon),
+      lengthPx: Number.isFinite(lengthPx) ? lengthPx : 0,
+    };
+  });
+}
+
+/**
+ * The **visible** midpoint of every leg of a route, in leg order (`index` = the leg's index) —
+ * the anchors `routeFeatureCollection` hangs each leg's callout from.  A leg entirely outside the
+ * chart's central band answers `null`, and the builder then falls back to the geographic midpoint.
+ */
+export function routeLegAnchors(
+  waypoints: ReadonlyArray<Pick<RouteWaypoint, "seq_order" | "lat" | "lon">>,
+  calcMethod: VoyageCalcMethod = "mercator",
+  view: LegAnchorView,
+): Array<LegAnchor | null> {
+  return routeLegViews(waypoints, calcMethod, view).map((leg) => leg.anchor);
+}
+
+/**
+ * A point along one leg for the overlay's own marks: the two fixes interpolated at `fraction` with
+ * the longitude delta wrapped into (−180, 180], so a leg across ±180° marks its label and arrow on
+ * the short side rather than in the middle of the Pacific.  A mark position only — the leg's
+ * distance and course stay `routeLegs`' own geodesic values.
+ */
+function legPointAt(
+  from: { readonly latitude: number; readonly longitude: number },
+  to: { readonly latitude: number; readonly longitude: number },
+  fraction: number,
+): readonly [number, number] {
+  const delta = ((to.longitude - from.longitude + 540) % 360) - 180;
+  const longitude = ((from.longitude + delta * fraction + 540) % 360) - 180;
+  return [longitude, from.latitude + (to.latitude - from.latitude) * fraction];
+}
+
+/** Where along the leg the fallback callout anchor sits when the overlay has no view to clip to. */
+const LEG_LABEL_FRACTION = 0.5;
+
+/**
+ * The `Course` half of one leg's trackline callout: `Course 191°T` — the whole-degree true course
+ * with its **`°`** and its course type.
+ *
+ * The type is `T` because that is what the number is: `routeLegs` computes the leg's initial
+ * **true** bearing, and no magnetic-variation source is wired (the chart's `MAGVAR` is a text
+ * label, not a value the app computes with), so a `°M` suffix would be a lie about the number
+ * printed beside it.  A future variation source changes the suffix in this one place.
+ *
+ * An uncomputable course prints the shared placeholder with no type suffix, never a fabricated
+ * zero and never a type for a course that does not exist.
+ */
+export function legCourseLabel(courseDeg: number | null): string {
+  if (courseDeg === null || !Number.isFinite(courseDeg)) {
+    return `Course ${TELEMETRY_PLACEHOLDER}`;
+  }
+  const whole = ((Math.round(courseDeg) % 360) + 360) % 360;
+  return `Course ${String(whole).padStart(3, "0")}\u00b0T`;
+}
+
+/**
+ * The `Dist` half of one leg's trackline callout: `Dist 1.120 NM` — the same three-decimal
+ * nautical miles the waypoint card prints (`formatRouteDistanceCard`), or the shared placeholder.
+ */
+export function legDistanceLabel(distanceNm: number | null): string {
+  return `Dist ${formatRouteDistanceCard(distanceNm)}`;
 }
 
 /**

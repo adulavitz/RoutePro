@@ -6232,3 +6232,258 @@
 - **Not done (owed):** live `npm run tauri:dev` MLT chart scan and `npm run tauri build`;
   Alibaba OCR LLM mode could not run because no endpoint is configured (delegate mode used);
   `cargo fmt --check` still reports pre-existing unrelated `voyage.rs` formatting diffs.
+
+
+## [2026-12-31] Four Live-Test Findings — Finding Cards, Leg Labels, Charted-Text Units, Measured Coverage
+- **Decision:** `leg-outside-chart` is decided from the tiles the archive actually holds at the scan
+  zoom (`corridor_required_tiles` against the tiles `source.tile` answered), not from the declared
+  bounds rectangle; the bounds stay the fallback for a scan that read no tile at all.  The 0.01°
+  (≈ 0.6 nm) tile-read pad no longer takes part in any coverage decision.
+- **Rationale:** the pad plus a metadata rectangle turned a route running along a chart's edge into
+  a "part of leg lies outside" warning, and an edge tile carries data past the declared bounds.
+  The finding now carries `tiles_required` / `tiles_missing`, and a title that never claims the
+  archive lacks a tile nobody opened (`… was not screened — its corridor tile(s) were not read`).
+- **Decision:** every position-scoped 4b finding carries a `charted_position` metric (5-decimal
+  N/S E/W), and `Show on chart` eases to at least `FOCUS_TARGET_ZOOM` (14, capped at the archive's
+  `max_zoom`) and rings the fix through the voyage overlay (`voyage-focus`, `circle-opacity: 0`
+  with a stroked rim — the circle fragment shader mixes fill and stroke independently).
+- **Decision:** charted depth text — the MLT `text` labels the cells bake in (`6.9m`, `11.8m`) —
+  is converted by `depthTextLabelExpression` only when `units_depth` is `ft`; in metres the
+  expression stays the raw `["get","text"]`, so the default style is byte-identical.
+- **Decision:** the leg label is 13 px bare ink with a dotted rule between `Cse` and `Dist`, and the
+  leg bearing is a separate `leg-arrow` point rotated by its own bearing (`text-keep-upright:
+  false`) because MapLibre flips a `symbol-placement: line` label to stay readable.  Every voyage
+  symbol layer now carries `CHART_FONT_STACK` (a layer without `text-font` asks for a glyph stack
+  the endpoint does not serve).
+- **Decision:** each finding renders as its own `Card` (`padding="sm"`) inside the lighter
+  `route-frame` section, so severity, metadata and actions read as one delineated record — the
+  Routes / Waypoints card pattern.
+- **Verification:** `cargo check --all-targets` 0 warnings; `cargo test --lib` **391** passed / 0
+  failed / 2 ignored; `npx tsc --noEmit` 0; `npm run build` exit 0; `git diff --check` clean; all
+  ten `check:*` scripts pass (`check:voyage` **1586**, `check:view` **440**).
+  `src-tauri/Cargo.toml` and `src-tauri/capabilities/default.json` untouched and unstaged.
+- **Not done (owed):** live `npm run tauri:dev` pass over the four fixes (finding cards, leg label
+  and chevron, ft-only canvas, Show on chart ring at z14) and `npm run tauri build`.
+
+## [2026-12-31] Live-Test Polish Pass 2 — Severity Chips, Sticky Tabs, One Leg Label, Coverage Diagnostics
+- **Decision:** `routeCheckStatusLine` no longer borrows the acknowledgement sentence for a scan
+  that has nothing to acknowledge: a scan with **no critical or warning finding** prints
+  `Reviewed — no critical or warning finding; N advisory note(s) only.`, and
+  `Reviewed — every critical and warning finding is acknowledged.` is reached only when at least one
+  critical/warning finding exists and every one of them carries an acknowledgement.
+- **Rationale:** the panel re-runs the check on mount/re-entry and keeps the stored acknowledgements,
+  so an `info`-only scan printed an "all acknowledged" rollup for a review that never happened.
+  The acknowledgement join is per `(route_id, finding_key)`, is only applied to keys present in the
+  snapshot, and is pruned in the same transaction as the write — and the panel now also closes an
+  open acknowledgement disclosure when the route is deselected (a finding key carries no route id).
+- **Decision:** every `Badge` status variant is a **solid** chip (hue fill + hue rim + `--accent-ink`
+  ink) instead of a 14 % tint, and the Route Check **Info** severity is a badge too
+  (`findingBadgeVariant` → `danger` / `warning` / `info`), so critical / warning / info stand apart
+  at a glance in both themes.
+- **Decision:** finding-card actions (`Show on chart`, `Acknowledge`, `Un-acknowledge`) wear
+  `.ui-btn.route-check__action` — ghost `Button` + accent rim + `--accent-bright` ink, hover plate
+  `--accent-soft`; a finding with no charted position says so instead of hiding the action.
+- **Decision:** drawer tab strips (`.setup-drawer__tabs`) are `position: sticky; top: 0` inside
+  `.context-drawer__body.ui-scroll`, bled across the body padding with a negative inline margin,
+  opaque `--surface-drawer` ground, `z-index: 1` — the tabs stay visible while a module scrolls.
+- **Decision:** one leg label per leg, as a **point** feature at 50 % of the leg
+  (`leg-label`, carrying `label` + a pre-computed upright `labelBearingDegrees`), with the chevron
+  on a second point at 72 % (`leg-arrow`, `text-keep-upright: false`, `text-rotate: bearing − 90`).
+  A `symbol-placement: line` label repeated every `symbol-spacing` px (the duplicates the operator
+  saw) and MapLibre's line uprighting owned the flip, so the label's rotation is computed in
+  `src/route.ts` instead.
+- **Decision:** `legChartLabel` prints `196°T · 0.352 nm` — one line, `°` + course type + ` · ` +
+  distance.  The type is `T` because the number IS a true course: no magnetic-variation source is
+  wired (the chart's `MAGVAR` is a text label), so `°M` would misstate the number beside it; an
+  unknown course prints the placeholder with no type suffix.
+- **Decision:** the focus ring is a **haloed** pair (`voyage-focus-halo` wide `hudSurface` stroke +
+  `voyage-focus` narrow `text` stroke) so a `point_symbols` finding is findable over any chart
+  ground.
+- **Decision (diagnostics before thresholds):** the scan now notes the coverage facts behind a
+  `leg-outside-chart` finding — `Coverage at z<zoom> (archive z…–z…, band): N corridor tile(s)
+  needed, M not held by the archive, K leg(s) affected. Declared bounds: lat …, lon ….` — the MVT
+  note carries the scan zoom, `leg-outside-chart` findings carry a `scan_zoom` metric, and
+  role-matched features with no coordinates are counted (`ScanState.unlocated`) and named in the
+  notes instead of being skipped in silence.  Screening thresholds are unchanged.
+- **Verification:** `cargo check --all-targets` 0 warnings; `cargo test --lib` **391** passed / 0
+  failed / 2 ignored; `npx tsc --noEmit` 0; `npm run build` exit 0; `git diff --check` clean; all
+  ten `check:*` scripts pass (`check:voyage` **1599**, `check:view` **440**, `check:display` 394,
+  `check:menu` 771, `check:tokens` 221/4, `check:settings` 7, `check:palette`, `check:catalog`,
+  `check:symbols`, `check:telemetry`).  `src-tauri/Cargo.toml` and
+  `src-tauri/capabilities/default.json` untouched and unstaged.
+- **Not done (owed):** live `npm run tauri:dev` pass over the five fixes (severity chips, sticky
+  tabs, one leg label + chevron, the focus halo, the coverage note) and `npm run tauri build`;
+  `°M` awaits a magnetic-variation source.
+
+## [2026-12-31] Live-Test Polish Pass 3 — Sticky Seam, Leg Chevron Ink, Filter Clarity
+- **Decision:** the sticky drawer tab strip cancels the scroll box's top padding
+  (`margin-block-start: calc(-1 * var(--space-3))` + `padding-block-start: calc(var(--space-2) +
+  var(--space-3))`), so its opaque `--surface-drawer` ground starts at the scrollport edge and the
+  padding band under the drawer header can no longer show scrolled content.  Resting geometry is
+  unchanged (the extra padding replaces the padding it cancels).
+- **Decision:** `voyage-leg-arrow` paints in `palette.text` (the scheme's chart ink) with
+  `haloFor(palette)` at 1.8 px, at `text-size: 17`.
+- **Rationale:** the arrow *was* being drawn — `>` (U+003E) is present in the embedded
+  `noto-sans-regular-0-255.pbf` (223 glyphs, probed), `text-allow-overlap` / `text-ignore-placement`
+  are both on, and the layer sits at a fixed 72 % of the leg.  It was invisible because the ink was
+  `palette.hudSurface`: `#ffffff` in Day over the `#c9edff` day sea, and `#0f1b21` / `#0e1519` in
+  Dusk / Night over black water.  Chart ink + halo is what the label already uses.
+- **Decision:** the leg label takes `text-offset: [0, -1.25]`, so it lies beside its own baseline
+  instead of on the route line — the symbol vertex shader lays `a_offset` out in the rotated label
+  frame (`rotation_matrix` from `segment_angle + symbol_rotation`), which also proves `text-rotate`
+  on a point symbol is a plain angle: 0° is horizontal, +bearing aligns the baseline with the leg,
+  and no 90° correction belongs on the label (only the east-pointing `>` glyph needs `bearing − 90`).
+- **Decision:** `uprightBearingDegrees` normalises into (−90, 90] (`359 → −1`, not `359`), so no
+  label rotation leaves that range.
+- **Decision:** the findings list states what the filters hide and offers the filter that reveals
+  it — `No finding is shown — all 13 findings are hidden by the filters: 13 info advisories (Show
+  info is off).` plus `Show 13 info advisories` / `Show N acknowledged` buttons, and a
+  `Showing X of Y findings — Z hidden: …` line while a list is partially filtered.
+- **Rationale:** an `info`-only scan is the normal re-entry case, and with `Show info` off the list
+  was empty with only a one-line hint — 13 findings looked lost.  `visibleFindings` was correct
+  (13 info advisories, none critical/warning); the panel never said so.
+- **Verification:** `cargo check --all-targets` 0 warnings; `cargo test --lib` **391** passed / 0
+  failed / 2 ignored; `npx tsc --noEmit` 0; `npm run build` exit 0; `git diff --check` clean; all
+  ten `check:*` scripts pass (`check:voyage` **1616**, `check:view` **440**, `check:display` 394,
+  `check:menu` 771, `check:tokens` 221/4, `check:settings` 7, `check:palette`, `check:catalog`,
+  `check:symbols`, `check:telemetry`).  `src-tauri/Cargo.toml` and
+  `src-tauri/capabilities/default.json` untouched and unstaged.
+- **Not done (owed):** live `npm run tauri:dev` confirmation of the chevron halo, the label offset
+  side and the sticky seam; `npm run tauri build`.
+
+## [2026-12-31] Sounding-Datum Audit (measured) + Leg-Chevron & Sticky-Seam Verification
+- **Measured — metadata has no datum.** All **331** installed archives under
+  `%LOCALAPPDATA%\com.adula.tauri-master-template\charts` are MLT (PMTiles header `tileType = 6`).
+  Parsing every archive's PMTiles v3 metadata JSON yields exactly six top-level keys: `name`,
+  `format`, `vector_layers` (each entry `id` + an **empty** `fields` object), `scamin[]`,
+  `coverage{v,name,date,cscl,band,bbox,cov1[],cov2[]}`, `light_reach{bbox,range_m}`.  No
+  `sounding_datum`, no `vertical_datum`, and no nested/custom key naming a datum anywhere.
+  `chart.rs::parse_metadata` maps only those two names, so `ChartArchiveInfo.sounding_datum` is
+  empty → status bar `Datum: not recorded` and Route Check `chart-datum-unrecorded` (the live log's
+  single `info` finding on route 4).
+- **Measured — the datum IS in the archive, in the tiles.** Decoding tile payloads with
+  `@maplibre/mlt` (the decoder MapLibre itself ships): `M_SDAT` meta features live on the
+  `point_symbols` layer with `s57: {"INFORM":"Mean Low Gulf (MLG)","VERDAT":"24","SORDAT":…}` —
+  1,131 `M_SDAT` features across 60 sampled archives, 81 of 331 archives carry one in their first
+  tile, 47 distinct payloads.  `M_SDAT` is also in `MLT_DATA_ACCURACY_CLASSES`, i.e. the app hides
+  the one feature that states the datum.
+- **Proposed (not implemented — awaiting an operator decision):**
+  - **Tier A1 (build time, preferred):** `scripts/chart-pipeline/convert-enc.mjs` already reads the
+    source cell's `DSID` layer for the usage band; add the cell's datum (`DSID_VDAT` / `M_SDAT`
+    `INFORM`) to the PMTiles metadata as `sounding_datum` / `vertical_datum` — `chart.rs` already
+    reads both keys, so the app shows the archive's own datum with **no app-code change**.
+  - **Tier A2 (read time, for the archives already installed):** `ChartArchive::open`'s
+    `probe_centre` already reads a centre tile; decode it with the existing `mlt.rs` decoder and
+    take the first `M_SDAT` `INFORM` / `VERDAT`.  Provenance recorded as *from the archive tile*.
+  - **Tier B (operator annotation, only when the archive records none, always marked manual):** a
+    `V020` table `chart_archive_notes(archive_id PK, sounding_datum, vertical_datum, note,
+    updated_epoch_secs)`; edited from Charts → Catalog & Overlays with a `Combobox` of standard
+    terms (MLLW / MLW / MHHW / MHW / LAT …, free text allowed); keyed by **archive id**, never by
+    title; empty by default — **never pre-filled with MLLW**; rendered as
+    `MLLW (operator-stated, not in the archive)` in the status bar and in the Route Check notes,
+    with `chart-datum-unrecorded` downgraded to an explicit "operator-stated" advisory rather than
+    removed, and the stated datum carried in the chart fingerprint so a stored screen cannot outlive
+    a changed annotation.
+- **Verified — `voyage-leg-arrow` paints; it was camouflaged.** Validating the 8 layers from
+  `voyageLayers(palette)` against `@maplibre/maplibre-gl-style-spec` **27.5.0**
+  (`validateStyleMin`): all 8 valid, order == `VOYAGE_LAYER_IDS`, the arrow's filter
+  `["==", ["get","kind"], "leg-arrow"]` matches the emitted feature, the feature carries real
+  coordinates (`legPointAt` at 72 %), `>` (U+003E) is in the embedded glyph range, and the live log
+  contains no `[voyage] layer install deferred` / `could not update` records.  The chevron sat at
+  72 % of the leg — inside the 4.4 px dashed line and its 8.5 px casing — with a 17 px glyph and a
+  1.8 px halo, so it read as absent.  Now `text-size: 20` with a 2.6 px halo (the plate cuts the
+  line), plus two debug records that make the next live run self-verifying:
+  `[voyage] layers installed: …` and `[voyage] pushed N feature(s): route=1, … leg-arrow=1 …`.
+- **Verified — sticky strip offset.** Built CSS carries `.context-drawer__body{padding:var(--space-3)}`
+  (12 px) and `.setup-drawer__tabs{… margin-block-start:calc(-1 * var(--space-3));
+  padding-block-start:calc(var(--space-2) + var(--space-3)); position:sticky; top:0}`: the strip's
+  border box starts at **0 px** from the scrollport top (`-12 + 12`), the first tab row sits **20 px**
+  down (`8 + 12`), identical at rest and when stuck — so no band exists above the strip for scrolled
+  content.  The rail variant's `padding: var(--space-2)` applies only at 56 px, where no tab strip
+  is rendered.
+
+## [2026-12-31] Sounding-Datum Capture Tiers (A1 + A2 + A3 + V020 scaffolding) & Leg-Aligned Label
+- **Decision:** The sounding datum is resolved by **precedence `archive` (cell metadata) → `tile` (the
+  archive's own `M_SDAT` feature) → `inferred` (an overlapping installed chart) → `manual` (V020
+  operator note) → `none`**, and every published `ChartArchiveInfo` carries
+  `datum_provenance` / `datum_conflict` / `datum_notice` (plus `cscl` from `coverage.cscl`).
+- **Rationale:** 331 installed MLT archives record **no** datum in their metadata (measured), while
+  their tiles do state it (`M_SDAT` `s57.INFORM` / `VERDAT`).  The tiers recover a real datum without
+  ever guessing one: the archive's own statement always wins, a neighbour is only a labelled
+  inference, and the operator's note is the last resort — a statement about a chart that says
+  nothing itself, never an override of something recorded.
+- **Decision (A1, build time):** `scripts/chart-pipeline/convert-enc.mjs` reads the cells'
+  `DSID_SDAT` / `DSID_VDAT` codes (`cellDatumCodes` in `tools.mjs`, reported as `SDAT n` / `VDAT n` —
+  never a translated name this repo cannot verify) and writes them into the tileset metadata with
+  `scripts/chart-pipeline/pmtiles-metadata.mjs`.  GDAL 3.12.1's PMTiles writer offers no option for
+  extra metadata keys (`ogrinfo --format PMTiles`, measured), so the finished archive is patched:
+  the metadata section is re-encoded with the header's own `internal_compression` and only the two
+  header offsets after it (`leaf_dirs_offset`, `tile_data_offset`) move — directory entries stay
+  valid because run offsets are relative to `tile_data_offset`.  Cells that disagree write **no**
+  datum, and the script prints why.
+- **Decision (A2, read time):** `ChartArchive::open` reuses the centre tile `probe_centre` already
+  fetches, decodes it with `mlt.rs` and takes the first `M_SDAT` feature's `INFORM` (statement) and
+  `VERDAT` (raw code) when the metadata states none → provenance `tile`.
+- **Decision (A3, inheritance + conflict):** `ChartStore::resolved_info` opens up to four overlapping
+  installed archives (declared header bounds intersect, ranked by usage-band distance then `cscl`
+  distance, opened **outside** the reader LRU so a datum lookup never promotes/evicts tile handles),
+  compares datums on a normalised key (case, parentheses, whitespace) and answers `inferred` with the
+  source ids.  Neighbours that disagree set `datum_conflict` and are named in the notice — the value
+  is never presented as the only candidate.
+- **Decision (Tier B scaffolding):** `V020__chart_archive_notes.sql` creates `chart_archive_notes`
+  keyed by `archive_id`, empty by default (no seeded row, no default datum), with
+  `chart_inventory::read_archive_note` as the read contract; the editing surface is deliberately not
+  wired yet, and the table is consulted only after `inferred`.
+- **Decision (honesty + fingerprint):** the status bar and the Route Check note show a warning tint
+  and the `datum_notice` tooltip whenever the cell did not report the datum (`datumLabel`,
+  `.app__statusbar__stat--alert`, `isDatumProvenanceNote`, `.route-check__datum-note`); the datum note
+  The scan reads the **resolved** datum (`ChartScanInput.datum`, never `TileSource::info()`), keeps the
+  `chart-datum-unrecorded` code but re-words it per tier (`inferred` / `operator-stated` /
+  `overlapping charts disagree`) and records `datum` / `datum_provenance` / `datum_conflict` metrics.
+  The chart fingerprint gained a tenth part — `<datum>~<provenance>` through `ChartIdentity` — so a new
+  neighbour, a lost neighbour or a changed note marks a stored chart screen stale on its own.
+- **Decision (leg label):** `voyage-leg-label` rotates to the leg's **true bearing** again (0…360,
+  unclamped, `text-keep-upright: false`) — the orientation the operator asked for after the upright
+  clamp — keeping the 1.25 em perpendicular `text-offset` that clears the dashed line and the
+  chevron; `uprightBearingDegrees` is gone.
+- **Measured:** `pmtiles-metadata.mjs` self-test on a copy of an installed 591 KB archive — metadata
+  patched, tile bytes and directory bytes identical, header offsets consistent.
+
+## [2026-12-31] Open Code Review of the voyage/datum work — fixes and the checkpoint
+
+- **Decision:** The review was run with the installed `ocr` (OpenCodeReview) CLI in **delegation
+  mode** — `ocr delegate preview` (31 reviewable files) and `ocr delegate rule <files>` for the
+  `**/*.{ts,tsx,mjs}`, `**/*.rs` and `**/*.sql` rule groups — with the rules applied by the agent,
+  not the CLI's own LLM pass (no provider configured).
+- **Rationale:** `ocr review` needs credentials this machine does not carry; the delegation mode is
+  the tool's own answer for "host agent reviews the diff against the same rule set", and it names
+  the rule groups rather than leaving the criteria implicit.
+- **Decision:** `datum_memo` on `ChartStore` (archive id + neighbour id set → A3 outcome) so a
+  `status()` no longer re-opens up to four neighbouring archives for the same answer.
+- **Rationale:** A3 is the only tier that reads other archives' files, and `status()` runs on every
+  chart event; archive ids are content-derived, so an install, a removal or a replaced file misses
+  the memo without any invalidation call, and the memo is bounded by the archive count.
+- **Alternative rejected:** putting neighbour readers into the open-reader LRU — that is what the
+  previous pass removed, because a datum lookup must not promote or evict the handles that serve
+  tiles.
+- **Decision:** `voyageOverlay.ts` carries a `disposed` flag (checked by the async sprite
+  registration, by `refresh()` / `setFocus()` and inside the coalesced view frame) and cancels the
+  pending frame with `cancelAnimationFrame` or `clearTimeout` depending on which scheduler ran.
+- **Rationale:** the SVG raster promise can settle after `dispose()`; calling `addImage` on a removed
+  map throws, and the fallback timer's handle is not an rAF id.
+- **Decision:** the pipeline's metadata patch writes `<path>.patching` and renames it over the
+  archive (atomic on the same volume), and its self-test removes the temp directory it created.
+- **Rationale:** a crash mid-write previously left a half-patched archive at the final name.
+- **Decision:** `memory-bank/decisionLog.md` was normalised to uniform LF; the other eight `w/mixed`
+  files in the tree were left alone.
+- **Rationale:** `core.autocrlf=true` (global, no `.gitattributes`) makes git store LF in the index
+  either way, so a mixed working copy only muddies diffs — but rewriting files this change never
+  touched would put unrelated churn in the commit.
+- **Alternative rejected:** adding a `.gitattributes` to pin `text=auto` — a repo-wide policy change
+  that would renormalise on other machines and is not what this task asked for.
+- **Verification:** `npx tsc --noEmit` 0 · `npm run check:settings` OK · `npm run build` OK ·
+  `cargo check --all-targets` 0 warnings · `cargo test --lib` 395 passed / 0 failed / 2 ignored ·
+  `git diff --check` clean · `check:voyage` 1764 · other `check:*` OK · `pmtiles-metadata.mjs`
+  self-test OK. Not run: `npm run tauri:dev` (open-water zoom), `npm run tauri build`, an A1 S-57 /
+  GDAL conversion, the Tier B editor, and `ocr review` itself.
+

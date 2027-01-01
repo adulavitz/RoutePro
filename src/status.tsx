@@ -66,6 +66,10 @@ export interface StatusStat {
   value: string;
   /** A 7 px status lamp beside the label (`aria-hidden`), for a capability the value alone cannot show. */
   lamp?: boolean;
+  /** The hover tooltip: what the value means and where it came from (a datum's provenance sentence). */
+  hint?: string;
+  /** True when the value reads as a warning — a fact the chart did not report itself (Rule 8). */
+  alert?: boolean;
 }
 
 /**

@@ -45,6 +45,8 @@ import {
   findingSubjectLabel,
   formatCheckMetric,
   formatScanStamp,
+  datumProvenanceNoteBody,
+  isDatumProvenanceNote,
   isNotCheckedNote,
   notCheckedNoteBody,
   routeCheckCodeLabel,
@@ -72,6 +74,7 @@ import {
   Card,
   CardBody,
   CardHeader,
+  cx,
   Input,
   Spinner,
   Toast,
@@ -208,6 +211,10 @@ export function SetupRouteCheckSection({
       setLoading(false);
       setChartBusy(false);
       setFailure(null);
+      // Deselecting the route closes any open acknowledgement disclosure: a finding key carries no
+      // route id, so a half-typed note must never be waiting for the next route to adopt it.
+      setAckKey(null);
+      setAckNote("");
       return;
     }
     if (lastRouteIdRef.current !== activeRouteId) {
@@ -328,6 +335,29 @@ export function SetupRouteCheckSection({
     () => (scan ? visibleFindings(scan.findings, { hideAcknowledged, showInfo }) : []),
     [scan, hideAcknowledged, showInfo],
   );
+
+  // What the filters are hiding, and why.  A scan whose findings are all `info` advisories shows
+  // nothing with `Show info` off — the panel says how many and offers the filter that reveals
+  // them, instead of leaving a bare list-shaped gap the operator has to guess about.
+  const findingList = scan?.findings ?? [];
+  const infoFindings = findingList.filter((finding) => finding.severity === "info").length;
+  const hiddenInfo = showInfo ? 0 : infoFindings;
+  const hiddenAcknowledged = hideAcknowledged
+    ? findingList.filter(
+        (finding) => finding.acknowledged && (showInfo || finding.severity !== "info"),
+      ).length
+    : 0;
+  const hiddenByFilter = findingList.length - shownFindings.length;
+  const hiddenReasons: string[] = [];
+  if (hiddenInfo > 0) {
+    hiddenReasons.push(
+      `${hiddenInfo} info advisor${hiddenInfo === 1 ? "y" : "ies"} (Show info is off)`,
+    );
+  }
+  if (hiddenAcknowledged > 0) {
+    hiddenReasons.push(`${hiddenAcknowledged} acknowledged (Hide acknowledged is on)`);
+  }
+  const hiddenReason = hiddenReasons.length > 0 ? hiddenReasons.join(" \u00b7 ") : "the filters";
 
   if (activeRouteId === null) {
     return (
@@ -497,7 +527,13 @@ export function SetupRouteCheckSection({
               Draft: {draftLabel} · Safety contour: {safetyContourM} m · Method: {methodLabel}
             </p>
             {scopeNotes.map((note) => (
-              <p className="ui-hint" key={note}>
+              // A datum the cell did not report is tinted and carries the whole provenance sentence
+              // as its tooltip (source archive(s) and any neighbour disagreement, composed in Rust).
+              <p
+                className={cx("ui-hint", isDatumProvenanceNote(note) && "route-check__datum-note")}
+                key={note}
+                title={isDatumProvenanceNote(note) ? datumProvenanceNoteBody(note) : undefined}
+              >
                 {note}
               </p>
             ))}
@@ -534,7 +570,7 @@ export function SetupRouteCheckSection({
       </Card>
 
 
-      <Card variant="surface" padding="md">
+      <Card variant="surface" padding="md" className="route-frame">
         <CardHeader title="Findings" />
         <CardBody>
           <div className="ui-stack ui-stack--tight">
@@ -558,15 +594,56 @@ export function SetupRouteCheckSection({
                 {loading ? "Checking the route\u2026" : "Run the check to see findings."}
               </p>
             ) : shownFindings.length === 0 ? (
-              <p className="ui-hint">
-                {scan.findings.length === 0
-                  ? scan.phase === "geometry+chart"
+              findingList.length === 0 ? (
+                <p className="ui-hint">
+                  {scan.phase === "geometry+chart"
                     ? "No finding raised by the chart data read — that is not a clearance."
-                    : "No findings from the stored route — nothing to review."
-                  : "No finding matches the filters — switch Show info on to see the advisories."}
-              </p>
+                    : "No findings from the stored route — nothing to review."}
+                </p>
+              ) : (
+                <div className="ui-stack ui-stack--tight">
+                  <p className="ui-hint">
+                    {findingList.length === 1
+                      ? "No finding is shown — the only finding is hidden by the filters: "
+                      : `No finding is shown — all ${findingList.length} findings are hidden by the filters: `}
+                    {hiddenReason}.
+                  </p>
+                  <div className="ui-cluster ui-cluster--wrap">
+                    {hiddenInfo > 0 ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="route-check__action"
+                        title="Turn the Show info filter on to see the advisories"
+                        onClick={() => setShowInfo(true)}
+                      >
+                        Show {hiddenInfo} info advisor{hiddenInfo === 1 ? "y" : "ies"}
+                      </Button>
+                    ) : null}
+                    {hiddenAcknowledged > 0 ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="route-check__action"
+                        title="Turn Hide acknowledged off to see the acknowledged findings"
+                        onClick={() => setHideAcknowledged(false)}
+                      >
+                        Show {hiddenAcknowledged} acknowledged
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              )
             ) : (
-              shownFindings.map((finding) => {
+              <>
+                {hiddenByFilter > 0 ? (
+                  <p className="ui-hint">
+                    Showing {shownFindings.length} of {findingList.length} findings —{" "}
+                    {hiddenByFilter} hidden: {hiddenReason}.
+                  </p>
+                ) : null}
+
+                {shownFindings.map((finding) => {
                 const badge = findingBadgeVariant(finding.severity);
                 const subject = findingSubjectLabel(finding);
                 const latitude = finding.latitude;
@@ -575,131 +652,145 @@ export function SetupRouteCheckSection({
                 return (
                   <article
                     key={finding.key}
-                    className="ui-stack ui-stack--tight"
                     aria-label={`${ROUTE_CHECK_SEVERITY_LABEL[finding.severity]} finding: ${finding.title}`}
                   >
-                    <div className="ui-cluster ui-cluster--wrap">
-                      {badge ? (
-                        <Badge variant={badge}>{ROUTE_CHECK_SEVERITY_LABEL[finding.severity]}</Badge>
-                      ) : (
-                        <span className="ui-label">
-                          {ROUTE_CHECK_SEVERITY_LABEL[finding.severity]}
-                        </span>
-                      )}
-                      <span className="ui-label ui-fill">{subject}</span>
-                      <span className="ui-hint">{routeCheckCodeLabel(finding.code)}</span>
-                      {finding.acknowledged ? (
-                        <span className="ui-hint">Acknowledged</span>
-                      ) : null}
-                    </div>
-                    <p className="ui-label">{finding.title}</p>
-                    <p className="ui-hint">{finding.detail}</p>
-                    {finding.measured.length > 0 ? (
+                    {/* Each finding is its own card — the Routes / Waypoints pattern: the section is
+                        the lighter `route-frame`, so every leg's `--surface-card` with its own
+                        hairline, radius and padding reads as one delineated record. */}
+                    <Card variant="surface" padding="sm">
                       <div className="ui-stack ui-stack--tight">
-                        {finding.measured.map((measured, index) => {
-                          // A 4b depth (`*_m`) is converted to the operator's depth unit here —
-                          // the measurement arrives in chart metres, never pre-formatted.
-                          const formatted = formatCheckMetric(measured, sounding);
-                          return (
-                            <div className="ui-defrow" key={`${measured.label}-${index}`}>
-                              <span className="ui-defrow__label">{formatted.label}</span>
-                              <span className="ui-defrow__value ui-mono">{formatted.value}</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-
-                    {finding.acknowledged ? (
-                      <p className="ui-hint">
-                        {finding.ack_note
-                          ? `Note: ${finding.ack_note}`
-                          : "Acknowledged without a note"}
-                        {" \u00b7 "}
-                        {formatFullEpochSecs(finding.ack_epoch_secs)}
-                      </p>
-                    ) : null}
-                    <div className="ui-cluster ui-cluster--wrap">
-                      {latitude !== null && longitude !== null ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          title="Ease the chart onto this fix"
-                          onClick={() => onFocusWaypoint?.(latitude, longitude)}
-                        >
-                          Show on chart
-                        </Button>
-                      ) : null}
-                      {finding.acknowledged ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-disabled={busy ? "true" : undefined}
-                          title={busy ? "Still working" : "Remove this acknowledgement"}
-                          onClick={() => {
-                            if (!busy) void onUnacknowledge(finding);
-                          }}
-                        >
-                          Un-acknowledge
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-expanded={ackOpen}
-                          aria-disabled={busy ? "true" : undefined}
-                          title={
-                            busy
-                              ? "Still working"
-                              : "Acknowledge this finding — intentionally ignored, with an optional note"
-                          }
-                          onClick={() => {
-                            if (busy) return;
-                            setAckKey(ackOpen ? null : finding.key);
-                            setAckNote("");
-                          }}
-                        >
-                          Acknowledge
-                        </Button>
-                      )}
-                    </div>
-                    {ackOpen ? (
-                      <div className="ui-stack ui-stack--tight">
-                        <Input
-                          aria-label={`Acknowledgement note for ${finding.title}`}
-                          label="Note (optional)"
-                          inputSize="sm"
-                          value={ackNote}
-                          onChange={(event) => setAckNote(event.target.value)}
-                        />
                         <div className="ui-cluster ui-cluster--wrap">
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            aria-disabled={busy ? "true" : undefined}
-                            title={busy ? "Still working" : "Acknowledge this finding"}
-                            onClick={() => {
-                              if (!busy) void confirmAck(finding);
-                            }}
-                          >
-                            Acknowledge finding
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              setAckKey(null);
-                              setAckNote("");
-                            }}
-                          >
-                            Cancel
-                          </Button>
+                          <Badge variant={badge}>
+                            {ROUTE_CHECK_SEVERITY_LABEL[finding.severity]}
+                          </Badge>
+                          <span className="ui-label ui-fill">{subject}</span>
+                          <span className="ui-hint">{routeCheckCodeLabel(finding.code)}</span>
+                          {finding.acknowledged ? (
+                            <span className="ui-hint">Acknowledged</span>
+                          ) : null}
                         </div>
+                        <p className="ui-label">{finding.title}</p>
+                        <p className="ui-hint">{finding.detail}</p>
+                        {finding.measured.length > 0 ? (
+                          <div className="ui-stack ui-stack--tight">
+                            {finding.measured.map((measured, index) => {
+                              // A 4b depth (`*_m`) is converted to the operator's depth unit here —
+                              // the measurement arrives in chart metres, never pre-formatted.
+                              const formatted = formatCheckMetric(measured, sounding);
+                              return (
+                                <div className="ui-defrow" key={`${measured.label}-${index}`}>
+                                  <span className="ui-defrow__label">{formatted.label}</span>
+                                  <span className="ui-defrow__value ui-mono">
+                                    {formatted.value}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+
+                        {finding.acknowledged ? (
+                          <p className="ui-hint">
+                            {finding.ack_note
+                              ? `Note: ${finding.ack_note}`
+                              : "Acknowledged without a note"}
+                            {" \u00b7 "}
+                            {formatFullEpochSecs(finding.ack_epoch_secs)}
+                          </p>
+                        ) : null}
+                        {latitude === null || longitude === null ? (
+                          <p className="ui-hint">
+                            No charted position was recorded for this finding, so it cannot be shown
+                            on the chart.
+                          </p>
+                        ) : null}
+                        <div className="ui-cluster ui-cluster--wrap">
+                          {latitude !== null && longitude !== null ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="route-check__action"
+                              title="Ease the chart onto this fix, at a zoom where the chart's detail is drawn"
+                              onClick={() => onFocusWaypoint?.(latitude, longitude)}
+                            >
+                              Show on chart
+                            </Button>
+                          ) : null}
+                          {finding.acknowledged ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="route-check__action"
+                              aria-disabled={busy ? "true" : undefined}
+                              title={busy ? "Still working" : "Remove this acknowledgement"}
+                              onClick={() => {
+                                if (!busy) void onUnacknowledge(finding);
+                              }}
+                            >
+                              Un-acknowledge
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="route-check__action"
+                              aria-expanded={ackOpen}
+                              aria-disabled={busy ? "true" : undefined}
+                              title={
+                                busy
+                                  ? "Still working"
+                                  : "Acknowledge this finding — intentionally ignored, with an optional note"
+                              }
+                              onClick={() => {
+                                if (busy) return;
+                                setAckKey(ackOpen ? null : finding.key);
+                                setAckNote("");
+                              }}
+                            >
+                              Acknowledge
+                            </Button>
+                          )}
+                        </div>
+                        {ackOpen ? (
+                          <div className="ui-stack ui-stack--tight">
+                            <Input
+                              aria-label={`Acknowledgement note for ${finding.title}`}
+                              label="Note (optional)"
+                              inputSize="sm"
+                              value={ackNote}
+                              onChange={(event) => setAckNote(event.target.value)}
+                            />
+                            <div className="ui-cluster ui-cluster--wrap">
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                aria-disabled={busy ? "true" : undefined}
+                                title={busy ? "Still working" : "Acknowledge this finding"}
+                                onClick={() => {
+                                  if (!busy) void confirmAck(finding);
+                                }}
+                              >
+                                Acknowledge finding
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  setAckKey(null);
+                                  setAckNote("");
+                                }}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
                       </div>
-                    ) : null}
+                    </Card>
                   </article>
                 );
-              })
+              })}
+              </>
             )}
           </div>
         </CardBody>

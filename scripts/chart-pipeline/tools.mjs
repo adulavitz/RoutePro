@@ -214,3 +214,21 @@ export function cellUsageBand(gdal, path) {
   if (!match) throw new Error(`no DSID_INTU value in ${path}`);
   return Number(match[1]);
 }
+
+/**
+ * The cell's S-57 datum codes from its `DSID` layer: `DSID_SDAT` (sounding datum) and `DSID_VDAT`
+ * (vertical datum).  Both are S-57 **enumeration codes**, so they are reported as codes (`SDAT 2`,
+ * `VDAT 24`) and never translated to a name this repository cannot verify — a caller that can read
+ * the cell's `M_SDAT` text (`INFORM`) has a better source.  `null` when the driver exposes neither;
+ * `0` is S-57's "unknown" and is dropped.
+ */
+export function cellDatumCodes(gdal, path) {
+  const info = run(gdal.ogrinfo, ["-al", "-q", path, "DSID"], { env: gdalEnv(gdal.root) });
+  const text = `${info.stdout}${info.stderr}`;
+  const code = (name) => {
+    const match = new RegExp(`${name} \\(Integer\\) = (\\d+)`).exec(text);
+    const value = match ? Number(match[1]) : 0;
+    return value > 0 ? value : null;
+  };
+  return { sounding: code("DSID_SDAT"), vertical: code("DSID_VDAT") };
+}

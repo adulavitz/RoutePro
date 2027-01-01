@@ -887,15 +887,21 @@
   letter-spacing: var(--tracking-label);
 }
 
+/* Status variants are read at a glance, so each one is a **solid** chip: the hue fills it, the
+   same hue is its 1px rim and the ink is `--accent-ink` — the token whose job is "ink rendered on
+   top of a fill" (dark ink on the bright dark-theme hues, near-white on the deep light-theme
+   ones), so every chip clears its contrast floor in both themes and the three severities can
+   never be confused for one another.  A `--glow` halo now follows `currentColor` — the chip's own
+   ink — because the fill is the hue already. */
 .ui-badge--info {
-  color: var(--accent-bright);
-  background: var(--accent-soft);
-  border-color: var(--accent);
+  color: var(--accent-ink);
+  background: var(--accent-bright);
+  border-color: var(--accent-bright);
 }
 
 .ui-badge--success {
-  color: var(--success);
-  background: var(--success-soft);
+  color: var(--accent-ink);
+  background: var(--success);
   border-color: var(--success);
 }
 
@@ -987,14 +993,14 @@
 }
 
 .ui-badge--warning {
-  color: var(--warning);
-  background: var(--warning-soft);
+  color: var(--accent-ink);
+  background: var(--warning);
   border-color: var(--warning);
 }
 
 .ui-badge--danger {
-  color: var(--danger);
-  background: var(--danger-soft);
+  color: var(--accent-ink);
+  background: var(--danger);
   border-color: var(--danger);
 }
 

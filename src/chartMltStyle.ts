@@ -80,6 +80,7 @@ import {
   baseClassHideList,
   classHiddenFilter,
   depthLabelExpression,
+  depthTextLabelExpression,
   depthShadeStep,
   featureHiddenClasses,
   hiddenClassOpacity,
@@ -889,7 +890,10 @@ export function mltChartLayers(
       // (`MLT_TEXT_OTHER_CLASSES`) — an unmeasured text class stays visible in every mode.
       filter: textFilter,
       layout: {
-        "text-field": ["get", "text"],
+        // The archive's own label, except that a `<number>m` dredged-area depth is converted when
+        // the operator reads soundings in feet (`depthTextLabelExpression` — metres is the raw
+        // `["get","text"]`, so the default style is unchanged).
+        "text-field": depthTextLabelExpression(preset, ["get", "text"]) as SymbolLayout["text-field"],
         "text-font": [CHART_FONT_STACK],
         "text-size": ["to-number", ["get", "font_size_px"], 11],
         "text-anchor": textAnchorExpression() as SymbolLayout["text-anchor"],

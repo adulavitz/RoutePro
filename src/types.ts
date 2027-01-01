@@ -743,6 +743,13 @@ export interface ChartBounds {
   max_latitude: number;
 }
 
+/**
+ * Where a resolved sounding datum came from — mirrors the `DATUM_*` constants in `chart.rs`:
+ * `archive` (the cell's metadata), `tile` (the archive's own `M_SDAT` tiles), `inferred` (an
+ * overlapping installed chart), `manual` (an operator note) or `none` (nothing states one).
+ */
+export type DatumProvenance = "archive" | "tile" | "inferred" | "manual" | "none";
+
 /** One vector layer's zoom band as the archive metadata records it — `ChartLayerZoom` in `chart.rs`. */
 export interface ChartLayerZoom {
   id: string;
@@ -779,9 +786,25 @@ export interface ChartArchiveInfo {
   /** Per-layer zoom bands from the metadata, in the same order as `vector_layers`. */
   vector_layer_zoom: ChartLayerZoom[];
   has_soundings: boolean;
-  /** Empty when the archive's metadata records no datum — never a guessed one. */
+  /**
+   * The resolved sounding datum: the cell's own metadata statement (`archive`), the datum its own
+   * tiles state (`tile`), an overlapping installed chart's datum (`inferred`), an operator note
+   * (`manual`), or empty with provenance `none` — never a guessed one (Rule 8).
+   */
   sounding_datum: string;
   vertical_datum: string;
+  /** Which tier produced `sounding_datum` — mirrors `DATUM_*` in `chart.rs`. */
+  datum_provenance: DatumProvenance;
+  /** True when the overlapping charts disagreed — the value is one of several candidates. */
+  datum_conflict: boolean;
+  /**
+   * One ready-to-show sentence naming the provenance, the source archive(s) and any conflict — the
+   * status bar's tooltip and the Route Check note both print it.  Empty when the archive states its
+   * own datum.
+   */
+  datum_notice: string;
+  /** The cell's compilation scale from `coverage.cscl` (1:N), or `0` when unrecorded. */
+  cscl: number;
   /**
    * The usage band the archive's OWN metadata records (`coverage.band`, 1…6 → the band name);
    * empty when it carries none. Never a guessed band.

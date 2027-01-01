@@ -140,6 +140,7 @@ import {
   baseClassHideList,
   classHiddenFilter,
   depthLabelExpression,
+  depthTextLabelExpression,
   featureHiddenClasses,
   hiddenClassOpacity,
   isUtilityChartLayer,
@@ -970,11 +971,11 @@ expect(
 );
 // A tiny evaluator for the subset of the style-spec the depth expressions use, so the checks
 // below are about the numbers the canvas actually prints, not about the JSON shape alone.
-function evaluateDepthExpression(expression, feature) {
+function evaluateDepthExpression(expression, feature, scope = {}) {
   if (expression === null || expression === undefined) return null;
   if (typeof expression === "number" || typeof expression === "string") return expression;
   const [op, ...args] = expression;
-  const value = (arg) => evaluateDepthExpression(arg, feature);
+  const value = (arg) => evaluateDepthExpression(arg, feature, scope);
   switch (op) {
     case "get":
       return Object.hasOwn(feature, args[0]) ? feature[args[0]] : null;
@@ -998,6 +999,32 @@ function evaluateDepthExpression(expression, feature) {
       return String(value(args[0]));
     case ">=":
       return value(args[0]) >= value(args[1]);
+    case "==":
+      return value(args[0]) === value(args[1]);
+    case "typeof":
+      return typeof value(args[0]);
+    case "concat":
+      return args.map((arg) => String(value(arg))).join("");
+    case "slice": {
+      const raw = value(args[0]);
+      const start = value(args[1]);
+      return args.length > 2 ? raw.slice(start, value(args[2])) : raw.slice(start);
+    }
+    case "let": {
+      const inner = { ...scope };
+      for (let index = 0; index + 1 < args.length; index += 2) {
+        inner[args[index]] = evaluateDepthExpression(args[index + 1], feature, inner);
+      }
+      return evaluateDepthExpression(args[args.length - 1], feature, inner);
+    }
+    case "var":
+      return Object.hasOwn(scope, args[0]) ? scope[args[0]] : null;
+    case "case": {
+      for (let index = 0; index + 1 < args.length; index += 2) {
+        if (value(args[index])) return value(args[index + 1]);
+      }
+      return value(args[args.length - 1]);
+    }
     default:
       throw new Error(`unsupported depth expression operator ${op}`);
   }
@@ -1071,6 +1098,44 @@ expect(
     (layer) => layer["source-layer"] === "soundings",
   ),
   "an archive without `text` emits no text layer",
+)
+
+/* 6b — charted text speaks the operator's depth unit too ------------------------------- */
+
+// The OpenWaters cells bake dredged-area depths into `text` as `6.9m` / `11.8m`.  With
+// `units_depth: ft` the canvas must not print `6.9m` beside a status bar reading `Soundings ft`.
+const chartTextValue = ["get", "text"];
+const chartTextLabel = (preset, text) =>
+  evaluateDepthExpression(
+    mltChartLayers(fullMltArchive, palette, { preset })
+      .find((layer) => layer.id === "mlt-text").layout["text-field"],
+    { text },
+  );
+expect(
+  JSON.stringify(depthTextLabelExpression(metresPreset, chartTextValue)) ===
+    JSON.stringify(chartTextValue),
+  "in metres the text layer keeps the archive's own label — the default style is unchanged",
+)
+expect(
+  JSON.stringify(mltChartLayers(fullMltArchive, palette, { preset: metresPreset })
+    .find((layer) => layer.id === "mlt-text").layout["text-field"]) ===
+    JSON.stringify(["get", "text"]),
+  "the default (metres) mlt-text layer still renders the measured `text` property verbatim",
+)
+expect(
+  chartTextLabel(metresPreset, "6.9m") === "6.9m" &&
+    chartTextLabel(feetPreset, "6.9m") === "22 ft" &&
+    chartTextLabel(feetPreset, "11.8m") === "38 ft",
+  "in feet a `<number>m` chart label converts through 0.3048 m per foot and keeps the unit suffix",
+)
+expect(
+  chartTextLabel(feetPreset, "mud") === "mud" &&
+    chartTextLabel(feetPreset, "0.85") === "0.85" &&
+    chartTextLabel(feetPreset, "clr 41.4") === "clr 41.4" &&
+    chartTextLabel(feetPreset, "Bar Channel - MI.") === "Bar Channel - MI." &&
+    chartTextLabel(feetPreset, "m") === "m" &&
+    chartTextLabel(feetPreset, null) === null,
+  "every other charted label passes through untouched (fail-open, never a guessed unit)",
 );
 
 /* 7 — chart text layout (measured halign / valign / loff) ----------------------------- */

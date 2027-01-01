@@ -95,10 +95,14 @@ export const ROUTE_CHECK_METRIC_LABEL: Readonly<Record<string, string>> = {
   source: "Source",
   layer: "Layer",
   feature_class: "Class",
+  charted_position: "Charted position",
   archive_id: "Archive",
   archive_title: "Chart",
   tile_type: "Tile type",
   tiles_read: "Tiles read",
+  tiles_required: "Corridor tiles",
+  tiles_missing: "Tiles missing",
+  scan_zoom: "Scan zoom",
   leg_distance: "Leg length",
 };
 
@@ -204,6 +208,24 @@ export function notCheckedNoteBody(note: string): string {
   return isNotCheckedNote(note) ? note.replace(/^Not checked:\s*/, "") : note;
 }
 
+/**
+ * Whether a scan note states a sounding datum the **cell did not report** — the sentence Rust writes
+ * when the datum came from an overlapping chart (`inferred`), an operator note (`operator-stated`)
+ * or a disagreement between neighbours.  Those notes carry the warning tint and the full provenance
+ * sentence as their tooltip; the archive's own datum note (`"MHWS"`) stays plain text.
+ */
+export function isDatumProvenanceNote(note: string): boolean {
+  return (
+    note.startsWith("Sounding datum:") &&
+    (note.includes("(inferred") || note.includes("(operator-stated"))
+  );
+}
+
+/** The body of a datum-provenance note — the sentence without its `Sounding datum:` lead-in. */
+export function datumProvenanceNoteBody(note: string): string {
+  return isDatumProvenanceNote(note) ? note.replace(/^Sounding datum:\s*/, "") : note;
+}
+
 const SEVERITY_RANK: Readonly<Record<string, number>> = { critical: 0, warning: 1, info: 2 };
 const SCOPE_RANK: Readonly<Record<string, number>> = { route: 0, waypoint: 1, leg: 2 };
 
@@ -228,14 +250,15 @@ export function findingSubjectLabel(
 }
 
 /**
- * The `Badge` variant a finding row wears: `danger` for critical and `warning` for warning —
- * actionable states.  `null` for info, which renders as plain text (Rule 7 §7: a read-only
- * advisory is not an alert badge).
+ * The `Badge` variant a finding row wears: `danger` for critical, `warning` for warning and `info`
+ * for an advisory.  All three are **severity chips** — the three read differently at a glance
+ * (solid red / amber / blue fills with their own rims, `ui-standards.md` §7), so an advisory is
+ * marked rather than left as bare text, and no severity can be mistaken for another.
  */
-export function findingBadgeVariant(severity: RouteCheckSeverity): "danger" | "warning" | null {
+export function findingBadgeVariant(severity: RouteCheckSeverity): "danger" | "warning" | "info" {
   if (severity === "critical") return "danger";
   if (severity === "warning") return "warning";
-  return null;
+  return "info";
 }
 
 /** The deterministic finding order: severity, then scope, then subject index, then key. */
@@ -279,7 +302,16 @@ export function routeCheckStatus(scan: RouteCheckScanView | null): RouteCheckSta
   return open ? "needs-review" : "reviewed";
 }
 
-/** The one-sentence state line the panel header prints — plain text, never a badge. */
+/**
+ * The one-sentence state line the panel header prints — plain text, never a badge.
+ *
+ * The rollup never claims a review that did not happen: **"every critical and warning finding is
+ * acknowledged" is only true when there IS a critical or warning finding**, and it is only reached
+ * once every one of them carries an acknowledgement.  A scan with advisories alone (an `info`-only
+ * result — the common case on re-entry, since the panel re-runs the check on mount and keeps the
+ * stored acknowledgements) states that instead; an `info` finding is never acknowledged into a
+ * verdict it does not carry.
+ */
 export function routeCheckStatusLine(scan: RouteCheckScanView | null): string {
   const status = routeCheckStatus(scan);
   if (scan === null || status === "not-run") {
@@ -297,6 +329,13 @@ export function routeCheckStatusLine(scan: RouteCheckScanView | null): string {
     return scan.phase === "geometry+chart"
       ? "Reviewed — no finding raised by the chart data read; that is not a clearance."
       : "Reviewed — no findings from the stored route.";
+  }
+  const actionable = scan.findings.filter((finding) => finding.severity !== "info").length;
+  if (actionable === 0) {
+    const advisories = scan.findings.length;
+    return `Reviewed — no critical or warning finding; ${advisories} advisory note${
+      advisories === 1 ? "" : "s"
+    } only.`;
   }
   return "Reviewed — every critical and warning finding is acknowledged.";
 }

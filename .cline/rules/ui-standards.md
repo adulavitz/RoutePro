@@ -336,7 +336,14 @@ alerts. Four rules apply to every one of them:
    `--border` token) and at most a compact **status lamp** (a 7 px LED-style dot, `aria-hidden`
    beside the text that carries the fact). `Badge` / pill chrome is reserved for **actionable**
    states, **faults** and **warnings** (below chart scale, outside coverage, no chart archive, an
-   offline preview flag, a failed load). A read-only fact never wears `Badge`. The chart's steady
+   offline preview flag, a failed load) — and for the three **Route Check severity chips** on a
+   finding card, where the chip *is* the severity of an actionable record: `critical` → `danger`,
+   `warning` → `warning`, `info` → `info` (`findingBadgeVariant`), so the three stand apart at a
+   glance.  A read-only fact never wears `Badge`.  Every status variant is a **solid** chip — its
+   hue fills it, the same hue rims it and the ink is `--accent-ink` (the "ink on a fill" token: dark
+   on the bright dark-theme hues, near-white on the deep light-theme ones), so the three severities
+   cannot be confused for one another in either theme; the `--glow` halo still takes its tint from
+   `currentColor`.  The chart's steady
    telemetry lives in the **status bar strip** (`app__statusbar__right`: archive title, sounding
    **datum** — `not recorded` when the cell states none — zoom range and the **sounding unit** with
    its soundings lamp) with its warning states as `Badge` flags in the left slot
@@ -347,7 +354,20 @@ alerts. Four rules apply to every one of them:
    the strip states the unit, the click-to-inspect panel renders each depth fact through it and
    the chart's own sounding and contour labels (`mlt-soundings-label`, `soundg-label`,
    `depcnt-label`) print the same unit and rounding through `depthLabelExpression` — one preset
-   field converts the canvas numerals and the readouts together.
+   field converts the canvas numerals and the readouts together.  The archive's **charted text** is
+   the same unit's business: `mlt-text` prints the cell's own label (a dredged-area `6.9m`,
+   `11.8m`) through `depthTextLabelExpression`, which converts only a `<number>m` label when
+   `units_depth` is `ft` (whole feet floored, keeping the explicit ` ft` suffix) and passes every
+   other label through untouched — in metres the expression is the raw `["get","text"]`, so the
+   default style is unchanged.  The **sounding datum carries its provenance**: the resolved datum
+   comes with a tier (`archive` metadata · `tile` the archive's own `M_SDAT` feature · `inferred`
+   from an overlapping installed chart · `manual` an operator note · `none`), and anything the cell
+   did **not** state itself is never printed as if it had — `datumLabel` (`src/chartTelemetry.ts`)
+   suffixes the value (`(inferred)` / `(inferred; neighbours disagree)` / `(operator-stated)`), the
+   stat wears `.app__statusbar__stat--alert` (`--warning` ink on a `--warning-soft` plate, tokens
+   only, never a `Badge`) and carries the Rust-composed `datum_notice` as its `title` tooltip;
+   the Route Check state note repeats the same sentence through `isDatumProvenanceNote` /
+   `.route-check__datum-note`.  `npm run check:telemetry` and `check:voyage` pin both.
 2. **Zero-reflow readouts.** Every live numeric readout — cursor lat/lon, zoom, scale, a
    status-bar counter or stat — sets `font-variant-numeric: tabular-nums` and lives in a fixed
    slot width (`ch`) and a fixed line height, so a changing value never jitters or pushes its
@@ -462,6 +482,16 @@ added.
   `.ui-btn.setup-drawer__tab` face in `App.css` (the compound selector outranks `.ui-btn--ghost`);
   the `active` prop is deliberately **not** passed (it would add the blue `ui-btn--active` ghost
   state), because `aria-selected` is both the semantics and the styling hook.
+- **Sticky strip:** a drawer tab strip is `position: sticky; top: 0` inside the drawer's **scroll
+  box** (`.context-drawer__body.ui-scroll` — the nearest scrolling ancestor, because `.ui-stack`
+  and `.setup-drawer__panel` declare no overflow of their own), so the tabs stay on screen while the
+  module scrolls.  The strip bleeds across the body's `--space-3` padding on **all three sides it
+  touches** — the inline pair with a negative inline margin, the top with
+  `margin-block-start: calc(-1 * var(--space-3))` and a matching `padding-block-start`, so its
+  opaque ground starts at the scrollport edge and no scrolled content can peek in the padding band
+  under the drawer header — puts the tiles back on the text column with matching padding, carries
+  the `--surface-drawer` ground so content cannot scroll through it, and sits at `z-index: 1` —
+  above the cards it passes over, far below the drawer's chrome.
 
 **Child-Level Sub-Page Standard (a second navigation level inside one module)**
 - **Shape:** a module whose own strip is a tablist (e.g. `Vessel & Resources` → `Vessel` | `Units`) may

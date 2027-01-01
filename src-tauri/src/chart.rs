@@ -122,11 +122,26 @@ pub struct ChartArchiveInfo {
     /// True when the archive carries a `soundg` layer with a `DEPTH` field — a measured fact about
     /// what the style may reference.
     pub has_soundings: bool,
-    /// Datums are only claimed when the archive's metadata records them; otherwise they stay empty
-    /// rather than guessing (Rule 8).  The NOAA S-57 cells behind this sandbox carry no
-    /// `M_SDAT`/`M_VDAT` at all.
+    /// The resolved **sounding datum**: the cell's own metadata statement (`archive`), the datum the
+    /// archive's own tiles state (`tile`), an overlapping installed chart's datum (`inferred`), an
+    /// operator note (`manual`), or empty with provenance `none` — never a guess (Rule 8).
+    ///
+    /// Precedence is `archive` → `tile` → `inferred` → `manual` → `none`: the operator's note is
+    /// the last resort, not an override of something the archive actually states.
     pub sounding_datum: String,
     pub vertical_datum: String,
+    /// Which tier produced `sounding_datum` — `archive` | `tile` | `inferred` | `manual` | `none`.
+    pub datum_provenance: String,
+    /// True when the overlapping charts disagreed with the datum that was chosen — the value is one
+    /// of several and the panel must say so rather than presenting it as the only candidate.
+    pub datum_conflict: bool,
+    /// One ready-to-show sentence naming the provenance, the source archive(s) and any conflict —
+    /// the status bar's tooltip and the Route Check note both print it, so the two can never
+    /// disagree.  Empty when the archive's own metadata states the datum (nothing to explain).
+    pub datum_notice: String,
+    /// The cell's compilation scale from `coverage.cscl` (1:N), or `0` when the metadata records
+    /// none — the closest-scale tie-break for `inferred` inheritance.
+    pub cscl: u32,
     /// The usage band the archive's OWN metadata records (`coverage.band`, 1 overview … 6
     /// berthing, named through `chart_band::band_name_from_number`).  Empty when the metadata
     /// carries none — never a guessed band.
@@ -135,10 +150,58 @@ pub struct ChartArchiveInfo {
     pub addressed_tiles: Option<u64>,
 }
 
+/// The datum provenance vocabulary — mirrors `DatumProvenance` in `src/types.ts`.
+pub const DATUM_FROM_ARCHIVE: &str = "archive";
+pub const DATUM_FROM_TILE: &str = "tile";
+pub const DATUM_INFERRED: &str = "inferred";
+pub const DATUM_MANUAL: &str = "manual";
+pub const DATUM_NONE: &str = "none";
+
+/// The datum record a consumer that cannot reach the store works from (the Route Check scanner and
+/// the chart fingerprint): the value, its provenance, the conflict flag and the explanation.
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+pub struct ArchiveDatum {
+    pub sounding_datum: String,
+    pub vertical_datum: String,
+    pub provenance: String,
+    pub conflict: bool,
+    pub notice: String,
+}
+
+impl ChartArchiveInfo {
+    /// This archive's datum record.
+    pub fn datum(&self) -> ArchiveDatum {
+        ArchiveDatum {
+            sounding_datum: self.sounding_datum.clone(),
+            vertical_datum: self.vertical_datum.clone(),
+            provenance: if self.datum_provenance.is_empty() {
+                DATUM_NONE.to_string()
+            } else {
+                self.datum_provenance.clone()
+            },
+            conflict: self.datum_conflict,
+            notice: self.datum_notice.clone(),
+        }
+    }
+
+    /// True when the archive itself states the datum (metadata or its own tiles) — the tiers that
+    /// need no explanation and no warning tint.
+    pub fn states_its_own_datum(&self) -> bool {
+        matches!(
+            self.datum_provenance.as_str(),
+            DATUM_FROM_ARCHIVE | DATUM_FROM_TILE
+        )
+    }
+}
+
 /// An archive that has been opened and validated.
 pub struct ChartArchive {
     reader: PmTilesReader<File>,
     info: ChartArchiveInfo,
+    /// How many `M_SDAT` meta features the probe of the centre tile saw — kept out of
+    /// `ChartArchiveInfo` (it never crosses the bridge) and read by the datum trace, which is how
+    /// "this cell states no datum" is told apart from "the `M_SDAT` match found nothing".
+    datum_hits: usize,
 }
 
 impl ChartArchive {
@@ -259,8 +322,17 @@ impl ChartArchive {
             vector_layers: metadata.vector_layers,
             vector_layer_zoom,
             has_soundings: metadata.has_soundings,
-            sounding_datum: metadata.sounding_datum,
-            vertical_datum: metadata.vertical_datum,
+            sounding_datum: metadata.sounding_datum.clone(),
+            vertical_datum: metadata.vertical_datum.clone(),
+            datum_provenance: if metadata.sounding_datum.trim().is_empty() {
+                DATUM_NONE
+            } else {
+                DATUM_FROM_ARCHIVE
+            }
+            .to_string(),
+            datum_conflict: false,
+            datum_notice: String::new(),
+            cscl: metadata.cscl,
             band: metadata
                 .band_number
                 .map(crate::chart_band::band_name_from_number)
@@ -269,14 +341,51 @@ impl ChartArchive {
             addressed_tiles: header.n_addressed_tiles().map(|count| count.get()),
         };
 
-        let archive = Self { reader, info };
-        archive.probe_centre()?;
+        let mut archive = Self {
+            reader,
+            info,
+            datum_hits: 0,
+        };
+        let centre = archive.probe_centre()?;
+        // A2: the archive's own tiles may state the datum its metadata omits — the pre-baked MLT
+        // cells carry `M_SDAT` meta features (`s57.INFORM` / `VERDAT`).  Read from the tile the
+        // centre probe already fetched, so an archive whose metadata states the datum costs nothing.
+        if archive.info.datum_provenance == DATUM_NONE {
+            if let Some(found) = centre
+                .as_deref()
+                .and_then(|tile| datum_from_tile(tile, &archive.info.tile_type))
+            {
+                archive.datum_hits = found.msdat_features;
+                if !found.sounding_datum.is_empty() || !found.vertical_datum.is_empty() {
+                    log::info!(
+                        "chart: {} states its sounding datum in its own tiles ({}; {} M_SDAT feature(s) in the centre tile); the metadata records none",
+                        archive.info.archive_id,
+                        if found.sounding_datum.is_empty() {
+                            &found.vertical_datum
+                        } else {
+                            &found.sounding_datum
+                        },
+                        found.msdat_features
+                    );
+                    archive.info.sounding_datum = found.sounding_datum;
+                    archive.info.vertical_datum = found.vertical_datum;
+                    archive.info.datum_provenance = DATUM_FROM_TILE.to_string();
+                }
+            }
+        }
         Ok(archive)
     }
 
     /// The validated record for this archive.
     pub fn info(&self) -> &ChartArchiveInfo {
         &self.info
+    }
+
+    /// How many `M_SDAT` meta features the centre-tile probe saw (0 when the probe ran and found
+    /// none, or when the metadata already stated the datum) — the diagnostic count behind a
+    /// `none`/`inferred` datum.
+    pub fn probe_datum_hits(&self) -> usize {
+        self.datum_hits
     }
 
     /// Uncompressed tile bytes for `z/x/y`, or `Missing` when the archive has no such entry.
@@ -314,7 +423,9 @@ impl ChartArchive {
     /// directory or the tile data is truncated, and that archive would otherwise fail later as a
     /// blank map.  The centre tile can legitimately be empty in a sparse archive, so the declared
     /// centre zoom, the minimum and the maximum zoom are all tried before refusing.
-    fn probe_centre(&self) -> Result<(), String> {
+    /// Returns the probed tile's bytes, so the caller can read the archive's own `M_SDAT` datum
+    /// (A2) from the tile this proof already fetched instead of reading a second one.
+    fn probe_centre(&self) -> Result<Option<Vec<u8>>, String> {
         let mut last_error: Option<String> = None;
         for zoom in [self.info.center_zoom, self.info.min_zoom, self.info.max_zoom] {
             if zoom < self.info.min_zoom || zoom > self.info.max_zoom {
@@ -328,7 +439,7 @@ impl ChartArchive {
                         self.info.archive_id,
                         tile.len()
                     );
-                    return Ok(());
+                    return Ok(Some(tile));
                 }
                 Ok(TileLookup::Missing) => continue,
                 Err(err) => last_error = Some(err),
@@ -340,6 +451,70 @@ impl ChartArchive {
                 .to_string(),
         })
     }
+}
+
+/// What the probed tile said about the datum: the datum it states (empty when the `M_SDAT` features
+/// carry no `INFORM` / `VERDAT`) and **how many** `M_SDAT` meta features the tile held — the count
+/// that separates "this cell states no datum" from "the match never ran".
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TileDatum {
+    pub sounding_datum: String,
+    pub vertical_datum: String,
+    pub msdat_features: usize,
+}
+
+/// Reads the sounding datum an archive's **own tiles** state (A2), from the `M_SDAT` meta features
+/// the pre-baked MLT cells bake in: `s57.INFORM` is the cell's datum statement
+/// (`"Mean Low Gulf (MLG)"`), `VERDAT` its raw S-57 vertical-datum code.  `VERDAT` is reported as
+/// the code (`"VERDAT 24"`) rather than a guessed name, and the metadata is the preferred source —
+/// this is only consulted when the metadata records no datum.  A tile that will not decode, or a
+/// non-MLT tile, answers `None` (never a default); a tile with `M_SDAT` features but no `INFORM`
+/// answers `Some` with empty datum text and a non-zero count, so the log can say which it was.
+pub(crate) fn datum_from_tile(tile: &[u8], tile_type: &str) -> Option<TileDatum> {
+    if crate::chart_feature::ChartFormat::from_tile_type(tile_type)
+        != Some(crate::chart_feature::ChartFormat::Mlt)
+    {
+        return None;
+    }
+    let decoded = match crate::mlt::decode_tile(tile) {
+        Ok(decoded) => decoded,
+        Err(err) => {
+            log::debug!(
+                "chart: the centre tile could not be decoded for an M_SDAT datum ({})",
+                err.reason
+            );
+            return None;
+        }
+    };
+    let mut found = TileDatum {
+        sounding_datum: String::new(),
+        vertical_datum: String::new(),
+        msdat_features: 0,
+    };
+    for layer in &decoded.layers {
+        for feature in &layer.features {
+            if !feature
+                .class
+                .as_deref()
+                .is_some_and(|class| class.eq_ignore_ascii_case("M_SDAT"))
+            {
+                continue;
+            }
+            found.msdat_features += 1;
+            if !found.sounding_datum.is_empty() || !found.vertical_datum.is_empty() {
+                continue;
+            }
+            found.sounding_datum = feature
+                .text_entry(&["INFORM"])
+                .map(|(_, value)| value)
+                .unwrap_or_default();
+            found.vertical_datum = feature
+                .text_entry(&["VERDAT"])
+                .map(|(_, value)| format!("VERDAT {value}"))
+                .unwrap_or_default();
+        }
+    }
+    Some(found)
 }
 
 /// The tile-type label of a header's tile type: `"mlt"` or `"mvt"` (the two this build serves),
@@ -473,6 +648,8 @@ struct ChartMetadata {
     declared_format: String,
     /// `coverage.band` (1 … 6), when the metadata records one.  Empty/`None` stays honest.
     band_number: Option<u8>,
+    /// `coverage.cscl` — the cell's compilation scale (1:N); `0` when the metadata records none.
+    cscl: u32,
 }
 
 /// Reads one `vector_layers[]` entry's own zoom band (`minzoom`/`maxzoom`, JSON numbers).
@@ -558,6 +735,13 @@ fn parse_metadata(raw: &str) -> Result<ChartMetadata, String> {
             .and_then(|band| band.as_u64())
             .filter(|band| (1..=6).contains(band))
             .map(|band| band as u8),
+        cscl: value
+            .get("coverage")
+            .and_then(|coverage| coverage.get("cscl"))
+            .and_then(|cscl| cscl.as_u64())
+            .filter(|cscl| *cscl > 0 && *cscl <= u64::from(u32::MAX))
+            .map(|cscl| cscl as u32)
+            .unwrap_or(0),
     })
 }
 
@@ -1051,6 +1235,47 @@ pub(crate) mod tests {
             assert_eq!(found, expected_tiles, "z{zoom} tile count over US5CA1LC");
             assert!(bytes > 0, "z{zoom} served bytes");
         }
+    }
+
+    #[test]
+    fn a_datum_is_read_from_the_archives_own_m_sdat_tile_feature() {
+        // A2: the pre-baked MLT cells state their datum in an `M_SDAT` meta feature — `s57.INFORM`
+        // is the cell's statement, `VERDAT` its raw S-57 code.  The metadata records none, so this
+        // is the only tier that can answer.
+        let datum = crate::mlt::tests::point_layer(
+            "point_symbols",
+            &[(2048, 0)],
+            "M_SDAT",
+            None,
+            Some("{\"INFORM\":\"Mean Low Gulf (MLG)\",\"VERDAT\":\"24\"}"),
+        );
+        let tile = crate::mlt::tests::tile(&[datum]);
+        let found = datum_from_tile(&tile, "mlt").expect("the tile decodes");
+        assert_eq!(
+            (found.sounding_datum.as_str(), found.vertical_datum.as_str()),
+            ("Mean Low Gulf (MLG)", "VERDAT 24"),
+            "the tile's own datum is read, with the raw VERDAT code named as a code"
+        );
+        assert_eq!(found.msdat_features, 1, "the M_SDAT feature was matched");
+        // A tile with no M_SDAT feature, an unreadable tile, and an MVT tile: the first still
+        // decodes and reports a zero count, the others answer None — never a default datum.
+        let soundings = crate::mlt::tests::point_layer(
+            "soundings",
+            &[(2048, 0)],
+            "SOUNDG",
+            Some(&[4.0]),
+            None,
+        );
+        let plain = crate::mlt::tests::tile(&[soundings]);
+        let empty = datum_from_tile(&plain, "mlt").expect("the plain tile decodes");
+        assert_eq!(empty.msdat_features, 0, "no M_SDAT feature, and the count says so");
+        assert!(empty.sounding_datum.is_empty());
+        assert_eq!(
+            datum_from_tile(&tile, "mvt"),
+            None,
+            "MVT has no M_SDAT convention here"
+        );
+        assert_eq!(datum_from_tile(&[0xde, 0xad, 0xbe, 0xef], "mlt"), None);
     }
 }
 

@@ -42,11 +42,11 @@
 //   * **Every branch is recorded** (Rule 8): a refusal, a retired file that could not be moved, a
 //     missing installed file, a payload with no stated checksum — each is a log line with its reason.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockWriteGuard};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -277,6 +277,12 @@ pub struct ChartStore {
     /// One install/activation/import at a time — a second concurrent request is refused with a
     /// reason instead of racing the first over the staging directory and the inventory.
     install_in_progress: AtomicBool,
+    /// The last A3 (overlap-inheritance) answer per archive id, keyed by the neighbour id set it
+    /// was computed from.  A datum lookup opens up to `MAX_DATUM_NEIGHBOURS` neighbouring archives
+    /// and `status()` runs on every chart event, so the answer is remembered until the neighbour
+    /// set changes (an install or a removal — archive ids are content-derived, so a replaced file
+    /// is a different id and misses the memo on its own).
+    datum_memo: Mutex<HashMap<String, (String, Option<InheritedDatum>)>>,
 }
 
 /// Drops the busy flag however the operation ends (success, refusal or panic).
@@ -386,6 +392,129 @@ fn display_title(row_title: &str, info: &ChartArchiveInfo) -> String {
     }
 }
 
+/* --------------------------------------------------------- finding the datum -- */
+
+/// One overlapping archive that states its own datum — a candidate for A3 inheritance.
+struct DatumCandidate {
+    archive_id: String,
+    sounding_datum: String,
+    vertical_datum: String,
+    band: String,
+    cscl: u32,
+}
+
+/// The A3 outcome: the datum inherited from an overlapping chart, the archive ids it came from,
+/// whether the neighbours disagreed, and — when they did — every other value with the ids that
+/// state it.  Nothing is collapsed: the notice names both sides.
+#[derive(Clone)]
+struct InheritedDatum {
+    sounding_datum: String,
+    vertical_datum: String,
+    sources: Vec<String>,
+    conflict: bool,
+    conflict_values: Vec<String>,
+    conflict_sources: Vec<String>,
+}
+
+/// A datum value reduced to the key two charts are compared on: lower-case, parenthetical
+/// abbreviations dropped, whitespace collapsed, punctuation trimmed.  `"Mean Low Gulf (MLG)"` and
+/// `"Mean low gulf"` are the same datum; `"MLLW"` and `"Mean low gulf"` are not — a conflict is
+/// never hidden behind a spelling difference, and never raised for one either.
+fn datum_key(value: &str) -> String {
+    let without_parens: String = {
+        let mut out = String::with_capacity(value.len());
+        let mut depth = 0usize;
+        for ch in value.chars() {
+            match ch {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                _ if depth == 0 => out.push(ch),
+                _ => {}
+            }
+        }
+        out
+    };
+    without_parens
+        .chars()
+        .map(|ch| if ch.is_alphanumeric() { ch.to_ascii_lowercase() } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Chooses the datum to inherit from overlapping installed charts: the same usage band first, then
+/// the closest compilation scale (`coverage.cscl`), then the archive id so the answer is
+/// deterministic.  A candidate that states no datum is ignored — it can neither be chosen nor
+/// conflict.  The result also names the neighbours that disagree with the choice, so the notice,
+/// the tooltip and the `chart-datum-unrecorded` wording can say so instead of presenting one of
+/// several candidates as the only one.
+fn choose_inherited_datum(
+    target: &ChartArchiveInfo,
+    candidates: &[DatumCandidate],
+) -> Option<InheritedDatum> {
+    let stated: Vec<&DatumCandidate> = candidates
+        .iter()
+        .filter(|candidate| {
+            candidate.archive_id != target.archive_id
+                && !candidate.sounding_datum.trim().is_empty()
+        })
+        .collect();
+    if stated.is_empty() {
+        return None;
+    }
+    let target_priority = crate::chart_band::priority_for(&target.band);
+    let rank = |candidate: &DatumCandidate| -> (u8, u64, String) {
+        let band_rank = match (
+            target_priority,
+            crate::chart_band::priority_for(&candidate.band),
+        ) {
+            (Some(mine), Some(theirs)) => u8::from(mine != theirs) + mine.abs_diff(theirs),
+            _ => 9,
+        };
+        let scale_rank = match (target.cscl, candidate.cscl) {
+            (0, _) | (_, 0) => u64::from(u32::MAX),
+            (mine, theirs) => u64::from(mine.abs_diff(theirs)),
+        };
+        (band_rank, scale_rank, candidate.archive_id.clone())
+    };
+    let mut ordered = stated.clone();
+    ordered.sort_by_key(|candidate| rank(candidate));
+    let chosen = ordered[0];
+    let chosen_key = datum_key(&chosen.sounding_datum);
+    let mut conflict_values: Vec<String> = Vec::new();
+    let mut conflict_sources: Vec<String> = Vec::new();
+    let mut sources: Vec<String> = Vec::new();
+    for candidate in &ordered {
+        if datum_key(&candidate.sounding_datum) == chosen_key {
+            if !sources.contains(&candidate.archive_id) {
+                sources.push(candidate.archive_id.clone());
+            }
+            continue;
+        }
+        let value = candidate.sounding_datum.trim().to_string();
+        if !conflict_values.contains(&value) {
+            conflict_values.push(value);
+        }
+        if !conflict_sources.contains(&candidate.archive_id) {
+            conflict_sources.push(candidate.archive_id.clone());
+        }
+    }
+    Some(InheritedDatum {
+        sounding_datum: chosen.sounding_datum.trim().to_string(),
+        vertical_datum: chosen.vertical_datum.trim().to_string(),
+        sources,
+        conflict: !conflict_values.is_empty(),
+        conflict_values,
+        conflict_sources,
+    })
+}
+
+/// The most overlapping neighbours A3 will open for one archive.  Bounded on purpose: the tier
+/// reads neighbour archives, and `status()` is called often — the closest few by band are enough
+/// to name a source and to catch a disagreement.
+const MAX_DATUM_NEIGHBOURS: usize = 4;
+
 /// The progress/cancel context for one install job — built by the command from the managed
 /// `ChartJobs` registry and the app handle.
 pub struct InstallJob<'a> {
@@ -442,6 +571,7 @@ impl ChartStore {
             tile_served_logged: AtomicBool::new(false),
             underlay_logged: AtomicBool::new(false),
             install_in_progress: AtomicBool::new(false),
+            datum_memo: Mutex::new(HashMap::new()),
         };
         store.migrate_legacy_pointer();
         store.load_active();
@@ -475,6 +605,257 @@ impl ChartStore {
         let mut state = self.lock_readers();
         let active_id = state.active_id.clone()?;
         state.readers.get(&active_id)
+    }
+
+    /// The active archive's record with its sounding datum resolved across every tier — what the
+    /// chart scan and the chart fingerprint read (they work from a snapshot, not from `status()`).
+    pub fn resolved_snapshot(&self) -> Option<ChartArchiveInfo> {
+        self.snapshot().map(|archive| {
+            let resolved = self.resolved_info(archive.info());
+            self.log_datum_trace(archive.as_ref(), &resolved);
+            resolved
+        })
+    }
+
+    /// Whether two archives' **declared bounds** intersect — the A3 overlap test.  The archive's own
+    /// header bounds, never a guessed footprint.
+    fn bounds_intersect(a: &ChartBounds, b: &ChartBounds) -> bool {
+        a.min_longitude <= b.max_longitude
+            && a.max_longitude >= b.min_longitude
+            && a.min_latitude <= b.max_latitude
+            && a.max_latitude >= b.min_latitude
+    }
+
+    /// The installed archives whose declared bounds intersect `target`'s — the A3 neighbour set,
+    /// ordered closest-band first so the bounded candidate list is the nearest charts.  Rows only:
+    /// nothing is opened here.
+    fn overlapping_neighbours(&self, target: &ChartArchiveInfo) -> Vec<ArchiveRow> {
+        let rows = match chart_inventory::list_archives(&self.db) {
+            Ok(rows) => rows,
+            Err(err) => {
+                log::warn!("chart: the inventory could not be read for datum inheritance ({err})");
+                return Vec::new();
+            }
+        };
+        let target_priority = crate::chart_band::priority_for(&target.band);
+        let mut overlapping: Vec<ArchiveRow> = rows
+            .into_iter()
+            .filter(|row| {
+                row.archive_id != target.archive_id
+                    && Self::bounds_intersect(&row.bounds, &target.bounds)
+            })
+            .collect();
+        overlapping.sort_by_key(|row| {
+            let band_rank = match (target_priority, crate::chart_band::priority_for(&row.band)) {
+                (Some(mine), Some(theirs)) => u8::from(mine != theirs) + mine.abs_diff(theirs),
+                _ => 9,
+            };
+            (band_rank, row.archive_id.clone())
+        });
+        overlapping
+    }
+
+    /// One diagnostic record per (archive, provenance): the tier that answered, the `M_SDAT` feature
+    /// count from the centre-tile probe and how many installed archives overlap this chart — the
+    /// three facts that tell "this cell states no datum" from "the `M_SDAT` match found nothing" and
+    /// "no neighbour exists to infer from" (Rule 8: a `not recorded` that cannot be investigated is
+    /// a dead end).  Logged at `INFO` once per process, so it cannot spam `status()`.
+    fn log_datum_trace(&self, archive: &ChartArchive, resolved: &ChartArchiveInfo) {
+        static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+        let key = format!("{}~{}", resolved.archive_id, resolved.datum_provenance);
+        let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
+        let already = match seen.lock() {
+            Ok(mut keys) => !keys.insert(key),
+            // A poisoned guard must never cost the record — log it anyway.
+            Err(_) => false,
+        };
+        if already {
+            return;
+        }
+        let neighbours = self.overlapping_neighbours(resolved);
+        let named: Vec<&str> = neighbours
+            .iter()
+            .take(MAX_DATUM_NEIGHBOURS)
+            .map(|row| row.archive_id.as_str())
+            .collect();
+        log::info!(
+            "chart: datum — {} provenance \"{}\", centre-tile M_SDAT features {}, {} overlapping installed neighbour(s){}",
+            resolved.archive_id,
+            resolved.datum_provenance,
+            archive.probe_datum_hits(),
+            neighbours.len(),
+            if named.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", named.join(", "))
+            }
+        );
+    }
+
+    /// The memoised A3 answer for `archive_id` when it was computed from the same neighbour set.
+    fn memoised_datum(&self, archive_id: &str, key: &str) -> Option<Option<InheritedDatum>> {
+        let memo = match self.datum_memo.lock() {
+            Ok(guard) => guard,
+            Err(err) => {
+                log::error!("chart: the datum memo was poisoned ({err})");
+                err.into_inner()
+            }
+        };
+        match memo.get(archive_id) {
+            Some((cached_key, outcome)) if cached_key == key => Some(outcome.clone()),
+            _ => None,
+        }
+    }
+
+    /// Remembers one A3 answer.  Bounded by the archive count: one entry per archive id.
+    fn memoise_datum(&self, archive_id: &str, key: String, outcome: Option<InheritedDatum>) {
+        let mut memo = match self.datum_memo.lock() {
+            Ok(guard) => guard,
+            Err(err) => {
+                log::error!("chart: the datum memo was poisoned ({err})");
+                err.into_inner()
+            }
+        };
+        memo.insert(archive_id.to_string(), (key, outcome));
+    }
+
+    /// The overlapping installed archives' own datums (A3).  Bounded to the closest
+    /// `MAX_DATUM_NEIGHBOURS` by usage band before anything is opened, and only archives that state
+    /// their own datum (metadata or their own tiles) are candidates — an inferred datum is never
+    /// inherited from another inferred datum.  The answer is memoised per archive id and neighbour
+    /// set (see `datum_memo`), because this is the one tier that reads other archives' files.
+    fn inherited_datum(&self, target: &ChartArchiveInfo) -> Option<InheritedDatum> {
+        let overlapping = self.overlapping_neighbours(target);
+        if overlapping.is_empty() {
+            return None;
+        }
+        let memo_key = overlapping
+            .iter()
+            .map(|row| row.archive_id.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        if let Some(hit) = self.memoised_datum(&target.archive_id, &memo_key) {
+            return hit;
+        }
+        let mut candidates = Vec::new();
+        for row in overlapping.iter().take(MAX_DATUM_NEIGHBOURS) {
+            // Opened directly, NOT through the reader LRU: resolving a datum is a one-shot header +
+            // centre-tile read and has no business promoting or evicting the handles that serve
+            // tiles (an LRU assertion would see a promotion that no tile request made).
+            let path = self.root.join(&row.file_name);
+            if !path.is_file() {
+                log::debug!(
+                    "chart: installed archive {} ({}) is missing from the charts folder — not used for datum inheritance",
+                    row.archive_id,
+                    row.file_name
+                );
+                continue;
+            }
+            let archive = match ChartArchive::open(&path) {
+                Ok(archive) => archive,
+                Err(err) => {
+                    log::warn!(
+                        "chart: installed archive {} could not be opened for datum inheritance ({err})",
+                        row.archive_id
+                    );
+                    continue;
+                }
+            };
+            let info = archive.info();
+            if !info.states_its_own_datum() || info.sounding_datum.trim().is_empty() {
+                continue;
+            }
+            candidates.push(DatumCandidate {
+                archive_id: info.archive_id.clone(),
+                sounding_datum: info.sounding_datum.clone(),
+                vertical_datum: info.vertical_datum.clone(),
+                band: info.band.clone(),
+                cscl: info.cscl,
+            });
+        }
+        let outcome = choose_inherited_datum(target, &candidates);
+        self.memoise_datum(&target.archive_id, memo_key, outcome.clone());
+        outcome
+    }
+
+    /// Resolves one archive's sounding datum across the approved tiers — `archive` (metadata) →
+    /// `tile` (its own `M_SDAT`) → `inferred` (an overlapping installed chart) → `manual` (the
+    /// operator's V020 note) → `none`.  The first two are decided when the archive is opened; this
+    /// adds the last two and writes the one sentence that explains the answer.
+    ///
+    /// The operator's note is deliberately **last**: it is a statement about a chart that says
+    /// nothing itself, never an override of something the archive or a neighbour records.
+    pub fn resolved_info(&self, info: &ChartArchiveInfo) -> ChartArchiveInfo {
+        let mut resolved = info.clone();
+        if resolved.datum_provenance.is_empty() {
+            resolved.datum_provenance = crate::chart::DATUM_NONE.to_string();
+        }
+        if resolved.states_its_own_datum() {
+            resolved.datum_conflict = false;
+            resolved.datum_notice.clear();
+            return resolved;
+        }
+        if let Some(inherited) = self.inherited_datum(&resolved) {
+            let count = inherited.sources.len();
+            let mut notice = format!(
+                "Sounding datum \"{}\" is inferred from {} overlapping installed chart{} ({}) — this chart states none in its metadata or in its own tiles.",
+                inherited.sounding_datum,
+                count,
+                if count == 1 { "" } else { "s" },
+                inherited.sources.join(", ")
+            );
+            if inherited.conflict {
+                notice.push_str(&format!(
+                    " Overlapping charts disagree: {} ({}).",
+                    inherited
+                        .conflict_values
+                        .iter()
+                        .map(|value| format!("\"{value}\""))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    inherited.conflict_sources.join(", ")
+                ));
+            }
+            resolved.sounding_datum = inherited.sounding_datum;
+            resolved.vertical_datum = inherited.vertical_datum;
+            resolved.datum_provenance = crate::chart::DATUM_INFERRED.to_string();
+            resolved.datum_conflict = inherited.conflict;
+            resolved.datum_notice = notice;
+            return resolved;
+        }
+        let note = match chart_inventory::read_archive_note(&self.db, &resolved.archive_id) {
+            Ok(note) => note,
+            Err(err) => {
+                log::warn!(
+                    "chart: the operator datum note for {} could not be read ({err})",
+                    resolved.archive_id
+                );
+                None
+            }
+        };
+        if let Some(note) = note {
+            let sounding = note.sounding_datum.trim().to_string();
+            if !sounding.is_empty() {
+                let mut notice = format!(
+                    "Sounding datum \"{sounding}\" is operator-stated, not in the archive — this chart states none in its metadata or in its own tiles, and no overlapping chart states one either. Operator note saved {}.",
+                    crate::voyage::format_utc(note.updated_epoch_secs)
+                );
+                let extra = note.note.trim();
+                if !extra.is_empty() {
+                    notice.push_str(&format!(" Note: {extra}"));
+                }
+                resolved.sounding_datum = sounding;
+                resolved.vertical_datum = note.vertical_datum.trim().to_string();
+                resolved.datum_provenance = crate::chart::DATUM_MANUAL.to_string();
+                resolved.datum_conflict = false;
+                resolved.datum_notice = notice;
+                return resolved;
+            }
+        }
+        resolved.datum_provenance = crate::chart::DATUM_NONE.to_string();
+        resolved.datum_conflict = false;
+        resolved.datum_notice.clear();
+        resolved
     }
 
     fn publish_snapshot(&self, archive: Arc<ChartArchive>) {
@@ -640,7 +1021,11 @@ impl ChartStore {
             if let Some(row) = rows.iter().find(|row| row.archive_id == info.archive_id) {
                 info.title = display_title(&row.title, &info);
             }
-            info
+            // The datum is resolved last: the archive's own tiers ran when it was opened, and the
+            // overrides (an overlapping chart, an operator note) need the inventory and the db.
+            let resolved = self.resolved_info(&info);
+            self.log_datum_trace(archive.as_ref(), &resolved);
+            resolved
         });
         let active_kind = rows
             .iter()
@@ -989,6 +1374,7 @@ impl ChartStore {
         }
         let mut info = archive.info().clone();
         info.title = display_title(&row.title, &info);
+        let info = self.resolved_info(&info);
         chart_inventory::set_active(&self.db, archive_id)?;
         self.publish_snapshot(archive);
         self.stale_logged.store(false, Ordering::SeqCst);
@@ -1242,6 +1628,7 @@ impl ChartStore {
         })?;
         let mut info = archive.info().clone();
         info.title = display_title(&row.title, &info);
+        let info = self.resolved_info(&info);
         if activated {
             self.publish_snapshot(Arc::new(archive));
             self.stale_logged.store(false, Ordering::SeqCst);
@@ -1284,6 +1671,7 @@ impl ChartStore {
             }
             let mut info = staged.info.clone();
             info.title = display_title(&existing.title, &info);
+            let info = self.resolved_info(&info);
             return Ok(CommittedSpecialty {
                 info,
                 already_installed: true,
@@ -1322,6 +1710,7 @@ impl ChartStore {
 
         let mut info = staged.info.clone();
         info.title = display_title("", &info);
+        let info = self.resolved_info(&info);
         let row = ArchiveRow {
             archive_id: info.archive_id.clone(),
             kind: staged.kind.clone(),
@@ -2016,6 +2405,157 @@ mod tests {
 
     fn cached_ids(store: &ChartStore) -> Vec<String> {
         store.lock_readers().readers.ids()
+    }
+
+    /// A `ChartArchiveInfo` fixture for the pure datum-ranking tests: a real fixture archive whose
+    /// record is then set to the datum/band/scale the test is about.
+    fn datum_fixture(
+        archive_id: &str,
+        sounding_datum: &str,
+        band: &str,
+        cscl: u32,
+    ) -> ChartArchiveInfo {
+        let scratch = Scratch::new("datum-fixture");
+        let store = open_store(&scratch);
+        let source = source_archive(&scratch, &format!("{archive_id}.pmtiles"), b"tile");
+        let mut info = store.activate_external(&source).expect("fixture archive");
+        info.archive_id = archive_id.to_string();
+        info.sounding_datum = sounding_datum.to_string();
+        info.band = band.to_string();
+        info.cscl = cscl;
+        info.datum_provenance = if sounding_datum.trim().is_empty() {
+            crate::chart::DATUM_NONE.to_string()
+        } else {
+            crate::chart::DATUM_FROM_ARCHIVE.to_string()
+        };
+        info
+    }
+
+    #[test]
+    fn an_operator_note_is_the_last_resort_and_says_it_is_not_in_the_archive() {
+        let scratch = Scratch::new("datum-note");
+        let store = open_store(&scratch);
+        let source = source_archive(&scratch, "a.pmtiles", b"tile-a");
+        let info = store.activate_external(&source).expect("activation");
+        assert_eq!(info.datum_provenance, crate::chart::DATUM_NONE);
+        assert!(info.sounding_datum.is_empty(), "no datum is ever assumed");
+
+        // Nothing states one: still `none`, and no notice to show.
+        let resolved = store.resolved_info(&info);
+        assert_eq!(resolved.datum_provenance, crate::chart::DATUM_NONE);
+        assert!(resolved.datum_notice.is_empty());
+
+        // A note (V020) is the last tier: it answers `manual`, never `archive` / `tile`.
+        store
+            .db()
+            .with_conn("seed archive note", |conn| -> rusqlite::Result<()> {
+                conn.execute(
+                    "INSERT INTO chart_archive_notes
+                         (archive_id, sounding_datum, note, updated_epoch_secs)
+                     VALUES (?1, 'MLLW', 'stated on the chart cover', 1800000000)",
+                    rusqlite::params![info.archive_id],
+                )?;
+                Ok(())
+            })
+            .expect("note row");
+        let resolved = store.resolved_info(&info);
+        assert_eq!(resolved.sounding_datum, "MLLW");
+        assert_eq!(resolved.datum_provenance, crate::chart::DATUM_MANUAL);
+        assert!(!resolved.datum_conflict);
+        assert!(
+            resolved.datum_notice.contains("operator-stated, not in the archive"),
+            "{}",
+            resolved.datum_notice
+        );
+        assert!(
+            resolved.datum_notice.contains("stated on the chart cover"),
+            "{}",
+            resolved.datum_notice
+        );
+        // An archive that states its own datum ignores the note entirely.
+        let mut stated = info.clone();
+        stated.sounding_datum = "MHWS".to_string();
+        stated.datum_provenance = crate::chart::DATUM_FROM_ARCHIVE.to_string();
+        let resolved = store.resolved_info(&stated);
+        assert_eq!(resolved.sounding_datum, "MHWS");
+        assert_eq!(resolved.datum_provenance, crate::chart::DATUM_FROM_ARCHIVE);
+        assert!(resolved.datum_notice.is_empty());
+    }
+
+    #[test]
+    fn the_datum_tiers_prefer_the_closest_band_then_scale_and_name_a_conflict() {
+        // `"Mean Low Gulf (MLG)"` and `"Mean low gulf"` are ONE datum (abbreviation / case only);
+        // `"MLLW"` is a different one.  The conflict flag is about the datum, never the spelling.
+        assert_eq!(datum_key("Mean Low Gulf (MLG)"), datum_key("  mean   low gulf "));
+        assert_ne!(datum_key("MLLW"), datum_key("Mean Low Gulf (MLG)"));
+
+        let target = datum_fixture("target0001", "", "harbour", 12_000);
+        let candidates = vec![
+            DatumCandidate {
+                archive_id: "otherband01".to_string(),
+                sounding_datum: "MLLW".to_string(),
+                vertical_datum: String::new(),
+                band: "overview".to_string(),
+                cscl: 1_000_000,
+            },
+            DatumCandidate {
+                archive_id: "sameband01".to_string(),
+                sounding_datum: "Mean Low Gulf (MLG)".to_string(),
+                vertical_datum: String::new(),
+                band: "harbour".to_string(),
+                cscl: 8_000,
+            },
+        ];
+        let chosen = choose_inherited_datum(&target, &candidates).expect("a neighbour states one");
+        assert_eq!(chosen.sounding_datum, "Mean Low Gulf (MLG)", "same band wins");
+        assert_eq!(chosen.sources, vec!["sameband01".to_string()]);
+        assert!(chosen.conflict, "the other band states a different datum");
+        assert_eq!(chosen.conflict_values, vec!["MLLW".to_string()]);
+        assert_eq!(chosen.conflict_sources, vec!["otherband01".to_string()]);
+
+        // Same band, two neighbours: agreement is no conflict and both are named.
+        let agreeing = vec![
+            DatumCandidate {
+                archive_id: "farscale01".to_string(),
+                sounding_datum: "MLLW".to_string(),
+                vertical_datum: String::new(),
+                band: "harbour".to_string(),
+                cscl: 40_000,
+            },
+            DatumCandidate {
+                archive_id: "nearscale1".to_string(),
+                sounding_datum: "mllw".to_string(),
+                vertical_datum: String::new(),
+                band: "harbour".to_string(),
+                cscl: 12_100,
+            },
+        ];
+        let chosen = choose_inherited_datum(&target, &agreeing).expect("a neighbour states one");
+        assert_eq!(
+            chosen.sources,
+            vec!["nearscale1".to_string(), "farscale01".to_string()],
+            "the closest scale is named first"
+        );
+        assert!(!chosen.conflict, "mllw and MLLW are the same datum");
+        assert!(chosen.conflict_values.is_empty());
+
+        // The target is never its own neighbour, and a neighbour with no datum is not a candidate.
+        let self_only = vec![DatumCandidate {
+            archive_id: "target0001".to_string(),
+            sounding_datum: "MLLW".to_string(),
+            vertical_datum: String::new(),
+            band: "harbour".to_string(),
+            cscl: 12_000,
+        }];
+        assert!(choose_inherited_datum(&target, &self_only).is_none());
+        let blank = vec![DatumCandidate {
+            archive_id: "nodatum001".to_string(),
+            sounding_datum: "   ".to_string(),
+            vertical_datum: String::new(),
+            band: "harbour".to_string(),
+            cscl: 12_000,
+        }];
+        assert!(choose_inherited_datum(&target, &blank).is_none());
     }
 
     #[test]

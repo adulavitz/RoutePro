@@ -1,6 +1,273 @@
 # Active Context
 
-## Latest — Route Check Phase 4 OCR review fixes (2026-12-30)
+## Latest — Callout visibility policy: zoom bands, focus, caps, culling; unhaloed sprites (2026-12-31)
+- **Pure policy `selectVisibleLegCallouts` (`src/legCallout.ts`)** — takes `{ zoom, viewport,
+  candidates[{index, anchor(px), lengthPx}], focusedLegIndex?, waypoints?(px) }` and answers
+  `LegCalloutChoice[] { index, kind: "full" | "compact", focused }`:
+  - **Zoom band** — `< z13`: nothing (`LEG_CALLOUT_MIN_ZOOM`); `z13 … < z14.9`: compact direction
+    chevrons only; `≥ z14.9` (`LEG_CALLOUT_FULL_MIN_ZOOM`): the full callout when the leg is
+    `≥ 110 px` on screen (`LEG_CALLOUT_FULL_MIN_LENGTH_PX`), else it falls back to the compact
+    chevron.  A leg shorter than `56 px` (`LEG_CALLOUT_COMPACT_MIN_LENGTH_PX`) gets nothing; a NaN
+    zoom draws nothing.
+  - **Focus** — `focusedLegIndex` when it is in view, else the leg nearest the viewport centre
+    (`focused: true`).  Only the **requested** leg is exempt from the restraint rules; the automatic
+    centre focus is a tie-break and still obeys them.
+  - **Restraint** — a hop `< 70 px` whose anchor sits within `26 px` of a waypoint is dropped;
+    anchors closer than `140 px` collide (first by priority wins); caps: `4` full, `6` total;
+    order = focused, then longest leg, then lowest index.
+- **`routeLegViews(waypoints, calcMethod, view)` (`src/route.ts`)** — per-leg `{ index, anchor,
+  anchorPx, lengthPx }`; `routeLegAnchors` is now a projection of it.  `routeFeatureCollection` gained
+  a `calloutModes` argument (`"full" | "compact" | null` per leg, absent = full): compact emits the
+  arrow only with `compact: true` and `offset: [0,0]`; `null` emits nothing.  `leg-arrow` gained
+  `compact`.
+- **Overlay** — `planCallouts()` runs `routeLegViews` + `selectVisibleLegCallouts` (focus from the
+  `focus` fix's nearest leg) and returns `{ anchors, modes, signature, moved }`; `move`, `zoom` and
+  `moveend` all coalesce into **one rAF** and re-push only when the signature changed or an anchor
+  moved past the 3 px deadband.  Push log now appends `; callouts: <signature>`.
+- **Sprite / paint polish** — `legArrowSvg(ink)` has **no halo pass** and a slimmer stroke (1.8 px
+  shaft, 5 px half-head); `voyage-leg-course` / `voyage-leg-distance` carry `text-color` only (no
+  `text-halo-*` plate); the arrow's `icon-size` is `["case", ["get","compact"], 0.55, 1]`.
+- **Gates** — `check:voyage` **1763** (zoom-out suppression, compact band, short-leg and
+  harbour-hop culling, collision, caps, the Belle Pass 6-leg focused retention + centre-fallback
+  cases, compact/`null` builder gating, unhaloed pins; `validateStyleMin` on the three layers: 0
+  errors) · `tsc` 0 · `npm run build` 0 · `git diff --check` clean · other `check:*` OK.
+- **Owed** — live `npm run tauri dev`: the compact chevron at 0.55 `icon-size` on the painted canvas
+  and the unhaloed labels over busy chart ink.
+
+## Previous — Trackline leg callout (spec + fletched sprite + dual labels + viewport anchor) (2026-12-31)
+- **New pure module `src/legCallout.ts`** — `legCalloutSpec(bearing)` answers one `LegCalloutSpec`:
+  `side` (mirrored across the vertical axis: west-leaning → `left`/west, east-leaning → `right`,
+  `sin === 0` → `right`), `arrowRotationDeg = bearing − 90` (the sprite points east at rest, so the
+  arrow tracks the true **travel** bearing), `textRotationDeg = readable − 90` (readable = the
+  bearing flipped into (−90, 90], so the labels lie along the leg axis and read upright; the range
+  is (−180, 0] because MapLibre's 0 reads east), and the three per-feature offsets (`text-offset`
+  in label ems: Course one side, Dist the other; `icon-offset` in sprite ems: the arrow in the
+  Course column — opposite sign, because the icon's frame is 90° off the text's).
+- **Anchor** — `visibleLegAnchor(from, to, view, inset = 0.1)` Liang–Barsky-clips the leg to the
+  central 80 % of the chart and answers its visible midpoint; `legAnchorShiftPx` is the deadband
+  measure; `routeLegAnchors(...)` maps a route to per-leg anchors.  The overlay recomputes them on
+  `moveend` inside one rAF and re-pushes only when an anchor drifted past **3 px** — panning never
+  jitters and never re-pushes the source per frame.
+- **Rendering** — `voyage-leg-arrow` paints a registered **fletched arrow sprite**
+  (`legArrowSvg`: notched tail feathers + pointed head, halo pass behind ink, **transparent gap in
+  the middle** for the labels, 240 × 24 at the chart-sprite pixel ratio; `rasterizeSymbolSvg` grew a
+  width/height pair for the non-square sprite).  Two new symbol layers, `voyage-leg-course`
+  (`Course 191°T`) and `voyage-leg-distance` (`Dist 1.120 NM`), share the anchor, the rotation and
+  a HUD-plate halo (`text-halo-color: palette.hudSurface`, 2.4 px) — the callout straddles the
+  trackline, the dashed route line stays unobstructed.  `voyage-leg-label` and `legChartLabel` are
+  gone; `legCourseLabel` / `legDistanceLabel` replace the formatter.
+- **Verified** — `validateStyleMin` on the three layers: 0 errors (data-driven `text-offset` /
+  `icon-offset` via `["array","number",2,["get","offset"]]`).  Gate: `check:voyage` **1735** with
+  the 191/179/0/90/180/270 spec table, the 360-bearing readability sweep and the clip/inset/deadband
+  anchor cases.  `tsc` 0 · `npm run build` 0 · `git diff --check` clean · other `check:*` OK.
+  Bundle carries `voyage-leg-arrow-fletched`, `voyage-leg-course`, `voyage-leg-distance`.
+- **Owed** — live `npm run tauri dev`: the callout on the painted canvas (sprite weight, the 1.1 em
+  gap, `icon-offset` units) is unmeasured.
+
+## Previous — Screenshot fix pass 5: chevron image, readable label, sticky top seam, datum trace (2026-12-31)
+- **Leg chevron is now an image icon, not a text glyph.** The `>` glyph was *measured* fine (SDF
+  bitmap present, 18×18, 142 distinct levels, in `noto-sans-regular-0-255.pbf`) and `text-rotate`
+  / `icon-rotate` are both data-driven in the installed style-spec — yet the glyph never painted
+  beside the label. `voyage-leg-arrow` now paints from a registered image
+  (`VOYAGE_LEG_ARROW_IMAGE = "voyage-leg-arrow-chevron"`): `legArrowSvg(ink, halo)` → the chart
+  sprite rasteriser (`chartSymbols.ts::rasterizeSymbolSvg`, exported for reuse, same pixel ratio) →
+  `map.addImage` per palette, re-registered after every `style.load` (a rebuilt style drops images)
+  → `icon-image`, `icon-rotate: ["get","bearingDegrees"]`, `icon-rotation-alignment: "map"`,
+  `icon-allow-overlap: true`, `icon-ignore-placement: true`.  Styles validate with
+  `validateStyleMin` (0 errors).  Logs: `[voyage] layers installed: … leg chevron image present|pending`
+  and `[voyage] leg chevron image … registered (<ink>|<halo>)`; the per-kind push counts
+  (`leg-arrow=N`) were already in the `[voyage] pushed …` record.
+- **Label readable again.** `labelBearingDegrees` is the leg's bearing made readable
+  (`readableBearingDegrees`: flipped 180° for (90, 270], result in (−90, 90]); the `°T` text and the
+  chevron keep the leg's true bearing; `text-offset: [0, -1.25]` unchanged.
+- **Sticky top seam covered.** `.setup-drawer__tabs::before` paints an opaque `--surface-drawer`
+  band above the strip (`inset-block-end: 100%`, `block-size: calc(var(--space-3) + var(--space-2))`),
+  so no scrolled text can show between the drawer header and the first tab whatever the body
+  padding or a wrapper gap turns out to be.
+- **Datum trace (one line, once per process per archive+provenance):**
+  `chart: datum — <id> provenance "<p>", centre-tile M_SDAT features <n>, <m> overlapping installed
+  neighbour(s): <ids>` — from `ChartStore::log_datum_trace`, with the `M_SDAT` count carried on
+  `ChartArchive::probe_datum_hits()` (`TileDatum.msdat_features`).  `chart_store.rs` was **not**
+  changed beyond that trace + the shared `overlapping_neighbours` helper.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **395** · `tsc` 0 ·
+  `npm run build` 0 · `git diff --check` clean · `check:voyage` **1704** · telemetry / view /
+  display / menu / tokens / settings / palette / catalog / symbols OK.  Built CSS carries the
+  `::before` band; the bundle carries the chevron image id.  `src-tauri/Cargo.toml` and
+  `capabilities/default.json` untouched and unstaged.
+- **Owed:** live `npm run tauri dev` — the chevron image on the painted canvas, the flipped label,
+  the seam with content scrolled, and the new `chart: datum —` line for Belle Pass.
+
+## Previous — Datum capture implemented (A1 + A2 + A3 + V020 scaffolding) + leg-aligned label (2026-12-31)
+- **Datum tiers, in precedence order `archive` → `tile` → `inferred` → `manual` → `none`:**
+  - **A1 (build time):** `convert-enc.mjs` reads each cell's `DSID_SDAT` / `DSID_VDAT`
+    (`cellDatumCodes` in `tools.mjs`, written as `SDAT n` / `VDAT n` — codes, never an unverifiable
+    name) and patches them into the finished archive through the new
+    `scripts/chart-pipeline/pmtiles-metadata.mjs` (GDAL 3.12.1's PMTiles writer has no extra-metadata
+    option — `ogrinfo --format PMTiles`, measured).  Cells that disagree write none and print why.
+  - **A2 (read time):** `chart.rs::datum_from_tile` decodes the centre tile `probe_centre` already
+    fetched and takes the first `M_SDAT` feature's `INFORM` / `VERDAT`; provenance `tile`.
+  - **A3 (overlap):** `ChartStore::resolved_info` / `inherited_datum` open ≤ 4 overlapping installed
+    archives (declared bounds intersect; band distance then `cscl` distance; **not** through the
+    reader LRU), compare on a normalised key, record `inferred` + sources, and set `datum_conflict`
+    (naming the other values and their archives) when neighbours disagree.
+  - **Tier B (scaffolding):** `V020__chart_archive_notes.sql` — `chart_archive_notes(archive_id PK,
+    sounding_datum, vertical_datum, note, updated_epoch_secs)`, empty by default, read by
+    `chart_inventory::read_archive_note`; consulted only after `inferred`; no editing UI yet.
+- **Surfaces:** `ChartArchiveInfo` gained `datum_provenance` / `datum_conflict` / `datum_notice` /
+  `cscl` (mirrored in `src/types.ts` as `DatumProvenance`); the status bar datum stat tints
+  (`.app__statusbar__stat--alert`, `--warning` on `--warning-soft`) and tooltips the notice
+  (`datumLabel` in `chartTelemetry.ts`); the Route Check note does the same
+  (`isDatumProvenanceNote` → `.route-check__datum-note`); `chart-datum-unrecorded` is re-worded per
+  tier with `datum` / `datum_provenance` / `datum_conflict` metrics; the chart fingerprint gained a
+  tenth part (`<datum>~<provenance>`) through `ChartIdentity`.
+- **Leg label:** `voyage-leg-label` is back to the leg's **true bearing** (0…360, unclamped,
+  `text-keep-upright: false`) with the 1.25 em perpendicular offset; `uprightBearingDegrees` removed.
+- **Measured:** `pmtiles-metadata.mjs` self-test on a copy of a 591 KB installed archive (metadata
+  patched, directory and tile bytes identical, offsets consistent); `ogrinfo --format PMTiles`
+  option list recorded.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **395** passed / 0 failed /
+  2 ignored · `npx tsc --noEmit` 0 · `npm run build` 0 · `git diff --check` clean · all ten `check:*`
+  OK (`check:voyage` **1695**, `check:view` 440, `check:display` 394, `check:menu` 771,
+  `check:tokens` 221/4, `check:settings` 7, palette / catalog / symbols / telemetry OK).
+  `src-tauri/Cargo.toml` and `capabilities/default.json` untouched and unstaged.
+- **Owed:** live `npm run tauri:dev` (the `inferred` datum tint/tooltip on a real chart, the
+  leg-aligned label on the painted canvas, the sticky seam); `npm run tauri build`; the Tier B
+  editing surface (an operator note can only be written by SQL until it is built); a real GDAL
+  conversion run to exercise A1 end to end (no S-57 cell or GDAL_DATA on this machine).
+
+## Previous — Sounding-datum audit + leg-chevron / sticky-seam verification (2026-12-31)
+- **Datum audit (measured, 331 installed MLT archives):** PMTiles metadata carries only `name`,
+  `format`, `vector_layers[].{id,fields}` (fields empty), `scamin`, `coverage{v,name,date,cscl,band,
+  bbox,cov1,cov2}`, `light_reach{bbox,range_m}` — **no datum key anywhere**, so
+  `chart.rs::parse_metadata` (which maps `sounding_datum` / `vertical_datum`) is right to report
+  `not recorded`.
+- **But the datum is in the tiles:** `M_SDAT` meta features on `point_symbols` carry
+  `s57: {"INFORM":"Mean Low Gulf (MLG)","VERDAT":"24",…}` — 1,131 features in 60 sampled archives,
+  81/331 archives in their first tile, 47 distinct payloads; `M_SDAT` is also hidden by
+  `MLT_DATA_ACCURACY_CLASSES`.
+- **Proposal (not implemented):** A1 pipeline writes `sounding_datum`/`vertical_datum` into the
+  metadata (the app already reads them → zero app change); A2 read `M_SDAT` from the centre tile
+  `ChartArchive::open` already probes; B operator annotation keyed by archive id, labelled
+  `operator-stated, not in the archive`, never pre-filled with MLLW, `chart-datum-unrecorded`
+  downgraded not removed, stated datum in the chart fingerprint.  Recorded in `decisionLog.md`.
+- **Leg chevron verified & made readable:** all 8 voyage layers validate against
+  `@maplibre/maplibre-gl-style-spec` 27.5.0; order == `VOYAGE_LAYER_IDS`; the arrow filter matches the
+  emitted `leg-arrow` feature; `>` is in the glyph PBF; no `[voyage]` failure in the live log.  It was
+  camouflaged inside the 4.4 px line + 8.5 px casing → `text-size: 20`, `text-halo-width: 2.6`, plus
+  `[voyage] layers installed: …` and `[voyage] pushed N feature(s): …` debug records.
+- **Sticky seam verified:** built CSS — body padding 12 px, strip `margin-block-start: -12px`
+  (box top 0 px from the scrollport) and `padding-block-start: 20px` (first tab row 20 px), at rest
+  and while stuck.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **391** · `tsc` 0 ·
+  `npm run build` 0 · `git diff --check` clean · all ten `check:*` OK (`check:voyage` **1618**).
+  `src-tauri/Cargo.toml` and `capabilities/default.json` untouched and unstaged.
+- **Owed:** live `npm run tauri:dev` confirmation of the chevron and the seam; `npm run tauri build`;
+  the datum tiers await an operator decision.
+
+## Previous — Live-test polish pass 3: sticky seam, leg chevron ink, findings filter clarity (2026-12-31)
+- **Sticky tab strip seam (`App.css`):** `.setup-drawer__tabs` now cancels the scroll box's top
+  padding (`margin-block-start: calc(-1 * var(--space-3))` + `padding-block-start: calc(var(--space-2)
+  + var(--space-3))`), so its opaque `--surface-drawer` ground starts at the scrollport edge; the
+  resting layout is unchanged.
+- **Leg chevron (`voyageOverlay.ts`):** `voyage-leg-arrow` was being drawn but was invisible —
+  `>` (U+003E) is in the embedded `noto-sans-regular-0-255.pbf` (probed: 223 glyphs, `>` present),
+  `text-allow-overlap`/`text-ignore-placement` were already on, and the ink was `palette.hudSurface`
+  (`#ffffff` on the Day sea `#c9edff`, `#0f1b21`/`#0e1519` on the black Dusk/Night sea).  It now
+  paints in `palette.text` with `haloFor(palette)` at 1.8 px, size 17.
+- **Label orientation:** `text-rotate` on the point label is the upright bearing with **no 90°
+  offset** (the symbol vertex shader rotates the glyph quad by `segment_angle` and lays
+  `text-offset` out in the same rotated frame); `uprightBearingDegrees` now normalises into
+  (−90, 90] (359° → −1°), and the label carries `text-offset: [0, -1.25]` so it sits beside the leg
+  rather than over the chevron.
+- **Findings filter clarity (`SetupRouteCheckSection.tsx`):** the 13 hidden findings were all `info`
+  advisories (`visibleFindings` was right); the panel now says so —
+  `No finding is shown — all 13 findings are hidden by the filters: 13 info advisories (Show info is
+  off).` — with `Show 13 info advisories` / `Show N acknowledged` quick actions, and a
+  `Showing X of Y findings — Z hidden: …` line while a list is partly filtered.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **391** passed / 0 failed /
+  2 ignored · `npx tsc --noEmit` 0 · `npm run build` 0 · `git diff --check` clean · all ten
+  `check:*` scripts OK (`check:voyage` **1616**, `check:view` **440**, `check:display` 394,
+  `check:menu` 771, `check:tokens` 221/4, `check:settings` 7).  `src-tauri/Cargo.toml` and
+  `capabilities/default.json` untouched and unstaged.
+- **Owed:** live `npm run tauri:dev` confirmation of the chevron halo, the label offset side and
+  the sticky seam; `npm run tauri build`.
+
+## Previous — Live-test polish pass 2: severity chips, sticky tabs, one leg label, coverage diagnostics (2026-12-31)
+- **False "all acknowledged" rollup (`routeCheckStatusLine`):** an `info`-only scan now reads
+  `Reviewed — no critical or warning finding; N advisory note(s) only.`; the acknowledgement
+  sentence needs at least one critical/warning finding to exist.  Acknowledged state is per
+  `(route_id, key)`, joined only for keys in the snapshot and pruned with the write; the panel now
+  also closes an open acknowledgement disclosure when the route is deselected.
+- **Severity chips (`ui.css` `Badge` set, `findingBadgeVariant`):** every status variant is a
+  **solid** chip — hue fill, hue rim, `--accent-ink` ink — and `Info` is a badge too, so
+  critical / warning / info stand apart at a glance in both themes.
+- **Card actions (`App.css` `.ui-btn.route-check__action`):** `Show on chart` / `Acknowledge` /
+  `Un-acknowledge` get an accent rim + accent ink + hover plate; a finding with no charted position
+  says so instead of hiding the button.
+- **Sticky drawer tabs (`App.css` `.setup-drawer__tabs`):** `position: sticky; top: 0` inside
+  `.context-drawer__body.ui-scroll`, full-bleed across the body padding with an opaque
+  `--surface-drawer` ground, `z-index: 1`.
+- **One leg label (`route.ts`, `voyageOverlay.ts`):** the label is a **point** at 50 % of the leg
+  (`leg-label`, `label` + pre-computed upright `labelBearingDegrees`) and the chevron a second point
+  at 72 % (`leg-arrow`, `text-keep-upright: false`); `legChartLabel` prints `196°T · 0.352 nm`.
+  `°T` because the number is a true course — no variation source is wired, so `°M` would misstate
+  it (owed until one exists).
+- **Focus halo (`voyage-focus-halo` + `voyage-focus`):** a wide `hudSurface` ring under a narrow
+  `text` ring, so a `point_symbols` mark is findable over any chart ground.
+- **Coverage diagnostics before threshold changes (`route_check_chart.rs`):** the scan notes now
+  report `Coverage at z<zoom> (archive z…–z…, band): N corridor tile(s) needed, M not held by the
+  archive, K leg(s) affected. Declared bounds: lat …, lon …`, the MVT note carries the scan zoom,
+  `leg-outside-chart` carries a `scan_zoom` metric, and role-matched features with no coordinates
+  are counted and named in the notes.  Screening thresholds are unchanged.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **391** passed / 0 failed /
+  2 ignored · `npx tsc --noEmit` 0 · `npm run build` 0 · `git diff --check` clean · all ten
+  `check:*` scripts OK (`check:voyage` **1599**, `check:view` **440**, `check:display` 394,
+  `check:menu` 771, `check:tokens` 221/4, `check:settings` 7).  `src-tauri/Cargo.toml` and
+  `capabilities/default.json` untouched and unstaged.
+- **Owed:** live `npm run tauri:dev` pass over the five fixes and `npm run tauri build`.
+
+## Previous — Four live-test fixes: finding cards, leg labels, charted-text units, measured coverage (2026-12-31)
+- **Finding cards (`SetupRouteCheckSection.tsx`):** the Findings section is `<Card className="route-frame">`
+  and every finding is its own `<Card variant="surface" padding="sm">` inside the labelled `<article>`
+  — the Routes / Waypoints pattern (lighter section, `--surface-card` records with their own hairline,
+  radius and padding), so severity, metadata and the two actions read as one delineated record.
+- **Leg labels on the chart (`src/route.ts`, `src/voyageOverlay.ts`):** `legChartLabel` now prints
+  `Cse: NNN` / `· · ·` / `Dist: X.XXX nm`; the label layer is `text-size: 13`, `text-line-height: 1.35`
+  and **bare ink** (the heavy 1.6 px halo is gone, gated on `CHART_TEXT_HALO_ENABLED`); every voyage
+  symbol layer now carries `CHART_FONT_STACK` (they had none, so MapLibre asked for `Open Sans` and the
+  labels rendered blank).  The leg bearing is a new `leg-arrow` point (`bearingDegrees`) drawn by
+  `voyage-leg-arrow`: `>` at `text-rotate = bearing − 90`, `text-rotation-alignment: map` and
+  **`text-keep-upright: false`** — a `symbol-placement: line` label is flipped by MapLibre to stay
+  readable, so a chevron inside the label would point backwards half the time.  Gate pins in
+  `check:voyage` §16.
+- **`ft` / `m` mix (`src/chartPreset.ts`, `chartMltStyle.ts`):** the soundings layer already spoke the
+  operator's unit; the `6.9m` / `6.5m` labels were the MLT `text` layer printing the cell's own baked
+  dredged-area depth.  New `depthTextLabelExpression(preset, ["get","text"])` converts only a
+  `<number>m` label when `units_depth` is `ft` (whole feet, floored, keeping an explicit ` ft`), passes
+  every other label through, and returns the raw `["get","text"]` in metres — the default style is
+  byte-identical.  Non-string values never reach `slice`.  `check:view` evaluates the expression (440).
+- **Coverage, measured (`route_check_chart.rs`):** `leg-outside-chart` moved **after** the tile read and
+  is decided from the tiles the archive answered at the scan zoom (`corridor_required_tiles` on the
+  **unpadded** corridor box vs `tiles_held`); the 0.01° (≈0.6 nm) tile-read pad no longer touches any
+  coverage decision and the declared bounds are only the fallback when no tile was read (unsupported
+  format).  Metrics `tiles_required` / `tiles_missing`; a wholly-unread corridor is titled "was not
+  screened — its corridor tile(s) were not read" rather than claiming the archive lacks the tile.
+  That is the ghost multi-leg warning: routes along a chart's edge sat inside the pad.
+- **`point_symbols` finding / `Show on chart`:** every position-scoped 4b finding carries a
+  `charted_position` metric (5-decimal N/S E/W) so the operator can judge the mark; `focusWaypoint`
+  eases to at least `FOCUS_TARGET_ZOOM` (14, capped at the archive `max_zoom`) — below the MLT detail
+  floor a point symbol is invisible — and rings the fix via `voyageOverlay.setFocus` →
+  `voyage-focus` (`circle-opacity: 0` + stroked rim; the circle shader mixes fill and stroke
+  independently), so the finding has something obvious to look at.
+- **Gates:** `cargo check --all-targets` 0 warnings · `cargo test --lib` **391** passed / 0 failed /
+  2 ignored · `npx tsc --noEmit` 0 · `npm run build` 0 · `git diff --check` clean · all ten `check:*`
+  scripts OK (`check:voyage` **1586**, `check:view` **440**, `check:telemetry`/`check:palette`/
+  `check:catalog`/`check:symbols`/`check:tokens` 221/4/`check:menu` 771/`check:settings` 7).
+  `src-tauri/Cargo.toml` and `capabilities/default.json` untouched and unstaged.
+- **Owed:** live `npm run tauri:dev` pass over the four fixes and `npm run tauri build`; the chevron
+  and the ring are verified by the style-spec gates, not yet by a painted frame.
+
+## Previous — Route Check Phase 4 OCR review fixes (2026-12-30)
 - **Fingerprint freshness:** `route_check.rs` `recomputed_chart_fingerprint` reads current
   route/settings/vessel draft/rule version, so UKC, XTD, draft, category and rule-version changes
   invalidate a stored chart screen at load/ack time; DB read errors propagate.

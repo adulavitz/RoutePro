@@ -164,6 +164,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "V019__route_check_categories.sql",
         sql: include_str!("../migrations/V019__route_check_categories.sql"),
     },
+    Migration {
+        version: 20,
+        name: "V020__chart_archive_notes.sql",
+        sql: include_str!("../migrations/V020__chart_archive_notes.sql"),
+    },
 ];
 
 /// The shared database handle, managed by Tauri as `Arc<Db>`.
@@ -1218,6 +1223,52 @@ mod tests {
                 .is_err(),
             "the CHECK (check_... IN (0, 1)) must refuse a non-boolean value"
         );
+    }
+
+    #[test]
+    fn v020_adds_the_archive_note_contract_to_a_v019_database() {
+        // A database that stopped at V019 has no operator datum notes; V020 adds the contract and
+        // it starts EMPTY — no seeded row, no default datum (never a silent MLLW).
+        let mut conn = test_connection();
+        for migration in &MIGRATIONS[..19] {
+            conn.execute_batch(migration.sql).expect("v019 step");
+        }
+        conn.pragma_update(None, "user_version", 19_i64)
+            .expect("version");
+        let missing = conn
+            .query_row("SELECT COUNT(*) FROM chart_archive_notes", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .expect_err("a V019 database has no archive-note table until V020 applies");
+        assert!(
+            missing.to_string().contains("no such table: chart_archive_notes"),
+            "unexpected error: {missing}"
+        );
+
+        apply_migrations(&mut conn).expect("v020 applies");
+
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("user_version");
+        assert_eq!(version, MIGRATIONS.len() as i64);
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM chart_archive_notes", [], |row| {
+                row.get(0)
+            })
+            .expect("the note table exists and is empty");
+        assert_eq!(rows, 0, "no note is seeded");
+        // The contract: one row per archive id, empty defaults, epoch seconds.
+        conn.execute(
+            "INSERT INTO chart_archive_notes (archive_id, sounding_datum, note, updated_epoch_secs)
+             VALUES ('arch0001', 'MLLW', 'operator note', 1700000000)",
+            [],
+        )
+        .expect("a note is writable");
+        let refused = conn.execute(
+            "INSERT INTO chart_archive_notes (archive_id, sounding_datum) VALUES ('arch0001', 'MLW')",
+            [],
+        );
+        assert!(refused.is_err(), "the archive id is the primary key");
     }
 
 

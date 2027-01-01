@@ -164,6 +164,14 @@ const AUTO_SWITCH_DEBOUNCE_MS = 350;
  *  that a tile boundary is not crossed in a single frame). */
 const ZOOM_BUTTON_MS = 180;
 
+/**
+ * The zoom a `Show on chart` focus comes in to at least: the MLT detail floor (`mlt-point-symbols`
+ * and `mlt-soundings-label` start at z11–z12) is 11, and a point symbol is a 0.7-size icon at that
+ * floor — at the opening overview zoom a Route Check finding had no visible feature to point at.
+ * Capped at the active archive's own `max_zoom`, so a coarse archive never overzooms.
+ */
+const FOCUS_TARGET_ZOOM = 14;
+
 /** A right-button press that moved further than this before the `contextmenu` event was a rotate
  *  drag, not a menu request — measured in CSS pixels against the press point. */
 const RIGHT_CLICK_DRAG_TOLERANCE_PX = 4;
@@ -1599,13 +1607,26 @@ export function ChartView({
   }
 
   /**
-   * Eases the chart onto a fix — the Route Details waypoint card's `WPT NN` badge.  An operator
-   * gesture, not a programmatic move: the viewport's auto-switch evaluates the new centre normally.
+   * Eases the chart onto a fix and marks it — the Route Details waypoint card's `WPT NN` badge and a
+   * Route Check finding's `Show on chart`.  An operator gesture, not a programmatic move: the
+   * viewport's auto-switch evaluates the new centre normally.
+   *
+   * The zoom matters as much as the centre: a `point_symbols` finding is one small icon on a layer
+   * that only draws from the archive's detail floor upward, so easing at the opening zoom showed
+   * nothing recognizable.  The camera therefore comes no closer than `FOCUS_TARGET_ZOOM` (capped at
+   * the active archive's own `max_zoom`) and the overlay rings the exact coordinate.
    */
   function focusWaypoint(latitude: number, longitude: number): void {
     const map = mapRef.current;
     if (!map) return;
-    map.easeTo({ center: [longitude, latitude], duration: 400 });
+    const maxZoom = statusRef.current.active?.max_zoom;
+    const target = Math.max(map.getZoom(), FOCUS_TARGET_ZOOM);
+    const zoom = maxZoom === undefined ? target : Math.min(target, Math.max(maxZoom, map.getZoom()));
+    map.easeTo({ center: [longitude, latitude], zoom, duration: 400 });
+    voyageOverlayRef.current?.setFocus({ lat: latitude, lon: longitude });
+    logInfo(
+      `[chart] focused ${latitude.toFixed(5)}, ${longitude.toFixed(5)} at z${zoom.toFixed(1)}`,
+    );
   }
 
   /**

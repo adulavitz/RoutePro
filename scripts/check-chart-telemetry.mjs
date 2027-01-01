@@ -493,6 +493,12 @@ const SAMPLE_ARCHIVE = {
   ],
   has_soundings: true,
   sounding_datum: "MLLW",
+  vertical_datum: "",
+  // The archive states its own datum: no warning tint, no tooltip.
+  datum_provenance: "archive",
+  datum_conflict: false,
+  datum_notice: "",
+  cscl: 40000,
   band: "",
 };
 
@@ -553,6 +559,71 @@ if (unrecorded.stats.find((stat) => stat.id === "chart-datum")?.value !== DATUM_
 }
 if (DATUM_NOT_RECORDED !== "not recorded") {
   fail(`DATUM_NOT_RECORDED must be "not recorded" (found "${DATUM_NOT_RECORDED}")`);
+}
+// --- Sounding-datum provenance (A3 / Tier B) ------------------------------------------------
+// The strip names the provenance whenever the cell did not report the datum itself, tints that stat
+// and carries the Rust-composed notice as its tooltip; an archive's own datum stays plain.
+const ownDatum = inside.stats.find((stat) => stat.id === "chart-datum");
+if (ownDatum?.alert || ownDatum?.hint) {
+  fail("an archive-stated datum must stay plain text with no warning tint and no tooltip");
+}
+const tileDatum = chartStatusTelemetry(
+  { ...SAMPLE_ARCHIVE, datum_provenance: "tile", datum_notice: "" },
+  "in",
+  SOUNDING,
+).stats.find((stat) => stat.id === "chart-datum");
+if (tileDatum?.value !== "MLLW" || tileDatum?.alert) {
+  fail("a datum read from the archive's own tiles reads plain, with its own tooltip sentence");
+}
+if (!tileDatum?.hint?.includes("M_SDAT")) {
+  fail("a tile-stated datum must name the M_SDAT tile feature in its tooltip");
+}
+const inferredNotice = 'Sounding datum "MLG" is inferred from 1 overlapping installed chart (a1b2).';
+const inferredDatum = chartStatusTelemetry(
+  {
+    ...SAMPLE_ARCHIVE,
+    sounding_datum: "MLG",
+    datum_provenance: "inferred",
+    datum_notice: inferredNotice,
+  },
+  "in",
+  SOUNDING,
+).stats.find((stat) => stat.id === "chart-datum");
+if (inferredDatum?.value !== "MLG (inferred)" || inferredDatum?.alert !== true) {
+  fail(`an inferred datum must read "MLG (inferred)" with a warning tint (found ${inferredDatum?.value})`);
+}
+if (inferredDatum?.hint !== inferredNotice) {
+  fail("an inferred datum's tooltip must be the Rust-composed provenance notice");
+}
+const conflictDatum = chartStatusTelemetry(
+  {
+    ...SAMPLE_ARCHIVE,
+    sounding_datum: "MLG",
+    datum_provenance: "inferred",
+    datum_conflict: true,
+    datum_notice: inferredNotice,
+  },
+  "in",
+  SOUNDING,
+).stats.find((stat) => stat.id === "chart-datum");
+if (!conflictDatum?.value?.includes("neighbours disagree")) {
+  fail("a conflicting inferred datum must say so in its value");
+}
+const manualDatum = chartStatusTelemetry(
+  { ...SAMPLE_ARCHIVE, sounding_datum: "MLLW", datum_provenance: "manual", datum_notice: "n" },
+  "in",
+  SOUNDING,
+).stats.find((stat) => stat.id === "chart-datum");
+if (manualDatum?.value !== "MLLW (operator-stated)" || manualDatum?.alert !== true) {
+  fail("an operator-stated datum must read (operator-stated) with a warning tint");
+}
+const bareDatum = chartStatusTelemetry(
+  { ...SAMPLE_ARCHIVE, sounding_datum: "", datum_provenance: "none", datum_notice: "" },
+  "in",
+  SOUNDING,
+).stats.find((stat) => stat.id === "chart-datum");
+if (bareDatum?.value !== DATUM_NOT_RECORDED || bareDatum?.alert !== true) {
+  fail("a datum no tier could state must read not-recorded and keep the warning tint");
 }
 for (const stat of inside.stats) {
   if (!stat.value) {

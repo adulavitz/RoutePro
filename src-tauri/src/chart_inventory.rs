@@ -547,6 +547,45 @@ pub fn read_archive(db: &Db, archive_id: &str) -> Result<Option<ArchiveRow>, Str
     )
 }
 
+/// One archive's **operator datum note** (V020 `chart_archive_notes`) — Tier B of the sounding-datum
+/// capture design, and the last resort: it is consulted only when neither the archive itself
+/// (metadata, or its own `M_SDAT` tiles) nor any overlapping installed chart states a datum.
+///
+/// Keyed by the archive's content-derived id, so a re-installed or swapped chart can never inherit
+/// somebody else's note.  A row exists only because a human wrote one — there is no default, and
+/// nothing in this build pre-fills it (`MLLW` is never assumed).  The write path is the documented
+/// contract of V020; the editing surface is deliberately not wired yet, so a note is displayed as
+/// *operator-stated, not in the archive* and never presented as something the chart recorded.
+pub struct ArchiveDatumNote {
+    pub sounding_datum: String,
+    pub vertical_datum: String,
+    pub note: String,
+    pub updated_epoch_secs: i64,
+}
+
+/// Reads one archive's operator datum note, or `None` when none was written.
+pub fn read_archive_note(db: &Db, archive_id: &str) -> Result<Option<ArchiveDatumNote>, String> {
+    db.with_conn(
+        "chart archive note read",
+        |conn| -> rusqlite::Result<Option<ArchiveDatumNote>> {
+            conn.query_row(
+                "SELECT sounding_datum, vertical_datum, note, updated_epoch_secs
+                   FROM chart_archive_notes WHERE archive_id = ?1",
+                params![archive_id],
+                |row| {
+                    Ok(ArchiveDatumNote {
+                        sounding_datum: row.get(0)?,
+                        vertical_datum: row.get(1)?,
+                        note: row.get(2)?,
+                        updated_epoch_secs: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+        },
+    )
+}
+
 /// The installed archive a catalog entry currently maps to, if any.
 pub fn archive_by_catalog_entry(db: &Db, entry_id: &str) -> Result<Option<ArchiveRow>, String> {
     if entry_id.is_empty() {

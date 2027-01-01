@@ -392,6 +392,20 @@
   color: var(--text-dim);
 }
 
+/* A datum the cell did not report (inferred from a neighbour, operator-stated, or missing) reads as
+   a warning tint over its own backing plate — a read-only fact, so a tint and a `title` tooltip,
+   never a Badge (ui-standards §7). */
+.app__statusbar__stat--alert {
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+}
+
+.app__statusbar__stat--alert .app__statusbar__stat-label,
+.app__statusbar__stat--alert .app__statusbar__stat-value {
+  color: var(--warning);
+}
+
 @keyframes app-statusbar-pulse {
   0%,
   100% {
@@ -796,11 +810,49 @@
 /* The drawer's simulated tab strips (SetupDrawer.tsx — the four Charts tabs and the two
    Vessel & Resources views).  Long labels at the 320 px reading width do not fit one row, so they
    form a two-column tile grid and wrap inside the tile instead of clipping; a top-level strip is
-   capped at 4–5 tabs by design. */
+   capped at 4–5 tabs by design.
+
+   The strip is **sticky inside the drawer's scroll box** (`.context-drawer__body` carries
+   `.ui-scroll`): `position: sticky` pins it to the scrollport's top edge — the one element that is
+   the nearest scrolling ancestor, since `.ui-stack` and `.setup-drawer__panel` declare no
+   overflow of their own.  The negative margins bleed it across the body's `--space-3` padding on
+   every side (the inline pair so scrolled content cannot peek beside the tabs, the top one so the
+   strip's own opaque ground starts at the scrollport edge and closes the padding seam under the
+   drawer header), the matching paddings put the tiles back on the text column at the same resting
+   position they always had, and the `--surface-drawer` ground stops content scrolling *through*
+   the strip.  `z-index: 1` keeps it above the cards it passes over and far below the drawer's own
+   chrome. */
 .setup-drawer__tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-1);
+  margin-inline: calc(-1 * var(--space-3));
+  padding-inline: var(--space-3);
+  margin-block-start: calc(-1 * var(--space-3));
+  padding-block-start: calc(var(--space-2) + var(--space-3));
+  padding-block-end: var(--space-2);
+  background: var(--surface-drawer);
+}
+
+/* The band above the strip, extended to `top: 0` of the scroll container.  `position: sticky;
+   top: 0` pins the strip's border box to the scrollport, and the negative block-start margin pulls
+   the box up over the body's own `--space-3` padding — but any gap that survives (a wrapper's gap,
+   a different body padding in another drawer width) is a transparent band scrolled text shows
+   through right under the drawer header.  This pseudo-element paints that band opaquely in the
+   drawer's own canvas colour, so nothing can ever peek between the header and the first tab.  It
+   sits behind the strip's content (same colour, so an overlap is invisible) and is clipped by the
+   scrollport when the strip is already flush at the top. */
+.setup-drawer__tabs::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 100%;
+  block-size: calc(var(--space-3) + var(--space-2));
+  background: var(--surface-drawer);
+  pointer-events: none;
 }
 
 /* The Routes & Voyages strip carries four tabs (Routes / Route Details / Voyages / Check), so it
@@ -2291,6 +2343,38 @@
 .ui-btn.route-tile__action:hover:not([aria-disabled="true"]) {
   background: transparent;
   text-decoration: underline;
+}
+
+/* Finding-card actions (`SetupRouteCheckSection` — `Show on chart`, `Acknowledge`,
+   `Un-acknowledge`): the same ghost `Button` the route tile uses, given an **accent rim and accent
+   ink** so it reads as a control on a card that is otherwise prose.  Hover raises the plate and
+   brightens the rim, the global `:focus-visible` outline is untouched, and a disabled action keeps
+   its tooltip and its `title` while its dim comes from `.ui-btn[aria-disabled="true"]` (never a
+   second opacity rule).  Tokens only. */
+.ui-btn.route-check__action {
+  padding-inline: var(--space-2);
+  background: transparent;
+  border-color: var(--accent);
+  color: var(--accent-bright);
+  font-size: var(--text-xs);
+  text-decoration: none;
+}
+
+.ui-btn.route-check__action:hover:not([aria-disabled="true"]) {
+  background: var(--accent-soft);
+  border-color: var(--accent-bright);
+}
+
+/* A scan note stating a sounding datum the **cell did not report** — inferred from an overlapping
+   chart, operator-stated, or contested by neighbours.  It keeps the hint's place in the note column
+   and gains a warning ink over its own soft plate; the whole provenance sentence (source archive(s)
+   and any disagreement) is the element's `title` tooltip.  Tokens only, no Badge (§7). */
+.route-check__datum-note {
+  padding-inline: var(--space-2);
+  border-inline-start: 2px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 
 /* ---- Route Report print preview (`RouteReportModal`) — the sheet and its paper chrome.  Layout

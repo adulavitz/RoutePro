@@ -169,8 +169,8 @@
   --transition-base: 180ms ease;
 
   /* --- Halos & status chrome -------------------------------------------- */
-  /* A coloured halo that takes its tint from `currentColor`, so one rule gives a `danger` badge a
-     red glow and a `warning` badge an amber one (`.ui-badge--glow`). */
+  /* A halo that takes its tint from `currentColor` (`.ui-badge--glow`): the neutral chip's ink on a
+     `neutral` badge, `--accent-ink` on a solid status chip (the fill already carries the hue). */
   --glow: 0 0 12px -2px currentColor;
   /* The active-entry marker a rail entry or list row uses: an inset accent bar on the leading
      edge, so a selected row reads without a second border. */

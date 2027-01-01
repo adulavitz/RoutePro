@@ -306,6 +306,52 @@ export interface ChartTelemetryStat {
   value: string;
   /** A 7 px LED-style status lamp beside the label (`aria-hidden`), never a colour-only signal. */
   lamp?: boolean;
+  /**
+   * The hover tooltip: what the value actually means and where it came from.  A datum the archive
+   * did not report states its provenance, its source archive(s) and any neighbour conflict here.
+   */
+  hint?: string;
+  /** True when the value needs a warning tint — a datum the cell did not self-report (Rule 8). */
+  alert?: boolean;
+}
+
+/**
+ * The datum the strip prints, and whether it is the archive's own statement.
+ *
+ * `archive` (the cell's metadata) and `tile` (its own `M_SDAT` tile feature) are the cell
+ * speaking for itself.  `inferred` (an overlapping installed chart), `manual` (an operator note)
+ * and `none` (nothing states one) are not — they carry a warning tint and the `notice` tooltip,
+ * because a clearance figure relative to a datum the cell did not report has to say so.
+ */
+export function datumLabel(archive: ChartArchiveInfo): {
+  value: string;
+  alert: boolean;
+  hint: string;
+} {
+  const stated = archive.sounding_datum.trim();
+  const provenance = archive.datum_provenance;
+  const notice = (archive.datum_notice ?? "").trim();
+  if (stated === "") {
+    return { value: DATUM_NOT_RECORDED, alert: true, hint: notice };
+  }
+  if (provenance === "archive" || provenance === "tile") {
+    return {
+      value: stated,
+      alert: false,
+      hint:
+        provenance === "tile"
+          ? "Read from this chart's own M_SDAT tile feature (the archive metadata records none)."
+          : "",
+    };
+  }
+  // A plain if / else chain rather than a nested ternary (review rule: no nested ternaries).
+  let suffix = " (inferred)";
+  if (provenance === "manual") {
+    suffix = " (operator-stated)";
+  } else if (archive.datum_conflict) {
+    suffix = " (inferred; neighbours disagree)";
+  }
+  return { value: `${stated}${suffix}`, alert: true, hint: notice };
 }
 
 export interface ChartTelemetry {
@@ -353,12 +399,15 @@ export function chartStatusTelemetry(
   if (coverage === "outside") {
     flags.push({ id: "chart-outside", label: "Outside chart coverage", variant: "warning" });
   }
+  const datum = datumLabel(archive);
   const stats: ChartTelemetryStat[] = [
     { id: "chart-title", label: "Chart", value: archive.title },
     {
       id: "chart-datum",
       label: "Datum",
-      value: archive.sounding_datum.trim() || DATUM_NOT_RECORDED,
+      value: datum.value,
+      ...(datum.hint ? { hint: datum.hint } : {}),
+      ...(datum.alert ? { alert: true } : {}),
     },
     { id: "chart-zoom", label: "z", value: `${archive.min_zoom}–${archive.max_zoom}` },
   ];

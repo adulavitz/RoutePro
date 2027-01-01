@@ -83,7 +83,12 @@ export function AppStatusBar() {
         {chart.stats.map((stat, index) => (
           <Fragment key={stat.id}>
             {index > 0 ? <span className="app__statusbar__divider" aria-hidden="true" /> : null}
-            <span className="app__statusbar__stat">
+            {/* The `title` is the datum's provenance sentence when the chart did not state its own
+                datum — read-only telemetry, so a tooltip, never a Badge (ui-standards §7). */}
+            <span
+              className={cx("app__statusbar__stat", stat.alert && "app__statusbar__stat--alert")}
+              title={stat.hint || undefined}
+            >
               {stat.lamp ? <span className="app__statusbar__lamp" aria-hidden="true" /> : null}
               <span className="app__statusbar__stat-label">{stat.label}</span>
               {stat.value ? <span className="app__statusbar__stat-value">{stat.value}</span> : null}

@@ -88,22 +88,35 @@ function fillSymbolTokens(source: string, palette: ChartPalette): string {
   });
 }
 
-/** Rasterizes one filled SVG source to an ImageData at `size × ratio` pixels. */
-function rasterize(source: string): Promise<ImageData> {
+/**
+ * Rasterizes one SVG source to an ImageData at `width × height` (logical px) times the sprite
+ * pixel ratio.
+ *
+ * Exported for the voyage overlay's leg callout sprites: a runtime-drawn icon goes through the same
+ * rasteriser and pixel ratio the chart sprites do, so both land on the canvas at the same device
+ * resolution and there is one path to get right.  The default is the square 24 px chart sprite; the
+ * callout's fletched arrow is long and thin, so it passes its own width and height.
+ */
+export function rasterizeSymbolSvg(
+  source: string,
+  width: number = CHART_SYMBOL_PIXEL_SIZE,
+  height: number = width,
+): Promise<ImageData> {
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => {
-      const pixels = CHART_SYMBOL_PIXEL_SIZE * CHART_SYMBOL_PIXEL_RATIO;
+      const pixelsWide = Math.max(1, Math.round(width * CHART_SYMBOL_PIXEL_RATIO));
+      const pixelsHigh = Math.max(1, Math.round(height * CHART_SYMBOL_PIXEL_RATIO));
       const canvas = document.createElement("canvas");
-      canvas.width = pixels;
-      canvas.height = pixels;
+      canvas.width = pixelsWide;
+      canvas.height = pixelsHigh;
       const context = canvas.getContext("2d");
       if (!context) {
         reject(new Error("a 2D canvas context is unavailable — the symbol cannot be rasterized"));
         return;
       }
-      context.drawImage(image, 0, 0, pixels, pixels);
-      resolve(context.getImageData(0, 0, pixels, pixels));
+      context.drawImage(image, 0, 0, pixelsWide, pixelsHigh);
+      resolve(context.getImageData(0, 0, pixelsWide, pixelsHigh));
     };
     image.onerror = () => reject(new Error("the SVG source could not be decoded"));
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}`;
@@ -133,7 +146,7 @@ async function atlasFor(palette: ChartPalette): Promise<SymbolAtlas> {
   const entries = await Promise.all(
     [...SYMBOL_SOURCES.entries()].map(
       async ([id, source]) =>
-        [id, await rasterize(fillSymbolTokens(source, palette))] as const,
+        [id, await rasterizeSymbolSvg(fillSymbolTokens(source, palette))] as const,
     ),
   );
   const atlas: SymbolAtlas = { key, images: new Map(entries) };

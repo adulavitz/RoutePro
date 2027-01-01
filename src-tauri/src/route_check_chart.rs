@@ -34,6 +34,11 @@
 //   * **A clean chart scan is not a clearance.**  Zero findings mean "no finding raised by the
 //     chart data read"; the notes always carry the chart identity, its tile type and its sounding
 //     datum (or that the archive records none).
+//   * **Coverage is measured from the archive, not from its metadata rectangle.**
+//     `leg-outside-chart` compares the corridor's own (unpadded) tiles at the scan zoom with the
+//     tiles the archive answered: an edge tile carries data past the declared bounds, and a
+//     multi-cell archive's bounds box can cover water it never tiled.  The declared bounds are only
+//     the fallback for a scan that read no tile at all.
 
 use crate::chart::{ChartArchive, ChartArchiveInfo};
 use crate::chart::TileLookup;
@@ -152,6 +157,11 @@ pub(crate) struct ChartScanInput<'a> {
     /// The operator's category toggles — a disabled chart category's layers are never read and its
     /// findings are never raised (the caller's notes say "Not checked: …").
     pub categories: RouteCheckCategories,
+    /// The archive's **resolved** sounding datum and where it came from (the store settled the
+    /// `archive` → `tile` → `inferred` → `manual` → `none` tiers).  Passed in rather than read off
+    /// `TileSource::info()` because two tiers — overlap inheritance and an operator note — need the
+    /// inventory and the database, which a tile source has no access to.
+    pub datum: crate::chart::ArchiveDatum,
 }
 
 /// What one chart scan answers: the 4b findings (sorted), the chart summary notes, the archive
@@ -163,6 +173,10 @@ pub(crate) struct ChartScanOutcome {
     pub chart_format: String,
     pub tiles_read: usize,
     pub legs_screened: usize,
+    /// The resolved sounding datum the scan used and the tier that produced it — echoed back so the
+    /// caller can build the chart fingerprint without resolving the datum a second time.
+    pub datum: String,
+    pub datum_provenance: String,
 }
 
 /// One 4b finding under construction — the same field shape the 4a drafts build, with the subject
@@ -216,6 +230,23 @@ fn metres(value: f64) -> String {
 /// The chart's other record values are plain text.
 fn nm_metric(value: f64) -> String {
     format!("{value:.3} nm")
+}
+
+/// A fix as the panel prints it — `29.84731°N 90.12345°W`, five decimals (≈ 1 m, the precision the
+/// finding key carries).  It is the position the finding is about: a point mark's own charted fix,
+/// the point where the corridor meets an area or line, a leg's midpoint for a coverage finding.  The
+/// operator needs it to judge a finding on the chart — a `point_symbols` mark has no name of its own,
+/// so the coordinate is the only way back to it.
+fn position_text(lat: f64, lon: f64) -> String {
+    let north_south = if lat < 0.0 { 'S' } else { 'N' };
+    let east_west = if lon < 0.0 { 'W' } else { 'E' };
+    format!(
+        "{:.5}°{} {:.5}°{}",
+        lat.abs(),
+        north_south,
+        lon.abs(),
+        east_west
+    )
 }
 
 /// Which category a scanned MVT layer belongs to — `None` for a layer the screen never reads.
@@ -705,9 +736,20 @@ fn point_in_rings(rings: &[Vec<PlaneVertex>], lat: f64, lon: f64) -> bool {
 
 /* -------------------------------------------------- corridor bounds & tiles -- */
 
-/// Longitude/latitude padding on a corridor's bounding box (degrees ≈ 0.6 nm) so a fix that rounds
-/// to the edge of a tile still asks for that tile.
+/// Longitude/latitude padding on a corridor's bounding box when it is turned into the **tile read
+/// set** (degrees ≈ 0.6 nm), so a fix that rounds to the edge of a tile still asks for that tile.
+/// It is deliberately never part of a coverage decision: 0.6 nm of pad on the declared bounds turned
+/// a route running along the chart's edge into a "part of leg outside" warning.
 const CORRIDOR_BBOX_PAD_DEG: f64 = 0.01;
+
+/// What the coverage pass measured across every leg — the facts the scan notes report, so a
+/// `leg-outside-chart` finding can be judged from the panel without re-running the scan.
+#[derive(Default)]
+struct CoverageTally {
+    legs_outside: usize,
+    tiles_required: usize,
+    tiles_missing: usize,
+}
 
 /// A corridor's bounding box in fix space, with its longitude span as one or two ranges in
 /// [-180, 180] (two when the corridor crosses the antimeridian).
@@ -717,7 +759,10 @@ struct CorridorBounds {
     lon_ranges: Vec<(f64, f64)>,
 }
 
-fn corridor_bounds(plane: &LegPlane, turn_radius: Option<f64>) -> CorridorBounds {
+/// The corridor's bounding box, padded by `pad_deg` on every side.  `CORRIDOR_BBOX_PAD_DEG` is the
+/// tile-read pad; `0.0` is the exact box a coverage decision is made against.
+fn corridor_bounds(plane: &LegPlane, turn_radius: Option<f64>, pad_deg: f64) -> CorridorBounds {
+    let pad = pad_deg.max(0.0);
     let radius = turn_radius.unwrap_or(0.0).max(0.0);
     let along_max = plane.length + radius;
     let xte_min = -plane.stbd.max(radius);
@@ -736,10 +781,10 @@ fn corridor_bounds(plane: &LegPlane, turn_radius: Option<f64>) -> CorridorBounds
             lon_max = lon_max.max(delta);
         }
     }
-    let lat_min = (lat_min - CORRIDOR_BBOX_PAD_DEG).max(-85.051_128_78);
-    let lat_max = (lat_max + CORRIDOR_BBOX_PAD_DEG).min(85.051_128_78);
-    let start = normalise_lon(plane.lon0 + lon_min - CORRIDOR_BBOX_PAD_DEG);
-    let span = (lon_max - lon_min) + 2.0 * CORRIDOR_BBOX_PAD_DEG;
+    let lat_min = (lat_min - pad).max(-85.051_128_78);
+    let lat_max = (lat_max + pad).min(85.051_128_78);
+    let start = normalise_lon(plane.lon0 + lon_min - pad);
+    let span = (lon_max - lon_min) + 2.0 * pad;
     let lon_ranges = if span >= 360.0 {
         vec![(-180.0, 180.0)]
     } else if start + span <= 180.0 {
@@ -810,6 +855,15 @@ fn corridor_tiles(
             }
         }
     }
+}
+
+/// The tiles a corridor itself needs at `zoom` — its **unpadded** box.  This is the coverage question
+/// (`leg-outside-chart`): the padded read set deliberately asks for a neighbouring tile the corridor
+/// never enters, so it cannot decide whether the corridor is on the chart.
+fn corridor_required_tiles(corridor: &CorridorBounds, zoom: u8) -> Vec<(u8, u32, u32)> {
+    let mut set = std::collections::BTreeSet::new();
+    corridor_tiles(corridor, zoom, &mut set);
+    set.into_iter().collect()
 }
 
 /* ------------------------------------------------------- feature-vs-corridor -- */
@@ -993,6 +1047,10 @@ struct ScanState {
     truncation: Option<String>,
     findings: Vec<RouteCheckFinding>,
     seen: std::collections::BTreeSet<String>,
+    /// Screen-role features that carry no coordinates at all.  Such a feature cannot be placed in
+    /// a corridor, so no finding can name it or show it on the chart — the count is reported in the
+    /// notes instead of being silently skipped.
+    unlocated: usize,
 }
 
 impl ScanState {
@@ -1002,6 +1060,7 @@ impl ScanState {
             truncation: None,
             findings: Vec::new(),
             seen: std::collections::BTreeSet::new(),
+            unlocated: 0,
         }
     }
 
@@ -1182,6 +1241,9 @@ fn evaluate_depth_hazard(
         if let Some(value) = &class {
             draft.measured.push(metric("feature_class", value.clone()));
         }
+        draft
+            .measured
+            .push(metric("charted_position", position_text(hit.0, hit.1)));
         if let Some(depth) = recorded {
             draft.measured.push(metric("val_sou_m", metres(depth)));
         }
@@ -1239,6 +1301,9 @@ fn evaluate_area_hazard(
         if let Some(value) = &class {
             draft.measured.push(metric("feature_class", value.clone()));
         }
+        draft
+            .measured
+            .push(metric("charted_position", position_text(hit.0, hit.1)));
         state.push_feature(draft);
     }
 }
@@ -1286,6 +1351,12 @@ fn evaluate_tile(
                     "tile {z}/{x}/{y} carries more than {MAX_FEATURES_PER_TILE} screened features — the rest of the tile was not read"
                 ));
                 return;
+            }
+            // A feature that plays a screen role but carries no coordinates cannot be tested against
+            // any corridor: it is counted for the notes rather than dropped without a word.
+            if matches!(feature.geometry, ChartGeometry::Empty) {
+                state.unlocated += 1;
+                continue;
             }
             let key_layer = feature_key_layer(feature, format);
             for role in roles {
@@ -1477,6 +1548,9 @@ fn emit_leg_findings(
                 draft
                     .measured
                     .push(metric("required_depth_m", metres(required)));
+                draft
+                    .measured
+                    .push(metric("charted_position", position_text(observation.lat, observation.lon)));
                 draft.measured.push(metric("draft_m", metres(draft_m)));
                 draft
                     .measured
@@ -1527,12 +1601,15 @@ fn emit_leg_findings(
                 .push(metric("safety_contour_m", metres(safety)));
             draft
                 .measured
+                .push(metric("charted_position", position_text(observation.lat, observation.lon)));
+            draft
+                .measured
                 .push(metric("source", observation.source.to_string()));
             state.push(draft);
         }
 
         if let Some(land) = leg.land.filter(|_| hazards_on) {
-            state.push(leg_draft(
+            let mut draft = leg_draft(
                 "corridor-over-land",
                 "critical",
                 leg.index,
@@ -1542,7 +1619,11 @@ fn emit_leg_findings(
                 format!(
                     "A charted land area (`lndare`) lies inside the corridor of leg {leg_number}."
                 ),
-            ));
+            );
+            draft
+                .measured
+                .push(metric("charted_position", position_text(land.0, land.1)));
+            state.push(draft);
         }
     }
 }
@@ -1574,6 +1655,8 @@ pub(crate) fn scan_chart(
             chart_format: String::new(),
             tiles_read: 0,
             legs_screened: 0,
+            datum: input.datum.sounding_datum.clone(),
+            datum_provenance: input.datum.provenance.clone(),
         };
     };
 
@@ -1621,7 +1704,14 @@ pub(crate) fn scan_chart(
             ),
         ));
     }
-    if info.sounding_datum.trim().is_empty() {
+    // The datum the scan read with — resolved by the store across `archive` → `tile` → `inferred` →
+    // `manual` → `none`.  The finding stays honest in every tier: an inferred or operator-stated
+    // datum is **not** something the cell self-reported, so the finding is still raised and says
+    // exactly which tier produced the value (and whether the neighbours disagree).
+    if !input.datum.provenance.eq(crate::chart::DATUM_FROM_ARCHIVE)
+        && !input.datum.provenance.eq(crate::chart::DATUM_FROM_TILE)
+        && input.datum.sounding_datum.trim().is_empty()
+    {
         state.push(route_draft(
             "chart-datum-unrecorded",
             "info",
@@ -1629,10 +1719,50 @@ pub(crate) fn scan_chart(
             None,
             "Sounding datum is not recorded".to_string(),
             format!(
-                "The active archive \"{}\" records no sounding datum — the depths read here are the chart's own, and a clearance figure is only relative to that unstated datum.",
+                "The active archive \"{}\" records no sounding datum in its metadata or its own tiles, and no overlapping chart or operator note states one — the depths read here are the chart's own, and a clearance figure is only relative to that unstated datum.",
                 info.title
             ),
         ));
+    } else if input.datum.provenance != crate::chart::DATUM_FROM_ARCHIVE
+        && input.datum.provenance != crate::chart::DATUM_FROM_TILE
+    {
+        let operator_stated = input.datum.provenance == crate::chart::DATUM_MANUAL;
+        let title = if operator_stated {
+            "Sounding datum is operator-stated, not in the archive"
+        } else if input.datum.conflict {
+            "Sounding datum is inferred — overlapping charts disagree"
+        } else {
+            "Sounding datum is inferred from a neighbouring chart"
+        };
+        let mut draft = route_draft(
+            "chart-datum-unrecorded",
+            "info",
+            format!("archive:{archive_id}"),
+            None,
+            title.to_string(),
+            format!(
+                "The active archive \"{}\" records no sounding datum in its metadata or its own tiles. {} The depths read here are relative to that stated datum, not to one this cell reported.",
+                info.title,
+                if input.datum.notice.trim().is_empty() {
+                    format!(
+                        "The scan used \"{}\".",
+                        input.datum.sounding_datum.trim()
+                    )
+                } else {
+                    input.datum.notice.trim().to_string()
+                }
+            ),
+        );
+        draft
+            .measured
+            .push(metric("datum", input.datum.sounding_datum.trim().to_string()));
+        draft
+            .measured
+            .push(metric("datum_provenance", input.datum.provenance.clone()));
+        if input.datum.conflict {
+            draft.measured.push(metric("datum_conflict", "yes".to_string()));
+        }
+        state.push(draft);
     }
     if input.draft_m.is_none() {
         let mut draft = route_draft(
@@ -1719,64 +1849,31 @@ pub(crate) fn scan_chart(
         }
     }
 
-    /* -------------------------------------------------------- outside the chart -- */
-
-    for leg in &legs {
-        let corridor = corridor_bounds(&leg.plane, leg.turn_radius);
-        if corridor_inside_bounds(info, &corridor) {
-            continue;
-        }
-        let overlaps = corridor_overlaps_bounds(info, &corridor);
-        let midpoint = leg.plane.fix(leg.plane.length / 2.0, 0.0);
-        let leg_number = leg.index + 1;
-        let (title, detail) = if overlaps {
-            (
-                format!("Part of leg {leg_number} lies outside the chart's coverage"),
-                format!(
-                    "The corridor of leg {leg_number} extends past the bounds of chart \"{}\" — the part outside the chart was not screened for depths or hazards.",
-                    info.title
-                ),
-            )
-        } else {
-            (
-                format!("Leg {leg_number} lies outside the chart's coverage"),
-                format!(
-                    "The corridor of leg {leg_number} lies wholly outside the bounds of chart \"{}\" — it was not screened for depths or hazards.",
-                    info.title
-                ),
-            )
-        };
-        let mut draft = leg_draft(
-            "leg-outside-chart",
-            "warning",
-            leg.index,
-            &archive_id,
-            Some(midpoint),
-            title,
-            detail,
-        );
-        draft
-            .measured
-            .push(metric("leg_distance", nm_metric(leg.distance_nm)));
-        state.push(draft);
-    }
-
     /* ------------------------------------------------------------- tile read -- */
 
     let mut tiles_read = 0usize;
     let mut mlt_decoded_any = false;
     let mut mlt_format_failure: Option<String> = None;
     let mut mlt_failure_tile: Option<String> = None;
+    // The archive's own answer at the scan zoom: the tiles it holds and the tiles it does not.  This
+    // is the measured coverage `leg-outside-chart` is decided from — the metadata rectangle is only
+    // the fallback for a scan that read no tile at all.
+    let mut tiles_held: std::collections::BTreeSet<(u8, u32, u32)> =
+        std::collections::BTreeSet::new();
+    let mut tiles_absent: std::collections::BTreeSet<(u8, u32, u32)> =
+        std::collections::BTreeSet::new();
+    let mut coverage_zoom: Option<u8> = None;
     if format.is_some() && any_chart && !legs.is_empty() {
         let zoom = match format {
             Some(ChartFormat::Mvt) => scan_zoom(info, &input.categories),
             Some(ChartFormat::Mlt) => mlt_scan_zoom(info),
             None => info.min_zoom,
         };
+        coverage_zoom = Some(zoom);
         let mut tile_set: std::collections::BTreeSet<(u8, u32, u32)> =
             std::collections::BTreeSet::new();
         for leg in &legs {
-            let corridor = corridor_bounds(&leg.plane, leg.turn_radius);
+            let corridor = corridor_bounds(&leg.plane, leg.turn_radius, CORRIDOR_BBOX_PAD_DEG);
             corridor_tiles(&corridor, zoom, &mut tile_set);
         }
         let mut tiles: Vec<(u8, u32, u32)> = tile_set.into_iter().collect();
@@ -1790,8 +1887,14 @@ pub(crate) fn scan_chart(
         for (z, x, y) in tiles {
             tiles_read += 1;
             let bytes = match source.tile(z, x, y) {
-                Ok(Some(bytes)) => bytes,
-                Ok(None) => continue,
+                Ok(Some(bytes)) => {
+                    tiles_held.insert((z, x, y));
+                    bytes
+                }
+                Ok(None) => {
+                    tiles_absent.insert((z, x, y));
+                    continue;
+                }
                 Err(err) => {
                     state.truncate(format!("tile {z}/{x}/{y} could not be read ({err})"));
                     continue;
@@ -1868,6 +1971,126 @@ pub(crate) fn scan_chart(
         }
     }
 
+    /* ---------------------------------------------- coverage, measured from the archive -- */
+
+    // `leg-outside-chart` is decided against the tiles the archive actually holds at the scan zoom.
+    // The declared bounds are metadata: an edge tile carries data past them (a route running along
+    // the chart's edge is on the chart), and a multi-cell archive's bounds box can cover water it
+    // never tiled.  The bounds stay the fallback for a scan that read no tile at all — an
+    // unsupported format, or every chart category switched off.
+    let mut coverage = CoverageTally::default();
+    for leg in &legs {
+        // The unpadded box: `CORRIDOR_BBOX_PAD_DEG` belongs to the tile read, never to coverage.
+        let corridor = corridor_bounds(&leg.plane, leg.turn_radius, 0.0);
+        let midpoint = leg.plane.fix(leg.plane.length / 2.0, 0.0);
+        let leg_number = leg.index + 1;
+        let mut draft = if let Some(zoom) = coverage_zoom {
+            let required = corridor_required_tiles(&corridor, zoom);
+            let held = required
+                .iter()
+                .filter(|tile| tiles_held.contains(*tile))
+                .count();
+            // The tally covers every leg — a scan where the archive holds everything must still
+            // report how many corridor tiles the screen asked for, or "0 needed" would read as
+            // "nothing was checked".
+            coverage.tiles_required += required.len();
+            coverage.tiles_missing += required.len() - held;
+            if held == required.len() {
+                continue;
+            }
+            coverage.legs_outside += 1;
+            let absent = required
+                .iter()
+                .filter(|tile| tiles_absent.contains(*tile))
+                .count();
+            let unread = required.len() - held - absent;
+            let (title, detail) = if held == 0 {
+                // An unread tile is an interrupted scan (`scan-truncated` names it), not a leg lying
+                // off the chart — the title must not claim the archive lacks a tile nobody opened.
+                let title = if absent == required.len() {
+                    format!("Leg {leg_number} lies outside the chart's coverage")
+                } else {
+                    format!("Leg {leg_number} was not screened — its corridor tile(s) were not read")
+                };
+                (
+                    title,
+                    format!(
+                        "The corridor of leg {leg_number} needs {} tile(s) at z{zoom} and none of them were read from chart \"{}\" ({absent} not in the archive, {unread} not read) — it was not screened for depths or hazards.",
+                        required.len(),
+                        info.title
+                    ),
+                )
+            } else {
+                (
+                    format!("Part of leg {leg_number} lies outside the chart's coverage"),
+                    format!(
+                        "The corridor of leg {leg_number} needs {} tile(s) at z{zoom}; {held} of them were read from chart \"{}\" ({absent} not in the archive, {unread} not read) — the part outside the archive was not screened for depths or hazards.",
+                        required.len(),
+                        info.title
+                    ),
+                )
+            };
+            let mut draft = leg_draft(
+                "leg-outside-chart",
+                "warning",
+                leg.index,
+                &archive_id,
+                Some(midpoint),
+                title,
+                detail,
+            );
+            draft
+                .measured
+                .push(metric("leg_distance", nm_metric(leg.distance_nm)));
+            draft
+                .measured
+                .push(metric("tiles_required", required.len().to_string()));
+            draft
+                .measured
+                .push(metric("tiles_missing", (required.len() - held).to_string()));
+            draft.measured.push(metric("scan_zoom", zoom.to_string()));
+            draft
+        } else {
+            if corridor_inside_bounds(info, &corridor) {
+                continue;
+            }
+            let (title, detail) = if corridor_overlaps_bounds(info, &corridor) {
+                (
+                    format!("Part of leg {leg_number} lies outside the chart's coverage"),
+                    format!(
+                        "The corridor of leg {leg_number} extends past the bounds of chart \"{}\" — the part outside the chart was not screened for depths or hazards.",
+                        info.title
+                    ),
+                )
+            } else {
+                (
+                    format!("Leg {leg_number} lies outside the chart's coverage"),
+                    format!(
+                        "The corridor of leg {leg_number} lies wholly outside the bounds of chart \"{}\" — it was not screened for depths or hazards.",
+                        info.title
+                    ),
+                )
+            };
+            let mut draft = leg_draft(
+                "leg-outside-chart",
+                "warning",
+                leg.index,
+                &archive_id,
+                Some(midpoint),
+                title,
+                detail,
+            );
+            draft
+                .measured
+                .push(metric("leg_distance", nm_metric(leg.distance_nm)));
+            draft
+        };
+        draft
+            .measured
+            .push(metric("charted_position", position_text(midpoint.0, midpoint.1)));
+        state.push(draft);
+    }
+
     /* -------------------------------------------------- per-leg aggregate findings -- */
 
     emit_leg_findings(&mut state, &legs, &archive_id, input);
@@ -1910,21 +2133,40 @@ pub(crate) fn scan_chart(
         sort_findings(&mut findings);
     }
 
-    let datum = info.sounding_datum.trim();
+    let datum = input.datum.sounding_datum.trim();
     let datum_text = if datum.is_empty() {
         "not recorded by the archive".to_string()
-    } else {
+    } else if input.datum.provenance == crate::chart::DATUM_FROM_ARCHIVE
+        || input.datum.provenance == crate::chart::DATUM_FROM_TILE
+    {
         format!("\"{datum}\"")
+    } else {
+        format!(
+            "\"{datum}\" ({}, not stated by this cell)",
+            if input.datum.provenance == crate::chart::DATUM_MANUAL {
+                "operator-stated"
+            } else if input.datum.conflict {
+                "inferred; overlapping charts disagree"
+            } else {
+                "inferred"
+            }
+        )
     };
     let mut notes = Vec::new();
     match format {
-        Some(ChartFormat::Mvt) => notes.push(format!(
-            "Chart \"{}\" ({}) — {} tile(s) read, {} leg(s) screened.",
-            info.title,
-            info.tile_type,
-            tiles_read,
-            legs.len()
-        )),
+        Some(ChartFormat::Mvt) => notes.push(match coverage_zoom {
+            Some(zoom) => format!(
+                "Chart \"{}\" ({}) — {} tile(s) read, {} leg(s) screened at z{zoom}.",
+                info.title,
+                info.tile_type,
+                tiles_read,
+                legs.len()
+            ),
+            None => format!(
+                "Chart \"{}\" ({}) — {} tile(s) read, no leg was screened.",
+                info.title, info.tile_type, tiles_read
+            ),
+        }),
         Some(ChartFormat::Mlt) => {
             if !mlt_decoded_any {
                 if let Some(reason) = &mlt_format_failure {
@@ -1961,7 +2203,41 @@ pub(crate) fn scan_chart(
             info.title, info.tile_type
         )),
     }
-    notes.push(format!("Sounding datum: {datum_text}."));
+    notes.push(match input.datum.notice.trim() {
+        // The notice names the provenance, the source archive(s) and any disagreement — carried into
+        // the note verbatim so the panel, its tooltip and the status bar all state the same facts.
+        "" => format!("Sounding datum: {datum_text}."),
+        notice => format!("Sounding datum: {datum_text} — {notice}"),
+    });
+    // The coverage facts behind any `leg-outside-chart` finding: the zoom the screen read, how many
+    // corridor tiles it needed, how many the archive does not hold, and the rectangle the archive
+    // *declares*.  Without these a "leg lies outside the chart" finding cannot be told from a scan
+    // that simply read the wrong zoom, and the operator had to guess.
+    if let Some(zoom) = coverage_zoom {
+        notes.push(format!(
+            "Coverage at z{zoom} (archive z{}–z{}, {}): {} corridor tile(s) needed, {} not held by the archive, {} leg(s) affected. Declared bounds: lat {:.4}…{:.4}, lon {:.4}…{:.4}.",
+            info.min_zoom,
+            info.max_zoom,
+            if info.band.trim().is_empty() {
+                "band not recorded"
+            } else {
+                info.band.trim()
+            },
+            coverage.tiles_required,
+            coverage.tiles_missing,
+            coverage.legs_outside,
+            info.bounds.min_latitude,
+            info.bounds.max_latitude,
+            info.bounds.min_longitude,
+            info.bounds.max_longitude
+        ));
+    }
+    if state.unlocated > 0 {
+        notes.push(format!(
+            "{} chart feature(s) matched a screen role but carry no coordinates — no position could be named for them, so they were not tested against the corridor.",
+            state.unlocated
+        ));
+    }
     if let Some(reason) = &truncation {
         notes.push(format!("The chart scan was truncated: {reason}."));
     }
@@ -1973,6 +2249,8 @@ pub(crate) fn scan_chart(
         chart_format,
         tiles_read,
         legs_screened,
+        datum: input.datum.sounding_datum.clone(),
+        datum_provenance: input.datum.provenance.clone(),
     }
 }
 
@@ -1996,6 +2274,15 @@ mod tests {
             let mut tiles = HashMap::new();
             if let Some(bytes) = tile {
                 tiles.insert((0, 0, 0), bytes);
+            }
+            Self { info, tiles }
+        }
+
+        /// An archive that answers exactly `coords` — the coverage picture a real archive has.
+        fn with_tiles(info: ChartArchiveInfo, coords: &[(u8, u32, u32)], tile: Vec<u8>) -> Self {
+            let mut tiles = HashMap::new();
+            for coord in coords {
+                tiles.insert(*coord, tile.clone());
             }
             Self { info, tiles }
         }
@@ -2047,6 +2334,14 @@ mod tests {
             has_soundings,
             sounding_datum: datum.to_string(),
             vertical_datum: String::new(),
+            datum_provenance: if datum.trim().is_empty() {
+                crate::chart::DATUM_NONE.to_string()
+            } else {
+                crate::chart::DATUM_FROM_ARCHIVE.to_string()
+            },
+            datum_conflict: false,
+            datum_notice: String::new(),
+            cscl: 0,
             band: String::new(),
             addressed_tiles: None,
         }
@@ -2259,6 +2554,7 @@ mod tests {
         safety_contour_m: f64,
         categories: RouteCheckCategories,
     ) -> ChartScanOutcome {
+        let datum = info.datum();
         let chart = FakeChart::new(info, tile);
         let input = ChartScanInput {
             route,
@@ -2268,6 +2564,32 @@ mod tests {
             safety_contour_m,
             draft_m,
             categories,
+            datum,
+        };
+        scan_chart(Some(&chart), &input)
+    }
+
+    /// A scan over an archive that answers exactly `coords` — the coverage a real archive has.
+    fn scan_tiles(
+        info: ChartArchiveInfo,
+        coords: &[(u8, u32, u32)],
+        tile: Vec<u8>,
+        route: &Route,
+        waypoints: &[RouteWaypoint],
+        draft_m: Option<f64>,
+        safety_contour_m: f64,
+    ) -> ChartScanOutcome {
+        let datum = info.datum();
+        let chart = FakeChart::with_tiles(info, coords, tile);
+        let input = ChartScanInput {
+            route,
+            waypoints,
+            default_xtd_nm: 0.5,
+            min_ukc_m: 0.6,
+            safety_contour_m,
+            draft_m,
+            categories: RouteCheckCategories::default(),
+            datum,
         };
         scan_chart(Some(&chart), &input)
     }
@@ -2329,9 +2651,16 @@ mod tests {
         );
         assert!(!codes(&outcome).contains(&"safety-contour-breach".to_string()));
         assert!(
-            outcome.notes.iter().any(|note| note
-                .contains("Chart \"Fixture chart\" (mvt) — 1 tile(s) read, 1 leg(s) screened.")),
+            outcome.notes.iter().any(|note| note.contains(
+                "Chart \"Fixture chart\" (mvt) — 1 tile(s) read, 1 leg(s) screened at z0."
+            )),
             "{:?}",
+            outcome.notes
+        );
+        assert!(
+            outcome.notes.iter().any(|note| note
+                .contains("Coverage at z0 (archive z0–z0, band not recorded): 1 corridor tile(s) needed, 0 not held by the archive, 0 leg(s) affected.")),
+            "the coverage note names the zoom, the tally and the declared bounds: {:?}",
             outcome.notes
         );
         assert!(
@@ -2598,6 +2927,7 @@ mod tests {
             safety_contour_m: 10.0,
             draft_m: Some(6.4),
             categories: RouteCheckCategories::default(),
+            datum: crate::chart::ArchiveDatum::default(),
         };
         let outcome = scan_chart(None, &input);
         assert_eq!(codes(&outcome), vec!["chart-no-archive".to_string()]);
@@ -2657,6 +2987,13 @@ mod tests {
             obstruction.key
         );
         assert!(
+            metric_value(obstruction, "charted_position").contains('°')
+                && obstruction.latitude.is_some()
+                && obstruction.longitude.is_some(),
+            "a hazard finding carries the exact charted position the operator can zoom to: {:?}",
+            obstruction.measured
+        );
+        assert!(
             outcome
                 .notes
                 .iter()
@@ -2683,6 +3020,7 @@ mod tests {
             vec![
                 "chart-datum-unrecorded".to_string(),
                 "chart-no-soundings".to_string(),
+                "leg-outside-chart".to_string(),
                 "vessel-draft-unset".to_string()
             ]
         );
@@ -2706,29 +3044,84 @@ mod tests {
     #[test]
     fn legs_outside_coverage_and_the_scan_budget_are_reported() {
         let (route, waypoints) = north_leg();
-        // A chart covering only the equator strip: the 30 nm north leg leaves it part-way.
+        // A chart covering only the equator strip with no tile at the scan zoom: the 30 nm north
+        // leg leaves it, and the archive holds none of the corridor's tiles.
         let strip = ChartBounds {
             min_longitude: -1.0,
             min_latitude: -0.2,
             max_longitude: 1.0,
             max_latitude: 0.2,
         };
-        let info = chart_info("mvt", &[("soundg", 0)], strip, true, "MHWS");
+        let info = chart_info("mvt", &[("soundg", 0)], strip.clone(), true, "MHWS");
         let outcome = scan(info, None, &route, &waypoints, Some(6.4), 10.0);
         let outside = finding(&outcome, "leg-outside-chart");
         assert_eq!(outside.severity, "warning");
         assert_eq!(outside.key, "v1:1:leg-outside-chart:leg:0@arch0001");
-        assert!(outside.title.starts_with("Part of leg 1"), "{}", outside.title);
+        assert!(
+            outside
+                .title
+                .starts_with("Leg 1 lies outside the chart's coverage"),
+            "{}",
+            outside.title
+        );
         assert_eq!(metric_value(outside, "leg_distance"), "30.020 nm");
+        assert_eq!(metric_value(outside, "tiles_required"), "1");
+        assert_eq!(metric_value(outside, "tiles_missing"), "1");
+        assert_eq!(metric_value(outside, "charted_position"), "0.25000°N 0.00000°E");
 
-        // A corridor wholly outside the chart's bounds says so.
+        // A chart that holds one of the corridor's four z8 tiles: part of the leg is off the archive.
+        let mut partial = chart_info("mvt", &[("soundg", 8)], strip.clone(), true, "MHWS");
+        partial.max_zoom = 8;
+        let outcome = scan_tiles(
+            partial,
+            &[(8, 128, 128)],
+            enc::tile(&[]),
+            &route,
+            &waypoints,
+            Some(6.4),
+            10.0,
+        );
+        let outside = finding(&outcome, "leg-outside-chart");
+        assert!(
+            outside.title.starts_with("Part of leg 1"),
+            "{}",
+            outside.title
+        );
+        assert_eq!(metric_value(outside, "tiles_required"), "4");
+        assert_eq!(metric_value(outside, "tiles_missing"), "3");
+        assert!(
+            outside.detail.contains("1 of them were read"),
+            "the detail names the tiles the archive answered: {}",
+            outside.detail
+        );
+
+        // A corridor past the declared bounds but inside the tiles the archive really holds is on
+        // the chart: the metadata rectangle never invents a finding on its own.
+        let mut covered = chart_info("mvt", &[("soundg", 8)], strip, true, "MHWS");
+        covered.max_zoom = 8;
+        let outcome = scan_tiles(
+            covered,
+            &[(8, 127, 127), (8, 127, 128), (8, 128, 127), (8, 128, 128)],
+            enc::tile(&[]),
+            &route,
+            &waypoints,
+            Some(6.4),
+            10.0,
+        );
+        assert!(
+            !codes(&outcome).contains(&"leg-outside-chart".to_string()),
+            "a leg the archive's own tiles cover raises no coverage finding: {:?}",
+            codes(&outcome)
+        );
+
+        // No tile was read at all (an unsupported format): the declared bounds are the fallback.
         let away = ChartBounds {
             min_longitude: 4.0,
             min_latitude: 4.0,
             max_longitude: 5.0,
             max_latitude: 5.0,
         };
-        let info = chart_info("mvt", &[("soundg", 0)], away, true, "MHWS");
+        let info = chart_info("shapefile", &[("soundg", 0)], away, true, "MHWS");
         let outcome = scan(info, None, &route, &waypoints, Some(6.4), 10.0);
         assert!(
             finding(&outcome, "leg-outside-chart")
@@ -2834,7 +3227,7 @@ mod tests {
         let (along, xte) = plane.along_xte(0.0, 180.0);
         assert!((along - plane.length / 2.0).abs() < 1e-6, "{along}");
         assert!(xte.abs() < 1e-6, "{xte}");
-        let corridor = corridor_bounds(&plane, None);
+        let corridor = corridor_bounds(&plane, None, CORRIDOR_BBOX_PAD_DEG);
         assert_eq!(
             corridor.lon_ranges.len(),
             2,

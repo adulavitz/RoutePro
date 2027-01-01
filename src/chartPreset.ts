@@ -1021,6 +1021,54 @@ export function depthLabelExpression(preset: ChartPreset, valueExpression: unkno
 }
 
 /**
+ * The `text-field` expression for one charted **text** label (the MLT `text` layer): the archive's
+ * own label string, with a depth-suffixed value converted when the operator's depth unit is feet.
+ * The OpenWaters cells bake dredged-area depths straight into `text` (`6.9m`, `11.8m`), so a canvas
+ * could print `6.9m` beside a status bar reading `Soundings ft` — the one place the archive's own
+ * unit escaped the preset.
+ *
+ * In metres the expression is the raw `["get","text"]`, so the default style stays byte-identical.
+ * In feet only a label shaped `<number>m` converts — whole feet, floored like every other canvas
+ * depth, carrying the same explicit ` ft` suffix the chart gave its metres.  Every other label (a
+ * name, `mud`, `0.85`, `clr 41.4`) passes through untouched: fail-open, never a guess, and a
+ * non-string value is passed through unchanged instead of reaching `slice`.
+ */
+export function depthTextLabelExpression(preset: ChartPreset, valueExpression: unknown): unknown {
+  const { unit } = normalizeSoundingDisplay(preset.sounding);
+  if (unit !== "ft") return valueExpression;
+  return [
+    "case",
+    ["==", ["typeof", valueExpression], "string"],
+    [
+      "let",
+      "chart_text",
+      valueExpression,
+      [
+        "case",
+        ["==", ["slice", ["var", "chart_text"], -1], "m"],
+        [
+          "let",
+          "chart_metres",
+          ["to-number", ["slice", ["var", "chart_text"], 0, -1], DEPTH_VALUE_MISSING],
+          [
+            "case",
+            [">=", ["var", "chart_metres"], 0],
+            [
+              "concat",
+              ["to-string", ["floor", ["/", ["var", "chart_metres"], METRES_PER_FOOT]]],
+              " ft",
+            ],
+            ["var", "chart_text"],
+          ],
+        ],
+        ["var", "chart_text"],
+      ],
+    ],
+    valueExpression,
+  ];
+}
+
+/**
  * Sounding placement dots — the one switch both chart tiers read for the circle drawn under each
  * sounding numeral (MLT `mlt-soundings`, S-57 `soundg`).
  *

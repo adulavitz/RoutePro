@@ -143,17 +143,31 @@ struct StoredScan {
     notes: Vec<String>,
 }
 
+/// The active archive as the chart fingerprint sees it: which archive, which decode format and which
+/// **sounding datum** (value plus provenance).  Kept in one value so a caller can never pair a datum
+/// with the wrong archive.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ChartIdentity {
+    pub archive_id: String,
+    pub format: String,
+    /// `<datum>~<provenance>` — the resolved value (or empty) and the tier that produced it, so
+    /// installing a neighbouring chart or writing an operator note changes the fingerprint and a
+    /// stored chart screen goes stale on its own.
+    pub datum: String,
+}
+
 /// The fingerprint of everything a stored chart screen depended on: the route + waypoint
 /// fingerprint (`route::route_fingerprint` — the same one voyages compare), the active archive id,
-/// the scan criteria, the enabled-category mask and the decode format token (`mvt` / `mlt-d1`) —
-/// so a route edit, a criteria change, an archive swap, a category toggle or a decoder change makes
-/// the stored chart findings stale.  The value is stored verbatim (`chart_fingerprint`), never
-/// hashed: it is compared for equality only, and a readable value makes a stored row diagnosable.
+/// the scan criteria, the enabled-category mask, the decode format token (`mvt` / `mlt-d1`) and the
+/// resolved sounding datum with its provenance — so a route edit, a criteria change, an archive
+/// swap, a category toggle, a decoder change or a changed datum (an inferred neighbour appearing or
+/// disappearing, an operator note) makes the stored chart findings stale.  The value is stored
+/// verbatim (`chart_fingerprint`), never hashed: it is compared for equality only, and a readable
+/// value makes a stored row diagnosable.
 pub(crate) fn chart_fingerprint(
     route: &Route,
     waypoints: &[RouteWaypoint],
-    archive_id: &str,
-    chart_format: &str,
+    identity: &ChartIdentity,
     criteria: &RouteCheckCriteria,
     categories: &RouteCheckCategories,
 ) -> String {
@@ -162,16 +176,17 @@ pub(crate) fn chart_fingerprint(
         None => String::new(),
     };
     format!(
-        "v{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "v{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         criteria.rule_set_version,
         route::route_fingerprint(route, waypoints),
-        archive_id,
+        identity.archive_id,
         draft,
         criteria.min_ukc_m,
         criteria.safety_contour_m,
         criteria.default_xtd_nm,
         categories.mask(),
-        chart_format
+        identity.format,
+        identity.datum
     )
 }
 
@@ -541,8 +556,7 @@ fn write_scan_in_tx(
 fn recomputed_chart_fingerprint(
     conn: &Connection,
     route_id: i64,
-    current_archive_id: &str,
-    current_chart_format: &str,
+    identity: &ChartIdentity,
     safety_contour_m: f64,
 ) -> Result<Option<String>, String> {
     let route_record = route::read_route(conn, route_id)
@@ -577,8 +591,7 @@ fn recomputed_chart_fingerprint(
     Ok(Some(chart_fingerprint(
         &route_record,
         &waypoints,
-        current_archive_id,
-        current_chart_format,
+        identity,
         &criteria,
         &settings.categories,
     )))
@@ -593,20 +606,15 @@ fn current_chart_fingerprint(
     conn: &Connection,
     route_id: i64,
     stored: &StoredScan,
-    current_archive_id: &str,
-    current_chart_format: &str,
+    identity: &ChartIdentity,
 ) -> Result<String, String> {
     if stored.phase != "geometry+chart" {
         return Ok(String::new());
     }
-    Ok(recomputed_chart_fingerprint(
-        conn,
-        route_id,
-        current_archive_id,
-        current_chart_format,
-        stored.criteria.safety_contour_m,
-    )?
-    .unwrap_or_default())
+    Ok(
+        recomputed_chart_fingerprint(conn, route_id, identity, stored.criteria.safety_contour_m)?
+            .unwrap_or_default(),
+    )
 }
 
 /// The stored scan (with the acks joined) and the current settings — `scan: None` when this route
@@ -615,8 +623,7 @@ fn current_chart_fingerprint(
 pub(crate) fn load_route_check(
     db: &Db,
     route_id: i64,
-    current_archive_id: &str,
-    current_chart_format: &str,
+    identity: &ChartIdentity,
 ) -> Result<RouteCheckState, String> {
     let settings = load_settings(db)?;
     let scan = db.with_conn(
@@ -628,13 +635,7 @@ pub(crate) fn load_route_check(
             let acks = read_acks(conn, route_id).map_err(|err| {
                 format!("the route-check acknowledgements could not be read ({err})")
             })?;
-            let current = current_chart_fingerprint(
-                conn,
-                route_id,
-                &stored,
-                current_archive_id,
-                current_chart_format,
-            )?;
+            let current = current_chart_fingerprint(conn, route_id, &stored, identity)?;
             Ok(Some(compose_scan(route_id, stored, &acks, &current)))
         },
     )?;
@@ -652,8 +653,7 @@ pub(crate) fn run_route_check(
     db: &Db,
     route_id: i64,
     safety_contour_m: f64,
-    current_archive_id: &str,
-    current_chart_format: &str,
+    identity: &ChartIdentity,
 ) -> Result<RouteCheckState, String> {
     let safety = bounded("safety contour (m)", safety_contour_m, MAX_SAFETY_CONTOUR_M)?;
     let detail = route::load_route_detail(db, route_id)?
@@ -683,8 +683,7 @@ pub(crate) fn run_route_check(
     let fingerprint = chart_fingerprint(
         &detail.route,
         &detail.waypoints,
-        current_archive_id,
-        current_chart_format,
+        identity,
         &criteria,
         &settings.categories,
     );
@@ -702,13 +701,7 @@ pub(crate) fn run_route_check(
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|err| format!("the route-check transaction could not begin ({err})"))?;
-            let current = recomputed_chart_fingerprint(
-                &tx,
-                route_id,
-                current_archive_id,
-                current_chart_format,
-                safety,
-            )?;
+            let current = recomputed_chart_fingerprint(&tx, route_id, identity, safety)?;
             if current.as_deref() != Some(fingerprint.as_str()) {
                 return Err(
                     "the route, the check criteria or the vessel changed while the check was running — run the check again"
@@ -780,34 +773,43 @@ pub(crate) fn run_route_check(
             Ok(cleared)
         },
     )?;
-    let mut state = load_route_check(db, route_id, current_archive_id, current_chart_format)?;
+    let mut state = load_route_check(db, route_id, identity)?;
     if let Some(scan) = state.scan.as_mut() {
         scan.counts.cleared_acks = cleared;
     }
     Ok(state)
 }
 
-/// The active archive's id right now (empty when no archive is active) — the value the staleness
-/// comparison recomputes the chart fingerprint against.
-fn active_archive_id(store: &ChartStore) -> String {
-    store
-        .snapshot()
-        .map(|archive| archive.info().archive_id.clone())
-        .unwrap_or_default()
+/// The active archive as the fingerprint sees it right now: its id, its decode-format token and its
+/// **resolved sounding datum with its provenance** (the tiers settled by the store).  An absent
+/// archive carries the same `~none` datum token a no-archive scan produces, so the stored screen
+/// and the recomputed one agree.
+fn active_chart_identity(store: &ChartStore) -> ChartIdentity {
+    let Some(info) = store.resolved_snapshot() else {
+        return ChartIdentity {
+            datum: datum_token("", crate::chart::DATUM_NONE),
+            ..ChartIdentity::default()
+        };
+    };
+    let format = crate::chart_feature::ChartFormat::from_tile_type(&info.tile_type)
+        .map(|format| format.fingerprint_token())
+        .unwrap_or_else(|| info.tile_type.clone());
+    ChartIdentity {
+        archive_id: info.archive_id.clone(),
+        format,
+        datum: datum_token(&info.sounding_datum, &info.datum_provenance),
+    }
 }
 
-/// The active archive's fingerprint format token (`mvt`, `mlt-d1`, or the raw tile type when it is
-/// neither) — the ninth fingerprint part that distinguishes a scan's decode path.
-fn active_chart_format(store: &ChartStore) -> String {
-    store
-        .snapshot()
-        .map(|archive| {
-            let info = archive.info();
-            crate::chart_feature::ChartFormat::from_tile_type(&info.tile_type)
-                .map(|format| format.fingerprint_token())
-                .unwrap_or_else(|| info.tile_type.clone())
-        })
-        .unwrap_or_default()
+/// The fingerprint's datum part: the resolved value and the tier that produced it — `<value>~<tier>`,
+/// `~none` when nothing states one.  An empty provenance is read as `none`, never as a blank part.
+fn datum_token(value: &str, provenance: &str) -> String {
+    let tier = if provenance.is_empty() {
+        crate::chart::DATUM_NONE
+    } else {
+        provenance
+    };
+    format!("{}~{}", value.trim(), tier)
 }
 
 /// Runs the Phase 4a rules AND the Phase 4b chart screen over the active archive's snapshot, writes
@@ -848,6 +850,12 @@ pub(crate) fn run_chart_check(
         categories: settings.categories,
     });
     let snapshot = store.snapshot();
+    // The datum the scan reads with is the store's resolved one (archive → tile → inferred →
+    // manual → none) — the inventory and the operator notes are not visible to a bare tile source.
+    let datum = store
+        .resolved_snapshot()
+        .map(|info| info.datum())
+        .unwrap_or_default();
     let outcome = {
         let tiles = snapshot
             .as_ref()
@@ -863,16 +871,21 @@ pub(crate) fn run_chart_check(
                 safety_contour_m: safety,
                 draft_m,
                 categories: settings.categories,
+                datum,
             },
         )
     };
     findings.extend(outcome.findings);
     sort_findings(&mut findings);
+    let identity = ChartIdentity {
+        archive_id: outcome.archive_id.clone(),
+        format: outcome.chart_format.clone(),
+        datum: datum_token(&outcome.datum, &outcome.datum_provenance),
+    };
     let fingerprint = chart_fingerprint(
         &detail.route,
         &detail.waypoints,
-        &outcome.archive_id,
-        &outcome.chart_format,
+        &identity,
         &criteria,
         &settings.categories,
     );
@@ -890,6 +903,9 @@ pub(crate) fn run_chart_check(
         outcome.tiles_read,
         outcome.legs_screened
     );
+    // Resolved OUTSIDE the transaction: the datum tiers read the inventory and the operator notes
+    // through the shared connection, which the transaction below has already locked.
+    let current_identity = active_chart_identity(store);
     let cleared = db.with_conn(
         "write route check",
         |conn| -> Result<i64, String> {
@@ -899,15 +915,7 @@ pub(crate) fn run_chart_check(
             // The scan read tiles outside the DB lock.  Refuse to publish a result whose route,
             // criteria or active chart changed while it was running: stale geometry findings must
             // never overwrite the newer state, and a stale chart screen must not look current.
-            let current_archive_id = active_archive_id(store);
-            let current_chart_format = active_chart_format(store);
-            let current = recomputed_chart_fingerprint(
-                &tx,
-                route_id,
-                &current_archive_id,
-                &current_chart_format,
-                safety,
-            )?;
+            let current = recomputed_chart_fingerprint(&tx, route_id, &current_identity, safety)?;
             if current.as_deref() != Some(fingerprint.as_str()) {
                 return Err(
                     "the route, the check criteria or the active chart changed while the chart scan was running — run the scan again"
@@ -933,14 +941,8 @@ pub(crate) fn run_chart_check(
             Ok(cleared)
         },
     )?;
-    let current_archive_id = active_archive_id(store);
-    let current_chart_format = active_chart_format(store);
-    let mut state = load_route_check(
-        db,
-        route_id,
-        &current_archive_id,
-        &current_chart_format,
-    )?;
+    let identity = active_chart_identity(store);
+    let mut state = load_route_check(db, route_id, &identity)?;
     if let Some(scan) = state.scan.as_mut() {
         scan.counts.cleared_acks = cleared;
     }
@@ -954,8 +956,7 @@ pub(crate) fn acknowledge_finding(
     route_id: i64,
     key: &str,
     note: &str,
-    current_archive_id: &str,
-    current_chart_format: &str,
+    identity: &ChartIdentity,
 ) -> Result<RouteCheckState, String> {
     let finding_key = key.trim();
     if finding_key.is_empty() {
@@ -977,13 +978,7 @@ pub(crate) fn acknowledge_finding(
             })?;
             // A stale chart screen is not part of the current result: its keys cannot be
             // acknowledged until the chart scan is run again.
-            let current = current_chart_fingerprint(
-                conn,
-                route_id,
-                &stored,
-                current_archive_id,
-                current_chart_format,
-            )?;
+            let current = current_chart_fingerprint(conn, route_id, &stored, identity)?;
             let chart_mismatch =
                 stored.phase == "geometry+chart" && stored.chart_fingerprint != current;
             let present = stored.findings.iter().any(|finding| {
@@ -1007,7 +1002,7 @@ pub(crate) fn acknowledge_finding(
             Ok(())
         },
     )?;
-    load_route_check(db, route_id, current_archive_id, current_chart_format)
+    load_route_check(db, route_id, identity)
 }
 
 /// Removes one acknowledgement (idempotent: un-acknowledging an absent key is not an error).
@@ -1015,8 +1010,7 @@ pub(crate) fn unacknowledge_finding(
     db: &Db,
     route_id: i64,
     key: &str,
-    current_archive_id: &str,
-    current_chart_format: &str,
+    identity: &ChartIdentity,
 ) -> Result<RouteCheckState, String> {
     let finding_key = key.trim();
     db.with_conn(
@@ -1030,7 +1024,7 @@ pub(crate) fn unacknowledge_finding(
             Ok(())
         },
     )?;
-    load_route_check(db, route_id, current_archive_id, current_chart_format)
+    load_route_check(db, route_id, identity)
 }
 
 /// The stored check result (when one exists) and the current settings for one route.
@@ -1041,9 +1035,8 @@ pub async fn route_check_get(
     route_id: i64,
 ) -> Result<RouteCheckState, String> {
     let db = Arc::clone(&db);
-    let archive_id = active_archive_id(&store);
-    let chart_format = active_chart_format(&store);
-    load_route_check(&db, route_id, &archive_id, &chart_format)
+    let identity = active_chart_identity(&store);
+    load_route_check(&db, route_id, &identity)
 }
 
 /// Runs the Phase 4a check (geometry & voyage parameters) and answers with the persisted snapshot.
@@ -1059,15 +1052,8 @@ pub async fn route_check_run(
     safety_contour_m: f64,
 ) -> Result<RouteCheckState, String> {
     let db = Arc::clone(&db);
-    let archive_id = active_archive_id(&store);
-    let chart_format = active_chart_format(&store);
-    let state = run_route_check(
-        &db,
-        route_id,
-        safety_contour_m,
-        &archive_id,
-        &chart_format,
-    )?;
+    let identity = active_chart_identity(&store);
+    let state = run_route_check(&db, route_id, safety_contour_m, &identity)?;
     if let Some(scan) = &state.scan {
         log::info!(
             "route-check: route {route_id} — {} finding(s) (critical {}, warning {}, info {}), phase {}, {} acknowledgement(s) cleared, chart screen stale {}",
@@ -1127,16 +1113,8 @@ pub async fn route_check_ack(
     note: String,
 ) -> Result<RouteCheckState, String> {
     let db = Arc::clone(&db);
-    let archive_id = active_archive_id(&store);
-    let chart_format = active_chart_format(&store);
-    let state = acknowledge_finding(
-        &db,
-        route_id,
-        &key,
-        &note,
-        &archive_id,
-        &chart_format,
-    )?;
+    let identity = active_chart_identity(&store);
+    let state = acknowledge_finding(&db, route_id, &key, &note, &identity)?;
     // The note is an operator record: the log names the finding, never the note's text.
     log::info!("route-check: acknowledged {key} on route {route_id}");
     Ok(state)
@@ -1151,9 +1129,8 @@ pub async fn route_check_unack(
     key: String,
 ) -> Result<RouteCheckState, String> {
     let db = Arc::clone(&db);
-    let archive_id = active_archive_id(&store);
-    let chart_format = active_chart_format(&store);
-    let state = unacknowledge_finding(&db, route_id, &key, &archive_id, &chart_format)?;
+    let identity = active_chart_identity(&store);
+    let state = unacknowledge_finding(&db, route_id, &key, &identity)?;
     log::info!("route-check: un-acknowledged {key} on route {route_id}");
     Ok(state)
 }
@@ -1226,6 +1203,17 @@ mod tests {
         }
     }
 
+    /// The archive identity a test passes: an archive id, a decode token and the `~none` datum part
+    /// the store produces for an archive that states no datum.  A test that cares about the datum
+    /// part builds the `ChartIdentity` itself.
+    fn identity(archive_id: &str, format: &str) -> ChartIdentity {
+        ChartIdentity {
+            archive_id: archive_id.to_string(),
+            format: format.to_string(),
+            datum: datum_token("", crate::chart::DATUM_NONE),
+        }
+    }
+
     fn draft(name: &str, speed: Option<f64>) -> RouteDraft {
         RouteDraft {
             name: name.to_string(),
@@ -1274,7 +1262,7 @@ mod tests {
         )
         .expect("seed vessel");
 
-        let state = run_route_check(&db, id, 10.0, "", "").expect("run");
+        let state = run_route_check(&db, id, 10.0, &identity("", "")).expect("run");
         let scan = state.scan.expect("a scan");
         assert_eq!(scan.route_id, id);
         assert_eq!(scan.phase, "geometry");
@@ -1292,7 +1280,7 @@ mod tests {
         assert_eq!(scan.counts.total, 0);
         assert_eq!(scan.counts.cleared_acks, 0);
         // A second read answers the same stored snapshot.
-        let again = load_route_check(&db, id, "", "").expect("load");
+        let again = load_route_check(&db, id, &identity("", "")).expect("load");
         assert_eq!(again.scan.expect("a scan").findings, scan.findings);
     }
 
@@ -1301,7 +1289,7 @@ mod tests {
         let scratch = Scratch::new("nodraft");
         let db = Db::open(scratch.path()).expect("open");
         let id = seeded_route(&db, Some(12.0), None);
-        let state = run_route_check(&db, id, 10.0, "", "").expect("run");
+        let state = run_route_check(&db, id, 10.0, &identity("", "")).expect("run");
         assert_eq!(state.scan.expect("a scan").criteria.draft_m, None);
     }
 
@@ -1312,7 +1300,7 @@ mod tests {
         let db = Db::open(scratch.path()).expect("open");
         // No route speed and no leg override → the leg has no speed: one warning.
         let id = seeded_route(&db, None, None);
-        let checked = run_route_check(&db, id, 10.0, "", "").expect("run");
+        let checked = run_route_check(&db, id, 10.0, &identity("", "")).expect("run");
         let scan = checked.scan.expect("a scan");
         assert_eq!(scan.counts.total, 1);
         assert_eq!(scan.counts.warning, 1);
@@ -1321,7 +1309,7 @@ mod tests {
         assert!(!scan.findings[0].acknowledged);
 
         // Acknowledge it with a trimmed note.
-        let acked = acknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", "  Known: engine trial  ", "", "").expect("ack");
+        let acked = acknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", "  Known: engine trial  ", &identity("", "")).expect("ack");
         let scan = acked.scan.expect("a scan");
         assert!(scan.findings[0].acknowledged);
         assert_eq!(scan.findings[0].ack_note, "Known: engine trial");
@@ -1330,7 +1318,7 @@ mod tests {
         assert_eq!(scan.counts.unresolved, 0);
 
         // A rescan with nothing changed keeps the finding AND its acknowledgement.
-        let rescanned = run_route_check(&db, id, 10.0, "", "").expect("rescan");
+        let rescanned = run_route_check(&db, id, 10.0, &identity("", "")).expect("rescan");
         let scan = rescanned.scan.expect("a scan");
         assert_eq!(scan.counts.cleared_acks, 0);
         assert!(scan.findings[0].acknowledged);
@@ -1350,7 +1338,7 @@ mod tests {
         };
         replace_route_waypoints(&db, id, vec![waypoint("Start", 0.0, 0.0), target])
             .expect("fix waypoints");
-        let fixed = run_route_check(&db, id, 10.0, "", "").expect("run after fix");
+        let fixed = run_route_check(&db, id, 10.0, &identity("", "")).expect("run after fix");
         let scan = fixed.scan.expect("a scan");
         assert_eq!(scan.findings, Vec::new());
         assert_eq!(scan.counts.total, 0);
@@ -1373,20 +1361,20 @@ mod tests {
         let db = Db::open(scratch.path()).expect("open");
         let id = seeded_route(&db, None, None);
         // Before any scan the scan does not exist yet.
-        let early = acknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", "", "", "").expect_err("no scan yet");
+        let early = acknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", "", &identity("", "")).expect_err("no scan yet");
         assert!(early.contains("has no route-check result yet"), "{early}");
-        run_route_check(&db, id, 10.0, "", "").expect("run");
+        run_route_check(&db, id, 10.0, &identity("", "")).expect("run");
 
-        let unknown = acknowledge_finding(&db, id, "v1:1:made-up:route", "", "", "").expect_err("unknown key");
+        let unknown = acknowledge_finding(&db, id, "v1:1:made-up:route", "", &identity("", "")).expect_err("unknown key");
         assert!(unknown.contains("is not in the current route-check result"), "{unknown}");
-        let blank = acknowledge_finding(&db, id, "   ", "", "", "").expect_err("blank key");
+        let blank = acknowledge_finding(&db, id, "   ", "", &identity("", "")).expect_err("blank key");
         assert!(blank.contains("finding key is required"), "{blank}");
 
-        let long = acknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", &"x".repeat(501), "", "")
+        let long = acknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", &"x".repeat(501), &identity("", ""))
             .expect_err("long note");
         assert!(long.contains("limit is 500"), "{long}");
 
-        let acked = acknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", "", "", "").expect("ack without a note");
+        let acked = acknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", "", &identity("", "")).expect("ack without a note");
         assert_eq!(acked.scan.expect("scan").findings[0].ack_note, "");
     }
 
@@ -1395,15 +1383,15 @@ mod tests {
         let scratch = Scratch::new("unack");
         let db = Db::open(scratch.path()).expect("open");
         let id = seeded_route(&db, None, None);
-        run_route_check(&db, id, 10.0, "", "").expect("run");
-        acknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", "note", "", "").expect("ack");
-        let cleared = unacknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", "", "").expect("unack");
+        run_route_check(&db, id, 10.0, &identity("", "")).expect("run");
+        acknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", "note", &identity("", "")).expect("ack");
+        let cleared = unacknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", &identity("", "")).expect("unack");
         let scan = cleared.scan.expect("scan");
         assert!(!scan.findings[0].acknowledged);
         assert_eq!(scan.counts.acknowledged, 0);
         assert_eq!(scan.counts.unresolved, 1);
         // A second unacknowledge (nothing left) is not an error.
-        let again = unacknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", "", "").expect("idempotent");
+        let again = unacknowledge_finding(&db, id, "v1:1:speed-unset:leg:0", &identity("", "")).expect("idempotent");
         assert_eq!(again.scan.expect("scan").counts.total, 1);
     }
 
@@ -1447,12 +1435,12 @@ mod tests {
 
         // The safety contour argument of a scan is bounded the same way.
         let id = seeded_route(&db, Some(12.0), None);
-        let refused = run_route_check(&db, id, 500.1, "", "").expect_err("out-of-range contour");
+        let refused = run_route_check(&db, id, 500.1, &identity("", "")).expect_err("out-of-range contour");
         assert!(refused.contains("safety contour"), "{refused}");
-        let refused = run_route_check(&db, id, f64::NAN, "", "").expect_err("non-finite contour");
+        let refused = run_route_check(&db, id, f64::NAN, &identity("", "")).expect_err("non-finite contour");
         assert!(refused.contains("safety contour"), "{refused}");
         // The default XTD saved above is what the scan records AND applies.
-        let state = run_route_check(&db, id, 10.0, "", "").expect("run");
+        let state = run_route_check(&db, id, 10.0, &identity("", "")).expect("run");
         let scan = state.scan.expect("a scan");
         assert_eq!(scan.criteria.default_xtd_nm, 0.8);
         assert_eq!(scan.criteria.min_ukc_m, 1.25);
@@ -1462,13 +1450,13 @@ mod tests {
     fn a_missing_route_is_refused_and_a_never_scanned_route_reads_null() {
         let scratch = Scratch::new("missing");
         let db = Db::open(scratch.path()).expect("open");
-        let refused = run_route_check(&db, 999, 10.0, "", "").expect_err("no such route");
+        let refused = run_route_check(&db, 999, 10.0, &identity("", "")).expect_err("no such route");
         assert!(refused.contains("route 999 does not exist"), "{refused}");
 
         // A route with no stored scan answers `scan: null` plus the live settings — never an
         // empty success.
         let id = seeded_route(&db, Some(12.0), None);
-        let state = load_route_check(&db, id, "", "").expect("load");
+        let state = load_route_check(&db, id, &identity("", "")).expect("load");
         assert!(state.scan.is_none());
         assert_eq!(state.settings.min_ukc_m, 0.6);
     }
@@ -1578,14 +1566,14 @@ mod tests {
 
         // Acknowledge the chart finding, then run an unchanged 4a rescan: the chart screen is KEPT
         // (phase stays geometry+chart) and the acknowledgement survives.
-        let acked = acknowledge_finding(&db, id, &key, "shoal noted", &archive_id, "mvt").expect("ack");
+        let acked = acknowledge_finding(&db, id, &key, "shoal noted", &identity(&archive_id, "mvt")).expect("ack");
         assert!(acked
             .scan
             .expect("a scan")
             .findings
             .iter()
             .any(|f| f.key == key && f.acknowledged));
-        let rescanned = run_route_check(&db, id, 10.0, &archive_id, "mvt").expect("rescan");
+        let rescanned = run_route_check(&db, id, 10.0, &identity(&archive_id, "mvt")).expect("rescan");
         let scan = rescanned.scan.expect("a scan");
         assert_eq!(scan.phase, "geometry+chart");
         assert_eq!(scan.counts.cleared_acks, 0);
@@ -1615,7 +1603,7 @@ mod tests {
             .expect("a depth finding")
             .key
             .clone();
-        acknowledge_finding(&db, id, &key, "note", &archive_id, "mvt").expect("ack");
+        acknowledge_finding(&db, id, &key, "note", &identity(&archive_id, "mvt")).expect("ack");
 
         // Move the target waypoint: the route fingerprint changes, so the stored chart screen no
         // longer matches.
@@ -1633,7 +1621,7 @@ mod tests {
         };
         replace_route_waypoints(&db, id, vec![waypoint("Start", 0.0, 0.0), target]).expect("edit");
 
-        let rescanned = run_route_check(&db, id, 10.0, &archive_id, "mvt").expect("rescan");
+        let rescanned = run_route_check(&db, id, 10.0, &identity(&archive_id, "mvt")).expect("rescan");
         let scan = rescanned.scan.expect("a scan");
         assert_eq!(scan.phase, "geometry");
         assert!(scan.chart_scan_stale, "the dropped chart screen is flagged stale");
@@ -1695,7 +1683,7 @@ mod tests {
             .clone();
 
         // The same archive active: the stored chart screen is current.
-        let same = load_route_check(&db, id, &archive_id, "mvt")
+        let same = load_route_check(&db, id, &identity(&archive_id, "mvt"))
             .expect("load")
             .scan
             .expect("a scan");
@@ -1704,7 +1692,7 @@ mod tests {
 
         // Another archive active: the chart findings are hidden, the scan reads as stale and the
         // hidden key cannot be acknowledged.
-        let swapped = load_route_check(&db, id, "anotherarchive000", "mvt")
+        let swapped = load_route_check(&db, id, &identity("anotherarchive000", "mvt"))
             .expect("load")
             .scan
             .expect("a scan");
@@ -1712,7 +1700,7 @@ mod tests {
         assert_eq!(swapped.phase, "geometry");
         assert_eq!(swapped.chart_scan_fingerprint, "");
         assert!(!swapped.findings.iter().any(|f| f.key == key));
-        let refused = acknowledge_finding(&db, id, &key, "", "anotherarchive000", "mvt")
+        let refused = acknowledge_finding(&db, id, &key, "", &identity("anotherarchive000", "mvt"))
             .expect_err("a stale chart key");
         assert!(
             refused.contains("is not in the current route-check result"),
@@ -1743,14 +1731,14 @@ mod tests {
         // A changed UKC criterion is part of the 9-part fingerprint: the stored screen is stale
         // immediately, without waiting for a separate 4a rescan to notice.
         save_settings(&db, 1.25, 0.5, RouteCheckCategories::default()).expect("save settings");
-        let view = load_route_check(&db, id, &archive_id, "mvt")
+        let view = load_route_check(&db, id, &identity(&archive_id, "mvt"))
             .expect("load")
             .scan
             .expect("a scan");
         assert!(view.chart_scan_stale);
         assert_eq!(view.phase, "geometry");
         assert!(!view.findings.iter().any(|f| f.key == key));
-        assert!(acknowledge_finding(&db, id, &key, "", &archive_id, "mvt").is_err());
+        assert!(acknowledge_finding(&db, id, &key, "", &identity(&archive_id, "mvt")).is_err());
 
         // Re-scan under the new criteria, then change the vessel draft: that too changes the
         // current fingerprint at load time.
@@ -1774,7 +1762,7 @@ mod tests {
             },
         )
         .expect("change draft");
-        let view = load_route_check(&db, id, &archive_id, "mvt")
+        let view = load_route_check(&db, id, &identity(&archive_id, "mvt"))
             .expect("load")
             .scan
             .expect("a scan");
@@ -1799,41 +1787,69 @@ mod tests {
             rule_set_version: RULE_SET_VERSION,
         };
         let categories = RouteCheckCategories::default();
-        let base = chart_fingerprint(&detail.route, &detail.waypoints, "archive-a", "mvt", &criteria, &categories);
+        let base = chart_fingerprint(&detail.route, &detail.waypoints, &identity("archive-a", "mvt"), &criteria, &categories);
         assert_eq!(
             base,
-            chart_fingerprint(&detail.route, &detail.waypoints, "archive-a", "mvt", &criteria, &categories),
+            chart_fingerprint(&detail.route, &detail.waypoints, &identity("archive-a", "mvt"), &criteria, &categories),
             "deterministic"
         );
         assert_ne!(
             base,
-            chart_fingerprint(&detail.route, &detail.waypoints, "archive-b", "mvt", &criteria, &categories),
+            chart_fingerprint(&detail.route, &detail.waypoints, &identity("archive-b", "mvt"), &criteria, &categories),
             "an archive swap changes the fingerprint"
         );
         assert_ne!(
             base,
-            chart_fingerprint(&detail.route, &detail.waypoints, "archive-a", "mlt-d1", &criteria, &categories),
+            chart_fingerprint(&detail.route, &detail.waypoints, &identity("archive-a", "mlt-d1"), &criteria, &categories),
             "the decode format distinguishes an MVT screen from an MLT screen"
         );
         let mut shallower = criteria.clone();
         shallower.draft_m = Some(5.0);
         assert_ne!(
             base,
-            chart_fingerprint(&detail.route, &detail.waypoints, "archive-a", "mvt", &shallower, &categories),
+            chart_fingerprint(&detail.route, &detail.waypoints, &identity("archive-a", "mvt"), &shallower, &categories),
             "a draft change changes the fingerprint"
         );
         let mut wider = criteria.clone();
         wider.min_ukc_m = 1.0;
         assert_ne!(
             base,
-            chart_fingerprint(&detail.route, &detail.waypoints, "archive-a", "mvt", &wider, &categories)
+            chart_fingerprint(&detail.route, &detail.waypoints, &identity("archive-a", "mvt"), &wider, &categories)
         );
         let mut other_route = detail.route.clone();
         other_route.planned_speed_kn = Some(14.0);
         assert_ne!(
             base,
-            chart_fingerprint(&other_route, &detail.waypoints, "archive-a", "mvt", &criteria, &categories),
+            chart_fingerprint(&other_route, &detail.waypoints, &identity("archive-a", "mvt"), &criteria, &categories),
             "a route edit changes the fingerprint"
+        );
+        // The sounding datum — its value AND its provenance — is part of the fingerprint: an
+        // inferred neighbour appearing, or an operator note replacing it, marks a stored screen
+        // stale at once.
+        let inferred = ChartIdentity {
+            archive_id: "archive-a".to_string(),
+            format: "mvt".to_string(),
+            datum: "Mean Low Gulf (MLG)~inferred".to_string(),
+        };
+        let inferred_fp = chart_fingerprint(
+            &detail.route,
+            &detail.waypoints,
+            &inferred,
+            &criteria,
+            &categories,
+        );
+        assert_ne!(
+            base, inferred_fp,
+            "an inferred datum changes the fingerprint"
+        );
+        let manual = ChartIdentity {
+            datum: "Mean Low Gulf (MLG)~manual".to_string(),
+            ..inferred.clone()
+        };
+        assert_ne!(
+            inferred_fp,
+            chart_fingerprint(&detail.route, &detail.waypoints, &manual, &criteria, &categories),
+            "the provenance alone distinguishes an operator note from an inferred datum"
         );
     }
 
@@ -1892,7 +1908,7 @@ mod tests {
             "{:?}",
             scan.notes
         );
-        acknowledge_finding(&db, id, &shoal, "checked", &archive_id, "mvt").expect("ack");
+        acknowledge_finding(&db, id, &shoal, "checked", &identity(&archive_id, "mvt")).expect("ack");
 
         // Toggle Depths off: the mask is part of the chart fingerprint, so the stored chart screen
         // reads stale AT ONCE (before any rescan) and its 4b findings are hidden.
@@ -1905,7 +1921,7 @@ mod tests {
             load_settings(&db).expect("reload").categories,
             depths_off
         );
-        let view = load_route_check(&db, id, &archive_id, "mvt")
+        let view = load_route_check(&db, id, &identity(&archive_id, "mvt"))
             .expect("load")
             .scan
             .expect("a scan");
@@ -1915,11 +1931,11 @@ mod tests {
             .iter()
             .any(|f| f.code == "depth-below-keel"));
         // The stale chart key can no longer be acknowledged.
-        assert!(acknowledge_finding(&db, id, &shoal, "", &archive_id, "mvt").is_err());
+        assert!(acknowledge_finding(&db, id, &shoal, "", &identity(&archive_id, "mvt")).is_err());
 
         // The automatic 4a rescan persists the drop, prunes the chart ack and records the category
         // that was not checked.
-        let rescanned = run_route_check(&db, id, 10.0, &archive_id, "mvt")
+        let rescanned = run_route_check(&db, id, 10.0, &identity(&archive_id, "mvt"))
             .expect("rescan")
             .scan
             .expect("a scan");
